@@ -340,16 +340,47 @@ machine collect_unique_sorted_services_loop(
     transition idx < raw_services.length {
         true -> {
             let svc: u64 = raw_services[idx];
-            let present: bool = u64_contains_sorted(out, out_len, svc);
-            match present {
-                true -> collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len),
-                false -> {
+            match out_len == 0 {
+                true -> {
                     transition out_len < out.length {
                         true -> {
-                            let _pos: u64 = insert_sorted_unique_u64_shift(out, svc, out_len);
-                            collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len + 1)
+                            out[0] = svc;
+                            collect_unique_sorted_services_loop(raw_services, idx + 1, out, 1)
                         },
                         false -> out_len
+                    }
+                },
+                false -> {
+                    let last_service: u64 = out[out_len - 1];
+                    match svc > last_service {
+                        true -> {
+                            transition out_len < out.length {
+                                true -> {
+                                    out[out_len] = svc;
+                                    collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len + 1)
+                                },
+                                false -> out_len
+                            }
+                        },
+                        false ->
+                            match svc == last_service {
+                                true -> collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len),
+                                false -> {
+                                    let present: bool = u64_contains_sorted(out, out_len, svc);
+                                    match present {
+                                        true -> collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len),
+                                        false -> {
+                                            transition out_len < out.length {
+                                                true -> {
+                                                    let _pos: u64 = insert_sorted_unique_u64_shift(out, svc, out_len);
+                                                    collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len + 1)
+                                                },
+                                                false -> out_len
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -495,16 +526,55 @@ machine map_dangerous_exposures_loop(
             match is_danger {
                 true -> {
                     let pair: DangerousExposurePair = DangerousExposurePair { service_id: ex.service_id, callable_id: ex.callable_id };
-                    let dup: bool = pair_contains_sorted(out_pairs, out_len, pair);
-                    match dup {
-                        true -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len),
-                        false -> {
+                    match out_len == 0 {
+                        true -> {
                             transition out_len < out_pairs.length {
                                 true -> {
-                                    let _pos: u64 = insert_sorted_pair_shift(out_pairs, pair, out_len);
-                                    map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len + 1)
+                                    out_pairs[0] = pair;
+                                    map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, 1)
                                 },
                                 false -> out_len
+                            }
+                        },
+                        false -> {
+                            let last_pair: DangerousExposurePair = out_pairs[out_len - 1];
+                            match pair_less(last_pair, pair) {
+                                true -> {
+                                    transition out_len < out_pairs.length {
+                                        true -> {
+                                            out_pairs[out_len] = pair;
+                                            map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len + 1)
+                                        },
+                                        false -> out_len
+                                    }
+                                },
+                                false ->
+                                    match pair_eq(last_pair, pair) {
+                                        true -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len),
+                                        false -> {
+                                            let dup: bool = pair_contains_sorted(out_pairs, out_len, pair);
+                                            match dup {
+                                                true ->
+                                                    map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len),
+                                                false -> {
+                                                    transition out_len < out_pairs.length {
+                                                        true -> {
+                                                            let _pos: u64 = insert_sorted_pair_shift(out_pairs, pair, out_len);
+                                                            map_dangerous_exposures_loop(
+                                                                sorted_danger_services,
+                                                                danger_count,
+                                                                exposures,
+                                                                idx + 1,
+                                                                out_pairs,
+                                                                out_len + 1
+                                                            )
+                                                        },
+                                                        false -> out_len
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
@@ -714,6 +784,35 @@ machine sort_u64_insert_step(
     }
 }
 
+const TARGET_ORDER_STRICTLY_ASCENDING: u8 = 0u8;
+const TARGET_ORDER_DUPLICATE: u8 = 1u8;
+const TARGET_ORDER_UNSORTED: u8 = 2u8;
+
+machine classify_u64_order(
+    items: @[u64],
+    len: u64,
+    scan_index: u64
+) -> u8
+    requires len <= items.length, scan_index <= len
+    terminates by len - scan_index
+{
+    transition len > 0 && scan_index < len - 1 {
+        true -> {
+            let left_value: u64 = items[scan_index];
+            let right_value: u64 = items[scan_index + 1];
+            match left_value < right_value {
+                true -> classify_u64_order(items, len, scan_index + 1),
+                false ->
+                    match left_value == right_value {
+                        true -> TARGET_ORDER_DUPLICATE,
+                        false -> TARGET_ORDER_UNSORTED
+                    }
+            }
+        },
+        false -> TARGET_ORDER_STRICTLY_ASCENDING
+    }
+}
+
 machine sort_u64_loop(
     items: @mutable [u64],
     len: u64,
@@ -725,7 +824,12 @@ machine sort_u64_loop(
     transition idx < len {
         true -> {
             let val: u64 = items[idx];
-            let _pos: u64 = sort_u64_insert_step(items, val, idx);
+            match idx > 0 && items[idx - 1] > val {
+                true -> {
+                    let _pos: u64 = sort_u64_insert_step(items, val, idx);
+                },
+                false -> {}
+            };
             sort_u64_loop(items, len, idx + 1)
         },
         false -> idx
@@ -824,9 +928,21 @@ public machine select_inspection_targets(
                 true -> {
                     let _copied: u64 = copy_u64_slice(requested, out_targets, 0);
                     let len: u64 = requested.length;
-                    let _sorted: u64 = sort_u64_if_needed(out_targets, len);
                     let has_dup: bool = match len > 1 {
-                        true -> has_adjacent_duplicate_u64(out_targets, len, 0),
+                        true -> {
+                            let order_kind: u8 = classify_u64_order(out_targets, len, 0);
+                            match order_kind == TARGET_ORDER_STRICTLY_ASCENDING {
+                                true -> false,
+                                false ->
+                                    match order_kind == TARGET_ORDER_DUPLICATE {
+                                        true -> true,
+                                        false -> {
+                                            let _sorted: u64 = sort_u64_if_needed(out_targets, len);
+                                            has_adjacent_duplicate_u64(out_targets, len, 0)
+                                        }
+                                    }
+                            }
+                        },
                         false -> false
                     };
                     match has_dup {

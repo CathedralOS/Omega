@@ -224,8 +224,24 @@ fn critical_authority(
             .map(|danger| (danger.service(), Vec::new()))
             .collect();
         if exposed_by.len() > 1 {
-            exposed_by.sort_by_key(|(service, _)| *service);
-            exposed_by.dedup_by_key(|(service, _)| *service);
+            let mut has_duplicate = false;
+            let mut unsorted = false;
+            for pair in exposed_by.windows(2) {
+                match pair[0].0.cmp(pair[1].0) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => has_duplicate = true,
+                    std::cmp::Ordering::Greater => {
+                        unsorted = true;
+                        break;
+                    }
+                }
+            }
+            if unsorted {
+                exposed_by.sort_unstable_by_key(|(service, _)| *service);
+                exposed_by.dedup_by_key(|(service, _)| *service);
+            } else if has_duplicate {
+                exposed_by.dedup_by_key(|(service, _)| *service);
+            }
         }
         for callable in policy.callables().callables() {
             for service in callable.exposed_services() {
@@ -236,8 +252,24 @@ fn critical_authority(
         }
         for (_, owners) in &mut exposed_by {
             if owners.len() > 1 {
-                owners.sort_unstable();
-                owners.dedup();
+                let mut has_duplicate = false;
+                let mut unsorted = false;
+                for pair in owners.windows(2) {
+                    match pair[0].cmp(pair[1]) {
+                        std::cmp::Ordering::Less => {}
+                        std::cmp::Ordering::Equal => has_duplicate = true,
+                        std::cmp::Ordering::Greater => {
+                            unsorted = true;
+                            break;
+                        }
+                    }
+                }
+                if unsorted {
+                    owners.sort_unstable();
+                    owners.dedup();
+                } else if has_duplicate {
+                    owners.dedup();
+                }
             }
         }
         for danger in dangers {

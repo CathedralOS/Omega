@@ -339,9 +339,24 @@ fn select_targets(
         };
     }
     if requested.len() > 1 {
-        requested.sort_by_key(|target| target.identity().as_str());
-        if requested.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(failure("duplicate inspection target"));
+        let mut unsorted = false;
+        for pair in requested.windows(2) {
+            match pair[0].identity().as_str().cmp(pair[1].identity().as_str()) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    return Err(failure("duplicate inspection target"));
+                }
+                std::cmp::Ordering::Greater => {
+                    unsorted = true;
+                    break;
+                }
+            }
+        }
+        if unsorted {
+            requested.sort_unstable_by_key(|target| target.identity().as_str());
+            if requested.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(failure("duplicate inspection target"));
+            }
         }
     }
     for target in &requested {
