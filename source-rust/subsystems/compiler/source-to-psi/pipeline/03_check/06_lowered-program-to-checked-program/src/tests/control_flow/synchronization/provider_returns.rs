@@ -465,3 +465,61 @@ terminates? {{
         make_program("pool.active.store(1u64, Publish); blocks? start_and_wait(@pool);");
     expect_unproved_progress_at(&unproved_pending, "start_and_wait");
 }
+
+#[test]
+fn shared_plain_input_cannot_carry_an_atomic_update_back_to_a_loop() {
+    // Each call to take_byte consumes the only outstanding byte. The counter
+    // controls logging, but a shared view cannot replenish the byte.
+    let reader = r#"
+boundary trait Sink { machine write(bytes: @[u8]) reaches none; }
+data Counter { value: Atomic<u64>; }
+machine build_entry() reaches Sink terminates? {
+    mutable state: Counter;
+    state.value.store(0, Publish);
+    mutable buffer: [u8; 1];
+    buffer[0] = 1;
+    read(@state, @mutable buffer[..])
+
+    machine read(counter: @Counter, buffer: @mutable [u8]) terminates? {
+        let more: bool = take_byte(buffer);
+        transition more {
+            true -> {
+                observe(counter, buffer);
+                read(counter, buffer)
+            },
+            false -> {}
+        }
+    }
+}
+machine take_byte(bytes: @mutable [u8]) -> bool {
+    transition bytes.length > 0 && bytes[0] != 0 {
+        true -> {
+            bytes[0] = 0;
+            (true)
+        },
+        false -> (false)
+    }
+}
+"#;
+    let observer = r#"
+machine observe(counter: @Counter, bytes: @[u8]) reaches Sink {
+    let observed: u64 = counter.value.load(Receive);
+    transition observed == 0 { true -> Sink::write(bytes), false -> {} }
+}
+"#;
+    assert_eq!(selected(&format!("{reader}{observer}")), None);
+
+    // The same observation through a writable argument really can keep
+    // the reader spinning on the private counter.
+    let writer = r#"
+machine observe(counter: @Counter, bytes: @mutable [u8]) reaches Sink {
+    Sink::write(bytes);
+    let observed: u64 = counter.value.load(Receive);
+    transition observed == 0 && bytes.length > 0 {
+        true -> { bytes[0] = 1; },
+        false -> {}
+    }
+}
+"#;
+    expect_unproved_progress_at(&format!("{reader}{writer}"), "read");
+}
