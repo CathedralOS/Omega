@@ -124,23 +124,42 @@ data ScalarLeaf [copy] {
     scalar_kind: u64;
 }
 
+machine popcount16(
+    mask: u64
+) -> u64
+    ensures result <= 16u64
+{
+    let x0: u64 = mask & 65535u64;
+    let x1: u64 = (x0 & 21845u64) + ((x0 >> 1u64) & 21845u64);
+    let x2: u64 = (x1 & 13107u64) + ((x1 >> 2u64) & 13107u64);
+    let x3: u64 = (x2 & 3855u64) + ((x2 >> 4u64) & 3855u64);
+    let x4: u64 = (x3 & 255u64) + ((x3 >> 8u64) & 255u64);
+    transition (x4 <= 16u64) {
+        true -> x4,
+        false -> 16u64
+    }
+}
+
 machine unwrap_fixed_array_scalar(
     types: @[StorageTypeRow; 16],
     type_id: u64,
-    fuel: u64
+    seen_mask: u64,
+    unseen: u64
 ) -> ScalarLeaf
-    terminates by fuel
+    requires unseen <= 16u64
+    terminates by unseen
 {
-    transition (fuel == 0u64) {
-        true -> {
+    transition (type_id < 16u64) {
+        false -> {
             ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
         },
-        false -> {
-            transition (type_id < 16u64) {
-                false -> {
+        true -> {
+            let bit: u64 = 1u64 << type_id;
+            transition ((seen_mask & bit) != 0u64) {
+                true -> {
                     ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
                 },
-                true -> {
+                false -> {
                     let row: StorageTypeRow = types[type_id];
                     transition (!row.present) {
                         true -> {
@@ -154,7 +173,12 @@ machine unwrap_fixed_array_scalar(
                                 false -> {
                                     transition (row.shape == PRIM_SHAPE_FIXED_ARRAY) {
                                         true -> {
-                                            unwrap_fixed_array_scalar(types, row.element_type, fuel - 1u64)
+                                            let next_seen: u64 = seen_mask | bit;
+                                            let next_unseen: u64 = 16u64 - popcount16(next_seen);
+                                            transition (next_unseen < unseen) {
+                                                true -> unwrap_fixed_array_scalar(types, row.element_type, next_seen, next_unseen),
+                                                false -> ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
+                                            }
                                         },
                                         false -> {
                                             ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
@@ -193,7 +217,7 @@ machine resolve_scalar_leaf(
         false -> {
             transition (target.shape == PRIM_SHAPE_FIXED_ARRAY) {
                 true -> {
-                    unwrap_fixed_array_scalar(types, target_id, 16u64)
+                    unwrap_fixed_array_scalar(types, target_id, 0u64, 16u64)
                 },
                 false -> {
                     ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
@@ -248,41 +272,27 @@ public machine path_has_runtime_index(
     steps: @[u64; 16],
     start: u64,
     len: u64,
-    step: u64,
-    fuel: u64
+    step: u64
 ) -> bool
-    terminates by fuel
+    requires step <= 16u64
+    terminates by 16u64 - step
 {
-    transition (fuel == 0u64) {
-        true -> {
+    transition (step < len && start <= 16u64 && step < 16u64) {
+        false -> {
             false
         },
-        false -> {
-            transition (step < len) {
+        true -> {
+            transition (step < 16u64 - start) {
                 false -> {
                     false
                 },
                 true -> {
-                    transition (start <= 16u64) {
-                        false -> {
-                            false
-                        },
+                    transition (steps[start + step] == STEP_RUNTIME_INDEX) {
                         true -> {
-                            transition (step < 16u64 - start) {
-                                false -> {
-                                    false
-                                },
-                                true -> {
-                                    transition (steps[start + step] == STEP_RUNTIME_INDEX) {
-                                        true -> {
-                                            true
-                                        },
-                                        false -> {
-                                            path_has_runtime_index(steps, start, len, step + 1u64, fuel - 1u64)
-                                        }
-                                    }
-                                }
-                            }
+                            true
+                        },
+                        false -> {
+                            path_has_runtime_index(steps, start, len, step + 1u64)
                         }
                     }
                 }
@@ -295,41 +305,34 @@ machine path_is_static_only(
     steps: @[u64; 16],
     start: u64,
     len: u64,
-    step: u64,
-    fuel: u64
+    step: u64
 ) -> bool
-    terminates by fuel
+    requires step <= 16u64
+    terminates by 16u64 - step
 {
-    transition (fuel == 0u64) {
-        true -> {
+    transition (step < len) {
+        false -> {
             true
         },
-        false -> {
-            transition (step < len) {
+        true -> {
+            transition (start <= 16u64 && step < 16u64) {
                 false -> {
-                    true
+                    false
                 },
                 true -> {
-                    transition (start <= 16u64) {
+                    transition (step < 16u64 - start) {
                         false -> {
                             false
                         },
                         true -> {
-                            transition (step < 16u64 - start) {
+                            let kind: u64 = steps[start + step];
+                            let ok: bool = kind == STEP_FIELD || kind == STEP_CASE || kind == STEP_FIXED_INDEX;
+                            transition (ok) {
                                 false -> {
                                     false
                                 },
                                 true -> {
-                                    let kind: u64 = steps[start + step];
-                                    let ok: bool = kind == STEP_FIELD || kind == STEP_CASE || kind == STEP_FIXED_INDEX;
-                                    transition (ok) {
-                                        false -> {
-                                            false
-                                        },
-                                        true -> {
-                                            path_is_static_only(steps, start, len, step + 1u64, fuel - 1u64)
-                                        }
-                                    }
+                                    path_is_static_only(steps, start, len, step + 1u64)
                                 }
                             }
                         }
@@ -346,38 +349,24 @@ machine has_matching_machine_param(
     place: u64,
     formal_type: u64,
     arg_access: u64,
-    idx: u64,
-    fuel: u64
+    idx: u64
 ) -> bool
-    terminates by fuel
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (fuel == 0u64) {
-        true -> {
+    transition (idx < param_len && idx < 16u64) {
+        false -> {
             false
         },
-        false -> {
-            transition (idx < param_len) {
-                false -> {
-                    false
-                },
+        true -> {
+            let p: MachineParamRow = params[idx];
+            let ok: bool = p.place == place && p.structural_type == formal_type && access_covers(p.access, arg_access);
+            transition (ok) {
                 true -> {
-                    transition (idx < 16u64) {
-                        false -> {
-                            false
-                        },
-                        true -> {
-                            let p: MachineParamRow = params[idx];
-                            let ok: bool = p.place == place && p.structural_type == formal_type && access_covers(p.access, arg_access);
-                            transition (ok) {
-                                true -> {
-                                    true
-                                },
-                                false -> {
-                                    has_matching_machine_param(params, param_len, place, formal_type, arg_access, idx + 1u64, fuel - 1u64)
-                                }
-                            }
-                        }
-                    }
+                    true
+                },
+                false -> {
+                    has_matching_machine_param(params, param_len, place, formal_type, arg_access, idx + 1u64)
                 }
             }
         }
@@ -400,10 +389,7 @@ public machine separate_primitive_input(
             false
         },
         true -> {
-            has_matching_machine_param(params, param_len, arg.place, arg.formal_type, arg.access, 0u64, 16u64) && primitive_output_storage(
-                types,
-                arg.formal_type
-            )
+            has_matching_machine_param(params, param_len, arg.place, arg.formal_type, arg.access, 0u64) && primitive_output_storage(types, arg.formal_type)
         }
     }
 }
@@ -419,7 +405,7 @@ public machine preserves_package_witness(
             false
         },
         true -> {
-            transition (path_is_static_only(subject_steps, opened.path_start, opened.path_len, 0u64, 16u64)) {
+            transition (path_is_static_only(subject_steps, opened.path_start, opened.path_len, 0u64)) {
                 false -> {
                     false
                 },
@@ -464,92 +450,83 @@ machine call_args_preserve_version(
     has_materialized: bool,
     materialized_place: u64,
     step: u64,
-    saw_witness: bool,
-    fuel: u64
+    saw_witness: bool
 ) -> bool
-    terminates by fuel
+    requires step <= 16u64
+    terminates by 16u64 - step
 {
-    transition (fuel == 0u64) {
-        true -> {
-            false
-        },
+    transition (step < arg_len) {
         false -> {
-            transition (step < arg_len) {
+            saw_witness
+        },
+        true -> {
+            transition (arg_start <= 16u64 && step < 16u64) {
                 false -> {
-                    saw_witness
+                    false
                 },
                 true -> {
-                    transition (arg_start <= 16u64) {
+                    transition (step < 16u64 - arg_start) {
                         false -> {
                             false
                         },
                         true -> {
-                            transition (step < 16u64 - arg_start) {
+                            let arg: CallArgRow = args[arg_start + step];
+                            let access_ok: bool = arg.access != ACCESS_OWNED && arg.formal_access == arg.access;
+                            transition (access_ok) {
                                 false -> {
                                     false
                                 },
                                 true -> {
-                                    let arg: CallArgRow = args[arg_start + step];
-                                    let access_ok: bool = arg.access != ACCESS_OWNED && arg.formal_access == arg.access;
-                                    transition (access_ok) {
-                                        false -> {
-                                            false
-                                        },
+                                    let is_witness: bool = mask_has(opened.witness_mask, arg.formal_type);
+                                    transition (is_witness) {
                                         true -> {
-                                            let is_witness: bool = mask_has(opened.witness_mask, arg.formal_type);
-                                            transition (is_witness) {
+                                            transition (arg.matches_stored_reference) {
+                                                false -> false,
                                                 true -> {
-                                                    transition (arg.matches_stored_reference) {
-                                                        false -> false,
-                                                        true -> {
-                                                            call_args_preserve_version(
-                                                                types,
-                                                                params,
-                                                                param_len,
-                                                                args,
-                                                                arg_start,
-                                                                arg_len,
-                                                                opened,
-                                                                subject_has_runtime_index,
-                                                                has_materialized,
-                                                                materialized_place,
-                                                                step + 1u64,
-                                                                true,
-                                                                fuel - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition (separate_primitive_input(
-                                                            types,
-                                                            params,
-                                                            param_len,
-                                                            opened,
-                                                            subject_has_runtime_index,
-                                                            has_materialized,
-                                                            materialized_place,
-                                                            arg
-                                                        )) {
-                                                        false -> false,
-                                                        true -> {
-                                                            call_args_preserve_version(
-                                                                types,
-                                                                params,
-                                                                param_len,
-                                                                args,
-                                                                arg_start,
-                                                                arg_len,
-                                                                opened,
-                                                                subject_has_runtime_index,
-                                                                has_materialized,
-                                                                materialized_place,
-                                                                step + 1u64,
-                                                                saw_witness,
-                                                                fuel - 1u64
-                                                            )
-                                                        }
-                                                    }
+                                                    call_args_preserve_version(
+                                                        types,
+                                                        params,
+                                                        param_len,
+                                                        args,
+                                                        arg_start,
+                                                        arg_len,
+                                                        opened,
+                                                        subject_has_runtime_index,
+                                                        has_materialized,
+                                                        materialized_place,
+                                                        step + 1u64,
+                                                        true
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (separate_primitive_input(
+                                                    types,
+                                                    params,
+                                                    param_len,
+                                                    opened,
+                                                    subject_has_runtime_index,
+                                                    has_materialized,
+                                                    materialized_place,
+                                                    arg
+                                                )) {
+                                                false -> false,
+                                                true -> {
+                                                    call_args_preserve_version(
+                                                        types,
+                                                        params,
+                                                        param_len,
+                                                        args,
+                                                        arg_start,
+                                                        arg_len,
+                                                        opened,
+                                                        subject_has_runtime_index,
+                                                        has_materialized,
+                                                        materialized_place,
+                                                        step + 1u64,
+                                                        saw_witness
+                                                    )
                                                 }
                                             }
                                         }
@@ -575,81 +552,71 @@ machine straight_line_loop(
     subject_has_runtime_index: bool,
     has_materialized: bool,
     materialized_place: u64,
-    idx: u64,
-    fuel: u64
+    idx: u64
 ) -> bool
-    terminates by fuel
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (fuel == 0u64) {
-        true -> {
-            false
-        },
+    transition (idx < between_len) {
         false -> {
-            transition (idx < between_len) {
+            true
+        },
+        true -> {
+            transition (idx < 16u64) {
                 false -> {
-                    true
+                    false
                 },
                 true -> {
-                    transition (idx < 16u64) {
-                        false -> {
-                            false
-                        },
+                    let op: BetweenOpRow = between[idx];
+                    transition (op.kind == OP_SCALAR_READ_OR_CONST) {
                         true -> {
-                            let op: BetweenOpRow = between[idx];
-                            transition (op.kind == OP_SCALAR_READ_OR_CONST) {
+                            straight_line_loop(
+                                types,
+                                params,
+                                param_len,
+                                between,
+                                between_len,
+                                args,
+                                opened,
+                                subject_has_runtime_index,
+                                has_materialized,
+                                materialized_place,
+                                idx + 1u64
+                            )
+                        },
+                        false -> {
+                            transition (op.kind == OP_CALL_MACHINE && op.envelope_pure_non_blocking && op.same_opening_invoke_site) {
+                                false -> false,
                                 true -> {
-                                    straight_line_loop(
-                                        types,
-                                        params,
-                                        param_len,
-                                        between,
-                                        between_len,
-                                        args,
-                                        opened,
-                                        subject_has_runtime_index,
-                                        has_materialized,
-                                        materialized_place,
-                                        idx + 1u64,
-                                        fuel - 1u64
-                                    )
-                                },
-                                false -> {
-                                    transition (op.kind == OP_CALL_MACHINE && op.envelope_pure_non_blocking && op.same_opening_invoke_site) {
+                                    transition (call_args_preserve_version(
+                                            types,
+                                            params,
+                                            param_len,
+                                            args,
+                                            op.arg_start,
+                                            op.arg_len,
+                                            opened,
+                                            subject_has_runtime_index,
+                                            has_materialized,
+                                            materialized_place,
+                                            0u64,
+                                            false
+                                        )) {
                                         false -> false,
                                         true -> {
-                                            transition (call_args_preserve_version(
-                                                    types,
-                                                    params,
-                                                    param_len,
-                                                    args,
-                                                    op.arg_start,
-                                                    op.arg_len,
-                                                    opened,
-                                                    subject_has_runtime_index,
-                                                    has_materialized,
-                                                    materialized_place,
-                                                    0u64,
-                                                    false,
-                                                    16u64
-                                                )) {
-                                                false -> false,
-                                                true -> {
-                                                    straight_line_loop(
-                                                        types,
-                                                        params,
-                                                        param_len,
-                                                        between,
-                                                        between_len,
-                                                        args,
-                                                        opened,
-                                                        subject_has_runtime_index,
-                                                        has_materialized,
-                                                        materialized_place,
-                                                        idx + 1u64,
-                                                        fuel - 1u64
-                                                    )
-                                                }
-                                            }
+                                            straight_line_loop(
+                                                types,
+                                                params,
+                                                param_len,
+                                                between,
+                                                between_len,
+                                                args,
+                                                opened,
+                                                subject_has_runtime_index,
+                                                has_materialized,
+                                                materialized_place,
+                                                idx + 1u64
+                                            )
                                         }
                                     }
                                 }
@@ -684,8 +651,8 @@ public machine same_storage_version_straight_line(
         },
         true -> {
             // Hoisted once per straight-line window (matching Rust backport).
-            let has_rt_idx: bool = path_has_runtime_index(subject_steps, opened.path_start, opened.path_len, 0u64, 16u64);
-            straight_line_loop(types, params, param_len, between, between_len, args, opened, has_rt_idx, has_materialized, materialized_place, 0u64, 16u64)
+            let has_rt_idx: bool = path_has_runtime_index(subject_steps, opened.path_start, opened.path_len, 0u64);
+            straight_line_loop(types, params, param_len, between, between_len, args, opened, has_rt_idx, has_materialized, materialized_place, 0u64)
         }
     }
 }
