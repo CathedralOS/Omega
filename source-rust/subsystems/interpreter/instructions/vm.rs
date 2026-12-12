@@ -217,6 +217,7 @@ pub(crate) struct FastArrayTable {
     version: u64,
     opaque_identity: u64,
     valid: bool,
+    active_count: usize,
     arrays: Vec<(
         terminal_psi::TerminalIdentityIndex,
         Vec<Option<TerminalScalarValue>>,
@@ -238,7 +239,7 @@ impl FastArrayTable {
         if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
             return None;
         }
-        for (identity, elements) in &self.arrays {
+        for (identity, elements) in &self.arrays[..self.active_count] {
             if *identity == field_identity {
                 return elements.get(element_index).and_then(Option::as_ref);
             }
@@ -260,15 +261,14 @@ impl FastArrayTable {
             return;
         }
         if !self.valid || self.version != version || self.opaque_identity != opaque_identity {
-            for (_, elements) in &mut self.arrays {
-                elements.clear();
-            }
-            self.arrays.clear();
+            // Retain previously allocated inner vectors so version/object
+            // turnover reuses capacity instead of reallocating per array.
+            self.active_count = 0;
             self.version = version;
             self.opaque_identity = opaque_identity;
             self.valid = true;
         }
-        for (identity, elements) in &mut self.arrays {
+        for (identity, elements) in &mut self.arrays[..self.active_count] {
             if *identity == field_identity {
                 if elements.len() <= element_index {
                     elements.resize(array_len, None);
@@ -277,10 +277,18 @@ impl FastArrayTable {
                 return;
             }
         }
-        if self.arrays.len() < Self::MAX_TRACKED_ARRAYS {
+        if self.active_count < self.arrays.len() {
+            let slot = &mut self.arrays[self.active_count];
+            slot.0 = field_identity;
+            slot.1.clear();
+            slot.1.resize(array_len, None);
+            slot.1[element_index] = Some(value);
+            self.active_count += 1;
+        } else if self.arrays.len() < Self::MAX_TRACKED_ARRAYS {
             let mut elements = vec![None; array_len];
             elements[element_index] = Some(value);
             self.arrays.push((field_identity, elements));
+            self.active_count += 1;
         }
     }
 }
@@ -292,6 +300,9 @@ pub(crate) struct FastEdge {
     pub(crate) target_block_idx: usize,
     pub(crate) arg_slots: Box<[usize]>,
     pub(crate) param_slots: Box<[(usize, ScalarType)]>,
+    /// True when writing `param_slots[i]` before reading a later `arg_slots[j]`
+    /// (`j > i`) could clobber that source slot, requiring simultaneous staging.
+    pub(crate) has_self_rebind: bool,
     /// Borrowed structural block parameters that rebind directly from a live
     /// borrowed structural place (`(arg_place, param_place, expected_type)`).
     pub(crate) rebind_places: Box<[(PlaceId, PlaceId, StructuralTypeId)]>,
@@ -544,9 +555,18 @@ impl CompiledProgram {
             block_pure_borrowed.push(pure_borrowed);
         }
 
+        let all_blocks_have_structural_ops =
+            block_has_structural_ops.iter().all(|&has_ops| has_ops);
         let block_retire_borrowed: Vec<Option<Box<[PlaceId]>>> = if structural_blocks.is_empty() {
             (0..machine.blocks.len())
                 .map(|_| Some(Box::from([])))
+                .collect()
+        } else if all_blocks_have_structural_ops {
+            (0..machine.blocks.len()).map(|_| None).collect()
+        } else if machine.blocks.len() <= 1 {
+            block_has_structural_ops
+                .iter()
+                .map(|&has_ops| (!has_ops).then(|| Box::from([])))
                 .collect()
         } else {
             let dominators = terminal_semantics::control_graph::dominators(machine);
@@ -1361,12 +1381,23 @@ fn compile_fast_edge(
         rebind_places.push((arg.place, param.place, param.structural_type));
     }
 
+    let param_slots = block_scalar_params[target_block].clone();
+    let has_self_rebind =
+        param_slots
+            .iter()
+            .enumerate()
+            .any(|(param_position, &(param_slot, _))| {
+                param_slot != arg_slots[param_position]
+                    && arg_slots[param_position + 1..].contains(&param_slot)
+            });
+
     Some(FastEdge {
         edge,
         target_id: target,
         target_block_idx: target_block,
         arg_slots: arg_slots.into_boxed_slice(),
-        param_slots: block_scalar_params[target_block].clone(),
+        param_slots,
+        has_self_rebind,
         rebind_places: rebind_places.into_boxed_slice(),
         retire_places: retire_places.clone(),
     })
@@ -1764,9 +1795,12 @@ impl TerminalExecution<'_> {
                     Some((_, id)) => SuspendedCallResult::Scalar(*id),
                     None => SuspendedCallResult::Unit,
                 };
-                if args.len() <= 8 {
-                    let mut inline: [Option<TerminalScalarValue>; 8] = Default::default();
-                    for (slot_out, (&arg_slot, &(_, expected_ty))) in inline
+                if args.is_empty() {
+                    let caller = self.suspend_with(result, Vec::new())?;
+                    caller.next_operation += 1;
+                } else if args.len() <= 8 {
+                    let mut inline: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
+                    for (slot_out, (&arg_slot, &(_, expected_ty))) in inline[..args.len()]
                         .iter_mut()
                         .zip(args.iter().zip(callee.scalar_params.iter()))
                     {
@@ -1780,12 +1814,14 @@ impl TerminalExecution<'_> {
                     }
                     let caller = self.suspend_with(result, Vec::new())?;
                     caller.next_operation += 1;
-                    for ((param_slot, _), val) in callee
+                    for ((param_slot, _), slot_in) in callee
                         .scalar_params
                         .iter()
-                        .zip(inline.into_iter().flatten())
+                        .zip(inline[..args.len()].iter_mut())
                     {
-                        self.values.set_dense(*param_slot, val)?;
+                        if let Some(val) = slot_in.take() {
+                            self.values.set_dense(*param_slot, val)?;
+                        }
                     }
                 } else {
                     let mut arg_vals = Vec::with_capacity(args.len());
@@ -1831,17 +1867,34 @@ impl TerminalExecution<'_> {
                 {
                     return Ok(None);
                 }
-                let mut staged_structural = Vec::with_capacity(structural_args.len());
-                for &(arg_place, expected_ty) in structural_args.iter() {
-                    let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
-                        return Ok(None);
-                    };
-                    staged_structural.push(value.clone());
+                let mut inline_structural: [Option<TerminalStructuralValue>; 4] =
+                    [const { None }; 4];
+                let mut overflow_structural = Vec::new();
+                if structural_args.len() <= 4 {
+                    for (slot_out, &(arg_place, expected_ty)) in inline_structural
+                        [..structural_args.len()]
+                        .iter_mut()
+                        .zip(structural_args.iter())
+                    {
+                        let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
+                            return Ok(None);
+                        };
+                        *slot_out = Some(value.clone());
+                    }
+                } else {
+                    overflow_structural.reserve(structural_args.len());
+                    for &(arg_place, expected_ty) in structural_args.iter() {
+                        let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
+                            return Ok(None);
+                        };
+                        overflow_structural.push(value.clone());
+                    }
                 }
-                let mut staged_scalars: [Option<TerminalScalarValue>; 8] = Default::default();
+                let mut staged_scalars: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
                 let mut overflow_scalars = Vec::new();
                 if scalar_args.len() <= 8 {
                     for (slot_out, (&arg_slot, &(_, expected_ty))) in staged_scalars
+                        [..scalar_args.len()]
                         .iter_mut()
                         .zip(scalar_args.iter().zip(callee.scalar_params.iter()))
                     {
@@ -1869,18 +1922,32 @@ impl TerminalExecution<'_> {
                 }
                 let caller = self.suspend_with(SuspendedCallResult::Unit, Vec::new())?;
                 caller.next_operation += 1;
-                for (&(param_place, _), value) in
-                    callee.structural_params.iter().zip(staged_structural)
-                {
-                    self.structural_values.insert(param_place, value)?;
+                if structural_args.len() <= 4 {
+                    for (&(param_place, _), slot_in) in callee
+                        .structural_params
+                        .iter()
+                        .zip(inline_structural[..structural_args.len()].iter_mut())
+                    {
+                        if let Some(value) = slot_in.take() {
+                            self.structural_values.insert(param_place, value)?;
+                        }
+                    }
+                } else {
+                    for (&(param_place, _), value) in
+                        callee.structural_params.iter().zip(overflow_structural)
+                    {
+                        self.structural_values.insert(param_place, value)?;
+                    }
                 }
                 if scalar_args.len() <= 8 {
-                    for ((param_slot, _), val) in callee
+                    for ((param_slot, _), slot_in) in callee
                         .scalar_params
                         .iter()
-                        .zip(staged_scalars.into_iter().flatten())
+                        .zip(staged_scalars[..scalar_args.len()].iter_mut())
                     {
-                        self.values.set_dense(*param_slot, val)?;
+                        if let Some(val) = slot_in.take() {
+                            self.values.set_dense(*param_slot, val)?;
+                        }
                     }
                 } else {
                     for ((param_slot, _), val) in callee.scalar_params.iter().zip(overflow_scalars)
@@ -1989,12 +2056,15 @@ impl TerminalExecution<'_> {
                     StructuralRuntimePlace::from(parent),
                     *field,
                 );
+                let should_update_fast_field = empty_path
+                    && usize::try_from(field.get())
+                        .is_ok_and(|field_index| field_index < FastFieldTable::MAX_FIELD_INDEX);
                 let val = val.clone();
                 if self
                     .structural_scalar_fields
                     .write_local_in_place(&key, val.clone())
                 {
-                    if empty_path {
+                    if should_update_fast_field {
                         let version = self.structural_scalar_fields.version();
                         self.fast_field_table.set(version, identity, *field, val);
                     }
@@ -2237,6 +2307,9 @@ impl TerminalExecution<'_> {
         // non-dominating block parameters (an argument place may itself be in
         // `edge.retire_places`).
         let mut single_rebind = None;
+        let mut inline_rebinds: [Option<(PlaceId, TerminalStructuralValue)>; 4] =
+            [const { None }; 4];
+        let mut inline_rebind_count = 0usize;
         let mut multi_rebind = Vec::new();
         if edge.rebind_places.len() == 1 {
             let (arg_place, param_place, expected_ty) = edge.rebind_places[0];
@@ -2246,6 +2319,18 @@ impl TerminalExecution<'_> {
             if arg_place != param_place || !edge.retire_places.is_empty() {
                 single_rebind = Some((param_place, value.clone()));
             }
+        } else if edge.rebind_places.len() <= 4 && !edge.rebind_places.is_empty() {
+            for (slot_out, &(arg_place, param_place, expected_ty)) in inline_rebinds
+                [..edge.rebind_places.len()]
+                .iter_mut()
+                .zip(edge.rebind_places.iter())
+            {
+                let Some(value) = self.fast_borrowed_value(arg_place, expected_ty) else {
+                    return Ok(None);
+                };
+                *slot_out = Some((param_place, value.clone()));
+            }
+            inline_rebind_count = edge.rebind_places.len();
         } else if !edge.rebind_places.is_empty() {
             multi_rebind.reserve(edge.rebind_places.len());
             for &(arg_place, param_place, expected_ty) in edge.rebind_places.iter() {
@@ -2256,16 +2341,44 @@ impl TerminalExecution<'_> {
             }
         }
         // Read outgoing scalar arguments before overwriting parameters
-        // (simultaneous binding). Avoid heap allocation for <= 8 arguments.
+        // (simultaneous binding). When `!edge.has_self_rebind`, sequential writes
+        // cannot clobber any unread argument slot, so we skip staging buffers
+        // completely and elide identity self-copies (`arg_slot == param_slot`).
         if edge.arg_slots.is_empty() {
             if let Err(error) = meter.charge_edge(edge.edge, terminator) {
                 return crate::boundary::results::meter_status(error)
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
             }
+        } else if !edge.has_self_rebind {
+            for (&arg_slot, &(_, expected_ty)) in edge.arg_slots.iter().zip(edge.param_slots.iter())
+            {
+                let Some(val) = self.values.get_dense(arg_slot) else {
+                    return Ok(None);
+                };
+                if val.scalar_type() != expected_ty {
+                    return Ok(None);
+                }
+            }
+            if let Err(error) = meter.charge_edge(edge.edge, terminator) {
+                return crate::boundary::results::meter_status(error)
+                    .map(crate::engine::execution::TerminatorFlow::Yield)
+                    .map(Some);
+            }
+            for (&arg_slot, &(param_slot, _)) in edge.arg_slots.iter().zip(edge.param_slots.iter())
+            {
+                if arg_slot != param_slot {
+                    let val = self
+                        .values
+                        .get_dense(arg_slot)
+                        .expect("validated dense argument slot before meter charge")
+                        .clone();
+                    self.values.set_dense(param_slot, val)?;
+                }
+            }
         } else if edge.arg_slots.len() <= 8 {
-            let mut inline: [Option<TerminalScalarValue>; 8] = Default::default();
-            for (slot_out, (&arg_slot, &(_, expected_ty))) in inline
+            let mut inline: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
+            for (slot_out, (&arg_slot, &(_, expected_ty))) in inline[..edge.arg_slots.len()]
                 .iter_mut()
                 .zip(edge.arg_slots.iter().zip(edge.param_slots.iter()))
             {
@@ -2282,9 +2395,14 @@ impl TerminalExecution<'_> {
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
             }
-            for ((param_slot, _), val) in edge.param_slots.iter().zip(inline.into_iter().flatten())
+            for ((param_slot, _), slot_in) in edge
+                .param_slots
+                .iter()
+                .zip(inline[..edge.arg_slots.len()].iter_mut())
             {
-                self.values.set_dense(*param_slot, val)?;
+                if let Some(val) = slot_in.take() {
+                    self.values.set_dense(*param_slot, val)?;
+                }
             }
         } else {
             let mut staged = Vec::with_capacity(edge.arg_slots.len());
@@ -2340,6 +2458,12 @@ impl TerminalExecution<'_> {
         }
         if let Some((param_place, value)) = single_rebind {
             self.structural_values.insert(param_place, value)?;
+        } else if inline_rebind_count > 0 {
+            for slot_in in &mut inline_rebinds[..inline_rebind_count] {
+                if let Some((param_place, value)) = slot_in.take() {
+                    self.structural_values.insert(param_place, value)?;
+                }
+            }
         } else {
             for (param_place, value) in multi_rebind {
                 self.structural_values.insert(param_place, value)?;
@@ -2678,5 +2802,208 @@ mod tests {
         assert_eq!(visited.id, overflow_id);
         assert!(compiled.machines[0].get().is_none());
         assert!(compiled.machines[1].get().is_some());
+    }
+
+    #[test]
+    fn fast_array_table_reuses_slots_across_version_turnover() {
+        let mut table = FastArrayTable::default();
+        let field_a = terminal_psi::TerminalIdentityIndex(1);
+        let field_b = terminal_psi::TerminalIdentityIndex(2);
+        let val_one = TerminalScalarValue::Integer {
+            scalar_type: u64_ty(),
+            value: IntegerValue::Unsigned(11),
+        };
+        let val_two = TerminalScalarValue::Integer {
+            scalar_type: u64_ty(),
+            value: IntegerValue::Unsigned(22),
+        };
+        table.set(1, 100, field_a, 0, 4, val_one.clone());
+        table.set(1, 100, field_b, 2, 4, val_two.clone());
+        assert_eq!(table.get(1, 100, field_a, 0), Some(&val_one));
+        assert_eq!(table.get(1, 100, field_b, 2), Some(&val_two));
+        assert_eq!(table.active_count, 2);
+        assert_eq!(table.arrays.len(), 2);
+
+        // Version turnover resets active_count while keeping backing Vec slots.
+        table.set(2, 100, field_b, 1, 4, val_one.clone());
+        assert_eq!(table.active_count, 1);
+        assert_eq!(table.arrays.len(), 2);
+        assert_eq!(table.get(2, 100, field_a, 0), None);
+        assert_eq!(table.get(2, 100, field_b, 2), None);
+        assert_eq!(table.get(2, 100, field_b, 1), Some(&val_one));
+    }
+
+    #[test]
+    fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
+        let mut module = (**empty_program().catalogs).clone();
+        let a0 = val_decl(1);
+        let b0 = val_decl(2);
+        let loop_a = val_decl(3);
+        let loop_b = val_decl(4);
+        let done_sum = val_decl(5);
+        let cmp_flag = val_decl(6);
+        let zero = val_decl(7);
+        let entry = BlockId::new(1).unwrap();
+        let swap_block = BlockId::new(2).unwrap();
+        let done_block = BlockId::new(3).unwrap();
+        let machine = &mut module.machines[0];
+        machine.contract.result = TerminalMachineResult::Scalar(done_sum);
+        machine.blocks = vec![
+            Block {
+                id: entry,
+                parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: vec![
+                    Operation::unsuspended(
+                        OperationId::new(1).unwrap(),
+                        OperationResult::Scalar(a0),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(10),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(2).unwrap(),
+                        OperationResult::Scalar(b0),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(30),
+                        },
+                    ),
+                ],
+                terminator: Terminator::Jump {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: swap_block,
+                    arguments: vec![a0.id, b0.id],
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    cleanup_actions: Vec::new(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: swap_block,
+                parameters: vec![loop_a, loop_b],
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: vec![
+                    Operation::unsuspended(
+                        OperationId::new(3).unwrap(),
+                        OperationResult::Scalar(zero),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(20),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(4).unwrap(),
+                        OperationResult::Scalar(ValueDeclaration {
+                            id: cmp_flag.id,
+                            scalar_type: ScalarType::Boolean,
+                            qualifications: Default::default(),
+                        }),
+                        OperationKind::IntegerLessThan {
+                            left: loop_a.id,
+                            right: zero.id,
+                        },
+                    ),
+                ],
+                terminator: Terminator::Conditional {
+                    condition: cmp_flag.id,
+                    when_true: terminal_psi::SuccessorEdge {
+                        edge: EdgeId::new(2).unwrap(),
+                        target: swap_block,
+                        arguments: vec![loop_b.id, loop_a.id],
+                        erased_arguments: Vec::new(),
+                        erased_proof_arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                    when_false: terminal_psi::SuccessorEdge {
+                        edge: EdgeId::new(3).unwrap(),
+                        target: done_block,
+                        arguments: vec![loop_a.id, loop_b.id],
+                        erased_arguments: Vec::new(),
+                        erased_proof_arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: done_block,
+                parameters: vec![
+                    ValueDeclaration {
+                        id: ValueId::new(8).unwrap(),
+                        scalar_type: ScalarType::Integer(u64_ty()),
+                        qualifications: Default::default(),
+                    },
+                    ValueDeclaration {
+                        id: ValueId::new(9).unwrap(),
+                        scalar_type: ScalarType::Integer(u64_ty()),
+                        qualifications: Default::default(),
+                    },
+                ],
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: vec![Operation::unsuspended(
+                    OperationId::new(5).unwrap(),
+                    OperationResult::Scalar(done_sum),
+                    OperationKind::WrappingIntegerSubtract {
+                        left: ValueId::new(8).unwrap(),
+                        right: ValueId::new(9).unwrap(),
+                    },
+                )],
+                terminator: Terminator::Return {
+                    edge: EdgeId::new(4).unwrap(),
+                    value: done_sum.id,
+                    cleanup_actions: Vec::new(),
+                },
+                assembly_exit: None,
+            },
+        ];
+
+        let program = Arc::new(AdmittedTerminalProgram::new(
+            terminal_codec::TerminalExecutionIdentity::portable(
+                terminal_codec::terminal_psi_identity(&module).unwrap(),
+            ),
+            Arc::new(crate::embedding::program::ProgramStorage::Fixture(
+                module.clone(),
+            )),
+            None,
+            None,
+        ));
+        let compiled = CompiledProgram::compile(&program);
+        let compiled_machine = compiled.machine(&program, 0);
+        // Entry jump writes (3, 4) from (1, 2): disjoint, no self-rebind.
+        match &compiled_machine.blocks[0].terminator {
+            CompiledTerminator::FastJump(edge) => assert!(!edge.has_self_rebind),
+            other => panic!("expected FastJump, got {other:?}"),
+        }
+        // Conditional true edge swaps (3, 4) <- (4, 3): requires self-rebind staging.
+        // Conditional false edge writes (8, 9) <- (3, 4): disjoint, no self-rebind.
+        match &compiled_machine.blocks[1].terminator {
+            CompiledTerminator::FastConditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                assert!(when_true.has_self_rebind);
+                assert!(!when_false.has_self_rebind);
+            }
+            other => panic!("expected FastConditional, got {other:?}"),
+        }
+
+        // After 1 swap, loop_a=30, loop_b=10 -> 30 - 10 = 20.
+        assert_eq!(
+            run_module(module),
+            TerminalExecutionResult::Scalar(TerminalScalarValue::Integer {
+                scalar_type: u64_ty(),
+                value: IntegerValue::Unsigned(20),
+            })
+        );
     }
 }

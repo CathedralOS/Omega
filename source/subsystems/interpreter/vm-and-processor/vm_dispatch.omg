@@ -448,7 +448,7 @@ public machine compute_block_retires_structural(
     let zeros: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let falses: [bool; 8] = [false, false, false, false, false, false, false, false];
     let scan: StructuralScan = scan_structural_blocks(blocks, 0u64, clamped, zeros, 0u64, falses, true);
-    transition (scan.struct_count == 0u64 || scan.all_have_ops) {
+    transition (scan.struct_count == 0u64 || scan.all_have_ops || clamped <= 1u64) {
         true -> StructuralRetirementPlan {
                 retires: scan.base_retires,
                 block_count: clamped,
@@ -744,6 +744,59 @@ public machine execute_fast_u64_cmp(
     }
 }
 
+public machine compute_edge_has_self_rebind(
+    arg_slots: [u64; 8],
+    param_slots: [u64; 8],
+    arg_count: u64
+) -> bool {
+    let clamped: u64 = min_u64(arg_count, MAX_EDGE_ARGS);
+    check_self_rebind_loop(arg_slots, param_slots, 0u64, clamped)
+}
+
+machine check_self_rebind_loop(
+    arg_slots: [u64; 8],
+    param_slots: [u64; 8],
+    param_position: u64,
+    count: u64
+) -> bool
+    requires param_position <= MAX_EDGE_ARGS
+    requires count <= MAX_EDGE_ARGS
+    terminates by MAX_EDGE_ARGS - param_position
+{
+    transition (param_position >= count || param_position >= MAX_EDGE_ARGS) {
+        true -> false,
+        false -> {
+            let param_slot: u64 = param_slots[param_position];
+            let arg_slot: u64 = arg_slots[param_position];
+            transition (param_slot != arg_slot && slot_occurs_in_range(arg_slots, param_position + 1u64, count, param_slot)) {
+                true -> true,
+                false -> check_self_rebind_loop(arg_slots, param_slots, param_position + 1u64, count)
+            }
+        }
+    }
+}
+
+machine slot_occurs_in_range(
+    slots: [u64; 8],
+    scan_position: u64,
+    count: u64,
+    target_slot: u64
+) -> bool
+    requires scan_position <= MAX_EDGE_ARGS
+    requires count <= MAX_EDGE_ARGS
+    terminates by MAX_EDGE_ARGS - scan_position
+{
+    transition (scan_position >= count || scan_position >= MAX_EDGE_ARGS) {
+        true -> false,
+        false -> {
+            transition (slots[scan_position] == target_slot) {
+                true -> true,
+                false -> slot_occurs_in_range(slots, scan_position + 1u64, count, target_slot)
+            }
+        }
+    }
+}
+
 public machine execute_fast_edge_binding(
     slots: VmFrameSlots,
     edge: FastEdgePlan,
@@ -752,13 +805,78 @@ public machine execute_fast_edge_binding(
     transition (has_live_frontier_or_claims || edge.arg_count > MAX_EDGE_ARGS) {
         true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
         false -> {
-            let zeros: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-            let staged: StagedArgs = stage_edge_args(slots, edge.arg_slots, 0u64, edge.arg_count, zeros, true);
-            transition (!staged.ok) {
-                true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
+            transition (edge.has_self_rebind) {
+                true -> {
+                    let zeros: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                    let staged: StagedArgs = stage_edge_args(slots, edge.arg_slots, 0u64, edge.arg_count, zeros, true);
+                    transition (!staged.ok) {
+                        true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
+                        false -> {
+                            let written: VmFrameSlots = write_edge_params(slots, edge.param_slots, staged.vals, 0u64, edge.arg_count);
+                            VmStepResult { flow: FLOW_ADVANCE, slots: written }
+                        }
+                    }
+                },
                 false -> {
-                    let written: VmFrameSlots = write_edge_params(slots, edge.param_slots, staged.vals, 0u64, edge.arg_count);
-                    VmStepResult { flow: FLOW_ADVANCE, slots: written }
+                    transition (!all_edge_args_present(slots, edge.arg_slots, 0u64, edge.arg_count)) {
+                        true -> VmStepResult { flow: FLOW_FALLBACK, slots: slots },
+                        false -> {
+                            let written: VmFrameSlots = write_edge_params_direct(slots, edge.arg_slots, edge.param_slots, 0u64, edge.arg_count);
+                            VmStepResult { flow: FLOW_ADVANCE, slots: written }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_edge_args_present(
+    slots: VmFrameSlots,
+    arg_slots: [u64; 8],
+    arg_position: u64,
+    count: u64
+) -> bool
+    requires arg_position <= MAX_EDGE_ARGS
+    terminates by MAX_EDGE_ARGS - arg_position
+{
+    transition (arg_position >= count || arg_position >= MAX_EDGE_ARGS) {
+        true -> true,
+        false -> {
+            let slot: u64 = arg_slots[arg_position];
+            transition (slot >= MAX_VM_SLOTS) {
+                true -> false,
+                false -> {
+                    transition (!slots.present[slot]) {
+                        true -> false,
+                        false -> all_edge_args_present(slots, arg_slots, arg_position + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_edge_params_direct(
+    slots: VmFrameSlots,
+    arg_slots: [u64; 8],
+    param_slots: [u64; 8],
+    arg_position: u64,
+    count: u64
+) -> VmFrameSlots
+    requires arg_position <= MAX_EDGE_ARGS
+    terminates by MAX_EDGE_ARGS - arg_position
+{
+    transition (arg_position >= count || arg_position >= MAX_EDGE_ARGS) {
+        true -> slots,
+        false -> {
+            let arg_slot: u64 = arg_slots[arg_position];
+            let param_slot: u64 = param_slots[arg_position];
+            transition (arg_slot == param_slot || arg_slot >= MAX_VM_SLOTS) {
+                true -> write_edge_params_direct(slots, arg_slots, param_slots, arg_position + 1u64, count),
+                false -> {
+                    let next: VmFrameSlots = set_frame_slot(slots, param_slot, slots.values[arg_slot]);
+                    write_edge_params_direct(next, arg_slots, param_slots, arg_position + 1u64, count)
                 }
             }
         }
@@ -811,6 +929,230 @@ machine write_edge_params(
         false -> {
             let next: VmFrameSlots = set_frame_slot(slots, param_slots[idx], vals[idx]);
             write_edge_params(next, param_slots, vals, idx + 1u64, count)
+        }
+    }
+}
+
+public const MAX_FAST_ARRAYS: u64 = 4u64;
+public const MAX_FAST_ARRAY_LEN: u64 = 4u64;
+
+public data FastArraySlot [copy] {
+    field_identity: u64;
+    present: [bool; 4];
+    values: [u64; 4];
+}
+
+public data FastArrayTable [copy] {
+    version: u64;
+    opaque_identity: u64;
+    valid: bool;
+    active_count: u64;
+    allocated_count: u64;
+    entries: [FastArraySlot; 4];
+}
+
+public data FastArrayLookup [copy] {
+    found: bool;
+    value: u64;
+}
+
+machine pick_fast_array_slot(
+    cond: bool,
+    a: FastArraySlot,
+    b: FastArraySlot
+) -> FastArraySlot {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine set_bool_4(
+    arr: [bool; 4],
+    element_index: u64,
+    val: bool
+) -> [bool; 4] {
+    [
+        pick_bool(element_index == 0u64, val, arr[0u64]),
+        pick_bool(element_index == 1u64, val, arr[1u64]),
+        pick_bool(element_index == 2u64, val, arr[2u64]),
+        pick_bool(element_index == 3u64, val, arr[3u64])
+    ]
+}
+
+machine set_u64_4(
+    arr: [u64; 4],
+    element_index: u64,
+    val: u64
+) -> [u64; 4] {
+    [
+        pick_u64(element_index == 0u64, val, arr[0u64]),
+        pick_u64(element_index == 1u64, val, arr[1u64]),
+        pick_u64(element_index == 2u64, val, arr[2u64]),
+        pick_u64(element_index == 3u64, val, arr[3u64])
+    ]
+}
+
+machine set_fast_array_slot_4(
+    arr: [FastArraySlot; 4],
+    slot_index: u64,
+    val: FastArraySlot
+) -> [FastArraySlot; 4] {
+    [
+        pick_fast_array_slot(slot_index == 0u64, val, arr[0u64]),
+        pick_fast_array_slot(slot_index == 1u64, val, arr[1u64]),
+        pick_fast_array_slot(slot_index == 2u64, val, arr[2u64]),
+        pick_fast_array_slot(slot_index == 3u64, val, arr[3u64])
+    ]
+}
+
+machine empty_fast_array_slot(
+) -> FastArraySlot {
+    FastArraySlot {
+        field_identity: 0u64,
+        present: [false, false, false, false],
+        values: [0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine empty_fast_array_table(
+) -> FastArrayTable {
+    let slot: FastArraySlot = empty_fast_array_slot();
+    FastArrayTable {
+        version: 0u64,
+        opaque_identity: 0u64,
+        valid: false,
+        active_count: 0u64,
+        allocated_count: 0u64,
+        entries: [slot, slot, slot, slot]
+    }
+}
+
+public machine fast_array_table_get(
+    table: FastArrayTable,
+    version: u64,
+    opaque_identity: u64,
+    field_identity: u64,
+    element_index: u64
+) -> FastArrayLookup {
+    transition (!table.valid || table.version != version || table.opaque_identity != opaque_identity || element_index >= MAX_FAST_ARRAY_LEN) {
+        true -> FastArrayLookup { found: false, value: 0u64 },
+        false -> find_fast_array_element(table.entries, 0u64, min_u64(table.active_count, MAX_FAST_ARRAYS), field_identity, element_index)
+    }
+}
+
+machine find_fast_array_element(
+    entries: [FastArraySlot; 4],
+    entry_position: u64,
+    active_count: u64,
+    field_identity: u64,
+    element_index: u64
+) -> FastArrayLookup
+    requires entry_position <= MAX_FAST_ARRAYS
+    requires active_count <= MAX_FAST_ARRAYS
+    requires element_index < MAX_FAST_ARRAY_LEN
+    terminates by MAX_FAST_ARRAYS - entry_position
+{
+    transition (entry_position >= active_count || entry_position >= MAX_FAST_ARRAYS) {
+        true -> FastArrayLookup { found: false, value: 0u64 },
+        false -> {
+            let slot: FastArraySlot = entries[entry_position];
+            transition (slot.field_identity == field_identity) {
+                true -> FastArrayLookup {
+                        found: slot.present[element_index],
+                        value: slot.values[element_index]
+                    },
+                false -> find_fast_array_element(entries, entry_position + 1u64, active_count, field_identity, element_index)
+            }
+        }
+    }
+}
+
+machine find_fast_array_slot(
+    entries: [FastArraySlot; 4],
+    entry_position: u64,
+    active_count: u64,
+    field_identity: u64
+) -> u64
+    requires entry_position <= MAX_FAST_ARRAYS
+    requires active_count <= MAX_FAST_ARRAYS
+    terminates by MAX_FAST_ARRAYS - entry_position
+{
+    transition (entry_position >= active_count || entry_position >= MAX_FAST_ARRAYS) {
+        true -> MISSING_INDEX,
+        false -> {
+            transition (entries[entry_position].field_identity == field_identity) {
+                true -> entry_position,
+                false -> find_fast_array_slot(entries, entry_position + 1u64, active_count, field_identity)
+            }
+        }
+    }
+}
+
+public machine fast_array_table_set(
+    table: FastArrayTable,
+    version: u64,
+    opaque_identity: u64,
+    field_identity: u64,
+    element_index: u64,
+    array_len: u64,
+    value: u64
+) -> FastArrayTable {
+    transition (array_len > MAX_FAST_ARRAY_LEN || element_index >= array_len) {
+        true -> table,
+        false -> {
+            let needs_reset: bool = !table.valid || table.version != version || table.opaque_identity != opaque_identity;
+            let active_now: u64 = pick_u64(needs_reset, 0u64, min_u64(table.active_count, MAX_FAST_ARRAYS));
+            let clamped_active: u64 = min_u64(active_now, MAX_FAST_ARRAYS);
+            let existing_pos: u64 = find_fast_array_slot(table.entries, 0u64, clamped_active, field_identity);
+            transition (existing_pos < MAX_FAST_ARRAYS) {
+                true -> {
+                    let prev_slot: FastArraySlot = table.entries[existing_pos];
+                    let updated_slot: FastArraySlot = FastArraySlot {
+                        field_identity: field_identity,
+                        present: set_bool_4(prev_slot.present, element_index, true),
+                        values: set_u64_4(prev_slot.values, element_index, value)
+                    };
+                    FastArrayTable {
+                        version: version,
+                        opaque_identity: opaque_identity,
+                        valid: true,
+                        active_count: clamped_active,
+                        allocated_count: table.allocated_count,
+                        entries: set_fast_array_slot_4(table.entries, existing_pos, updated_slot)
+                    }
+                },
+                false -> {
+                    transition (clamped_active >= MAX_FAST_ARRAYS) {
+                        true ->
+                            FastArrayTable {
+                                version: version,
+                                opaque_identity: opaque_identity,
+                                valid: true,
+                                active_count: clamped_active,
+                                allocated_count: table.allocated_count,
+                                entries: table.entries
+                            },
+                        false -> {
+                            let fresh_slot: FastArraySlot = FastArraySlot {
+                                field_identity: field_identity,
+                                present: set_bool_4([false, false, false, false], element_index, true),
+                                values: set_u64_4([0u64, 0u64, 0u64, 0u64], element_index, value)
+                            };
+                            let next_active: u64 = clamped_active + 1u64;
+                            let next_allocated: u64 = max_u64(table.allocated_count, next_active);
+                            FastArrayTable {
+                                version: version,
+                                opaque_identity: opaque_identity,
+                                valid: true,
+                                active_count: next_active,
+                                allocated_count: next_allocated,
+                                entries: set_fast_array_slot_4(table.entries, clamped_active, fresh_slot)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
