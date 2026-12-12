@@ -2,8 +2,7 @@ use rewrite_analysis.omg as rw;
 
 public trait CompilerDriverRewriteAnalysisTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -23,7 +22,6 @@ machine assert_true(
 public machine test_remap_span_and_overlap_refusal()
     satisfies CompilerDriverRewriteAnalysisTests::run
     crashes? Trap
-    terminates?
 {
     let edits: [|rw|::EditDelta; 2] = [
         |rw|::EditDelta { old_start: 2u64, old_end: 5u64, new_len: 1u64 },
@@ -46,7 +44,6 @@ public machine test_remap_span_and_overlap_refusal()
 public machine test_call_marker_strip_and_stripped_effects()
     satisfies CompilerDriverRewriteAnalysisTests::run
     crashes? Trap
-    terminates?
 {
     // Negative twin: generic template without universal generic check form fails closed
     let unchecked_gen: |rw|::CallSiteAccum = |rw|::CallSiteAccum {
@@ -90,7 +87,6 @@ public machine test_call_marker_strip_and_stripped_effects()
 public machine test_effect_fixpoint_chain_and_fail_closed()
     satisfies CompilerDriverRewriteAnalysisTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|rw|::MachineEffectNode; 8];
     // Node 0 -> Node 1 -> Node 2 (non-rewritable boundary suspending + crash bit 2 + service bit 4)

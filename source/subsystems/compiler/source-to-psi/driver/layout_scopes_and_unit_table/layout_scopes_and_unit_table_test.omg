@@ -2,8 +2,7 @@ use layout_scopes_and_unit_table.omg as driver_tables;
 
 public trait CompilerDriverLayoutScopesAndUnitTableTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

@@ -2,8 +2,7 @@ use authored_requests.omg as authored;
 
 public trait CompilerDriverAuthoredRequestsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
