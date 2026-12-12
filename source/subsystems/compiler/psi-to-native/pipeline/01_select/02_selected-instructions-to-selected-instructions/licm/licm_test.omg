@@ -57,6 +57,34 @@ public machine test_budgets_dominators_and_natural_loops()
     let loop_body: u64 = |licm|::collect_natural_loop_body(@preds[..], @doms[..], 4u64, 1u64);
     require_true(loop_body == ((1u64 << 1u64) | (1u64 << 2u64)));
     require_true(|licm|::collect_natural_loop_body(@preds[..], @doms[..], 4u64, 0u64) == 0u64);
+
+    // O(B) Euler-tour dominator tree matches bitset dominators on loop CFG + unreachable block 4.
+    let idom: [u64; 5] = [0u64, 0u64, 1u64, 1u64, |licm|::UNREACHABLE_LICM_BLOCK];
+    mutable child_counts: [u64; 5];
+    mutable child_offsets: [u64; 6];
+    mutable child_targets: [u64; 5];
+    mutable dom_tin: [u64; 5];
+    mutable dom_tout: [u64; 5];
+    mutable walk_nodes: [u64; 5];
+    mutable walk_cursors: [u64; 5];
+    let visited: u64 = |licm|::build_licm_dominator_euler_from_idom(
+        @idom[..],
+        0u64,
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    );
+    require_true(visited == 4u64);
+    require_true(|licm|::licm_euler_dominates(@dom_tin[..], @dom_tout[..], 0u64, 1u64));
+    require_true(|licm|::licm_euler_dominates(@dom_tin[..], @dom_tout[..], 1u64, 2u64));
+    require_true(|licm|::licm_euler_dominates(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
+    require_true(!|licm|::licm_euler_dominates(@dom_tin[..], @dom_tout[..], 2u64, 3u64));
+    require_true(!|licm|::licm_euler_dominates(@dom_tin[..], @dom_tout[..], 1u64, 4u64));
+    require_true(!|licm|::licm_euler_dominates(@dom_tin[..], @dom_tout[..], 4u64, 4u64));
 }
 
 public machine test_load_safety_and_bitset_liveness()
