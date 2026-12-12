@@ -1,0 +1,165 @@
+// Port of Stage 05 `read/invocations/calls/primitives/resident_index.rs`:
+// Closed resident type checks, qualified storage placement validation,
+// iterative outer-qualification carrier peeling, and domain-subset verification.
+//
+// Status codes:
+//   0 = Ok
+//   1 = Unsupported (rigid type / non-closed)
+//   2 = Violation (placement lacks domain or does not qualify supplied value)
+//   3 = ForeignIdentity (missing type ref or missing closed source carrier)
+
+public data TypeRefRow [copy] {
+    ref_id: u64;
+    is_rigid: bool;
+    domain_mask: u64;
+    policy: u64;
+    unconstrained_ref: u64;
+    index_identity: u64;
+}
+
+public data TypeRefTable [copy] {
+    rows: [TypeRefRow; 8];
+    len: u64;
+}
+
+public data ResidentIndexResult [copy] {
+    status: u64;
+    domain_mask: u64;
+    policy: u64;
+}
+
+public machine empty_type_ref_row(
+) -> TypeRefRow
+    terminates?
+{
+    TypeRefRow {
+        ref_id: 0u64,
+        is_rigid: false,
+        domain_mask: 0u64,
+        policy: 0u64,
+        unconstrained_ref: 0u64,
+        index_identity: 0u64
+    }
+}
+
+public machine empty_type_ref_table(
+) -> TypeRefTable
+    terminates?
+{
+    let r: TypeRefRow = empty_type_ref_row();
+    TypeRefTable { rows: [r, r, r, r, r, r, r, r], len: 0u64 }
+}
+
+machine find_ref_loop(
+    tbl: @TypeRefTable,
+    ref_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < tbl.len) && (idx < 8u64) {
+        false -> 8u64,
+        true ->
+            match tbl.rows[idx].ref_id == ref_id {
+                true -> idx,
+                false ->
+                    match idx < 7u64 {
+                        true -> find_ref_loop(tbl, ref_id, idx + 1u64),
+                        false -> 8u64
+                    }
+            }
+    }
+}
+
+// Peels only outer qualifications (`unconstrained_ref != ref_id`) until reaching
+// the base carrier, then returns its `index_identity` (0 if absent).
+machine peel_carrier_loop(
+    tbl: @TypeRefTable,
+    cur_ref: u64,
+    steps_left: u64
+) -> u64
+    terminates?
+{
+    match (cur_ref == 0u64) || (steps_left == 0u64) {
+        true -> 0u64,
+        false -> {
+            let idx: u64 = find_ref_loop(tbl, cur_ref, 0u64);
+            match idx < 8u64 {
+                false -> 0u64,
+                true -> {
+                    let row: TypeRefRow = tbl.rows[idx];
+                    match row.unconstrained_ref == row.ref_id {
+                        true -> row.index_identity,
+                        false -> peel_carrier_loop(tbl, row.unconstrained_ref, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine qualified_storage_placement(
+    tbl: @TypeRefTable,
+    placement_ref: u64
+) -> ResidentIndexResult
+    terminates?
+{
+    let idx: u64 = find_ref_loop(tbl, placement_ref, 0u64);
+    match idx < 8u64 {
+        false -> ResidentIndexResult { status: 3u64, domain_mask: 0u64, policy: 0u64 },
+        true -> {
+            let placed: TypeRefRow = tbl.rows[idx];
+            match placed.is_rigid {
+                true -> ResidentIndexResult { status: 1u64, domain_mask: 0u64, policy: 0u64 },
+                false ->
+                    match placed.domain_mask == 0u64 {
+                        true -> ResidentIndexResult { status: 2u64, domain_mask: 0u64, policy: 0u64 },
+                        false -> ResidentIndexResult {
+                                status: 0u64,
+                                domain_mask: placed.domain_mask,
+                                policy: placed.policy
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine resident_index(
+    tbl: @TypeRefTable,
+    placement_ref: u64,
+    schema_ref: u64
+) -> ResidentIndexResult
+    terminates?
+{
+    let placed_res: ResidentIndexResult = qualified_storage_placement(tbl, placement_ref);
+    match placed_res.status != 0u64 {
+        true -> placed_res,
+        false -> {
+            let val_idx: u64 = find_ref_loop(tbl, schema_ref, 0u64);
+            match val_idx < 8u64 {
+                false -> ResidentIndexResult { status: 3u64, domain_mask: 0u64, policy: 0u64 },
+                true -> {
+                    let val: TypeRefRow = tbl.rows[val_idx];
+                    match val.is_rigid {
+                        true -> ResidentIndexResult { status: 1u64, domain_mask: 0u64, policy: 0u64 },
+                        false -> {
+                            let placed_carrier: u64 = peel_carrier_loop(tbl, placement_ref, 8u64);
+                            let value_carrier: u64 = peel_carrier_loop(tbl, schema_ref, 8u64);
+                            match (placed_carrier == 0u64) || (value_carrier == 0u64) {
+                                true -> ResidentIndexResult { status: 3u64, domain_mask: 0u64, policy: 0u64 },
+                                false -> {
+                                    let domains_subset: bool = (val.domain_mask & placed_res.domain_mask) == val.domain_mask;
+                                    match (placed_carrier != value_carrier) || (placed_res.policy != val.policy) || !domains_subset {
+                                        true -> ResidentIndexResult { status: 2u64, domain_mask: 0u64, policy: 0u64 },
+                                        false -> placed_res
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
