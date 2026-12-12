@@ -64,7 +64,7 @@ impl NestedData {
         if names.is_empty() {
             return;
         }
-        let owner = &scope.qualified;
+        let owner = scope.qualified.as_str(syntax);
         let applied = scope.requires_arguments(syntax);
         let names: Vec<_> = names.iter().map(|name| name.as_str(syntax)).collect();
         let qualify = |name: &Identifier, head: &str| {

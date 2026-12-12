@@ -26,7 +26,7 @@ impl HiddenParameters {
 /// arguments from every enclosing declaration, even when none occur in its fields.
 pub(super) struct DataOwner<'a> {
     pub(super) leaf: Identifier,
-    pub(super) qualified: String,
+    pub(super) qualified: Identifier,
     pub(super) parent: Option<&'a DataOwner<'a>>,
     pub(super) lifetimes: &'a [Identifier],
     pub(super) parameters: HandleSpan<TypeParameter>,
@@ -51,18 +51,17 @@ impl DataOwner<'_> {
         syntax: &'scope SyntaxTrees,
     ) -> impl Iterator<Item = (&'scope str, &'scope Identifier, Namespace)> {
         self.scopes().flat_map(|scope| {
+            let qualified = scope.qualified.as_str(syntax);
             scope
                 .lifetimes
                 .iter()
-                .map(|binder| (scope.qualified.as_str(), binder, Namespace::Lifetime))
+                .map(move |binder| (qualified, binder, Namespace::Lifetime))
                 .chain(
                     syntax
                         .items
                         .type_parameters(scope.parameters)
                         .iter()
-                        .map(|parameter| {
-                            (scope.qualified.as_str(), &parameter.name, Namespace::Static)
-                        }),
+                        .map(move |parameter| (qualified, &parameter.name, Namespace::Static)),
                 )
         })
     }

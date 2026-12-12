@@ -40,19 +40,28 @@ use tokens::PunctuationKind;
 pub(crate) fn parse_data_family<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, Vec<Item>> {
+) -> ParseResult<'tokens, 'source, crate::declarations::items::ParsedDeclaration> {
     let mut family = NestedData::default();
     let (owner, rest) = parse_data_definition(syntax_trees, input, None, &mut family)?;
+    if family.declarations.is_empty() {
+        return Ok((
+            crate::declarations::items::ParsedDeclaration::Item(owner),
+            rest,
+        ));
+    }
     let mut items = Vec::with_capacity(family.declarations.len() + 1);
     items.push(owner);
     items.extend(family.declarations);
-    Ok((items, rest))
+    Ok((
+        crate::declarations::items::ParsedDeclaration::DataFamily(items),
+        rest,
+    ))
 }
 
 mod nested;
 mod owner;
 use nested::{NestedData, ScopeStart};
-use owner::DataOwner;
+use owner::{DataOwner, HiddenParameters};
 
 fn parse_data_definition<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
@@ -68,7 +77,11 @@ fn parse_data_definition<'tokens, 'source>(
     }
     let name = match owner {
         Some(owner) => Identifier::new(
-            format!("{}::{}", owner.qualified, leaf.as_str(syntax_trees)),
+            format!(
+                "{}::{}",
+                owner.qualified.as_str(syntax_trees),
+                leaf.as_str(syntax_trees)
+            ),
             leaf.source_span(),
         ),
         None => leaf.clone(),
@@ -77,24 +90,63 @@ fn parse_data_definition<'tokens, 'source>(
     let (generic_parameters, next) =
         parse_generic_parameters(syntax_trees, input, GenericParameterSyntax::DataDeclaration)?;
     input = next;
-    let type_parameters = generic_parameters.type_parameters;
-    let lifetime_parameters = generic_parameters.lifetime_parameters;
+    let raw_type_parameters = generic_parameters.type_parameters;
+    let raw_lifetime_parameters = generic_parameters.lifetime_parameters;
+    let raw_conformance_bounds = generic_parameters.conformance_bounds;
     let (properties, next) = parse_property_brackets(input)?;
     input = next;
-    let ((), next) = parse_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
-    validate_machine_parameter_contracts(syntax_trees, type_parameters, next)?;
+    let ((), next) = parse_machine_parameter_contracts(syntax_trees, raw_type_parameters, input)?;
+    validate_machine_parameter_contracts(syntax_trees, raw_type_parameters, next)?;
     input = next;
-    let scope = DataOwner {
-        leaf,
-        qualified: name.as_str(syntax_trees).to_owned(),
-        parent: owner,
-        lifetimes: &lifetime_parameters,
-        parameters: type_parameters,
-        bounds: &generic_parameters.conformance_bounds,
+    let (
+        lifetime_parameters,
+        type_parameters,
+        conformance_bounds,
+        hidden,
+        own_lifetimes,
+        own_bounds,
+    ) = if owner.is_some() {
+        let scope = DataOwner {
+            leaf: leaf.clone(),
+            qualified: name.clone(),
+            parent: owner,
+            lifetimes: &raw_lifetime_parameters,
+            parameters: raw_type_parameters,
+            bounds: &raw_conformance_bounds,
+        };
+        let hidden = scope.hidden_parameters(syntax_trees);
+        let (lifetimes, parameters, bounds) = scope.header(syntax_trees, &hidden);
+        (
+            lifetimes,
+            parameters,
+            bounds,
+            hidden,
+            Some(raw_lifetime_parameters),
+            Some(raw_conformance_bounds),
+        )
+    } else {
+        let hidden = if raw_lifetime_parameters.len() > 1 || raw_type_parameters.len() > 1 {
+            let scope = DataOwner {
+                leaf: leaf.clone(),
+                qualified: name.clone(),
+                parent: None,
+                lifetimes: &raw_lifetime_parameters,
+                parameters: raw_type_parameters,
+                bounds: &raw_conformance_bounds,
+            };
+            scope.hidden_parameters(syntax_trees)
+        } else {
+            HiddenParameters::default()
+        };
+        (
+            raw_lifetime_parameters,
+            raw_type_parameters,
+            raw_conformance_bounds,
+            hidden,
+            None,
+            None,
+        )
     };
-    let hidden = scope.hidden_parameters(syntax_trees);
-    let (lifetime_parameters, type_parameters, conformance_bounds) =
-        scope.header(syntax_trees, &hidden);
     let (cleanup_selection, next) =
         crate::declarations::domains::parse_cleanup_selection(syntax_trees, input)?;
     input = next;
@@ -252,11 +304,22 @@ fn parse_data_definition<'tokens, 'source>(
     }
 
     let mut nested_names = Vec::new();
-    let (members, input) =
-        parse_data_members(syntax_trees, input, &scope, &mut nested_names, family)?;
-    let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-    family.finish_scope(syntax_trees, &scope_start, hidden);
-    family.qualify_names(syntax_trees, scope_start, &scope, &nested_names);
+    let (members, input) = {
+        let scope = DataOwner {
+            leaf,
+            qualified: name.clone(),
+            parent: owner,
+            lifetimes: own_lifetimes.as_deref().unwrap_or(&lifetime_parameters),
+            parameters: raw_type_parameters,
+            bounds: own_bounds.as_deref().unwrap_or(&conformance_bounds),
+        };
+        let (members, input) =
+            parse_data_members(syntax_trees, input, &scope, &mut nested_names, family)?;
+        let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
+        family.finish_scope(syntax_trees, &scope_start, hidden);
+        family.qualify_names(syntax_trees, scope_start, &scope, &nested_names);
+        (members, input)
+    };
 
     Ok((
         Item::Data(DataDefinition {
@@ -347,6 +410,11 @@ fn parse_data_members<'tokens, 'source>(
     // parsed, so this body's members are appended together at its end.
     let mut parsed = Vec::new();
     let mut after_nested_declaration = false;
+    let mut field_count = 0usize;
+    let mut numbered_field_count = 0usize;
+    let mut case_count = 0usize;
+    let mut numbered_case_count = 0usize;
+    let mut retired_count = 0usize;
 
     while !input.at_punctuation(PunctuationKind::RightBrace) {
         if input.at_keyword(tokens::KeywordKind::Public)
@@ -373,30 +441,46 @@ fn parse_data_members<'tokens, 'source>(
             ));
         }
         let (member, next) = parse_data_member(syntax_trees, input, owner, nested_names, family)?;
+        match &member {
+            DataMember::Field(field) => {
+                field_count += 1;
+                if field.identity.is_some() {
+                    numbered_field_count += 1;
+                }
+            }
+            DataMember::Variant(case) => {
+                case_count += 1;
+                if case.identity.is_some() {
+                    numbered_case_count += 1;
+                }
+            }
+            DataMember::Retired(_) => {
+                retired_count += 1;
+            }
+        }
         input = next;
         parsed.push(member);
+    }
+    if field_count > 0 && case_count > 0 {
+        return Err(input.error_here(
+            "`data` cannot declare both fields and cases; put the sum in a field instead: `data Outer { field: T; kind: data Kind { case A; case B; }; }`",
+        ));
     }
     let mut members = arena::HandleSpan::empty();
     for member in parsed {
         members.push_contiguous(syntax_trees.items.append_data_member(member));
     }
-
-    let members = members;
-    let mut has_field = false;
-    let mut has_case = false;
-    for member in syntax_trees.items.data_members(members) {
-        match member {
-            DataMember::Field(_) => has_field = true,
-            DataMember::Variant(_) => has_case = true,
-            _ => {}
-        }
+    if numbered_field_count > 0 || numbered_case_count > 0 || retired_count > 0 {
+        validate_data_identity_modes(
+            syntax_trees.items.data_members(members),
+            field_count,
+            numbered_field_count,
+            case_count,
+            numbered_case_count,
+            retired_count,
+            input,
+        )?;
     }
-    if has_field && has_case {
-        return Err(input.error_here(
-            "`data` cannot declare both fields and cases; put the sum in a field instead: `data Outer { field: T; kind: data Kind { case A; case B; }; }`",
-        ));
-    }
-    validate_data_identity_modes(syntax_trees.items.data_members(members), input)?;
     Ok((members, input))
 }
 
@@ -449,38 +533,13 @@ fn parse_inline_nested_data<'tokens, 'source>(
 
 fn validate_data_identity_modes(
     members: &[DataMember],
+    field_count: usize,
+    numbered_field_count: usize,
+    case_count: usize,
+    numbered_case_count: usize,
+    retired_count: usize,
     input: Input<'_, '_>,
 ) -> Result<(), crate::errors::parse_error::ParseError> {
-    let mut field_count = 0usize;
-    let mut numbered_field_count = 0usize;
-    let mut case_count = 0usize;
-    let mut numbered_case_count = 0usize;
-    let mut retired_count = 0usize;
-
-    for member in members {
-        match member {
-            DataMember::Field(field) => {
-                field_count += 1;
-                if field.identity.is_some() {
-                    numbered_field_count += 1;
-                }
-            }
-            DataMember::Variant(case) => {
-                case_count += 1;
-                if case.identity.is_some() {
-                    numbered_case_count += 1;
-                }
-            }
-            DataMember::Retired(_) => {
-                retired_count += 1;
-            }
-        }
-    }
-
-    if numbered_field_count == 0 && numbered_case_count == 0 && retired_count == 0 {
-        return Ok(());
-    }
-
     if retired_count > 0 && field_count > 0 && case_count > 0 {
         return Err(input.error_here(
             "`retired #N;` is ambiguous in mixed field-and-case data; publish separate record \
@@ -851,26 +910,28 @@ fn parse_case_payload_fields<'tokens, 'source>(
     }
 
     let input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
+    let mut numbered_count = 0usize;
     let mut payload = arena::HandleSpan::empty();
     for field in fields {
+        if field.identity.is_some() {
+            numbered_count += 1;
+        }
         payload.push_contiguous(syntax_trees.items.append_data_payload_field(field));
     }
-    let payload_fields = syntax_trees.items.data_payload_fields(payload);
-    let numbered_count = payload_fields
-        .iter()
-        .filter(|field| field.identity.is_some())
-        .count();
-    validate_identity_scope(
-        "structured case-payload fields",
-        payload_fields.len(),
-        numbered_count,
-        retired_identities.len(),
-        payload_fields
-            .iter()
-            .filter_map(|field| field.identity)
-            .chain(retired_identities.iter().copied()),
-        input,
-    )?;
+    if numbered_count > 0 || !retired_identities.is_empty() {
+        let payload_fields = syntax_trees.items.data_payload_fields(payload);
+        validate_identity_scope(
+            "structured case-payload fields",
+            payload_fields.len(),
+            numbered_count,
+            retired_identities.len(),
+            payload_fields
+                .iter()
+                .filter_map(|field| field.identity)
+                .chain(retired_identities.iter().copied()),
+            input,
+        )?;
+    }
     Ok(((payload, retired_identities), input))
 }
 
@@ -936,9 +997,10 @@ pub(crate) fn parse_field_type<'tokens, 'source>(
     }
     let checkpoint = syntax_trees.append_checkpoint();
     let (type_reference, next) = parse_type_reference_handle_allowing_borrow(syntax_trees, input)?;
-    if next.at_punctuation(PunctuationKind::Arrow)
-        || next.at_punctuation(PunctuationKind::LeftParen)
-    {
+    if matches!(
+        next.first_punctuation(),
+        Some(PunctuationKind::Arrow | PunctuationKind::LeftParen)
+    ) {
         syntax_trees.rewind_appended(checkpoint);
         let (math_type, next) =
             crate::declarations::mathematical_bindings::parse_mathematical_type(
