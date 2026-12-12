@@ -9,6 +9,15 @@ pub struct TerminalMachineProvenance {
 
 impl TerminalMachineProvenance {
     fn machine_entry(&self, machine: MachineId) -> Option<&(String, Option<SourceSpan>)> {
+        if let Some(slot) = machine
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && let Some((id, entry)) = self.machines.get(slot)
+            && *id == machine
+        {
+            return Some(entry);
+        }
         self.machines
             .binary_search_by_key(&machine, |&(id, _)| id)
             .ok()
@@ -16,6 +25,15 @@ impl TerminalMachineProvenance {
     }
 
     fn caller_entry(&self, machine: MachineId) -> Option<MachineId> {
+        if let Some(slot) = machine
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && let Some(&(id, caller)) = self.callers.get(slot)
+            && id == machine
+        {
+            return Some(caller);
+        }
         self.callers
             .binary_search_by_key(&machine, |&(id, _)| id)
             .ok()
@@ -33,14 +51,30 @@ impl TerminalMachineProvenance {
             callers: Vec::new(),
         };
         if let Some((name, span)) = name {
-            match provenance
-                .machines
-                .binary_search_by_key(&entry, |&(id, _)| id)
+            if let Some(slot) = entry
+                .get()
+                .checked_sub(1)
+                .and_then(|slot| usize::try_from(slot).ok())
+                && let Some((id, slot_entry)) = provenance.machines.get_mut(slot)
+                && *id == entry
             {
-                Ok(index) => provenance.machines[index].1 = (name.to_owned(), span),
-                Err(index) => provenance
+                *slot_entry = (name.to_owned(), span);
+            } else if provenance
+                .machines
+                .last()
+                .is_none_or(|&(last, _)| last < entry)
+            {
+                provenance.machines.push((entry, (name.to_owned(), span)));
+            } else {
+                match provenance
                     .machines
-                    .insert(index, (entry, (name.to_owned(), span))),
+                    .binary_search_by_key(&entry, |&(id, _)| id)
+                {
+                    Ok(index) => provenance.machines[index].1 = (name.to_owned(), span),
+                    Err(index) => provenance
+                        .machines
+                        .insert(index, (entry, (name.to_owned(), span))),
+                }
             }
         }
         let behaviors = &module.execution.unoptimized_behavior;
@@ -61,6 +95,15 @@ impl TerminalMachineProvenance {
         let lookup_body =
             |machine: MachineId| -> Option<&terminal_psi::UnoptimizedMachineBehavior> {
                 if behaviors_sorted {
+                    if let Some(slot) = machine
+                        .get()
+                        .checked_sub(1)
+                        .and_then(|slot| usize::try_from(slot).ok())
+                        && let Some(body) = behaviors.get(slot)
+                        && body.machine == machine
+                    {
+                        return Some(body);
+                    }
                     behaviors
                         .binary_search_by_key(&machine, |body| body.machine)
                         .ok()
