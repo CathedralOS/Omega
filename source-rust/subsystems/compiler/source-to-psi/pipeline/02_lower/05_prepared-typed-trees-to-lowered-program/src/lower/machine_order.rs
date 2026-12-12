@@ -727,12 +727,15 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
             unapplied.insert(machine.id);
         }
         let mut mutated = arena::IdSet::new();
+        let mut any_mutated = false;
         let mut dirty_slots: Vec<usize> = Vec::new();
         let mut remaining: Vec<usize> = (0..count).collect();
+        let mut wave: Vec<usize> = Vec::with_capacity(count);
+        let mut next: Vec<usize> = Vec::with_capacity(count);
         while !remaining.is_empty() {
-            let mut wave = Vec::new();
-            let mut next = Vec::new();
-            for index in remaining {
+            wave.clear();
+            next.clear();
+            for &index in &remaining {
                 let id = module.machines[index].id;
                 let ready = advance[index]
                     .as_ref()
@@ -750,16 +753,19 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
             if wave.is_empty() {
                 wave.push(next.remove(0));
             }
-            let stale: Vec<usize> = wave
-                .iter()
-                .copied()
-                .filter(|&index| {
-                    advance[index]
-                        .as_ref()
-                        .and_then(&reads)
-                        .is_none_or(|read| read.iter().any(|dep| mutated.contains(*dep)))
-                })
-                .collect();
+            let stale: Vec<usize> = if any_mutated {
+                wave.iter()
+                    .copied()
+                    .filter(|&index| {
+                        advance[index]
+                            .as_ref()
+                            .and_then(&reads)
+                            .is_none_or(|read| read.iter().any(|dep| mutated.contains(*dep)))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             if !stale.is_empty() {
                 let (refreshed, next_carried): (
                     Vec<(usize, Plan)>,
@@ -807,18 +813,20 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                     }
                     ApplyOutcome::AffectsCallers => {
                         mutated.insert(id);
+                        any_mutated = true;
                         dirty_slots.push(index);
                     }
                 }
                 unapplied.remove(id);
             }
-            remaining = next;
+            std::mem::swap(&mut remaining, &mut next);
         }
         return Ok((carried, dirty_slots));
     }
     // The machines an application changed so far, sorted.
     let mut changed: Vec<MachineId> = Vec::new();
     let mut dirty_slots: Vec<usize> = initial_dirty.to_vec();
+    let mut local_edits: Vec<(usize, TerminalMachine, bool)> = Vec::new();
     let mut ordinal = 0;
     while ordinal < count {
         // While no re-plan has needed a `ModuleWalks` round in this
@@ -866,7 +874,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         // `ModuleWalks` round reusing unchanged descriptor rows and summaries
         // from `carried`. Local-only and analysis-invariant edits are buffered
         // and committed once the borrow on `module` ends.
-        let mut local_edits: Vec<(usize, TerminalMachine, bool)> = Vec::new();
+        local_edits.clear();
         let (edit, next_carried) = {
             let module = &*module;
             let walks =
@@ -904,7 +912,7 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         };
         carried = next_carried;
         dirty_slots.clear();
-        for (slot, edited, dirty) in local_edits {
+        for (slot, edited, dirty) in local_edits.drain(..) {
             module.machines[slot] = edited;
             if dirty {
                 dirty_slots.push(slot);
