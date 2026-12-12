@@ -69,12 +69,21 @@ pub(crate) fn hash_domain(domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
     let mut mix = |bytes: &[u8]| {
         let len = bytes.len() as u64;
         state[0] ^= len.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        for (index, chunk) in bytes.chunks(8).enumerate() {
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for (chunk_index, chunk) in chunks.iter().enumerate() {
+            let word = u64::from_le_bytes(*chunk);
+            let lane = chunk_index & 3;
+            state[lane] = state[lane]
+                .wrapping_add(word)
+                .wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            state[(lane + 1) & 3] ^= state[lane].rotate_left(27);
+        }
+        if !remainder.is_empty() {
             let mut word = 0u64;
-            for (shift, &byte) in chunk.iter().enumerate() {
+            for (shift, &byte) in remainder.iter().enumerate() {
                 word |= u64::from(byte) << (shift * 8);
             }
-            let lane = index & 3;
+            let lane = chunks.len() & 3;
             state[lane] = state[lane]
                 .wrapping_add(word)
                 .wrapping_mul(0xbf58_476d_1ce4_e5b9);

@@ -1,0 +1,8 @@
+use core_store_test.omg as core_store_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_core_store" };
+    _ = builder.tests.group::<|core_store_tests|::CompilerDriverCoreStoreTests::run>();
+}

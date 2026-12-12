@@ -13,6 +13,7 @@ use declaration_scope::PackageDeclarationScope;
 use record_storage::RecordLimits;
 use semantic_vocabulary::PackageKeyIdentity;
 use source_provenance::DependencyScope;
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use symbol_resolved_trees_to_typed_trees::SeededTypingBase;
@@ -331,26 +332,28 @@ pub(super) fn has_toolchain_sources(sources: &SourceMap) -> bool {
 }
 
 fn encode_body_demand(body_demand: &BodyDemandRequest, sources: &SourceMap) -> Option<Vec<u8>> {
-    let encode_conformances =
-        |provider_conformances: &[(std::path::PathBuf, source_text::Span)]| {
-            provider_conformances
-                .iter()
-                .map(|(path, span)| {
-                    let ids = sources.matching_source_ids(path);
-                    if !ids.is_empty() {
-                        (true, ids, String::new(), span.start, span.end)
-                    } else {
-                        (
-                            false,
-                            Vec::new(),
-                            path.to_string_lossy().into_owned(),
-                            span.start,
-                            span.end,
-                        )
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
+    fn encode_conformances<'a>(
+        provider_conformances: &'a [(std::path::PathBuf, source_text::Span)],
+        sources: &SourceMap,
+    ) -> Vec<(bool, Vec<u64>, Cow<'a, str>, usize, usize)> {
+        provider_conformances
+            .iter()
+            .map(|(path, span)| {
+                let ids = sources.matching_source_ids(path);
+                if !ids.is_empty() {
+                    (true, ids, Cow::Borrowed(""), span.start, span.end)
+                } else {
+                    (
+                        false,
+                        Vec::new(),
+                        path.to_string_lossy(),
+                        span.start,
+                        span.end,
+                    )
+                }
+            })
+            .collect()
+    }
     match body_demand {
         BodyDemandRequest::Default => Some(vec![0u8]),
         BodyDemandRequest::DeclarationEntryFiles(_) => None,
@@ -360,7 +363,7 @@ fn encode_body_demand(body_demand: &BodyDemandRequest, sources: &SourceMap) -> O
             provider_conformances,
             ..
         } => {
-            let conformances = encode_conformances(provider_conformances);
+            let conformances = encode_conformances(provider_conformances, sources);
             let subjects: Vec<u64> = subject_files.iter().map(|id| id.0 as u64).collect();
             let payload = (
                 1u8,
@@ -377,7 +380,7 @@ fn encode_body_demand(body_demand: &BodyDemandRequest, sources: &SourceMap) -> O
             extra_files,
             provider_conformances,
         } => {
-            let conformances = encode_conformances(provider_conformances);
+            let conformances = encode_conformances(provider_conformances, sources);
             let subjects: Vec<u64> = subject_files.iter().map(|id| id.0 as u64).collect();
             let extras: Vec<u64> = extra_files.iter().map(|id| id.0 as u64).collect();
             let payload = (2u8, subjects, extras, conformances);
@@ -386,22 +389,23 @@ fn encode_body_demand(body_demand: &BodyDemandRequest, sources: &SourceMap) -> O
     }
 }
 
-fn encode_item_identity(
-    syntax: &syntax_trees::SyntaxTrees,
+fn encode_item_identity<'a>(
+    syntax: &'a syntax_trees::SyntaxTrees,
     handle: syntax_trees::item::ItemHandle,
     override_source_id: Option<source_text::SourceId>,
-) -> (u8, Vec<(String, u64, u64, u64)>) {
+) -> (u8, Vec<(Cow<'a, str>, u64, u64, u64)>) {
     use syntax_trees::item::Item;
-    let id_tuple = |ident: &syntax_trees::identifier::Identifier| {
-        let span = ident.source_span();
-        let source_id = override_source_id.unwrap_or(span.source_id);
-        (
-            ident.as_str(syntax).to_owned(),
-            source_id.0 as u64,
-            span.span.start as u64,
-            span.span.end as u64,
-        )
-    };
+    let id_tuple =
+        |ident: &'a syntax_trees::identifier::Identifier| -> (Cow<'a, str>, u64, u64, u64) {
+            let span = ident.source_span();
+            let source_id = override_source_id.unwrap_or(span.source_id);
+            (
+                Cow::Borrowed(ident.as_str(syntax)),
+                source_id.0 as u64,
+                span.span.start as u64,
+                span.span.end as u64,
+            )
+        };
     let path_tuples = |span: arena::HandleSpan<syntax_trees::identifier::Identifier>| {
         syntax
             .tables
@@ -427,6 +431,23 @@ fn encode_item_identity(
     }
 }
 
+fn encode_item_identity_owned(
+    syntax: &syntax_trees::SyntaxTrees,
+    handle: syntax_trees::item::ItemHandle,
+    override_source_id: Option<source_text::SourceId>,
+) -> (u8, Vec<(Cow<'static, str>, u64, u64, u64)>) {
+    let (tag, parts) = encode_item_identity(syntax, handle, override_source_id);
+    (
+        tag,
+        parts
+            .into_iter()
+            .map(|(name, source_id, start, end)| {
+                (Cow::Owned(name.into_owned()), source_id, start, end)
+            })
+            .collect(),
+    )
+}
+
 pub(super) fn source_selection_digest(
     root_sources: &[source_text::SourceId],
     source_items: &[(source_text::SourceId, crate::SourceItems)],
@@ -441,40 +462,48 @@ pub(super) fn source_selection_digest(
                 .iter()
                 .map(|span| (span.start as u64, span.end as u64))
                 .collect();
-            let item_identities: Vec<_> = if let Some(deferred) = syntax.deferred_unit(*id) {
-                if let Some(summary) = deferred.unit.summary() {
-                    summary
-                        .item_identities
-                        .iter()
-                        .map(|(tag, parts)| {
-                            (
-                                *tag,
-                                parts
-                                    .iter()
-                                    .map(|(name, start, end)| {
-                                        (name.clone(), id.0 as u64, *start, *end)
-                                    })
-                                    .collect(),
-                            )
-                        })
-                        .collect()
-                } else if let Ok(parsed) = deferred.unit.parsed_unit() {
-                    let unit_syntax = &parsed.syntax;
-                    parsed
-                        .root_items()
-                        .iter()
-                        .map(|&handle| encode_item_identity(unit_syntax, handle, Some(*id)))
-                        .collect()
+            let item_identities: Vec<(u8, Vec<(Cow<'_, str>, u64, u64, u64)>)> =
+                if let Some(deferred) = syntax.deferred_unit(*id) {
+                    if let Some(summary) = deferred.unit.summary() {
+                        summary
+                            .item_identities
+                            .iter()
+                            .map(|(tag, parts)| {
+                                (
+                                    *tag,
+                                    parts
+                                        .iter()
+                                        .map(|(name, start, end)| {
+                                            (
+                                                Cow::Borrowed(name.as_str()),
+                                                id.0 as u64,
+                                                *start,
+                                                *end,
+                                            )
+                                        })
+                                        .collect(),
+                                )
+                            })
+                            .collect()
+                    } else if let Ok(parsed) = deferred.unit.parsed_unit() {
+                        let unit_syntax = &parsed.syntax;
+                        parsed
+                            .root_items()
+                            .iter()
+                            .map(|&handle| {
+                                encode_item_identity_owned(unit_syntax, handle, Some(*id))
+                            })
+                            .collect()
+                    } else {
+                        return None;
+                    }
                 } else {
-                    return None;
-                }
-            } else {
-                source_items
-                    .handles
-                    .iter()
-                    .map(|&handle| encode_item_identity(&syntax.trees, handle, None))
-                    .collect()
-            };
+                    source_items
+                        .handles
+                        .iter()
+                        .map(|&handle| encode_item_identity(&syntax.trees, handle, None))
+                        .collect()
+                };
             Some((
                 id.0 as u64,
                 source_items.declares_build_data(),
@@ -488,6 +517,22 @@ pub(super) fn source_selection_digest(
         b"omega-prechecked-core-selection-v1",
         &[&encoded],
     ))
+}
+
+fn encode_canonical_target_profiles(target_profiles: &[String]) -> Option<Vec<u8>> {
+    if target_profiles
+        .windows(2)
+        .all(|window| window[0] < window[1])
+    {
+        record_storage::encode(&Cow::Borrowed(target_profiles), core_record_limits()).ok()
+    } else {
+        let mut sorted_targets = target_profiles.to_vec();
+        if !sorted_targets.is_sorted() {
+            sorted_targets.sort_unstable();
+        }
+        sorted_targets.dedup();
+        record_storage::encode(&sorted_targets, core_record_limits()).ok()
+    }
 }
 
 pub(super) fn prechecked_core_key_with_sources_digest(
@@ -505,16 +550,7 @@ pub(super) fn prechecked_core_key_with_sources_digest(
     let toolchain_id = core_store::toolchain_identity()?;
     let vocab_version = core_store::CORE_VOCABULARY_VERSION.to_le_bytes();
     let opt_bytes = scope.optimizations.encode();
-    let targets_bytes = if scope.target_profiles.windows(2).all(|w| w[0] < w[1]) {
-        record_storage::encode(&scope.target_profiles, core_record_limits()).ok()?
-    } else {
-        let mut sorted_targets = scope.target_profiles.clone();
-        if !sorted_targets.is_sorted() {
-            sorted_targets.sort_unstable();
-        }
-        sorted_targets.dedup();
-        record_storage::encode(&sorted_targets, core_record_limits()).ok()?
-    };
+    let targets_bytes = encode_canonical_target_profiles(&scope.target_profiles)?;
     let purpose_byte = match context.purpose {
         DependencyScope::Build => [0u8],
         DependencyScope::Product => [1u8],
@@ -577,22 +613,13 @@ pub(super) fn prechecked_base_key(
     let toolchain_id = core_store::toolchain_identity()?;
     let vocab_version = core_store::CORE_VOCABULARY_VERSION.to_le_bytes();
     let opt_bytes = scope.optimizations.encode();
-    let targets_bytes = if scope.target_profiles.windows(2).all(|w| w[0] < w[1]) {
-        record_storage::encode(&scope.target_profiles, core_record_limits()).ok()?
-    } else {
-        let mut sorted_targets = scope.target_profiles.clone();
-        if !sorted_targets.is_sorted() {
-            sorted_targets.sort_unstable();
-        }
-        sorted_targets.dedup();
-        record_storage::encode(&sorted_targets, core_record_limits()).ok()?
-    };
+    let targets_bytes = encode_canonical_target_profiles(&scope.target_profiles)?;
     let purpose_byte = match purpose {
         DependencyScope::Build => [0u8],
         DependencyScope::Product => [1u8],
     };
     let bindings_bytes =
-        record_storage::encode(&base_bindings.to_vec(), core_record_limits()).ok()?;
+        record_storage::encode(&Cow::Borrowed(base_bindings), core_record_limits()).ok()?;
     let packages = non_toolchain_packages(base_sources);
     let (has_scope, scope_matrix) = snapshot_scope(base_scope, &packages);
     let scope_bytes =
@@ -1141,30 +1168,59 @@ fn decode_core_entry_with_sources_digest(
         });
     }
 
-    let actual_full_digest =
-        core_store::hash_domain(PAYLOAD_DOMAIN, &[expected_key, fast_digest, full_payload]);
+    let decode_full = || -> Option<_> {
+        let mut full_reader =
+            record_storage::RecordReader::<()>::new(full_payload, core_record_limits()).ok()?;
+        let resolved =
+            SeededTypingBase::read_resolved_deduplicated(&typed.symbols, sources, &mut full_reader)
+                .ok()?;
+        let pending_bodies = resolution::DeferredResolvedFrontier::read_deduplicated(
+            &resolved,
+            Some(sources),
+            &mut full_reader,
+        )
+        .ok()?;
+        let bindings = Vec::<SourceScopedTopLevelBinding>::read(&mut full_reader).ok()?;
+        let build_helper_identity = String::read(&mut full_reader).ok()?;
+        let purpose = DependencyScope::read(&mut full_reader).ok()?;
+        let has_declaration_scope = bool::read(&mut full_reader).ok()?;
+        let declaration_scope_matrix = StoredScopeMatrix::read(&mut full_reader).ok()?;
+        let demand_completed = bool::read(&mut full_reader).ok()?;
+        full_reader.finish().ok()?;
+        let declaration_scope = restore_scope(has_declaration_scope, declaration_scope_matrix);
+        Some((
+            resolved,
+            pending_bodies,
+            bindings,
+            build_helper_identity,
+            purpose,
+            declaration_scope,
+            demand_completed,
+        ))
+    };
+    let (actual_full_digest, full_decoded) = if worker_budget::current_workers() > 1 {
+        worker_budget::join(
+            || core_store::hash_domain(PAYLOAD_DOMAIN, &[expected_key, fast_digest, full_payload]),
+            decode_full,
+        )
+    } else {
+        (
+            core_store::hash_domain(PAYLOAD_DOMAIN, &[expected_key, fast_digest, full_payload]),
+            decode_full(),
+        )
+    };
     if full_digest != actual_full_digest {
         return None;
     }
-    let mut full_reader =
-        record_storage::RecordReader::<()>::new(full_payload, core_record_limits()).ok()?;
-    let resolved =
-        SeededTypingBase::read_resolved_deduplicated(&typed.symbols, sources, &mut full_reader)
-            .ok()?;
-    let pending_bodies = resolution::DeferredResolvedFrontier::read_deduplicated(
-        &resolved,
-        Some(sources),
-        &mut full_reader,
-    )
-    .ok()?;
-    let bindings = Vec::<SourceScopedTopLevelBinding>::read(&mut full_reader).ok()?;
-    let build_helper_identity = String::read(&mut full_reader).ok()?;
-    let purpose = DependencyScope::read(&mut full_reader).ok()?;
-    let has_declaration_scope = bool::read(&mut full_reader).ok()?;
-    let declaration_scope_matrix = StoredScopeMatrix::read(&mut full_reader).ok()?;
-    let demand_completed = bool::read(&mut full_reader).ok()?;
-    full_reader.finish().ok()?;
-    let declaration_scope = restore_scope(has_declaration_scope, declaration_scope_matrix);
+    let (
+        resolved,
+        pending_bodies,
+        bindings,
+        build_helper_identity,
+        purpose,
+        declaration_scope,
+        demand_completed,
+    ) = full_decoded?;
     Some(LoadedPrecheckedCore::Full(Arc::new(
         SourceCompletionInput {
             typing: SeededTypingBase::from_parts(resolved, Arc::new(typed)),
@@ -1173,7 +1229,7 @@ fn decode_core_entry_with_sources_digest(
             context: SourceContext {
                 bindings,
                 declaration_scope,
-                build_helper_identity: std::borrow::Cow::Owned(build_helper_identity),
+                build_helper_identity: Cow::Owned(build_helper_identity),
                 purpose,
             },
             demand_completed,
