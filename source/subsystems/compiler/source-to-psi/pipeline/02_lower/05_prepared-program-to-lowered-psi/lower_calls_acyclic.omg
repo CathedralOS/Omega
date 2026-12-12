@@ -407,11 +407,8 @@ machine lower_tiny_leaf_call(
         };
         let k0: u16 = |lcor|::tok_kind(ts, cur);
         let k1: u16 = |lcor|::tok_kind(ts, cur + 1);
-        let is_fld: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_DATA) && cur < 4093 && k1 == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
-            ts,
-            cur + 2
-        ));
-        let is_idx: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_DATA) && cur < 4093 && k1 == |lex|::TOK_LBRACKET;
+        let is_fld: bool = k0 == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, cur + 2));
+        let is_idx: bool = k0 == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_LBRACKET;
         let is_at_fp: bool = cur < 4090 && k0 == |lex|::TOK_AT && (k1 == |lex|::TOK_LPAREN || (k1 == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_DOT)
             || (k1 == |lex|::TOK_MUTABLE && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_DOT));
         let ar_inf: |lcor|::ExprResult = match bpty == |psi|::TY_SLICE {
@@ -1503,17 +1500,17 @@ public machine lower_acyclic_pratt_from(
             true -> |lcor|::tok_kind(ts, i + 1),
             _ -> |lex|::TOK_EOF
         };
-        let is_fld: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_DATA || k0 == |lex|::TOK_BLOCKS) && i < 4093 && k1 == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
+        let is_fld: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_BLOCKS) && i < 4093 && k1 == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
             ts,
             i + 2
         ));
-        let is_idx: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_DATA || k0 == |lex|::TOK_BLOCKS) && i < 4093 && k1 == |lex|::TOK_LBRACKET;
+        let is_idx: bool = (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_BLOCKS) && i < 4093 && k1 == |lex|::TOK_LBRACKET;
         let is_qual_const: bool = k0 == |lex|::TOK_PIPE && i < 4090 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE
             && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT;
         let is_cast: bool = (i < 4093 && k1 == |lex|::TOK_AS) || (k0 == |lex|::TOK_MOVE && i < 4092 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_AS)
             || (is_qual_const && i < 4089 && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_AS);
         let is_neg_cast: bool = i < 4092 && k0 == |lex|::TOK_MINUS && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_AS;
-        let is_var_in_expr: bool = stk.sp > 0 && (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_WRITE || k0 == |lex|::TOK_DATA || k0 == |lex|::TOK_BLOCKS);
+        let is_var_in_expr: bool = stk.sp > 0 && (k0 == |lex|::TOK_IDENT || k0 == |lex|::TOK_WRITE || k0 == |lex|::TOK_BLOCKS);
         // Integer leaves use the contextual carrier for an explicit domain
         // addition. The leaf still discards it for a conversion or removal.
         let integer_leaf: bool = k0 == |lex|::TOK_INT || (k0 == |lex|::TOK_MINUS && k1 == |lex|::TOK_INT);
