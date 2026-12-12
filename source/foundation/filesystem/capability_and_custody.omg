@@ -1,0 +1,553 @@
+// Handle-anchored capability filesystem path validation, open-option flag
+// admission, symlink canonicalization policy, metadata identity & permission
+// checks, and macOS extended ACL custody classification.
+// Mirrors `source-rust/foundation/filesystem/capability/{mod.rs,unix.rs}` and
+// `source-rust/foundation/filesystem/filesystem.rs` 1:1.
+
+public const MAX_SYMLINK_DEPTH: u64 = 40u64;
+
+public const PATH_VALID_DOT: u8 = 0u8;
+public const PATH_VALID_RELATIVE: u8 = 1u8;
+public const PATH_ERR_EMPTY: u8 = 2u8;
+public const PATH_ERR_ESCAPES_ROOT: u8 = 3u8;
+public const PATH_ERR_INTERIOR_NUL: u8 = 4u8;
+
+public const OPEN_OK: u8 = 0u8;
+public const OPEN_ERR_NO_ACCESS_MODE: u8 = 1u8;
+public const OPEN_ERR_DIRECTORY_WRITE: u8 = 2u8;
+
+public const POSIX_O_RDONLY: u32 = 0u32;
+public const POSIX_O_WRONLY: u32 = 1u32;
+public const POSIX_O_RDWR: u32 = 2u32;
+public const POSIX_O_CREAT: u32 = 64u32;
+public const POSIX_O_EXCL: u32 = 128u32;
+public const POSIX_O_TRUNC: u32 = 512u32;
+public const POSIX_O_APPEND: u32 = 1024u32;
+public const POSIX_O_NONBLOCK: u32 = 2048u32;
+public const POSIX_O_SYNC: u32 = 4096u32;
+public const POSIX_O_NOFOLLOW: u32 = 131072u32;
+public const POSIX_O_CLOEXEC: u32 = 524288u32;
+
+public const FILE_TYPE_UNKNOWN: u8 = 0u8;
+public const FILE_TYPE_REGULAR: u8 = 1u8;
+public const FILE_TYPE_DIRECTORY: u8 = 2u8;
+public const FILE_TYPE_SYMLINK: u8 = 3u8;
+public const FILE_TYPE_FIFO: u8 = 4u8;
+public const FILE_TYPE_SOCKET: u8 = 5u8;
+public const FILE_TYPE_BLOCK_DEVICE: u8 = 6u8;
+public const FILE_TYPE_CHAR_DEVICE: u8 = 7u8;
+
+public const POSIX_S_IFMT: u32 = 61440u32;
+public const POSIX_S_IFIFO: u32 = 4096u32;
+public const POSIX_S_IFCHR: u32 = 8192u32;
+public const POSIX_S_IFDIR: u32 = 16384u32;
+public const POSIX_S_IFBLK: u32 = 24576u32;
+public const POSIX_S_IFREG: u32 = 32768u32;
+public const POSIX_S_IFLNK: u32 = 40960u32;
+public const POSIX_S_IFSOCK: u32 = 49152u32;
+
+public const DIRENT_DT_UNKNOWN: u8 = 0u8;
+public const DIRENT_DT_FIFO: u8 = 1u8;
+public const DIRENT_DT_CHR: u8 = 2u8;
+public const DIRENT_DT_DIR: u8 = 4u8;
+public const DIRENT_DT_BLK: u8 = 6u8;
+public const DIRENT_DT_REG: u8 = 8u8;
+public const DIRENT_DT_LNK: u8 = 10u8;
+public const DIRENT_DT_SOCK: u8 = 12u8;
+
+public const ACL_EXTENDED_ALLOW: i32 = 1i32;
+public const ACL_EXTENDED_DENY: i32 = 2i32;
+
+public const ACL_RESULT_NO_ALLOW: u8 = 0u8;
+public const ACL_RESULT_HAS_ALLOW: u8 = 1u8;
+public const ACL_RESULT_INVALID_TAG: u8 = 2u8;
+public const ACL_RESULT_NOT_FOUND_ERROR: u8 = 3u8;
+public const ACL_RESULT_IO_ERROR: u8 = 4u8;
+
+public const CANON_OK: u8 = 0u8;
+public const CANON_ERR_ESCAPES_ROOT: u8 = 1u8;
+public const CANON_ERR_TOO_MANY_SYMLINKS: u8 = 2u8;
+
+public data CapabilityPathPlan [copy] {
+    status: u8;
+    parent_hops: u64;
+    dup_syscalls: u64;
+    uses_borrowed_root: bool;
+    leaf_start: u64;
+    leaf_length: u64;
+}
+
+public data OpenOptionsSpec [copy] {
+    read: bool;
+    write: bool;
+    append: bool;
+    truncate: bool;
+    create: bool;
+    create_new: bool;
+    follow_symlinks: bool;
+    nonblock: bool;
+    sync_writes: bool;
+    mode: u32;
+    custom_flags: u32;
+}
+
+public data OpenPlanResult [copy] {
+    status: u8;
+    posix_flags: u32;
+    clones_root_directory: bool;
+}
+
+public data ObjectIdentity [copy] {
+    has_identity: bool;
+    volume_id: u64;
+    object_id: u64;
+}
+
+public data CanonicalizeStepState [copy] {
+    status: u8;
+    resolved_depth: u64;
+    symlinks_followed: u64;
+}
+
+// --- Capability Relative Path Validation (`capability/mod.rs` & `unix.rs`) ---
+
+machine scan_has_nul(
+    bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index
+{
+    transition {
+        byte_index >= bytes.length -> false,
+        bytes[byte_index] == 0u8 -> true,
+        _ -> scan_has_nul(bytes, byte_index + 1u64)
+    }
+}
+
+machine segment_is_dot(
+    segment: @[u8]
+) -> bool {
+    segment.length == 1u64 && segment[0u64] == 46u8
+}
+
+machine segment_is_parent_dot_dot(
+    segment: @[u8]
+) -> bool {
+    segment.length == 2u64 && segment[0u64] == 46u8 && segment[1u64] == 46u8
+}
+
+machine fail_path(
+    status: u8
+) -> CapabilityPathPlan {
+    CapabilityPathPlan {
+        status: status,
+        parent_hops: 0u64,
+        dup_syscalls: 0u64,
+        uses_borrowed_root: false,
+        leaf_start: 0u64,
+        leaf_length: 0u64
+    }
+}
+
+machine finalize_path(
+    has_leaf: bool,
+    parent_hops: u64,
+    leaf_start: u64,
+    leaf_length: u64
+) -> CapabilityPathPlan {
+    match has_leaf {
+        true ->
+            CapabilityPathPlan {
+                status: PATH_VALID_RELATIVE,
+                parent_hops: parent_hops,
+                dup_syscalls: 0u64,
+                uses_borrowed_root: parent_hops == 0u64,
+                leaf_start: leaf_start,
+                leaf_length: leaf_length
+            },
+        false ->
+            CapabilityPathPlan {
+                status: PATH_VALID_DOT,
+                parent_hops: 0u64,
+                dup_syscalls: 0u64,
+                uses_borrowed_root: true,
+                leaf_start: 0u64,
+                leaf_length: 0u64
+            }
+    }
+}
+
+machine walk_capability_path_loop(
+    path_bytes: @[u8],
+    cursor: u64,
+    in_segment: bool,
+    segment_start: u64,
+    has_leaf: bool,
+    parent_hops: u64,
+    leaf_start: u64,
+    leaf_length: u64
+) -> CapabilityPathPlan
+    requires cursor <= path_bytes.length
+    requires path_bytes.length < 18446744073709551615u64
+    requires segment_start <= cursor
+    requires parent_hops <= cursor
+    terminates by path_bytes.length - cursor
+{
+    transition {
+        cursor >= path_bytes.length ->
+            match in_segment {
+                false -> finalize_path(has_leaf, parent_hops, leaf_start, leaf_length),
+                true -> {
+                    let segment: @[u8] = @path_bytes[segment_start..cursor];
+                    let segment_length: u64 = cursor - segment_start;
+                    match segment_is_dot(segment) {
+                        true -> finalize_path(has_leaf, parent_hops, leaf_start, leaf_length),
+                        false ->
+                            match segment_is_parent_dot_dot(segment) {
+                                true -> fail_path(PATH_ERR_ESCAPES_ROOT),
+                                false ->
+                                    match has_leaf {
+                                        true -> finalize_path(true, parent_hops + 1u64, segment_start, segment_length),
+                                        false -> finalize_path(true, parent_hops, segment_start, segment_length)
+                                    }
+                            }
+                    }
+                }
+            },
+        path_bytes[cursor] == 47u8 ->
+            match in_segment {
+                false -> walk_capability_path_loop(path_bytes, cursor + 1u64, false, cursor + 1u64, has_leaf, parent_hops, leaf_start, leaf_length),
+                true -> {
+                    let segment: @[u8] = @path_bytes[segment_start..cursor];
+                    let segment_length: u64 = cursor - segment_start;
+                    match segment_is_dot(segment) {
+                        true -> walk_capability_path_loop(path_bytes, cursor + 1u64, false, cursor + 1u64, has_leaf, parent_hops, leaf_start, leaf_length),
+                        false ->
+                            match segment_is_parent_dot_dot(segment) {
+                                true -> fail_path(PATH_ERR_ESCAPES_ROOT),
+                                false ->
+                                    match has_leaf {
+                                        true ->
+                                            walk_capability_path_loop(
+                                                path_bytes,
+                                                cursor + 1u64,
+                                                false,
+                                                cursor + 1u64,
+                                                true,
+                                                parent_hops + 1u64,
+                                                segment_start,
+                                                segment_length
+                                            ),
+                                        false ->
+                                            walk_capability_path_loop(
+                                                path_bytes,
+                                                cursor + 1u64,
+                                                false,
+                                                cursor + 1u64,
+                                                true,
+                                                parent_hops,
+                                                segment_start,
+                                                segment_length
+                                            )
+                                    }
+                            }
+                    }
+                }
+            },
+        _ ->
+            match in_segment {
+                true -> walk_capability_path_loop(path_bytes, cursor + 1u64, true, segment_start, has_leaf, parent_hops, leaf_start, leaf_length),
+                false -> walk_capability_path_loop(path_bytes, cursor + 1u64, true, cursor, has_leaf, parent_hops, leaf_start, leaf_length)
+            }
+    }
+}
+
+// Mirrors `capability/mod.rs::validate_relative_path` + `unix.rs::walk_parents`
+// zero-`dup` descriptor borrowing plan.
+public machine plan_capability_relative_path(
+    path_bytes: @[u8]
+) -> CapabilityPathPlan {
+    match path_bytes.length == 0u64 || path_bytes.length >= 18446744073709551615u64 {
+        true -> fail_path(PATH_ERR_EMPTY),
+        false ->
+            match scan_has_nul(path_bytes, 0u64) {
+                true -> fail_path(PATH_ERR_INTERIOR_NUL),
+                false ->
+                    match path_bytes[0u64] == 47u8 {
+                        true -> fail_path(PATH_ERR_ESCAPES_ROOT),
+                        false -> walk_capability_path_loop(path_bytes, 0u64, false, 0u64, false, 0u64, 0u64, 0u64)
+                    }
+            }
+    }
+}
+
+// --- OpenOptions Flag Construction (`capability/unix.rs::open_with`) ---
+
+public machine default_open_options(
+) -> OpenOptionsSpec {
+    OpenOptionsSpec {
+        read: false,
+        write: false,
+        append: false,
+        truncate: false,
+        create: false,
+        create_new: false,
+        follow_symlinks: true,
+        nonblock: false,
+        sync_writes: false,
+        mode: 438u32,
+        custom_flags: 0u32
+    }
+}
+
+public machine plan_capability_open(
+    is_dot_path: bool,
+    options: @OpenOptionsSpec
+) -> OpenPlanResult {
+    match is_dot_path {
+        true ->
+            match options.read && !options.write && !options.append && !options.create && !options.create_new && !options.truncate {
+                true -> OpenPlanResult {
+                        status: OPEN_OK,
+                        posix_flags: POSIX_O_RDONLY | POSIX_O_CLOEXEC,
+                        clones_root_directory: true
+                    },
+                false -> OpenPlanResult {
+                        status: OPEN_ERR_DIRECTORY_WRITE,
+                        posix_flags: 0u32,
+                        clones_root_directory: false
+                    }
+            },
+        false -> {
+            let wants_write: bool = options.write || options.append;
+            match !options.read && !wants_write {
+                true -> OpenPlanResult {
+                        status: OPEN_ERR_NO_ACCESS_MODE,
+                        posix_flags: 0u32,
+                        clones_root_directory: false
+                    },
+                false -> {
+                    let access_flag: u32 = match options.read && wants_write {
+                        true -> POSIX_O_RDWR,
+                        false ->
+                            match wants_write {
+                                true -> POSIX_O_WRONLY,
+                                false -> POSIX_O_RDONLY
+                            }
+                    };
+                    let f0: u32 = access_flag | POSIX_O_CLOEXEC | options.custom_flags;
+                    let f1: u32 = match options.append {
+                        true -> f0 | POSIX_O_APPEND,
+                        false -> f0
+                    };
+                    let f2: u32 = match options.truncate {
+                        true -> f1 | POSIX_O_TRUNC,
+                        false -> f1
+                    };
+                    let f3: u32 = match options.create_new {
+                        true -> f2 | POSIX_O_CREAT | POSIX_O_EXCL,
+                        false ->
+                            match options.create {
+                                true -> f2 | POSIX_O_CREAT,
+                                false -> f2
+                            }
+                    };
+                    let f4: u32 = match !options.follow_symlinks {
+                        true -> f3 | POSIX_O_NOFOLLOW,
+                        false -> f3
+                    };
+                    let f5: u32 = match options.nonblock {
+                        true -> f4 | POSIX_O_NONBLOCK,
+                        false -> f4
+                    };
+                    let f6: u32 = match options.sync_writes {
+                        true -> f5 | POSIX_O_SYNC,
+                        false -> f5
+                    };
+                    OpenPlanResult {
+                        status: OPEN_OK,
+                        posix_flags: f6,
+                        clones_root_directory: false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Canonicalize Containment & Symlink Depth (`capability/mod.rs::canonicalize`) ---
+
+public machine canonicalize_init(
+) -> CanonicalizeStepState {
+    CanonicalizeStepState {
+        status: CANON_OK,
+        resolved_depth: 0u64,
+        symlinks_followed: 0u64
+    }
+}
+
+public machine canonicalize_step_parent(
+    state: @mutable CanonicalizeStepState
+) -> bool {
+    match state.resolved_depth == 0u64 {
+        true -> {
+            state.status = CANON_ERR_ESCAPES_ROOT;
+            false
+        },
+        false -> {
+            state.resolved_depth = state.resolved_depth - 1u64;
+            true
+        }
+    }
+}
+
+public machine canonicalize_step_normal(
+    state: @mutable CanonicalizeStepState,
+    is_symlink: bool,
+    target_is_absolute: bool
+) -> bool {
+    match is_symlink {
+        false -> {
+            match state.resolved_depth < 18446744073709551615u64 {
+                true -> {
+                    state.resolved_depth = state.resolved_depth + 1u64;
+                    true
+                },
+                false -> false
+            }
+        },
+        true ->
+            match state.symlinks_followed >= MAX_SYMLINK_DEPTH {
+                true -> {
+                    state.status = CANON_ERR_TOO_MANY_SYMLINKS;
+                    false
+                },
+                false ->
+                    match target_is_absolute {
+                        true -> {
+                            state.status = CANON_ERR_ESCAPES_ROOT;
+                            false
+                        },
+                        false -> {
+                            state.symlinks_followed = state.symlinks_followed + 1u64;
+                            true
+                        }
+                    }
+            }
+    }
+}
+
+// --- FileType, Permissions, and Object Identity (`capability/{mod.rs,unix.rs}`, `filesystem.rs`) ---
+
+public machine classify_posix_mode_type(
+    mode: u32
+) -> u8 {
+    let mode_type: u32 = mode & POSIX_S_IFMT;
+    match mode_type {
+        32768u32 -> FILE_TYPE_REGULAR,
+        16384u32 -> FILE_TYPE_DIRECTORY,
+        40960u32 -> FILE_TYPE_SYMLINK,
+        4096u32 -> FILE_TYPE_FIFO,
+        49152u32 -> FILE_TYPE_SOCKET,
+        24576u32 -> FILE_TYPE_BLOCK_DEVICE,
+        8192u32 -> FILE_TYPE_CHAR_DEVICE,
+        _ -> FILE_TYPE_UNKNOWN
+    }
+}
+
+public machine classify_dirent_type(
+    dirent_type: u8
+) -> u8 {
+    match dirent_type {
+        8u8 -> FILE_TYPE_REGULAR,
+        4u8 -> FILE_TYPE_DIRECTORY,
+        10u8 -> FILE_TYPE_SYMLINK,
+        1u8 -> FILE_TYPE_FIFO,
+        12u8 -> FILE_TYPE_SOCKET,
+        6u8 -> FILE_TYPE_BLOCK_DEVICE,
+        2u8 -> FILE_TYPE_CHAR_DEVICE,
+        _ -> FILE_TYPE_UNKNOWN
+    }
+}
+
+public machine permissions_is_readonly(
+    posix_mode: u32
+) -> bool {
+    (posix_mode & 146u32) == 0u32
+}
+
+public machine permissions_with_readonly(
+    posix_mode: u32,
+    readonly: bool
+) -> u32 {
+    match readonly {
+        true -> posix_mode & (4294967295u32 ^ 146u32),
+        false -> posix_mode | 146u32
+    }
+}
+
+public machine same_filesystem_object_identity(
+    left: @ObjectIdentity,
+    right: @ObjectIdentity
+) -> bool {
+    left.has_identity && right.has_identity && left.volume_id == right.volume_id && left.object_id == right.object_id
+}
+
+public machine windows_file_identity(
+    volume_serial_number: u32,
+    file_index_high: u32,
+    file_index_low: u32
+) -> ObjectIdentity {
+    let combined_index: u64 = ((file_index_high as u64) << 32u64) | (file_index_low as u64);
+    ObjectIdentity {
+        has_identity: true,
+        volume_id: volume_serial_number as u64,
+        object_id: combined_index
+    }
+}
+
+// --- macOS Extended ACL Disambiguation (`filesystem.rs`) ---
+
+public machine classify_acl_null_error(
+    error_is_not_found: bool,
+    path_exists: bool
+) -> u8 {
+    match error_is_not_found && path_exists {
+        true -> ACL_RESULT_NO_ALLOW,
+        false ->
+            match error_is_not_found {
+                true -> ACL_RESULT_NOT_FOUND_ERROR,
+                false -> ACL_RESULT_IO_ERROR
+            }
+    }
+}
+
+machine scan_acl_entry_tags_loop(
+    tags: @[i32],
+    entry_index: u64
+) -> u8
+    requires entry_index <= tags.length
+    terminates by tags.length - entry_index
+{
+    transition {
+        entry_index >= tags.length -> ACL_RESULT_NO_ALLOW,
+        _ -> {
+            let tag: i32 = tags[entry_index];
+            match tag == ACL_EXTENDED_ALLOW {
+                true -> ACL_RESULT_HAS_ALLOW,
+                false ->
+                    match tag == ACL_EXTENDED_DENY {
+                        true -> scan_acl_entry_tags_loop(tags, entry_index + 1u64),
+                        false -> ACL_RESULT_INVALID_TAG
+                    }
+            }
+        }
+    }
+}
+
+public machine inspect_extended_acl_entry_tags(
+    tags: @[i32]
+) -> u8 {
+    scan_acl_entry_tags_loop(tags, 0u64)
+}

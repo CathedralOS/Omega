@@ -352,6 +352,21 @@ fn set_errno(value: libc::c_int) {
     }
 }
 
+enum DirectoryDescriptor<'a> {
+    Borrowed(BorrowedFd<'a>),
+    Owned(OwnedFd),
+}
+
+impl DirectoryDescriptor<'_> {
+    #[inline]
+    fn as_raw_fd(&self) -> RawFd {
+        match self {
+            Self::Borrowed(fd) => fd.as_raw_fd(),
+            Self::Owned(fd) => fd.as_raw_fd(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct DirInner {
     fd: OwnedFd,
@@ -382,13 +397,17 @@ impl DirInner {
         })
     }
 
-    fn walk_parents(&self, parents: &[&OsStr]) -> io::Result<OwnedFd> {
-        let mut cur = dup_fd(self.fd.as_raw_fd())?;
+    fn walk_parents(&self, parents: &[&OsStr]) -> io::Result<DirectoryDescriptor<'_>> {
+        let mut current = DirectoryDescriptor::Borrowed(self.fd.as_fd());
         for part in parents {
             let cname = os_str_to_cstring(part)?;
-            cur = openat_dir(cur.as_raw_fd(), &cname, FollowSymlinks::No)?;
+            current = DirectoryDescriptor::Owned(openat_dir(
+                current.as_raw_fd(),
+                &cname,
+                FollowSymlinks::No,
+            )?);
         }
-        Ok(cur)
+        Ok(current)
     }
 
     pub(super) fn open_dir(&self, path: &Path, follow: FollowSymlinks) -> io::Result<Self> {
@@ -491,17 +510,21 @@ impl DirInner {
                     }
                     return Ok(());
                 }
-                let mut cur = dup_fd(self.fd.as_raw_fd())?;
+                let mut current = DirectoryDescriptor::Borrowed(self.fd.as_fd());
                 for part in parents.into_iter().chain(std::iter::once(leaf)) {
                     let cname = os_str_to_cstring(part)?;
-                    // SAFETY: `cur` is a live directory fd and `cname` is NUL-terminated.
-                    if unsafe { libc::mkdirat(cur.as_raw_fd(), cname.as_ptr(), mode) } != 0 {
+                    // SAFETY: `current` is a live directory fd and `cname` is NUL-terminated.
+                    if unsafe { libc::mkdirat(current.as_raw_fd(), cname.as_ptr(), mode) } != 0 {
                         let err = io::Error::last_os_error();
                         if err.kind() != io::ErrorKind::AlreadyExists {
                             return Err(err);
                         }
                     }
-                    cur = openat_dir(cur.as_raw_fd(), &cname, FollowSymlinks::No)?;
+                    current = DirectoryDescriptor::Owned(openat_dir(
+                        current.as_raw_fd(),
+                        &cname,
+                        FollowSymlinks::No,
+                    )?);
                 }
                 Ok(())
             }
@@ -630,7 +653,8 @@ impl DirInner {
     }
 
     fn remove_children(&self) -> io::Result<()> {
-        let _ = self.set_permissions(Path::new("."), PermissionsInner::from_mode(0o700));
+        // SAFETY: `self.fd` is a live directory descriptor; ignore chmod failures on read-only mounts.
+        let _ = unsafe { libc::fchmod(self.fd.as_raw_fd(), 0o700) };
         for entry in self.entries()? {
             let entry = entry?;
             let name = entry.file_name();
