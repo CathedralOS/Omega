@@ -311,55 +311,89 @@ machine collect_term_values(
     tsp: u64,
     pending: @mutable [u64],
     plen: u64,
-    fuel: u64
+    visited: @mutable [bool; 128],
+    rem_unvisited: u64
 ) -> u64
+    requires tstack.length <= 1048576u64
     requires tsp <= tstack.length
     requires plen <= pending.length
+    requires rem_unvisited <= 128u64
     ensures result <= pending.length
-    terminates by fuel
+    terminates by 1048577u64 * rem_unvisited + tsp
 {
-    match fuel == 0u64 || tsp == 0u64 {
+    match tsp == 0u64 {
         true -> plen,
         false -> {
             let tid: u64 = tstack[tsp - 1u64];
             let sp1: u64 = tsp - 1u64;
-            match tid < terms.length {
-                false -> collect_term_values(terms, tstack, sp1, pending, plen, fuel - 1u64),
-                true -> {
-                    let t: TermDef = terms[tid];
-                    match t.op == OP_VALUE {
-                        true -> {
-                            let next_plen: u64 = match plen < pending.length {
-                                true -> {
-                                    pending[plen] = t.value_or_lit;
-                                    plen + 1u64
-                                },
-                                false -> plen
-                            };
-                            collect_term_values(terms, tstack, sp1, pending, next_plen, fuel - 1u64)
-                        },
-                        false -> {
-                            let sp2: u64 = match t.lhs_term < terms.length && sp1 < tstack.length {
-                                true -> {
-                                    tstack[sp1] = t.lhs_term;
-                                    sp1 + 1u64
-                                },
-                                false -> sp1
-                            };
-                            let sp3: u64 = match t.rhs_term < terms.length && sp2 < tstack.length {
-                                true -> {
-                                    tstack[sp2] = t.rhs_term;
-                                    sp2 + 1u64
-                                },
-                                false -> sp2
-                            };
-                            collect_term_values(terms, tstack, sp3, pending, plen, fuel - 1u64)
-                        }
+            match tid < terms.length && tid < 128u64 {
+                false -> collect_term_values(terms, tstack, sp1, pending, plen, visited, rem_unvisited),
+                true ->
+                    match visited[tid] {
+                        true -> collect_term_values(terms, tstack, sp1, pending, plen, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> plen,
+                                false -> {
+                                    visited[tid] = true;
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    let t: TermDef = terms[tid];
+                                    match t.op == OP_VALUE {
+                                        true -> {
+                                            let next_plen: u64 = match plen < pending.length {
+                                                true -> {
+                                                    pending[plen] = t.value_or_lit;
+                                                    plen + 1u64
+                                                },
+                                                false -> plen
+                                            };
+                                            collect_term_values(terms, tstack, sp1, pending, next_plen, visited, next_rem)
+                                        },
+                                        false -> {
+                                            let sp2: u64 = match t.lhs_term < terms.length && sp1 < tstack.length {
+                                                true -> {
+                                                    tstack[sp1] = t.lhs_term;
+                                                    sp1 + 1u64
+                                                },
+                                                false -> sp1
+                                            };
+                                            let sp3: u64 = match t.rhs_term < terms.length && sp2 < tstack.length {
+                                                true -> {
+                                                    tstack[sp2] = t.rhs_term;
+                                                    sp2 + 1u64
+                                                },
+                                                false -> sp2
+                                            };
+                                            collect_term_values(terms, tstack, sp3, pending, plen, visited, next_rem)
+                                        }
+                                    }
+                                }
+                            }
                     }
-                }
             }
         }
     }
+}
+
+machine collect_term_values_root(
+    terms: @[TermDef],
+    root_term: u64,
+    tstack: @mutable [u64],
+    pending: @mutable [u64],
+    plen: u64
+) -> u64
+    requires tstack.length >= 1u64
+    requires tstack.length <= 1048576u64
+    requires plen <= pending.length
+    ensures result <= pending.length
+{
+    mutable visited: [bool; 128];
+    let init_rem: u64 = match terms.length <= 128u64 {
+        true -> terms.length,
+        false -> 128u64
+    };
+    tstack[0u64] = root_term;
+    collect_term_values(terms, tstack, 1u64, pending, plen, @mutable visited, init_rem)
 }
 
 data DefScanResult [copy] {
@@ -386,6 +420,7 @@ machine scan_value_defs(
     requires terms.length <= within_ok.length
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
+    requires tstack.length <= 1048576u64
     requires plen <= pending.length
     ensures result.pending_len <= pending.length
     terminates by def_count - def_pos
@@ -405,11 +440,7 @@ machine scan_value_defs(
                                 true -> {
                                     let rhs_div: u64 = terms[d.rhs_term].rhs_term;
                                     let next_plen: u64 = match rhs_div < terms.length {
-                                        true -> {
-                                            tstack[0u64] = rhs_div;
-                                            let tfuel: u64 = tstack.length;
-                                            collect_term_values(terms, tstack, 1u64, pending, plen, tfuel)
-                                        },
+                                        true -> collect_term_values_root(terms, rhs_div, tstack, pending, plen),
                                         false -> plen
                                     };
                                     scan_value_defs(
@@ -460,9 +491,7 @@ machine scan_value_defs(
                                             }
                                         },
                                         false -> {
-                                            tstack[0u64] = d.rhs_term;
-                                            let tfuel: u64 = tstack.length;
-                                            let next_plen: u64 = collect_term_values(terms, tstack, 1u64, pending, plen, tfuel);
+                                            let next_plen: u64 = collect_term_values_root(terms, d.rhs_term, tstack, pending, plen);
                                             scan_value_defs(
                                                 value_id,
                                                 defs,
@@ -518,66 +547,41 @@ machine beyond_rules_loop(
     tstack: @mutable [u64],
     pending: @mutable [u64],
     plen: u64,
-    fuel: u64
+    rem_unseen: u64
 ) -> bool
     requires def_count <= defs.length
     requires terms.length <= within_ok.length
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
+    requires tstack.length <= 1048576u64
+    requires pending.length <= 1048576u64
     requires plen <= pending.length
-    terminates by fuel
+    requires rem_unseen <= 1048576u64
+    terminates by 1048577u64 * rem_unseen + plen
 {
-    match fuel == 0u64 || plen == 0u64 {
+    match plen == 0u64 {
         true -> false,
         false -> {
             let vid: u64 = pending[plen - 1u64];
             let next_p: u64 = plen - 1u64;
             match vid < values.length {
-                false -> beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, next_p, fuel - 1u64),
+                false -> beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, next_p, rem_unseen),
                 true ->
                     match seen[vid] {
-                        true -> beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, next_p, fuel - 1u64),
-                        false -> {
-                            seen[vid] = true;
-                            let info: ValueReachInfo = values[vid];
-                            match info.is_unreached && !info.is_landed_literal {
-                                true -> true,
-                                false ->
-                                    match info.is_unreached {
-                                        true ->
-                                            beyond_rules_loop(
-                                                defs,
-                                                def_count,
-                                                terms,
-                                                within_ok,
-                                                values,
-                                                fact_uses,
-                                                use_count,
-                                                seen,
-                                                tstack,
-                                                pending,
-                                                next_p,
-                                                fuel - 1u64
-                                            ),
-                                        false -> {
-                                            let scan: DefScanResult = scan_value_defs(
-                                                vid,
-                                                defs,
-                                                0u64,
-                                                def_count,
-                                                terms,
-                                                within_ok,
-                                                values,
-                                                fact_uses,
-                                                use_count,
-                                                tstack,
-                                                pending,
-                                                next_p
-                                            );
-                                            match scan.beyond {
-                                                true -> true,
-                                                false ->
+                        true -> beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, next_p, rem_unseen),
+                        false ->
+                            match rem_unseen == 0u64 {
+                                true -> false,
+                                false -> {
+                                    seen[vid] = true;
+                                    let next_rem: u64 = rem_unseen - 1u64;
+                                    let info: ValueReachInfo = values[vid];
+                                    match info.is_unreached && !info.is_landed_literal {
+                                        true -> true,
+                                        false ->
+                                            match info.is_unreached {
+                                                true ->
                                                     beyond_rules_loop(
                                                         defs,
                                                         def_count,
@@ -589,14 +593,51 @@ machine beyond_rules_loop(
                                                         seen,
                                                         tstack,
                                                         pending,
-                                                        scan.pending_len,
-                                                        fuel - 1u64
-                                                    )
+                                                        next_p,
+                                                        next_rem
+                                                    ),
+                                                false -> {
+                                                    let scan: DefScanResult = scan_value_defs(
+                                                        vid,
+                                                        defs,
+                                                        0u64,
+                                                        def_count,
+                                                        terms,
+                                                        within_ok,
+                                                        values,
+                                                        fact_uses,
+                                                        use_count,
+                                                        tstack,
+                                                        pending,
+                                                        next_p
+                                                    );
+                                                    match scan.beyond {
+                                                        true -> true,
+                                                        false ->
+                                                            match (1048577u64 * next_rem + scan.pending_len) < (1048577u64 * rem_unseen + plen) {
+                                                                true ->
+                                                                    beyond_rules_loop(
+                                                                        defs,
+                                                                        def_count,
+                                                                        terms,
+                                                                        within_ok,
+                                                                        values,
+                                                                        fact_uses,
+                                                                        use_count,
+                                                                        seen,
+                                                                        tstack,
+                                                                        pending,
+                                                                        scan.pending_len,
+                                                                        next_rem
+                                                                    ),
+                                                                false -> false
+                                                            }
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
+                                }
                             }
-                        }
                     }
             }
         }
@@ -628,11 +669,19 @@ public machine beyond_rules(
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
 {
-    compute_within_rules(terms, term_count, within_ok);
-    zero_seen(seen, 0u64, values.length);
-    copy_u64_slice(goal_values, pending, 0u64, goal_value_count);
-    let fuel: u64 = pending.length;
-    beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, goal_value_count, fuel)
+    match tstack.length <= 1048576u64 && pending.length <= 1048576u64 {
+        false -> false,
+        true -> {
+            compute_within_rules(terms, term_count, within_ok);
+            zero_seen(seen, 0u64, values.length);
+            copy_u64_slice(goal_values, pending, 0u64, goal_value_count);
+            let init_rem: u64 = match values.length <= 1048576u64 {
+                true -> values.length,
+                false -> 1048576u64
+            };
+            beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, goal_value_count, init_rem)
+        }
+    }
 }
 
 machine copy_u64_slice(
