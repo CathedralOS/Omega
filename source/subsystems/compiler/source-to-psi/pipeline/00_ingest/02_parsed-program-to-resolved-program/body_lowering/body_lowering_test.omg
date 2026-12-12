@@ -1,9 +1,25 @@
 use expression_lowering.omg as el;
+use statement_lowering.omg as sl;
 
 public trait Stage02BodyLoweringTests {
     machine run()
         crashes? Trap
         terminates?;
+}
+
+machine assert_equal_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
 }
 
 machine assert_equal_u32(
@@ -145,4 +161,147 @@ public machine test_atomic_custody_and_operator_lowering()
     assert_equal_u32(|el|::lower_unary_operator_tag(9u8) as u32, |el|::OPERATOR_INVALID as u32);
     assert_equal_u32(|el|::lower_binary_operator_tag(|el|::BINARY_SUBTRACT) as u32, |el|::BINARY_SUBTRACT as u32);
     assert_equal_u32(|el|::lower_binary_operator_tag(40u8) as u32, |el|::OPERATOR_INVALID as u32);
+}
+
+// 5. Call dispatch classification and evidence-forwarding fast-path detection.
+public machine test_call_dispatch_and_evidence_forwarding()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let root_bind: |sl|::CallDispatchPlan = |sl|::classify_call_statement_lowering(|sl|::CallDispatchInput {
+        discards_result: false,
+        is_root_binding_candidate: true,
+        has_build_record_owner: false,
+        is_build_product_declaration: false,
+        target_is_static: false,
+        has_receiver_path: true,
+        has_ref_struct_params: false,
+        arg_count: 1u32
+    });
+    assert_equal_u8(root_bind.kind, |sl|::CALL_LOWER_ROOT_BINDING);
+    assert_equal_bool(root_bind.scan_ref_struct_args, false);
+
+    let static_eval: |sl|::CallDispatchPlan = |sl|::classify_call_statement_lowering(|sl|::CallDispatchInput {
+        discards_result: true,
+        is_root_binding_candidate: true,
+        has_build_record_owner: false,
+        is_build_product_declaration: false,
+        target_is_static: true,
+        has_receiver_path: false,
+        has_ref_struct_params: true,
+        arg_count: 2u32
+    });
+    assert_equal_u8(static_eval.kind, |sl|::CALL_LOWER_EVALUATE);
+    assert_equal_bool(static_eval.scan_ref_struct_args, false);
+
+    let ordinary_ref: |sl|::CallDispatchPlan = |sl|::classify_call_statement_lowering(|sl|::CallDispatchInput {
+        discards_result: false,
+        is_root_binding_candidate: false,
+        has_build_record_owner: true,
+        is_build_product_declaration: false,
+        target_is_static: false,
+        has_receiver_path: true,
+        has_ref_struct_params: true,
+        arg_count: 2u32
+    });
+    assert_equal_u8(ordinary_ref.kind, |sl|::CALL_LOWER_ORDINARY);
+    assert_equal_bool(ordinary_ref.scan_ref_struct_args, true);
+
+    let ordinary_no_ref: |sl|::CallDispatchPlan = |sl|::classify_call_statement_lowering(|sl|::CallDispatchInput {
+        discards_result: false,
+        is_root_binding_candidate: false,
+        has_build_record_owner: false,
+        is_build_product_declaration: false,
+        target_is_static: false,
+        has_receiver_path: true,
+        has_ref_struct_params: false,
+        arg_count: 2u32
+    });
+    assert_equal_u8(ordinary_no_ref.kind, |sl|::CALL_LOWER_ORDINARY);
+    assert_equal_bool(ordinary_no_ref.scan_ref_struct_args, false);
+
+    mutable evidence_ids: [u32; 2];
+    evidence_ids[0u64] = 11u32;
+    evidence_ids[1u64] = 22u32;
+    assert_equal_bool(|sl|::detect_evidence_forwarding(@evidence_ids[..], true, 11u32, true, 99u32), true);
+    assert_equal_bool(|sl|::detect_evidence_forwarding(@evidence_ids[..], true, 99u32, true, 22u32), true);
+    assert_equal_bool(|sl|::detect_evidence_forwarding(@evidence_ids[..], true, 88u32, true, 99u32), false);
+    assert_equal_bool(|sl|::detect_evidence_forwarding(@evidence_ids[..], false, 11u32, true, 22u32), false);
+    assert_equal_bool(|sl|::detect_evidence_forwarding(@evidence_ids[0u64..0u64], true, 11u32, true, 22u32), false);
+}
+
+// 6. Single-pass proof-output binding classification captures first runtime value and evidence count.
+public machine test_proof_output_binding_classification()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|sl|::ProofOutputBindingEntry; 4];
+    entries[0u64] = |sl|::ProofOutputBindingEntry { is_value_field: false, is_wildcard: false, binding_id: 1u32 };
+    entries[1u64] = |sl|::ProofOutputBindingEntry { is_value_field: true, is_wildcard: false, binding_id: 42u32 };
+    entries[2u64] = |sl|::ProofOutputBindingEntry { is_value_field: false, is_wildcard: true, binding_id: 99u32 };
+    entries[3u64] = |sl|::ProofOutputBindingEntry { is_value_field: false, is_wildcard: false, binding_id: 2u32 };
+
+    let plan: |sl|::ProofOutputPlan = |sl|::classify_proof_output_bindings(@entries[..], true);
+    assert_equal_bool(plan.has_runtime_value, true);
+    assert_equal_u32(plan.runtime_value_binding_id, 42u32);
+    assert_equal_u32(plan.added_evidence_count, 2u32);
+    assert_equal_u32(plan.lowered_statement_count, 2u32);
+
+    let wildcard_only: |sl|::ProofOutputPlan = |sl|::classify_proof_output_bindings(@entries[2u64..3u64], true);
+    assert_equal_bool(wildcard_only.has_runtime_value, false);
+    assert_equal_u32(wildcard_only.added_evidence_count, 0u32);
+    assert_equal_u32(wildcard_only.lowered_statement_count, 1u32);
+}
+
+// 7. Transition hoisting gates and record-schema alias/constraint chain peeling.
+public machine test_transition_hoisting_and_record_schema_chain()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    let uncond: |sl|::TransitionHoistingPlan = |sl|::plan_transition_lowering(false, 0u32, true, false, false);
+    assert_equal_bool(uncond.unconditional, true);
+    assert_equal_bool(uncond.hoist_target_operands, true);
+    assert_equal_bool(uncond.hoist_scalar_value_call_cmp, false);
+    assert_equal_bool(uncond.hoist_guard_indexed_reads, false);
+
+    let first_guard: |sl|::TransitionHoistingPlan = |sl|::plan_transition_lowering(false, 0u32, false, true, false);
+    assert_equal_bool(first_guard.unconditional, false);
+    assert_equal_bool(first_guard.hoist_scalar_value_call_cmp, true);
+    assert_equal_bool(first_guard.hoist_guard_indexed_reads, true);
+
+    let second_guard: |sl|::TransitionHoistingPlan = |sl|::plan_transition_lowering(true, 0u32, false, true, false);
+    assert_equal_bool(second_guard.hoist_scalar_value_call_cmp, false);
+    assert_equal_bool(second_guard.hoist_guard_indexed_reads, false);
+
+    mutable schema_nodes: [|sl|::SchemaTypeNode; 3];
+    schema_nodes[0u64] = |sl|::SchemaTypeNode {
+        kind: |sl|::SCHEMA_NODE_ALIAS,
+        child: 1u32,
+        symbol_valid: false,
+        symbol_is_trait: false
+    };
+    schema_nodes[1u64] = |sl|::SchemaTypeNode {
+        kind: |sl|::SCHEMA_NODE_CONSTRAINED,
+        child: 2u32,
+        symbol_valid: false,
+        symbol_is_trait: false
+    };
+    schema_nodes[2u64] = |sl|::SchemaTypeNode {
+        kind: |sl|::SCHEMA_NODE_GENERIC,
+        child: 0u32,
+        symbol_valid: true,
+        symbol_is_trait: true
+    };
+    assert_equal_bool(|sl|::is_record_schema_chain(@schema_nodes[..], 0u32), true);
+
+    schema_nodes[2u64] = |sl|::SchemaTypeNode {
+        kind: |sl|::SCHEMA_NODE_NAMED,
+        child: 0u32,
+        symbol_valid: true,
+        symbol_is_trait: false
+    };
+    assert_equal_bool(|sl|::is_record_schema_chain(@schema_nodes[..], 0u32), false);
 }

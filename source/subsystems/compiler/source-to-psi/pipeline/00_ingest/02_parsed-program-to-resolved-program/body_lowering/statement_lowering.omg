@@ -1,0 +1,207 @@
+// Stage 02 statement lowering: call dispatch classification, evidence forwarding
+// detection, single-pass proof-output binding classification, transition hoisting
+// plan, and record-schema wrapper peeling for Build owner checks.
+
+public const CALL_LOWER_ROOT_BINDING: u8 = 0u8;
+public const CALL_LOWER_EVALUATE: u8 = 1u8;
+public const CALL_LOWER_ORDINARY: u8 = 2u8;
+
+public const SCHEMA_NODE_ALIAS: u8 = 0u8;
+public const SCHEMA_NODE_CONSTRAINED: u8 = 1u8;
+public const SCHEMA_NODE_NAMED: u8 = 2u8;
+public const SCHEMA_NODE_GENERIC: u8 = 3u8;
+public const SCHEMA_NODE_OTHER: u8 = 4u8;
+
+public data CallDispatchInput [copy] {
+    discards_result: bool;
+    is_root_binding_candidate: bool;
+    has_build_record_owner: bool;
+    is_build_product_declaration: bool;
+    target_is_static: bool;
+    has_receiver_path: bool;
+    has_ref_struct_params: bool;
+    arg_count: u32;
+}
+
+public data CallDispatchPlan [copy] {
+    kind: u8;
+    scan_ref_struct_args: bool;
+}
+
+public data ProofOutputBindingEntry [copy] {
+    is_value_field: bool;
+    is_wildcard: bool;
+    binding_id: u32;
+}
+
+public data ProofOutputPlan [copy] {
+    has_runtime_value: bool;
+    runtime_value_binding_id: u32;
+    added_evidence_count: u32;
+    lowered_statement_count: u32;
+}
+
+public data TransitionHoistingPlan [copy] {
+    unconditional: bool;
+    hoist_target_operands: bool;
+    hoist_scalar_value_call_cmp: bool;
+    hoist_guard_indexed_reads: bool;
+}
+
+public data SchemaTypeNode [copy] {
+    kind: u8;
+    child: u32;
+    symbol_valid: bool;
+    symbol_is_trait: bool;
+}
+
+public machine classify_call_statement_lowering(
+    input: CallDispatchInput
+) -> CallDispatchPlan {
+    match !input.discards_result && input.is_root_binding_candidate && !input.has_build_record_owner {
+        true -> CallDispatchPlan { kind: CALL_LOWER_ROOT_BINDING, scan_ref_struct_args: false },
+        false ->
+            match input.is_build_product_declaration || (input.target_is_static && !input.has_receiver_path) {
+                true -> CallDispatchPlan { kind: CALL_LOWER_EVALUATE, scan_ref_struct_args: false },
+                false -> CallDispatchPlan {
+                        kind: CALL_LOWER_ORDINARY,
+                        scan_ref_struct_args: input.has_ref_struct_params && input.arg_count > 0u32
+                    }
+            }
+    }
+}
+
+machine scan_evidence_names(
+    evidence_name_ids: @[u32],
+    index: u64,
+    target_id: u32,
+    source_id: u32
+) -> bool
+    requires index <= evidence_name_ids.length
+    terminates by evidence_name_ids.length - index
+{
+    match index < evidence_name_ids.length {
+        false -> false,
+        true -> {
+            let entry: u32 = evidence_name_ids[index];
+            match entry == target_id || entry == source_id {
+                true -> true,
+                false -> scan_evidence_names(evidence_name_ids, index + 1u64, target_id, source_id)
+            }
+        }
+    }
+}
+
+public machine detect_evidence_forwarding(
+    evidence_name_ids: @[u32],
+    target_is_bare_name: bool,
+    target_id: u32,
+    source_is_bare_name: bool,
+    source_id: u32
+) -> bool {
+    match evidence_name_ids.length == 0u64 || !target_is_bare_name || !source_is_bare_name {
+        true -> false,
+        false -> scan_evidence_names(evidence_name_ids, 0u64, target_id, source_id)
+    }
+}
+
+machine classify_proof_outputs_loop(
+    entries: @[ProofOutputBindingEntry],
+    index: u64,
+    in_machine_body: bool,
+    has_runtime_value: bool,
+    runtime_binding_id: u32,
+    evidence_count: u32
+) -> ProofOutputPlan
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match index < entries.length {
+        false -> {
+            let stmt_count: u32 = match has_runtime_value {
+                true -> 2u32,
+                false -> 1u32
+            };
+            ProofOutputPlan {
+                has_runtime_value: has_runtime_value,
+                runtime_value_binding_id: runtime_binding_id,
+                added_evidence_count: evidence_count,
+                lowered_statement_count: stmt_count
+            }
+        },
+        true -> {
+            let entry: ProofOutputBindingEntry = entries[index];
+            let captures_runtime: bool = !has_runtime_value && entry.is_value_field && !entry.is_wildcard;
+            let next_has_runtime: bool = has_runtime_value || captures_runtime;
+            let next_runtime_id: u32 = match captures_runtime {
+                true -> entry.binding_id,
+                false -> runtime_binding_id
+            };
+            let next_evidence: u32 = match in_machine_body && !entry.is_value_field && !entry.is_wildcard {
+                true -> evidence_count +% 1u32,
+                false -> evidence_count
+            };
+            classify_proof_outputs_loop(entries, index + 1u64, in_machine_body, next_has_runtime, next_runtime_id, next_evidence)
+        }
+    }
+}
+
+public machine classify_proof_output_bindings(
+    entries: @[ProofOutputBindingEntry],
+    in_machine_body: bool
+) -> ProofOutputPlan {
+    classify_proof_outputs_loop(entries, 0u64, in_machine_body, false, 0u32, 0u32)
+}
+
+public machine plan_transition_lowering(
+    has_preceding_transition: bool,
+    pattern_count: u32,
+    guard_is_always: bool,
+    guard_hoists_operands: bool,
+    comparison_match_hoisted: bool
+) -> TransitionHoistingPlan {
+    let unconditional: bool = !has_preceding_transition && pattern_count == 0u32 && guard_is_always;
+    let guard_is_when: bool = !guard_is_always;
+    TransitionHoistingPlan {
+        unconditional: unconditional,
+        hoist_target_operands: unconditional,
+        hoist_scalar_value_call_cmp: guard_is_when && !has_preceding_transition,
+        hoist_guard_indexed_reads: guard_is_when && guard_hoists_operands && !comparison_match_hoisted && !has_preceding_transition
+    }
+}
+
+machine peel_record_schema_loop(
+    nodes: @[SchemaTypeNode],
+    current: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> false,
+                true -> {
+                    let node: SchemaTypeNode = nodes[idx];
+                    match node.kind == SCHEMA_NODE_ALIAS || node.kind == SCHEMA_NODE_CONSTRAINED {
+                        true -> peel_record_schema_loop(nodes, node.child, remaining - 1u64),
+                        false ->
+                            match node.kind == SCHEMA_NODE_NAMED || node.kind == SCHEMA_NODE_GENERIC {
+                                true -> node.symbol_valid && node.symbol_is_trait,
+                                false -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_record_schema_chain(
+    nodes: @[SchemaTypeNode],
+    root: u32
+) -> bool {
+    peel_record_schema_loop(nodes, root, nodes.length)
+}

@@ -299,15 +299,30 @@ mod statement_nodes {
                     syntax_trees.expressions.expression_handles(call.arguments),
                 )?;
                 let mut hoisted = Vec::new();
-                for offset in 0..arguments.count() {
-                    let argument =
-                        expression_table(lowerer).expression_handles(arguments)[offset as usize];
-                    if is_reference_struct_parameter_member(lowerer, argument) {
-                        let temp = hoist_into_temp(lowerer, argument, &mut hoisted);
-                        expression_table(lowerer)
-                            .set_expression_handle_at_offset(arguments, offset, temp);
+                if !lowerer.reference_struct_parameters.is_empty() {
+                    for offset in 0..arguments.count() {
+                        let argument = expression_table(lowerer).expression_handles(arguments)
+                            [offset as usize];
+                        if is_reference_struct_parameter_member(lowerer, argument) {
+                            let temp = hoist_into_temp(lowerer, argument, &mut hoisted);
+                            expression_table(lowerer)
+                                .set_expression_handle_at_offset(arguments, offset, temp);
+                        }
                     }
                 }
+                let machine_arguments = if call.machine_arguments.is_empty() {
+                    Box::default()
+                } else {
+                    let mut lowered_args = Vec::with_capacity(call.machine_arguments.len());
+                    for argument in &call.machine_arguments {
+                        lowered_args.push(lower_static_machine_argument(
+                            lowerer,
+                            syntax_trees,
+                            argument,
+                        )?);
+                    }
+                    lowered_args.into_boxed_slice()
+                };
                 let lowered_call = Call {
                     receiver_symbol: SymbolHandle::invalid(),
                     target_symbol: SymbolHandle::invalid(),
@@ -320,14 +335,7 @@ mod statement_nodes {
                         receiver,
                         lifetime_arguments: lower_names(syntax_trees, &call.lifetime_arguments)
                             .into_boxed_slice(),
-                        machine_arguments: call
-                            .machine_arguments
-                            .iter()
-                            .map(|argument| {
-                                lower_static_machine_argument(lowerer, syntax_trees, argument)
-                            })
-                            .collect::<Result<Vec<_>, _>>()?
-                            .into_boxed_slice(),
+                        machine_arguments,
                         arguments,
                         evidence_arguments: lower_names(syntax_trees, &call.evidence_arguments)
                             .into_boxed_slice(),
@@ -342,29 +350,26 @@ mod statement_nodes {
             }
             StatementNode::ProofOutputBindingStatement(binding) => {
                 let call = lower_statement_expression(lowerer, syntax_trees, binding.call)?;
-                let runtime_value = binding.bindings.iter().find(|binding| {
-                    binding.output_field.as_str(syntax_trees) == "value"
-                        && binding.binding.as_str(syntax_trees) != "_"
-                });
-                let bindings = binding
-                    .bindings
-                    .iter()
-                    .map(|binding| {
-                        if let Some(machine) = &mut lowerer.machine_body
-                            && binding.output_field.as_str(syntax_trees) != "value"
-                            && binding.binding.as_str(syntax_trees) != "_"
-                        {
-                            machine
-                                .evidence_names
-                                .push(binding.binding.as_str(syntax_trees).to_owned());
+                let mut runtime_value = None;
+                let mut selectors = Vec::with_capacity(binding.bindings.len());
+                for entry in &binding.bindings {
+                    let output_field_str = entry.output_field.as_str(syntax_trees);
+                    let binding_str = entry.binding.as_str(syntax_trees);
+                    if binding_str != "_" {
+                        if output_field_str == "value" {
+                            if runtime_value.is_none() {
+                                runtime_value = Some(entry);
+                            }
+                        } else if let Some(machine) = &mut lowerer.machine_body {
+                            machine.evidence_names.push(binding_str.to_owned());
                         }
-                        ProofOutputSelector {
-                            output_field: lower_name(syntax_trees, &binding.output_field),
-                            binding: lower_name(syntax_trees, &binding.binding),
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice();
+                    }
+                    selectors.push(ProofOutputSelector {
+                        output_field: lower_name(syntax_trees, &entry.output_field),
+                        binding: lower_name(syntax_trees, &entry.binding),
+                    });
+                }
+                let bindings = selectors.into_boxed_slice();
                 let mut lowered = Vec::with_capacity(usize::from(runtime_value.is_some()) + 1);
                 if let Some(runtime_value) = runtime_value {
                     lowered.push(Statement::LocalData(LocalData {
@@ -455,11 +460,11 @@ mod statement_nodes {
             StatementNode::Transition(transition) => {
                 let mut hoisted = Vec::new();
                 let outer_captures = lowerer.expression_match_captures.len();
-                let mut patterns = Vec::new();
-                for source in syntax_trees
+                let source_patterns = syntax_trees
                     .statements
-                    .transition_patterns(transition.patterns)
-                {
+                    .transition_patterns(transition.patterns);
+                let mut patterns = Vec::with_capacity(source_patterns.len());
+                for source in source_patterns {
                     let subject =
                         lower_statement_expression(lowerer, syntax_trees, source.subject)?;
                     let capture = expression_table(lowerer).insert_transition_subject(subject);
@@ -552,13 +557,10 @@ mod statement_nodes {
                     }
                 }
                 lowerer.expression_match_captures.truncate(outer_captures);
-                hoisted.push(Statement::Transition(Transition {
-                    source_guard: None,
-                    patterns: patterns.into_boxed_slice(),
-                    target,
-                    continuation,
-                    guard,
-                    proof_selectors: syntax_trees
+                let proof_selectors = if transition.proof_selectors.is_empty() {
+                    Box::default()
+                } else {
+                    syntax_trees
                         .statements
                         .outcome_proof_selectors(transition.proof_selectors)
                         .iter()
@@ -567,7 +569,15 @@ mod statement_nodes {
                             binding: lower_name(syntax_trees, &selector.binding),
                         })
                         .collect::<Vec<_>>()
-                        .into_boxed_slice(),
+                        .into_boxed_slice()
+                };
+                hoisted.push(Statement::Transition(Transition {
+                    source_guard: None,
+                    patterns: patterns.into_boxed_slice(),
+                    target,
+                    continuation,
+                    guard,
+                    proof_selectors,
                     exit: match transition.exit {
                         syntax::statement::TransitionExit::Ordinary => TransitionExit::Ordinary,
                         syntax::statement::TransitionExit::Crash(cause) => {
@@ -592,12 +602,17 @@ mod statement_nodes {
         target: syntax::expression::ExpressionHandle,
         source: syntax::expression::ExpressionHandle,
     ) -> Option<(&'syntax Identifier, &'syntax Identifier)> {
+        if evidence_names.is_empty() {
+            return None;
+        }
         let target = bare_syntax_name(syntax_trees, target)?;
         let source = bare_syntax_name(syntax_trees, source)?;
-        (evidence_names
+        let target_str = target.as_str(syntax_trees);
+        let source_str = source.as_str(syntax_trees);
+        evidence_names
             .iter()
-            .any(|name| name == target.as_str(syntax_trees) || name == source.as_str(syntax_trees)))
-        .then_some((target, source))
+            .any(|name| name == target_str || name == source_str)
+            .then_some((target, source))
     }
 
     fn bare_syntax_name(
@@ -644,6 +659,9 @@ mod statement_nodes {
         syntax_trees: &SyntaxTrees,
         expressions: &[syntax::expression::ExpressionHandle],
     ) -> Result<HandleSpan<crate::source_resolved::expression::ExpressionHandle>, Diagnostic> {
+        if expressions.is_empty() {
+            return Ok(HandleSpan::empty());
+        }
         let span = expression_table(lowerer).reserve_expression_handles(
             expressions
                 .len()
@@ -812,8 +830,9 @@ pub(crate) fn lower_block_value(
     use crate::source_resolved::expression::{
         ExpressionHandle, ExpressionNode, TableBlockExpression,
     };
-    let mut statements = Vec::new();
-    for statement in syntax_trees.statements.block_statements(block.statements) {
+    let source_statements = syntax_trees.statements.block_statements(block.statements);
+    let mut statements = Vec::with_capacity(source_statements.len());
+    for statement in source_statements {
         let lowered =
             lower_statement_handle(lowerer, syntax_trees, *statement, statements.len(), false)?;
         if let [Statement::RootBinding(binding)] = lowered.as_slice() {
@@ -844,12 +863,16 @@ pub(crate) fn lower_block_value(
     } else {
         ExpressionHandle::invalid()
     };
-    let statements = lowerer
-        .symbol_resolved_trees
-        .tables
-        .declarations
-        .state_statements
-        .insert_many(statements);
+    let statements = if statements.is_empty() {
+        arena::HandleSpan::empty()
+    } else {
+        lowerer
+            .symbol_resolved_trees
+            .tables
+            .declarations
+            .state_statements
+            .insert_many(statements)
+    };
     Ok(
         expression_table(lowerer).insert(ExpressionNode::Block(TableBlockExpression {
             statements,
