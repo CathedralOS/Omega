@@ -1,0 +1,8 @@
+use declared_types_test.omg as dttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_declared_types" };
+    _ = builder.tests.group::<|dttest|::DeclaredTypesTests::run>();
+}

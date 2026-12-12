@@ -100,20 +100,19 @@ impl<'a> Bindings<'a> {
 
     fn lifetime(&mut self, name: &Identifier, callable_scope: Option<(&SignatureInputs, usize)>) {
         let templates = self.templates;
-        if callable_scope
-            .is_some_and(|(inputs, scope)| inputs.hides_lifetime(scope, name.as_str(templates)))
-        {
+        let name_str = name.as_str(templates);
+        if callable_scope.is_some_and(|(inputs, scope)| inputs.hides_lifetime(scope, name_str)) {
             return;
         }
         if let Some(position) = self
             .alias
             .lifetime_parameters
             .iter()
-            .position(|parameter| parameter.as_str(templates) == name.as_str(templates))
+            .position(|parameter| parameter.as_str(templates) == name_str)
         {
             self.lifetime_uses.push((
                 name.source_span(),
-                name.as_str(templates).to_owned(),
+                name_str.to_owned(),
                 self.lifetimes[position].clone(),
             ));
         } else {
@@ -137,25 +136,25 @@ impl<'a> Bindings<'a> {
             } else if operand
                 && part.application.is_none()
                 && part.evidence_projection.is_none()
+                && !self.alias.type_parameters.is_empty()
                 && let [name] = part.path.as_ref()
-                && !proof_bindings
-                    .iter()
-                    .any(|proof| proof == name.as_str(templates))
-                && !callable_scope
-                    .is_some_and(|(inputs, scope)| inputs.hides_type(scope, name.as_str(templates)))
-                && let Some(position) = templates
-                    .items
-                    .type_parameters(self.alias.type_parameters)
-                    .iter()
-                    .position(|parameter| {
-                        parameter.name.as_str(templates) == name.as_str(templates)
-                    })
             {
-                self.static_name_uses.push((
-                    name.source_span(),
-                    name.as_str(templates).to_owned(),
-                    self.arguments[position],
-                ));
+                let name_str = name.as_str(templates);
+                if !proof_bindings.iter().any(|proof| proof == name_str)
+                    && !callable_scope
+                        .is_some_and(|(inputs, scope)| inputs.hides_type(scope, name_str))
+                    && let Some(position) = templates
+                        .items
+                        .type_parameters(self.alias.type_parameters)
+                        .iter()
+                        .position(|parameter| parameter.name.as_str(templates) == name_str)
+                {
+                    self.static_name_uses.push((
+                        name.source_span(),
+                        name_str.to_owned(),
+                        self.arguments[position],
+                    ));
+                }
             }
             if let Some(application) = &part.application {
                 for region in &application.lifetime_arguments {
@@ -182,17 +181,26 @@ impl<'a> Bindings<'a> {
         let templates = self.templates;
         let mut expressions = crate::tables::HandleSet::new();
         collect_expression_handles(templates, root, &mut expressions);
+        if expressions.is_empty() {
+            return Vec::new();
+        }
         let proofs = super::static_operands::proof_bindings(templates, &expressions);
         let mut expressions = expressions.into_iter().collect::<Vec<_>>();
-        expressions.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+        if expressions.len() > 1 {
+            expressions.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+        }
         let parameters = templates.items.type_parameters(self.alias.type_parameters);
         let mut children = Vec::new();
         for expression in expressions {
             let node = templates.expressions.expression(expression);
-            let proof_bindings = proofs
-                .get(&expression)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+            let proof_bindings = if proofs.is_empty() {
+                &[]
+            } else {
+                proofs
+                    .get(&expression)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+            };
             if let ExpressionNode::Call(call) = node {
                 for argument in &call.machine_arguments {
                     self.static_operand(
@@ -281,21 +289,21 @@ impl<'a> Bindings<'a> {
         for application in templates.type_references.type_alias_applications(reference) {
             self.reference(application.application, callable_scope);
         }
-        let children = match templates.type_references.type_reference(reference) {
+        match templates.type_references.type_reference(reference) {
             TypeReferenceNode::Named(name) => {
-                if !callable_scope
-                    .is_some_and(|(inputs, scope)| inputs.hides_type(scope, name.as_str(templates)))
-                    && let Some(position) = templates
-                        .items
-                        .type_parameters(self.alias.type_parameters)
-                        .iter()
-                        .position(|parameter| {
-                            parameter.name.as_str(templates) == name.as_str(templates)
-                        })
-                {
-                    self.types.push((reference, self.arguments[position]));
+                if !self.alias.type_parameters.is_empty() {
+                    let name_str = name.as_str(templates);
+                    if !callable_scope
+                        .is_some_and(|(inputs, scope)| inputs.hides_type(scope, name_str))
+                        && let Some(position) = templates
+                            .items
+                            .type_parameters(self.alias.type_parameters)
+                            .iter()
+                            .position(|parameter| parameter.name.as_str(templates) == name_str)
+                    {
+                        self.types.push((reference, self.arguments[position]));
+                    }
                 }
-                Vec::new()
             }
             TypeReferenceNode::Reference {
                 referee,
@@ -305,7 +313,7 @@ impl<'a> Bindings<'a> {
                 if let Some(region) = region {
                     self.lifetime(region, callable_scope);
                 }
-                vec![*referee]
+                self.reference(*referee, callable_scope);
             }
             TypeReferenceNode::Generic {
                 lifetime_arguments,
@@ -315,70 +323,75 @@ impl<'a> Bindings<'a> {
                 for region in lifetime_arguments {
                     self.lifetime(region, callable_scope);
                 }
-                templates
-                    .type_references
-                    .type_reference_handles(*arguments)
-                    .to_vec()
+                for &child in templates.type_references.type_reference_handles(*arguments) {
+                    self.reference(child, callable_scope);
+                }
             }
             TypeReferenceNode::StaticSelection(path) => {
                 let mut children = Vec::new();
                 self.static_operand(path, false, &[], callable_scope, &mut children);
-                children
+                for child in children {
+                    self.reference(child, callable_scope);
+                }
             }
             TypeReferenceNode::ConstExpression(expression) => {
-                self.expression(*expression, callable_scope)
+                for child in self.expression(*expression, callable_scope) {
+                    self.reference(child, callable_scope);
+                }
             }
             TypeReferenceNode::Constrained {
                 base_type,
                 constraints,
             } => {
-                let mut children = vec![*base_type];
+                self.reference(*base_type, callable_scope);
                 for constraint in templates.type_references.constraints(*constraints) {
                     if let syntax_trees::types::TypeConstraintNode::Domain(domain) = constraint {
-                        children.extend_from_slice(
-                            templates
-                                .type_references
-                                .type_reference_handles(domain.arguments),
-                        );
+                        for &child in templates
+                            .type_references
+                            .type_reference_handles(domain.arguments)
+                        {
+                            self.reference(child, callable_scope);
+                        }
                     }
                 }
-                children
             }
             TypeReferenceNode::FixedArray {
                 element_type,
                 length,
             } => {
-                let mut children = vec![*element_type];
+                self.reference(*element_type, callable_scope);
                 match length {
                     syntax_trees::types::FixedArrayLength::Expression(reference) => {
-                        children.push(*reference)
+                        self.reference(*reference, callable_scope);
                     }
-                    syntax_trees::types::FixedArrayLength::ConstParameter(name) => {
-                        if !callable_scope.is_some_and(|(inputs, scope)| {
-                            inputs.hides_value(scope, name.as_str(templates))
-                        }) && let Some(position) = templates
-                            .items
-                            .type_parameters(self.alias.type_parameters)
-                            .iter()
-                            .position(|parameter| {
-                                parameter.name.as_str(templates) == name.as_str(templates)
-                            })
+                    syntax_trees::types::FixedArrayLength::ConstParameter(name)
+                        if !self.alias.type_parameters.is_empty() =>
+                    {
+                        let name_str = name.as_str(templates);
+                        if !callable_scope
+                            .is_some_and(|(inputs, scope)| inputs.hides_value(scope, name_str))
+                            && let Some(position) = templates
+                                .items
+                                .type_parameters(self.alias.type_parameters)
+                                .iter()
+                                .position(|parameter| parameter.name.as_str(templates) == name_str)
                         {
                             self.static_name_uses.push((
                                 name.source_span(),
-                                name.as_str(templates).to_owned(),
+                                name_str.to_owned(),
                                 self.arguments[position],
                             ));
                         }
                     }
                     _ => {}
                 }
-                children
             }
             TypeReferenceNode::Callable { signature } => {
                 let inputs =
                     SignatureInputs::of(templates, templates.items.state_signature(*signature));
-                let mut children = inputs.types.clone();
+                for &(scope, child) in &inputs.types {
+                    self.reference(child, Some((&inputs, scope)));
+                }
                 for &(scope, expression) in &inputs.expressions {
                     let prior_unresolved = self.unresolved.len();
                     let references = self.expression(expression, Some((&inputs, scope)));
@@ -388,18 +401,15 @@ impl<'a> Bindings<'a> {
                         self.declaration_references
                             .push(templates.expressions.source_span(reference));
                     }
-                    children.extend(references.into_iter().map(|reference| (scope, reference)));
+                    for child in references {
+                        self.reference(child, Some((&inputs, scope)));
+                    }
                 }
-                for (scope, child) in children {
-                    self.reference(child, Some((&inputs, scope)));
-                }
-                Vec::new()
             }
-            TypeReferenceNode::Slice { element_type } => vec![*element_type],
-            _ => Vec::new(),
-        };
-        for child in children {
-            self.reference(child, callable_scope);
+            TypeReferenceNode::Slice { element_type } => {
+                self.reference(*element_type, callable_scope);
+            }
+            _ => {}
         }
     }
 }
@@ -408,6 +418,9 @@ fn supplied_expressions(
     arguments: &[TypeReferenceHandle],
     uses: &[(ExpressionHandle, usize)],
 ) -> Result<Vec<(ExpressionHandle, ExpressionHandle)>, Diagnostic> {
+    if uses.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut actuals = vec![None; arguments.len()];
     let mut substitutions = Vec::with_capacity(uses.len());
     for &(source, position) in uses {
@@ -429,8 +442,8 @@ fn supplied_expressions(
                 )
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid));
             }
-            let expression = match syntax.type_references.type_reference(argument).clone() {
-                TypeReferenceNode::ConstExpression(expression) => expression,
+            let expression = match syntax.type_references.type_reference(argument) {
+                TypeReferenceNode::ConstExpression(expression) => *expression,
                 TypeReferenceNode::Named(name) => {
                     let span = name.source_span();
                     let members = name
