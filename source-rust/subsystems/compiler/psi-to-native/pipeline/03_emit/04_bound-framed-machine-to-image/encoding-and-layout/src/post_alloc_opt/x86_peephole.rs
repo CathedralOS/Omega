@@ -183,8 +183,9 @@ pub(super) fn optimize_x86_64_region(
             && let Some((src, dst)) = match_mov_r64_r64(&region[i].bytes)
             && src != dst
             && dst != 4
-            && is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end)
-            && let Some(rewritten) = try_fold_mov_r64_into_next(&region[j].bytes, src, dst)
+            && let Some((rewritten, overwrites_dst)) =
+                try_fold_mov_r64_into_next(&region[j].bytes, src, dst)
+            && (overwrites_dst || is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end))
         {
             region[i].bytes.clear();
             region[j].bytes = rewritten;
@@ -969,19 +970,51 @@ fn try_fold_mov_and_alu_to_lea(bytes: &[u8], src: u8, dst: u8) -> Option<Vec<u8>
 }
 
 /// Forward-fold `mov %src, %dst` into the immediately following instruction `bytes`
-/// (caller has verified `src != dst`, `dst != 4`, and `dst` is dead after `bytes`).
-/// Returns `Some(new_bytes)` (possibly empty if `mov %dst, %src` cancels out).
-fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<Vec<u8>> {
+/// (caller has verified `src != dst` and `dst != 4`).
+/// Returns `Some((new_bytes, overwrites_dst))`, where `overwrites_dst == true` means
+/// `new_bytes` overwrites `%dst` itself so the caller does not need `%dst` to be dead
+/// after `new_bytes`.
+fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(Vec<u8>, bool)> {
     // 1. `mov %src, %dst; mov %dst, %c` -> `mov %src, %c` (or empty if `src == c`).
     if let Some((next_src, next_dst)) = match_mov_r64_r64(bytes)
         && next_src == dst
     {
-        return Some(if src == next_dst {
-            Vec::new()
-        } else {
-            encode_mov_r64_r64(src, next_dst)
-        });
+        return Some((
+            if src == next_dst {
+                Vec::new()
+            } else {
+                encode_mov_r64_r64(src, next_dst)
+            },
+            false,
+        ));
     }
+
+    // 1b. VEX SIMD memory op reading `%dst` in its base/index addressing mode:
+    //     `mov %src, %dst; vmov*/vpmadd*/vpadd* ...(%dst)...` -> substitute `%dst -> %src`.
+    if matches!(bytes.first(), Some(0xc4 | 0xc5))
+        && let Some(mut vex) = VexPrefix::parse(bytes)
+        && let Some(expected_imm) = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode)
+        && let Some((reg_low, cur_addr, end)) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)
+        && end + usize::from(expected_imm) == bytes.len()
+        && let Some(new_addr) = cur_addr.replace_gpr(dst, src)
+    {
+        vex.x = new_addr.rex_x;
+        vex.b = new_addr.rex_b;
+        let mut out = Vec::with_capacity(bytes.len() + 3);
+        vex.emit(&mut out);
+        new_addr.emit(reg_low, &mut out);
+        if expected_imm > 0 {
+            out.extend_from_slice(&bytes[end..]);
+        }
+        return Some((out, false));
+    }
+
+    // 2. Scalar memory ops using `%dst` in their addressing mode (or as the stored
+    //    value of `mov %dst, mem`).
+    if let Some(res) = try_fold_mov_r64_into_scalar_mem_op(bytes, src, dst) {
+        return Some(res);
+    }
+
     if bytes.len() < 3 {
         return None;
     }
@@ -995,23 +1028,6 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<Vec<u8>>
     let op = bytes[1];
     let modrm = bytes[2];
 
-    // 2. `mov %src, %dst; mov %dst, mem` (`REX.W 0x89 /r`, `mod != 3`) when `mem` does not read `dst`.
-    if op == 0x89 && (modrm >> 6) != 3 {
-        let (reg_low, addr, end) = MemAddr::parse(bytes, 2, rex_x, rex_b)?;
-        if end == bytes.len()
-            && (reg_low | (rex_r << 3)) == dst
-            && (addr.gpr_reads() & (1u16 << dst)) == 0
-        {
-            let new_rex = 0x48 | (((src >> 3) & 1) << 2) | (rex_x << 1) | rex_b;
-            let mut out = Vec::with_capacity(bytes.len());
-            out.push(new_rex);
-            out.push(0x89);
-            addr.emit(src & 7, &mut out);
-            return Some(out);
-        }
-        return None;
-    }
-
     if (modrm >> 6) != 3 || rex_x != 0 {
         return None;
     }
@@ -1024,7 +1040,7 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<Vec<u8>>
         let new_rm = if rm == dst { src } else { rm };
         let new_rex = 0x48 | (((new_reg >> 3) & 1) << 2) | ((new_rm >> 3) & 1);
         let new_modrm = 0xc0 | ((new_reg & 7) << 3) | (new_rm & 7);
-        return Some(vec![new_rex, op, new_modrm]);
+        return Some((vec![new_rex, op, new_modrm], false));
     }
 
     // 4. `cmp $imm, %dst` (`0x83 /7`, `0x81 /7`) or `test $imm32, %dst` (`0xf7 /0`).
@@ -1036,7 +1052,7 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<Vec<u8>>
         let mut out = bytes.to_vec();
         out[0] = 0x48 | ((src >> 3) & 1);
         out[2] = (modrm & 0xf8) | (src & 7);
-        return Some(out);
+        return Some((out, false));
     }
 
     // 5. 64-bit reg-reg ALU (`add`/`or`/`and`/`sub`/`xor`): substitute non-destination source `dst -> src`.
@@ -1046,19 +1062,105 @@ fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<Vec<u8>>
             0x01 | 0x09 | 0x21 | 0x29 | 0x31 if reg == dst && rm != dst => {
                 let new_rex = 0x48 | (((src >> 3) & 1) << 2) | ((rm >> 3) & 1);
                 let new_modrm = 0xc0 | ((src & 7) << 3) | (rm & 7);
-                return Some(vec![new_rex, op, new_modrm]);
+                return Some((vec![new_rex, op, new_modrm], false));
             }
             // `op r64, r/m64`: writes `reg`, reads `reg` and `rm`.
             0x03 | 0x0b | 0x23 | 0x2b | 0x33 if rm == dst && reg != dst => {
                 let new_rex = 0x48 | (((reg >> 3) & 1) << 2) | ((src >> 3) & 1);
                 let new_modrm = 0xc0 | ((reg & 7) << 3) | (src & 7);
-                return Some(vec![new_rex, op, new_modrm]);
+                return Some((vec![new_rex, op, new_modrm], false));
             }
             _ => {}
         }
     }
 
     None
+}
+
+/// Forward-fold `mov %src, %dst` into a scalar memory op (load, store, `lea`,
+/// `movzx`/`movsx`/`movslq`, or mem-reg ALU/`cmp`).
+/// Substitutes `%dst -> %src` in the memory addressing mode and (for `mov %dst, mem`)
+/// in the stored value register.
+fn try_fold_mov_r64_into_scalar_mem_op(bytes: &[u8], src: u8, dst: u8) -> Option<(Vec<u8>, bool)> {
+    let mut idx = 0usize;
+    let has_66 = bytes.first().copied() == Some(0x66);
+    if has_66 {
+        idx += 1;
+    }
+    let (had_rex, rex_w, rex_r, rex_x, rex_b) = if let Some(&b) = bytes.get(idx)
+        && (b & 0xf0) == 0x40
+    {
+        idx += 1;
+        (true, (b >> 3) & 1, (b >> 2) & 1, (b >> 1) & 1, b & 1)
+    } else {
+        (false, 0, 0, 0, 0)
+    };
+    let op_start = idx;
+    let op1 = *bytes.get(idx)?;
+    let (op_len, is_load_or_lea, is_mov64_store, is_8bit_reg) = match op1 {
+        // `mov r/m, r` (load), `lea r/m, r`, `movslq r/m32, r64`
+        0x8b | 0x8d | 0x63 => (1, true, false, false),
+        // `mov r, r/m` (store)
+        0x89 => (1, false, !has_66 && rex_w == 1, false),
+        // `mov r8, r/m8` (store) / `mov r/m8, r8` (load — partial write, doesn't overwrite full 64b)
+        0x88 | 0x8a => (1, false, false, true),
+        // `add`/`or`/`and`/`sub`/`xor`/`cmp` with memory operand
+        0x01 | 0x03 | 0x09 | 0x0b | 0x21 | 0x23 | 0x29 | 0x2b | 0x31 | 0x33 | 0x39 | 0x3b => {
+            (1, false, false, false)
+        }
+        // `movzbl`/`movzwl`/`movsbl`/`movswl` (`0x0f 0xb6/0xb7/0xbe/0xbf`)
+        0x0f => {
+            let op2 = *bytes.get(idx + 1)?;
+            if matches!(op2, 0xb6 | 0xb7 | 0xbe | 0xbf) {
+                (2, true, false, false)
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    let modrm_idx = idx + op_len;
+    let (reg_low, cur_addr, end) = MemAddr::parse(bytes, modrm_idx, rex_x, rex_b)?;
+    if end != bytes.len() {
+        return None;
+    }
+    let reg_full = reg_low | (rex_r << 3);
+
+    // For 8-bit ops without REX, `reg_low >= 4` refers to `ah`/`ch`/`dh`/`bh` which
+    // would change meaning if we added a REX prefix.
+    if is_8bit_reg && !had_rex && reg_low >= 4 {
+        return None;
+    }
+
+    let addr_replaced = cur_addr.replace_gpr(dst, src);
+    let store_val_replaced = is_mov64_store && reg_full == dst;
+    if addr_replaced.is_none() && !store_val_replaced {
+        return None;
+    }
+    // If `reg_full == dst` is read (or partially written, preserving upper bits of `dst`)
+    // and we did not also replace it with `src`, we cannot delete `mov %src, %dst`.
+    if reg_full == dst && !store_val_replaced && (!is_load_or_lea || has_66) {
+        return None;
+    }
+    let new_addr = addr_replaced.unwrap_or(cur_addr);
+    let new_reg = if store_val_replaced { src } else { reg_full };
+
+    // A full 32-bit or 64-bit load/lea whose destination register IS `dst` overwrites
+    // all 64 bits of `dst`, so `dst` does not need to be dead afterward.
+    let overwrites_dst = is_load_or_lea && !has_66 && new_reg == dst;
+
+    let new_rex_r = (new_reg >> 3) & 1;
+    let new_rex = 0x40 | (rex_w << 3) | (new_rex_r << 2) | (new_addr.rex_x << 1) | new_addr.rex_b;
+    let mut out = Vec::with_capacity(bytes.len() + 3);
+    if has_66 {
+        out.push(0x66);
+    }
+    if new_rex != 0x40 || (is_8bit_reg && had_rex) {
+        out.push(new_rex);
+    }
+    out.extend_from_slice(&bytes[op_start..modrm_idx]);
+    new_addr.emit(new_reg & 7, &mut out);
+    Some((out, overwrites_dst))
 }
 
 /// Match `mov r32, 0` (`b8..bf 00 00 00 00`, `41 b8..bf 00 00 00 00`) or
@@ -1243,6 +1345,78 @@ impl MemAddr {
         } else {
             let base = self.rm_low | (self.rex_b << 3);
             1u16 << base
+        }
+    }
+
+    /// Replace every occurrence of GPR `from` (`0..15`) in this addressing mode's
+    /// base and/or index register with `to`. Returns `None` if `from` does not appear
+    /// or if substituting `to` into a SIB index would require `%rsp` (`to == 4`).
+    fn replace_gpr(&self, from: u8, to: u8) -> Option<Self> {
+        if let Some(sib) = self.sib {
+            let scale = sib & 0xc0;
+            let base_low = sib & 7;
+            let index_low = (sib >> 3) & 7;
+            let has_base = !(self.mod_bits == 0 && base_low == 5);
+            let old_base = base_low | (self.rex_b << 3);
+            let old_index = index_low | (self.rex_x << 3);
+            let has_index = old_index != 4;
+
+            let replace_base = has_base && old_base == from;
+            let replace_index = has_index && old_index == from;
+            if !replace_base && !replace_index {
+                return None;
+            }
+            if replace_index && to == 4 {
+                return None;
+            }
+            let new_base = if replace_base { to } else { old_base };
+            let new_index = if replace_index { to } else { old_index };
+            let new_rex_b = if has_base {
+                (new_base >> 3) & 1
+            } else {
+                self.rex_b
+            };
+            let new_rex_x = if has_index { (new_index >> 3) & 1 } else { 0 };
+            let new_base_low = if has_base { new_base & 7 } else { 5 };
+            let new_index_low = if has_index { new_index & 7 } else { 4 };
+            let new_sib = scale | (new_index_low << 3) | new_base_low;
+            let (mod_bits, disp_len, disp) = if has_base && new_base_low == 5 && self.mod_bits == 0
+            {
+                (1u8, 1u8, [0u8; 4])
+            } else {
+                (self.mod_bits, self.disp_len, self.disp)
+            };
+            Some(Self {
+                rex_x: new_rex_x,
+                rex_b: new_rex_b,
+                mod_bits,
+                rm_low: 4,
+                sib: Some(new_sib),
+                disp_len,
+                disp,
+            })
+        } else {
+            let old_base = self.rm_low | (self.rex_b << 3);
+            if old_base != from {
+                return None;
+            }
+            let new_base_low = to & 7;
+            let new_rex_b = (to >> 3) & 1;
+            let sib = if new_base_low == 4 { Some(0x24) } else { None };
+            let (mod_bits, disp_len, disp) = if new_base_low == 5 && self.mod_bits == 0 {
+                (1u8, 1u8, [0u8; 4])
+            } else {
+                (self.mod_bits, self.disp_len, self.disp)
+            };
+            Some(Self {
+                rex_x: 0,
+                rex_b: new_rex_b,
+                mod_bits,
+                rm_low: new_base_low,
+                sib,
+                disp_len,
+                disp,
+            })
         }
     }
 
@@ -1747,6 +1921,24 @@ fn try_fold_mov_into_alu_or_cmp(
     let rex_b = rex & 1;
     let reg = ((modrm >> 3) & 7) | (rex_r << 3);
     let rm = (modrm & 7) | (rex_b << 3);
+
+    // `mov mem, %tmp; test %tmp, %tmp` -> `cmp $0, mem` (`0x83 /7 0x00`), which sets
+    // ZF/SF/PF/CF=0/OF=0 identically to `test %tmp, %tmp` when `%tmp` is dead after.
+    if op == 0x85 && reg == load.dst && rm == load.dst {
+        if !is_gpr_dead_from(region, j + 1, load.dst, live_gpr_at_end) {
+            return None;
+        }
+        let new_rex_w = u8::from(load.is_64);
+        let new_rex = 0x40 | (new_rex_w << 3) | (load.addr.rex_x << 1) | load.addr.rex_b;
+        let mut out = Vec::with_capacity(10);
+        if new_rex != 0x40 {
+            out.push(new_rex);
+        }
+        out.push(0x83);
+        load.addr.emit(7, &mut out);
+        out.push(0x00);
+        return Some(out);
+    }
 
     // Determine (lhs/dst, rhs/src) in `lhs OP rhs`.
     let (lhs, rhs) = match op {

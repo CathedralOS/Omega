@@ -206,8 +206,6 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         _ => return CallBoundaryPlan::empty(),
     };
 
-    // Quick check: if the function has no calls/heavy-clobbers at all, neither
-    // call-boundary splitting nor call-free loop hoisting around calls applies.
     let mut first_clobber: Vec<Option<usize>> = vec![None; block_count];
     let mut block_has_clobber: Vec<bool> = vec![false; block_count];
     let mut any_clobber = false;
@@ -226,9 +224,6 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
             block_has_clobber[b] = true;
             any_clobber = true;
         }
-    }
-    if !any_clobber {
-        return CallBoundaryPlan::empty();
     }
 
     // Build CFG adjacency and predecessor lists.
@@ -284,7 +279,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     // Retain uses of `register` in strictly call-free blocks reachable from
     // `(def_block, def_start_idx)` without passing through any call/heavy-clobber,
     // whenever `register` actually has at least one post-clobber reloaded use.
-    if !def_is_fixed && victim.entry_fixed_view.is_none() {
+    if any_clobber && !def_is_fixed && victim.entry_fixed_view.is_none() {
         let mut call_free_entry = vec![false; block_count];
         let mut via_clobber_entry = vec![false; block_count];
         let mut queue: Vec<usize> = Vec::new();
@@ -484,10 +479,39 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         }
     }
 
-    let mut candidate_loops: Vec<(usize, Vec<usize>)> = Vec::new();
+    // Compute per-block natural-loop nesting depth so we never hoist a reload
+    // into a preheader at equal or greater loop nesting depth (e.g. a sibling
+    // loop whose exit feeds this loop).
+    let mut block_loop_depth = vec![0u32; block_count];
     let mut seen_stamp = vec![0u32; block_count];
     let mut stamp = 0u32;
     let mut stack: Vec<usize> = Vec::new();
+    for (header, latches) in latches_by_header.iter().enumerate() {
+        if latches.is_empty() {
+            continue;
+        }
+        stamp += 1;
+        seen_stamp[header] = stamp;
+        block_loop_depth[header] += 1;
+        for &latch in latches {
+            if seen_stamp[latch] != stamp {
+                seen_stamp[latch] = stamp;
+                block_loop_depth[latch] += 1;
+                stack.push(latch);
+            }
+        }
+        while let Some(node) = stack.pop() {
+            for &pred in &preds[node] {
+                if seen_stamp[pred] != stamp {
+                    seen_stamp[pred] = stamp;
+                    block_loop_depth[pred] += 1;
+                    stack.push(pred);
+                }
+            }
+        }
+    }
+
+    let mut candidate_loops: Vec<(usize, Vec<usize>)> = Vec::new();
     for (header, latches) in latches_by_header.iter().enumerate() {
         if latches.is_empty() || block_has_clobber[header] || header == def_block {
             continue;
@@ -527,23 +551,70 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         if !loop_valid {
             continue;
         }
-        // Require a unique non-loop predecessor `P` for `header`, dominated by `def_block`.
-        let mut preheader: Option<usize> = None;
-        let mut unique = true;
+        // Find a valid call-free hoisting preheader for `header`:
+        // - If `header` has a unique non-loop predecessor `P`, use `P`.
+        // - If `header` has multiple non-loop predecessors, use `idom(header)`
+        //   when every intermediate block on paths from `idom(header)` to
+        //   `header`'s non-loop predecessors is call-free (so the hoisted reload
+        //   at the end of `idom(header)` never crosses a call before entering `L`).
+        let mut non_loop_preds: Vec<usize> = Vec::new();
         for &pred in &preds[header] {
-            if seen_stamp[pred] == stamp {
+            if seen_stamp[pred] != stamp {
+                non_loop_preds.push(pred);
+            }
+        }
+        if non_loop_preds.is_empty() {
+            continue;
+        }
+        let preheader = if non_loop_preds.len() == 1 {
+            let p = non_loop_preds[0];
+            if !dominance.dominates(def_block, p) {
                 continue;
             }
-            if preheader.is_some() {
-                unique = false;
-                break;
+            p
+        } else {
+            // Find immediate dominator of `header` (deepest strict dominator).
+            let mut idom: Option<usize> = None;
+            for (d, &seen) in seen_stamp.iter().enumerate() {
+                if d == header || seen == stamp || !dominance.dominates(d, header) {
+                    continue;
+                }
+                if idom.is_none_or(|cur| dominance.dominates(cur, d)) {
+                    idom = Some(d);
+                }
             }
-            preheader = Some(pred);
-        }
-        let Some(preheader) = preheader else {
-            continue;
+            let Some(idom) = idom else {
+                continue;
+            };
+            if !dominance.dominates(def_block, idom) {
+                continue;
+            }
+            // Verify every intermediate block between `idom` (exclusive) and
+            // `non_loop_preds` (inclusive) is call-free.
+            let mut walk_seen = vec![false; block_count];
+            let mut walk_stack = non_loop_preds;
+            let mut path_call_free = true;
+            while let Some(b) = walk_stack.pop() {
+                if b == idom || walk_seen[b] {
+                    continue;
+                }
+                walk_seen[b] = true;
+                if block_has_clobber[b] || !dominance.dominates(idom, b) {
+                    path_call_free = false;
+                    break;
+                }
+                for &p in &preds[b] {
+                    if p != idom && !walk_seen[p] {
+                        walk_stack.push(p);
+                    }
+                }
+            }
+            if !path_call_free {
+                continue;
+            }
+            idom
         };
-        if !unique || !dominance.dominates(def_block, preheader) {
+        if block_loop_depth[preheader] >= block_loop_depth[header] {
             continue;
         }
         // Verify at least one hoistable reloaded use exists inside `members`.

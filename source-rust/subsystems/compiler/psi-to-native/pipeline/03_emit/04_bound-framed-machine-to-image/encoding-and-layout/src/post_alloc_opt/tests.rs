@@ -1932,3 +1932,79 @@ fn x86_peephole_folds_mov_plus_alu_into_three_address_lea_when_flags_dead() {
     optimize_function_fragment(&mut f6, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f6.bytes, f6_before);
 }
+
+#[test]
+fn x86_peephole_folds_mov_into_mem_addressing_and_mov_mem_test_to_cmp_zero() {
+    // 1. VEX memory op base replacement with 2-byte -> 3-byte VEX promotion:
+    //    `mov %r9, %rax; vmovups 0x20(%rax), %ymm0; xor %eax, %eax`
+    //    -> `vmovups 0x20(%r9), %ymm0; xor %eax, %eax`.
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x4c, 0x89, 0xc8],             // mov %r9, %rax
+        &[0xc5, 0xfc, 0x10, 0x40, 0x20], // vmovups 0x20(%rax), %ymm0
+        &[0x31, 0xc0],                   // xor %eax, %eax (kills %rax)
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f1.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f1.blocks[0].instructions[1].bytes,
+        vec![0xc4, 0xc1, 0x7c, 0x10, 0x41, 0x20] // vmovups 0x20(%r9), %ymm0
+    );
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. Self-overwriting scalar load at end of region + `%rbp` (`mod=1 disp8=0`):
+    //    `mov %rbp, %rax; mov (%rax), %rax` -> `mov 0(%rbp), %rax`.
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0x48, 0x89, 0xe8], // mov %rbp, %rax
+        &[0x48, 0x8b, 0x00], // mov (%rax), %rax
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f2.bytes, vec![0x48, 0x8b, 0x45, 0x00]); // mov 0(%rbp), %rax
+
+    // 3. `mov 0x18(%rsp), %rcx; test %rcx, %rcx; xor %ecx, %ecx`
+    //    -> `cmpq $0, 0x18(%rsp); xor %ecx, %ecx`.
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0x48, 0x8b, 0x4c, 0x24, 0x18], // mov 0x18(%rsp), %rcx
+        &[0x48, 0x85, 0xc9],             // test %rcx, %rcx
+        &[0x31, 0xc9],                   // xor %ecx, %ecx (kills %rcx)
+    ]);
+    let f3_orig = f3.clone();
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f3.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f3.blocks[0].instructions[1].bytes,
+        vec![0x48, 0x83, 0x7c, 0x24, 0x18, 0x00] // cmpq $0, 0x18(%rsp)
+    );
+    assert_eq!(
+        f3.bytes,
+        replay_optimized_source(&f3_orig, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 4. Negative: `mov %rdi, %rax; add (%rax), %rax; xor %eax, %eax`
+    //    (`add` reads `%rax` as accumulator as well as address -> MUST NOT fold!).
+    let mut f4 = make_x86_single_block_fragment(&[
+        &[0x48, 0x89, 0xf8], // mov %rdi, %rax
+        &[0x48, 0x03, 0x00], // add (%rax), %rax
+        &[0x31, 0xc0],       // xor %eax, %eax
+    ]);
+    let f4_before = f4.bytes.clone();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f4.bytes, f4_before);
+
+    // 5. Negative: `%rsp` cannot be substituted into a SIB index (`(%rdi, %rax, 2)`).
+    let mut f5 = make_x86_single_block_fragment(&[
+        &[0x48, 0x89, 0xe0],       // mov %rsp, %rax
+        &[0x48, 0x8b, 0x0c, 0x47], // mov (%rdi, %rax, 2), %rcx
+        &[0x31, 0xc0],             // xor %eax, %eax
+    ]);
+    let f5_before = f5.bytes.clone();
+    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f5.bytes, f5_before);
+}
