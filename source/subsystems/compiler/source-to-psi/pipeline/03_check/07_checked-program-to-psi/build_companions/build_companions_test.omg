@@ -1,0 +1,163 @@
+// Parity and behavioral tests for `stage07_build_companions`.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/build/companions.rs`.
+
+use build_companions.omg as companions;
+
+public data Trap {}
+
+public trait Stage07BuildCompanionsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_protocol_actions_and_native_binding_agreement()
+    satisfies Stage07BuildCompanionsTests::run
+    crashes? Trap
+{
+    let param_query: |companions|::ProtocolActionOutcome = |companions|::protocol_action_for_selection(|companions|::PROTOCOL_DESCRIBE_PARAMETER);
+    assert_true(!param_query.accepted);
+
+    let bind_desc: |companions|::ProtocolActionOutcome = |companions|::protocol_action_for_selection(|companions|::PROTOCOL_BIND_DESCRIPTION);
+    assert_true(bind_desc.accepted && bind_desc.action_code == |companions|::ACTION_BIND);
+
+    let bind_native: |companions|::ProtocolActionOutcome = |companions|::protocol_action_for_selection(|companions|::PROTOCOL_BIND_NATIVE);
+    assert_true(bind_native.accepted && bind_native.action_code == |companions|::ACTION_BIND_NATIVE);
+
+    assert_true(|companions|::validate_native_binding_action(|companions|::ACTION_BIND_NATIVE, true, false));
+    assert_true(|companions|::validate_native_binding_action(|companions|::ACTION_PREPARE, true, false));
+    assert_true(!|companions|::validate_native_binding_action(|companions|::ACTION_BIND_NATIVE, false, false));
+    assert_true(!|companions|::validate_native_binding_action(|companions|::ACTION_BIND, true, false));
+    assert_true(|companions|::validate_native_binding_action(|companions|::ACTION_EXPORT_NATIVE, false, true));
+    assert_true(!|companions|::validate_native_binding_action(|companions|::ACTION_EXPORT_NATIVE, false, false));
+}
+
+public machine test_designated_operand_consumption_and_leftover_detection()
+    satisfies Stage07BuildCompanionsTests::run
+    crashes? Trap
+{
+    mutable operands: [|companions|::DesignatedOperandRow; 16];
+    operands[0u64] = |companions|::DesignatedOperandRow {
+        machine_id: 4u64,
+        operation_id: 2u64,
+        request_id: 402u64,
+        consumed: false
+    };
+    operands[1u64] = |companions|::DesignatedOperandRow {
+        machine_id: 1u64,
+        operation_id: 9u64,
+        request_id: 109u64,
+        consumed: false
+    };
+
+    assert_true(|companions|::sort_designated_operands_guarded(@mutable operands[..], 2u64));
+    assert_true(!|companions|::sort_designated_operands_guarded(@mutable operands[..], 2u64));
+    assert_true(!|companions|::all_designated_operands_consumed(@operands[..], 2u64));
+
+    let first: |companions|::ConsumeOperandOutcome = |companions|::consume_designated_operand(@mutable operands[..], 2u64, 4u64, 2u64);
+    assert_true(first.status_code == 0u64 && first.request_id == 402u64);
+
+    let duplicate_consume: |companions|::ConsumeOperandOutcome = |companions|::consume_designated_operand(@mutable operands[..], 2u64, 4u64, 2u64);
+    assert_true(duplicate_consume.status_code == 2u64);
+
+    let missing_consume: |companions|::ConsumeOperandOutcome = |companions|::consume_designated_operand(@mutable operands[..], 2u64, 9u64, 1u64);
+    assert_true(missing_consume.status_code == 1u64);
+    assert_true(!|companions|::all_designated_operands_consumed(@operands[..], 2u64));
+
+    let second: |companions|::ConsumeOperandOutcome = |companions|::consume_designated_operand(@mutable operands[..], 2u64, 1u64, 9u64);
+    assert_true(second.status_code == 0u64 && second.request_id == 109u64);
+    assert_true(|companions|::all_designated_operands_consumed(@operands[..], 2u64));
+}
+
+public machine test_locator_shapes_probe_cycle_detection_and_native_formations()
+    satisfies Stage07BuildCompanionsTests::run
+    crashes? Trap
+{
+    mutable shapes: [|companions|::LocatorShapeNode; 16];
+    mutable children: [u64; 16];
+    children[0u64] = 2u64;
+    children[1u64] = 5u64;
+    children[2u64] = 5u64;
+
+    shapes[0u64] = |companions|::LocatorShapeNode {
+        structural_type_id: 5u64,
+        state: |companions|::SHAPE_UNREAD,
+        owns_linear_claim: false,
+        is_quotient_carrier: false,
+        is_supported_kind: true,
+        child_start: 0u64,
+        child_count: 0u64
+    };
+    shapes[1u64] = |companions|::LocatorShapeNode {
+        structural_type_id: 1u64,
+        state: |companions|::SHAPE_UNREAD,
+        owns_linear_claim: false,
+        is_quotient_carrier: false,
+        is_supported_kind: true,
+        child_start: 0u64,
+        child_count: 2u64
+    };
+    shapes[2u64] = |companions|::LocatorShapeNode {
+        structural_type_id: 2u64,
+        state: |companions|::SHAPE_UNREAD,
+        owns_linear_claim: false,
+        is_quotient_carrier: false,
+        is_supported_kind: true,
+        child_start: 2u64,
+        child_count: 1u64
+    };
+
+    assert_true(|companions|::finalize_locator_shape_rows(@mutable shapes[..], 3u64) == 0u64);
+    assert_true(|companions|::find_locator_shape_position(@shapes[..], 3u64, 1u64) == 0u64);
+    assert_true(|companions|::find_locator_shape_position(@shapes[..], 3u64, 5u64) == 2u64);
+    assert_true(|companions|::validate_locator_shape(@mutable shapes[..], 3u64, @children[..], 1u64) == 0u64);
+    assert_true(shapes[0u64].state == |companions|::SHAPE_READY);
+    assert_true(shapes[2u64].state == |companions|::SHAPE_READY);
+
+    mutable cyclic_shapes: [|companions|::LocatorShapeNode; 16];
+    mutable cyclic_children: [u64; 16];
+    cyclic_children[0u64] = 2u64;
+    cyclic_children[1u64] = 1u64;
+    cyclic_shapes[0u64] = |companions|::LocatorShapeNode {
+        structural_type_id: 1u64,
+        state: |companions|::SHAPE_UNREAD,
+        owns_linear_claim: false,
+        is_quotient_carrier: false,
+        is_supported_kind: true,
+        child_start: 0u64,
+        child_count: 1u64
+    };
+    cyclic_shapes[1u64] = |companions|::LocatorShapeNode {
+        structural_type_id: 2u64,
+        state: |companions|::SHAPE_UNREAD,
+        owns_linear_claim: false,
+        is_quotient_carrier: false,
+        is_supported_kind: true,
+        child_start: 1u64,
+        child_count: 1u64
+    };
+    assert_true(|companions|::validate_locator_shape(@mutable cyclic_shapes[..], 2u64, @cyclic_children[..], 1u64) == 2u64);
+
+    mutable formations: [|companions|::NativeFormationRow; 16];
+    let added: |companions|::RetainFormationOutcome = |companions|::retain_native_formation(@mutable formations[..], 0u64, 10u64, 1000u64);
+    assert_true(added.status_code == 0u64 && added.formation_count == 1u64);
+
+    let same_dup: |companions|::RetainFormationOutcome = |companions|::retain_native_formation(@mutable formations[..], added.formation_count, 10u64, 1000u64);
+    assert_true(same_dup.status_code == 0u64 && same_dup.formation_count == 1u64);
+
+    let ambiguous: |companions|::RetainFormationOutcome = |companions|::retain_native_formation(@mutable formations[..], added.formation_count, 10u64, 2000u64);
+    assert_true(ambiguous.status_code == 1u64);
+}
