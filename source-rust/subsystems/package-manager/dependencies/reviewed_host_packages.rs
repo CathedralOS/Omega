@@ -101,29 +101,20 @@ impl ReviewedHostPackages {
             }
             let role = binding.role();
             if !seen_roles.is_empty() {
-                match seen_roles.binary_search(&role) {
-                    Ok(_) => {
-                        return Err(
-                            "host application supplies a semantic role more than once".into()
-                        );
-                    }
-                    Err(insert_position) => seen_roles.insert(insert_position, role),
+                if !insert_sorted_unique_role(&mut seen_roles, role) {
+                    return Err("host application supplies a semantic role more than once".into());
                 }
             } else if previous_role.is_none_or(|previous| previous < role) {
                 previous_role = Some(role);
             } else if previous_role == Some(role) {
                 return Err("host application supplies a semantic role more than once".into());
             } else {
+                // Prior roles were strictly ascending, so extending directly seeds
+                // a strictly sorted table without re-sorting.
                 seen_roles.reserve(root_grants.len());
                 seen_roles.extend(root_grants[..grant_index].iter().map(|prior| prior.role()));
-                seen_roles.sort_unstable();
-                match seen_roles.binary_search(&role) {
-                    Ok(_) => {
-                        return Err(
-                            "host application supplies a semantic role more than once".into()
-                        );
-                    }
-                    Err(insert_position) => seen_roles.insert(insert_position, role),
+                if !insert_sorted_unique_role(&mut seen_roles, role) {
+                    return Err("host application supplies a semantic role more than once".into());
                 }
             }
         }
@@ -133,6 +124,45 @@ impl ReviewedHostPackages {
             declarations,
             root_grants.into(),
         ))
+    }
+}
+
+fn insert_sorted_unique_role<T: Ord>(seen_roles: &mut Vec<T>, role: T) -> bool {
+    let Some(last) = seen_roles.last() else {
+        seen_roles.push(role);
+        return true;
+    };
+    let last_index = seen_roles.len() - 1;
+    match last.cmp(&role) {
+        std::cmp::Ordering::Less => {
+            seen_roles.push(role);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        seen_roles.insert(0, role);
+        return true;
+    }
+    match seen_roles[0].cmp(&role) {
+        std::cmp::Ordering::Greater => {
+            seen_roles.insert(0, role);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        seen_roles.insert(1, role);
+        return true;
+    }
+    match seen_roles[1..last_index].binary_search(&role) {
+        Ok(_) => false,
+        Err(offset) => {
+            seen_roles.insert(offset + 1, role);
+            true
+        }
     }
 }
 

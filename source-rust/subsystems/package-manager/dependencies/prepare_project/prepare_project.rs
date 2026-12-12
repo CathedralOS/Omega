@@ -584,14 +584,47 @@ impl LocalProjectPreparation {
 
         let mut selected: Vec<(Vec<u8>, SourceCaptureObligation)> = Vec::new();
         let mut queue: VecDeque<String> = VecDeque::new();
+        let lookup_selected =
+            |entries: &[(Vec<u8>, SourceCaptureObligation)], path: &[u8]| -> Result<usize, usize> {
+                let Some((last, _)) = entries.last() else {
+                    return Err(0);
+                };
+                let last_index = entries.len() - 1;
+                match last.as_slice().cmp(path) {
+                    std::cmp::Ordering::Less => return Err(entries.len()),
+                    std::cmp::Ordering::Equal => return Ok(last_index),
+                    std::cmp::Ordering::Greater => {}
+                }
+                if last_index == 0 {
+                    return Err(0);
+                }
+                match entries[0].0.as_slice().cmp(path) {
+                    std::cmp::Ordering::Greater => return Err(0),
+                    std::cmp::Ordering::Equal => return Ok(0),
+                    std::cmp::Ordering::Less => {}
+                }
+                if last_index == 1 {
+                    return Err(1);
+                }
+                match entries[1..last_index]
+                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+                {
+                    Ok(offset) => Ok(offset + 1),
+                    Err(offset) => Err(offset + 1),
+                }
+            };
         let insert_selected = |entries: &mut Vec<(Vec<u8>, SourceCaptureObligation)>,
                                path: &[u8],
                                obligation: SourceCaptureObligation|
          -> bool {
-            match entries.binary_search_by(|(existing, _)| existing.as_slice().cmp(path)) {
+            match lookup_selected(entries, path) {
                 Ok(_) => false,
                 Err(insert_position) => {
-                    entries.insert(insert_position, (path.to_vec(), obligation));
+                    if insert_position == entries.len() {
+                        entries.push((path.to_vec(), obligation));
+                    } else {
+                        entries.insert(insert_position, (path.to_vec(), obligation));
+                    }
                     true
                 }
             }
@@ -672,18 +705,18 @@ impl LocalProjectPreparation {
             for segment in text.split('"').skip(1).step_by(2) {
                 if segment.ends_with(".omg")
                     && source_snapshot_path_is_canonical(segment.as_bytes(), false)
-                    && let Err(insert_position) = selected.binary_search_by(|(existing, _)| {
-                        existing.as_slice().cmp(segment.as_bytes())
-                    })
+                    && let Err(insert_position) = lookup_selected(&selected, segment.as_bytes())
                     && self.canonical_root.join(segment).is_file()
                 {
-                    selected.insert(
-                        insert_position,
-                        (
-                            segment.as_bytes().to_vec(),
-                            SourceCaptureObligation::Optional,
-                        ),
+                    let entry = (
+                        segment.as_bytes().to_vec(),
+                        SourceCaptureObligation::Optional,
                     );
+                    if insert_position == selected.len() {
+                        selected.push(entry);
+                    } else {
+                        selected.insert(insert_position, entry);
+                    }
                     queue.push_back(segment.to_owned());
                 }
             }

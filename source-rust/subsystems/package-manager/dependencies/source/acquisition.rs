@@ -39,10 +39,28 @@ pub(crate) struct LocalWorkspaceMembers {
 
 impl LocalWorkspaceMembers {
     pub(crate) fn get(&self, path: &Path) -> Option<&AcquiredBuildSource> {
-        self.members
+        let first = self.members.first()?;
+        match first.0.as_path().cmp(path) {
+            std::cmp::Ordering::Equal => return Some(&first.1),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.members.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        match self.members[last_index].0.as_path().cmp(path) {
+            std::cmp::Ordering::Equal => return Some(&self.members[last_index].1),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 1 {
+            return None;
+        }
+        self.members[1..last_index]
             .binary_search_by(|(entry, _)| entry.as_path().cmp(path))
             .ok()
-            .map(|pos| &self.members[pos].1)
+            .map(|offset| &self.members[offset + 1].1)
     }
 
     fn requested(&self, root: &Path) -> Option<AcquiredBuildSource> {
@@ -334,18 +352,32 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         lineage: &SourceLineage,
         navigation: &super::PackageSourceNavigation,
     ) -> Result<usize, usize> {
-        if let Some(last) = self.sources.last() {
-            match compare_acquired_source(last, lineage, navigation) {
-                std::cmp::Ordering::Less => return Err(self.sources.len()),
-                std::cmp::Ordering::Equal => return Ok(self.sources.len() - 1),
-                std::cmp::Ordering::Greater => {
-                    return self.sources[..self.sources.len() - 1].binary_search_by(|source| {
-                        compare_acquired_source(source, lineage, navigation)
-                    });
-                }
-            }
+        let Some(last) = self.sources.last() else {
+            return Err(0);
+        };
+        let last_index = self.sources.len() - 1;
+        match compare_acquired_source(last, lineage, navigation) {
+            std::cmp::Ordering::Less => return Err(self.sources.len()),
+            std::cmp::Ordering::Equal => return Ok(last_index),
+            std::cmp::Ordering::Greater => {}
         }
-        Err(0)
+        if last_index == 0 {
+            return Err(0);
+        }
+        match compare_acquired_source(&self.sources[0], lineage, navigation) {
+            std::cmp::Ordering::Greater => return Err(0),
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index == 1 {
+            return Err(1);
+        }
+        match self.sources[1..last_index]
+            .binary_search_by(|source| compare_acquired_source(source, lineage, navigation))
+        {
+            Ok(offset) => Ok(offset + 1),
+            Err(offset) => Err(offset + 1),
+        }
     }
 
     fn find_source(
@@ -468,7 +500,11 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                 if self.sources.len() >= PackageSourceClosureLimits::default().max_packages {
                     return Err("acquired Build sources exceed the package resolution limit".into());
                 }
-                self.sources.insert(insert_at, acquired.clone());
+                if insert_at == self.sources.len() {
+                    self.sources.push(acquired.clone());
+                } else {
+                    self.sources.insert(insert_at, acquired.clone());
+                }
                 Ok(acquired)
             }
         }

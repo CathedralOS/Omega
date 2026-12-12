@@ -263,6 +263,64 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
     );
     assert_true(far_outcome.status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
     assert_true(far_outcome.used_sorted_fallback);
+
+    // Larger unsorted set exercising head prepend, tail append, 2-elem middle insert,
+    // narrowed interior insert, and head/tail/interior duplicate rejections.
+    occurrences[0u64].semantic_grant_count = 6u64;
+    mutable wide_unique: [|reviewed_host|::SemanticGrantRow; 6];
+    wide_unique[0u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 40u64 };
+    wide_unique[1u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 20u64 };
+    wide_unique[2u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 30u64 };
+    wide_unique[3u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 10u64 };
+    wide_unique[4u64] = |reviewed_host|::SemanticGrantRow { package_identity: 1u64, semantic_role: 60u64 };
+    wide_unique[5u64] = |reviewed_host|::SemanticGrantRow { package_identity: 2u64, semantic_role: 50u64 };
+    let wide_ok: |reviewed_host|::HostProvidersValidationOutcome = |reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @wide_unique[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    );
+    assert_true(wide_ok.status == |reviewed_host|::PROVIDER_STATUS_OK);
+    assert_true(wide_ok.used_sorted_fallback);
+
+    mutable head_dup: [|reviewed_host|::SemanticGrantRow; 6] = wide_unique;
+    head_dup[5u64].semantic_role = 10u64;
+    assert_true(|reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @head_dup[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    ).status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
+
+    mutable tail_dup: [|reviewed_host|::SemanticGrantRow; 6] = wide_unique;
+    tail_dup[5u64].semantic_role = 60u64;
+    assert_true(|reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @tail_dup[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    ).status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
+
+    mutable mid_dup: [|reviewed_host|::SemanticGrantRow; 6] = wide_unique;
+    mid_dup[5u64].semantic_role = 30u64;
+    assert_true(|reviewed_host|::validate_host_providers(
+        true,
+        |reviewed_host|::ROOT_ROLE_APPLICATION,
+        1u64,
+        @occurrences[..],
+        @mid_dup[..],
+        @mutable pkg_scratch[..],
+        @mutable role_scratch[..]
+    ).status == |reviewed_host|::PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE);
 }
 
 public machine test_foreign_grant_package_refused()

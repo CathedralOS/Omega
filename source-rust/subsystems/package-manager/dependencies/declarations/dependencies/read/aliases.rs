@@ -43,17 +43,30 @@ impl fmt::Display for DependencyAliasError {
 impl std::error::Error for DependencyAliasError {}
 
 fn lookup_sorted_alias(seen: &[(&str, usize)], alias: &str) -> Result<usize, usize> {
-    if let Some(&(last_alias, _)) = seen.last() {
-        match last_alias.cmp(alias) {
-            std::cmp::Ordering::Less => return Err(seen.len()),
-            std::cmp::Ordering::Equal => return Ok(seen.len() - 1),
-            std::cmp::Ordering::Greater => {
-                return seen[..seen.len() - 1]
-                    .binary_search_by(|(existing, _)| (*existing).cmp(alias));
-            }
-        }
+    let Some(&(last_alias, _)) = seen.last() else {
+        return Err(0);
+    };
+    let last_index = seen.len() - 1;
+    match last_alias.cmp(alias) {
+        std::cmp::Ordering::Less => return Err(seen.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
     }
-    Err(0)
+    if last_index == 0 {
+        return Err(0);
+    }
+    match seen[0].0.cmp(alias) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index == 1 {
+        return Err(1);
+    }
+    match seen[1..last_index].binary_search_by(|(existing, _)| (*existing).cmp(alias)) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
 }
 
 pub(super) fn validate_alias_uniqueness(

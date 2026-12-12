@@ -130,10 +130,28 @@ impl PendingBuildSource {
         from: &'a DeclaredBuildSource,
     ) -> Option<&'a project_build::build_execution::DependencyBacking> {
         let key = (self.request.purpose(), self.request.dependency_index());
-        from.backings
+        let first = from.backings.first()?;
+        match first.0.cmp(&key) {
+            std::cmp::Ordering::Equal => return Some(&first.1),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = from.backings.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        match from.backings[last_index].0.cmp(&key) {
+            std::cmp::Ordering::Equal => return Some(&from.backings[last_index].1),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 1 {
+            return None;
+        }
+        from.backings[1..last_index]
             .binary_search_by_key(&key, |(entry, _)| *entry)
             .ok()
-            .map(|pos| &from.backings[pos].1)
+            .map(|offset| &from.backings[offset + 1].1)
     }
 
     pub fn select(self, acquired: AcquiredBuildSource) -> Result<BuildSourceAcquisition, String> {
