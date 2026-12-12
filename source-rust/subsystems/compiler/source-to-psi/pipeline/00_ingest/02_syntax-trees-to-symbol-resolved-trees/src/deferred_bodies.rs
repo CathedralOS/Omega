@@ -1068,9 +1068,10 @@ impl DeferredResolvedFrontier {
         selected: &[SymbolHandle],
     ) -> Result<Self, Vec<Diagnostic>> {
         let positions = PendingPositions::new(&self.trees, &self.pending);
-        let mut taken: Vec<(u32, u32)> = Vec::with_capacity(selected.len());
-        let mut taken_slot_order = vec![None; self.pending.len()];
-        let mut ordered_count = 0usize;
+        // An equation retry can replay this selection. Keep the bodies in
+        // place and record only the first position for each requested symbol.
+        let mut retired = vec![false; self.pending.len()];
+        let mut order = Vec::with_capacity(selected.len().min(self.pending.len()));
         for &symbol in selected {
             let position = positions.position(symbol).ok_or_else(|| {
                 vec![
@@ -1080,18 +1081,33 @@ impl DeferredResolvedFrontier {
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
                 ]
             })?;
-            if taken_slot_order[position].is_some() {
-                continue;
+            if !std::mem::replace(&mut retired[position], true) {
+                order.push(position);
             }
-            taken.push(PendingPositions::key(symbol));
-            taken_slot_order[position] = Some(ordered_count);
-            ordered_count += 1;
         }
         let has_duplicates = positions.has_duplicates;
-        let mut taken_sorted = false;
-        if has_duplicates && taken.len() > 1 && !taken.is_sorted() {
-            taken.sort_unstable();
-            taken_sorted = true;
+        drop(positions);
+        // Only remapped aliases or newly discovered bodies require lookup by
+        // symbol. Resolve aliases against the original declaration roster.
+        let selected_keys = || {
+            let mut keys: Vec<_> = selected
+                .iter()
+                .copied()
+                .map(PendingPositions::key)
+                .collect();
+            if !keys.is_sorted() {
+                keys.sort_unstable();
+            }
+            keys
+        };
+        let taken = has_duplicates.then(selected_keys);
+        if let Some(keys) = &taken {
+            for (remove, body) in retired.iter_mut().zip(&self.pending) {
+                if !*remove {
+                    let symbol = self.trees.machines[body.machine_ordinal].symbol;
+                    *remove = keys.binary_search(&PendingPositions::key(symbol)).is_ok();
+                }
+            }
         }
         let Self {
             mut syntax,
@@ -1109,28 +1125,11 @@ impl DeferredResolvedFrontier {
             equation_sources,
             declaration_scopes,
         } = self;
-        let mut pending_slots: Vec<Option<PendingMachineBody>> =
-            (0..ordered_count).map(|_| None).collect();
-        let mut remaining_pending = Vec::with_capacity(original_pending.len() - ordered_count);
-        for (index, body) in original_pending.into_iter().enumerate() {
-            if let Some(order) = taken_slot_order[index] {
-                pending_slots[order] = Some(body);
-            } else if !has_duplicates
-                || taken
-                    .binary_search(&PendingPositions::key(
-                        trees.machines[body.machine_ordinal].symbol,
-                    ))
-                    .is_err()
-            {
-                remaining_pending.push(body);
-            }
-        }
-        let pending: Vec<PendingMachineBody> =
-            pending_slots.into_iter().map(Option::unwrap).collect();
         let syntax_frontier = syntax.root_item_handles().len();
         let run = |lowerer: &mut Lowerer, syntax: &SyntaxTrees| -> Result<(), Vec<Diagnostic>> {
             append_generated_declarations(lowerer, syntax, syntax_frontier)?;
-            lower_selected_bodies(lowerer, syntax, &pending, selected)?;
+            let bodies = order.iter().map(|&position| &original_pending[position]);
+            lower_selected_bodies(lowerer, syntax, bodies, selected)?;
             crate::resolver::finish_resolution(lowerer, syntax, selected)
         };
         let (mut lowerer, selection) = if equation_sources.is_some() {
@@ -1179,10 +1178,11 @@ impl DeferredResolvedFrontier {
             &lowerer.pending_type_inputs,
         )?);
         let trees = Arc::new(lowerer.into_trees());
+        let mut remaining_pending = original_pending;
+        let mut removed = retired.into_iter();
+        remaining_pending.retain(|_| !removed.next().expect("one flag per pending body"));
         if !new_pending.is_empty() {
-            if !taken_sorted && taken.len() > 1 && !taken.is_sorted() {
-                taken.sort_unstable();
-            }
+            let taken = taken.unwrap_or_else(selected_keys);
             remaining_pending.extend(new_pending.into_iter().filter(|body| {
                 taken
                     .binary_search(&PendingPositions::key(
@@ -1190,6 +1190,9 @@ impl DeferredResolvedFrontier {
                     ))
                     .is_err()
             }));
+        }
+        if remaining_pending.len() <= remaining_pending.capacity() / 2 {
+            remaining_pending.shrink_to_fit();
         }
         Ok(Self {
             syntax,
@@ -1318,10 +1321,10 @@ pub(super) fn complete_entry_files(
     Ok(())
 }
 
-fn lower_selected_bodies(
+fn lower_selected_bodies<'body>(
     lowerer: &mut Lowerer,
     syntax: &SyntaxTrees,
-    pending: &[PendingMachineBody],
+    pending: impl IntoIterator<Item = &'body PendingMachineBody>,
     selected: &[SymbolHandle],
 ) -> Result<(), Vec<Diagnostic>> {
     for body in pending {
@@ -1672,6 +1675,17 @@ mod tests {
         let mut frontier = crate::resolver::resolve_deferred(request()).unwrap();
         let pending: Vec<_> = frontier.pending_machines().collect();
         assert_eq!(pending.len(), 4);
+        // A remapped symbol can have multiple pending rows. Complete its first
+        // body once, remove all aliases, and retain the untouched source order.
+        let mut aliased = frontier.clone();
+        aliased.pending.push(aliased.pending[3].clone());
+        let reversed = [pending[3], pending[0]];
+        let expected = frontier.clone().advance_machine_bodies(&reversed).unwrap();
+        let actual = aliased
+            .advance_machine_bodies(&[pending[3], pending[0], pending[3]])
+            .unwrap();
+        assert_eq!(actual.trees(), expected.trees());
+        assert_eq!(actual.pending_machines().collect::<Vec<_>>(), pending[1..3]);
         for machine in pending {
             frontier = frontier
                 .complete_machine_bodies(&[machine])
