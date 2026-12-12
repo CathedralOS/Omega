@@ -1,0 +1,8 @@
+use isolated_execution_test.omg as ietest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_isolated_execution" };
+    _ = builder.tests.group::<|ietest|::IsolatedExecutionTests::run>();
+}
