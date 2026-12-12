@@ -1968,6 +1968,25 @@ public machine find_ret_end(
     }
 }
 
+// Convert an indexed record or sum to the nominal identity used by
+// domain and cleanup selections.
+public machine to_psi_base_type(
+    prog: @|pops|::ProgramArena,
+    bty: u16
+) -> u16 {
+    let tid: u64 = bty as u64;
+    transition tid > 31 && tid < |arena|::MAX_TYPES {
+        true -> {
+            let te: |ptab|::TypeEntry = prog.types[tid];
+            let did: u64 = te.decl_id;
+            transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && did > 0 && did < |arena|::MAX_DECLS {
+                true -> (|psi|::TY_DATA_BASE + (did as u16)),
+                _ -> 0
+            }
+        },
+        _ -> bty
+    }
+}
 public machine resolve_base_tid(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -2145,23 +2164,6 @@ public machine resolve_base_tid(
             transition dmask != 0 && res_ty != 0 {
                 true -> intern_checked_atomic(prog, res_ty, bty),
                 _ -> 0
-            }
-        }
-        machine to_psi_base_type(
-            prog: @|pops|::ProgramArena,
-            bty: u16
-        ) -> u16 {
-            let tid: u64 = bty as u64;
-            transition tid > 31 && tid < |arena|::MAX_TYPES {
-                true -> {
-                    let te: |ptab|::TypeEntry = prog.types[tid];
-                    let did: u64 = te.decl_id;
-                    transition (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && did > 0 && did < |arena|::MAX_DECLS {
-                        true -> (|psi|::TY_DATA_BASE + (did as u16)),
-                        _ -> 0
-                    }
-                },
-                _ -> bty
             }
         }
         machine intern_checked_atomic(
@@ -3746,51 +3748,6 @@ public machine parse_effect_name_list(
     }
 }
 
-public machine validate_cleanup_machine(
-    src: @[u8],
-    prog: @mutable |pops|::ProgramArena,
-    cl_s: u64,
-    cl_l: u64
-) -> u64 {
-    let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, cl_s, cl_l);
-    transition did > 0 && did < |arena|::MAX_DECLS {
-        true -> check_sig(src, prog, did, cl_s),
-        _ -> fail_cl(prog, cl_s)
-    }
-    machine fail_cl(
-        prog: @mutable |pops|::ProgramArena,
-        pos: u64
-    ) -> u64 {
-        _ = |arena|::fail_program_kind(prog, |arena|::CHK_DOMAIN_CLEANUP_FAIL, pos);
-        0
-    }
-    machine check_sig(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        did: u64,
-        pos: u64
-    ) -> u64
-        requires did < |arena|::MAX_DECLS
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        let k_unit: [u8; 4] = "Unit";
-        let ret_ok: bool = d.ret_type_len == 0 || |icor|::span_eq_lit(src, d.ret_type_start, d.ret_type_len, @k_unit[..]);
-        let eff_fl: u8 = prog.effects.decl_op_flags[did];
-        let eff_cr: u8 = prog.effects.decl_crashes[did];
-        let eff_rc: u64 = prog.effects.decl_reaches[did];
-        let eff_ok: bool = eff_cr == 0 && (eff_rc & |arena|::REACH_BIT_PROCESS_EXIT) == 0 && (eff_fl & (|arena|::EFF_SUSPENDS | |arena|::EFF_BLOCKS)) == 0
-            && (prog.term.has_terminates[did] & |arena|::TERM_OPT_OUT) == 0;
-        transition d.param_count == 1 && ret_ok && eff_ok {
-            true -> {
-                prog.effects.decl_op_flags[did] = prog.effects.decl_op_flags[did] | |arena|::EFF_IS_CLEANUP;
-                prog.effects.dirty = 1;
-                did
-            },
-            _ -> fail_cl(prog, pos)
-        }
-    }
-}
-
 public machine lookup_alias_bit_mask(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -3808,29 +3765,6 @@ public machine lookup_alias_bit_mask(
 }
 
 // Standalone acyclic helpers for resolve_domains.
-public machine resolve_one_data_cleanup(
-    src: @[u8],
-    prog: @mutable |pops|::ProgramArena,
-    i: u64
-) -> bool
-    requires i < |arena|::MAX_DECLS
-{
-    let d: |ptab|::Decl = prog.decls[i];
-    transition d.kind == |arena|::DECL_DATA && d.alias_type_len > 0 {
-        true -> {
-            let cl_did: u64 = validate_cleanup_machine(src, prog, d.alias_type_start, d.alias_type_len);
-            match cl_did > 0 {
-                true -> {
-                    prog.decls[i].const_val = cl_did;
-                },
-                _ -> {}
-            };
-            cl_did > 0
-        },
-        _ -> true
-    }
-}
-
 public machine resolve_one_dom_parent(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
