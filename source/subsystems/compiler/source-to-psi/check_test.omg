@@ -4730,6 +4730,51 @@ machine check_arrays_and_borrows(
     require_true(test_check_arrays_and_borrows(ts, prog, mono, ir, cs));
 }
 
+machine check_embedded_cast_identity(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let narrow: @[u8] = "machine convert(value:u32)->u8 requires value <= 255 ensures embed(result) <= embed(value) && embed(value) <= embed(result) { value as u8 }";
+    require_true(compile_and_check(narrow, tokens, program, mono, ir, state) && state.ok);
+
+    let signed: @[u8] = "machine convert(value:i8)->i32 ensures embed(result) <= embed(value) && embed(value) <= embed(result) { value as i32 }";
+    require_true(compile_and_check(signed, tokens, program, mono, ir, state) && state.ok);
+
+    let widened: @[u8] = "machine convert(value:u16)->u64 ensures embed(result) <= embed(value) && embed(value) <= embed(result) { (value as u32) as u64 }";
+    require_true(compile_and_check(widened, tokens, program, mono, ir, state) && state.ok);
+}
+
+machine check_embedded_cast_refusals(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let distinct: @[u8] = "machine convert(value:u32, other:u32)->u8 requires value <= 255 requires other <= 255 ensures embed(result) <= embed(other) { value as u8 }";
+    require_true(!compile_and_check(distinct, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+
+    let strict: @[u8] = "machine convert(value:u32)->u8 requires value <= 255 ensures embed(result) < embed(value) { value as u8 }";
+    require_true(!compile_and_check(strict, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+
+    let overflow: @[u8] = "machine convert(value:u32)->u8 requires value <= 256 ensures embed(result) <= embed(value) && embed(value) <= embed(result) { value as u8 }";
+    require_true(!compile_and_check(overflow, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CONST_RANGE);
+
+    let changed: @[u8] = "machine convert(value:u32, other:u32) requires value <= 255 requires other <= 255 { mutable slot:u32 = value; let saved:u8 = slot as u8; slot = other; compare(saved, slot); } machine compare(saved:u8, current:u32) requires embed(saved) <= embed(current) {}";
+    require_true(!compile_and_check(changed, tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_CALL_PRECOND);
+}
+
 machine check_const_ops_and_casts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
