@@ -1,0 +1,385 @@
+// 1:1 port of Stage 04 `passes/specialization/applications/application.rs`:
+// - `serve` call-site dispatch classification (early skips, bodyless vs sealed-header
+//   routing, trait/contract binding, explicit-proof refusals, generated entry, and
+//   remaining-arguments trimming)
+// - `forwarded_machine_binders` index shifting after prefix stripping
+// - `bound_arguments` positional fast path + out-of-order binder/identity matching
+
+public const ROUTE_SKIP: u8 = 0u8;
+public const ROUTE_REFUSE_MISSING_CONTRACT_ARGS: u8 = 1u8;
+public const ROUTE_CHECK_CLOSED_REQUIREMENT: u8 = 2u8;
+public const ROUTE_PREPARE_BODYLESS: u8 = 3u8;
+public const ROUTE_APPLY_REQUIREMENT: u8 = 4u8;
+public const ROUTE_BIND_CALLABLE_PARAM: u8 = 5u8;
+public const ROUTE_REFUSE_MISSING_PROOF_ARG: u8 = 6u8;
+public const ROUTE_ENTER_GENERATED: u8 = 7u8;
+public const ROUTE_BIND_EVIDENCE_REQUIREMENT: u8 = 8u8;
+public const ROUTE_SPECIALIZE: u8 = 9u8;
+public const ROUTE_SPECIALIZE_TRIMMED: u8 = 10u8;
+
+public const BOUND_OK: u8 = 0u8;
+public const BOUND_ERR_ARITY: u8 = 1u8;
+public const BOUND_ERR_BINDER_MISMATCH: u8 = 2u8;
+public const BOUND_ERR_DUPLICATE_BINDER: u8 = 3u8;
+public const BOUND_ERR_MISSING_BINDER: u8 = 4u8;
+public const BOUND_ERR_OPEN_OR_DIFF: u8 = 5u8;
+
+public data ApplicationSiteFacts [copy] {
+    selected_otherwise: bool;
+    application_valid: bool;
+    is_static_machine_contract: bool;
+    contract_param_count: u32;
+    is_closed_requirement: bool;
+    entered_valid: bool;
+    is_bodyless_preparable: bool;
+    specializes_sealed_header: bool;
+    is_trait_requirement: bool;
+    arg_count: u32;
+    has_owned_proof_param: bool;
+    is_generated_copy: bool;
+    has_machine_decl: bool;
+    is_evidence_requirement: bool;
+    callable_param_count: u32;
+    is_declaration_query: bool;
+}
+
+public data ForwardedBinderEntry [copy] {
+    position: u32;
+    symbol: u32;
+}
+
+public data BoundArgEntry [copy] {
+    parameter_symbol: u32;
+    is_open: bool;
+    identity: u64;
+}
+
+public data BoundCheckResult [copy] {
+    status: u8;
+    used_positional_fast_path: bool;
+    matched_count: u64;
+}
+
+// 1:1 port of `serve` dispatch classification in `application.rs`.
+public machine classify_application_site(
+    facts: ApplicationSiteFacts
+) -> u8 {
+    transition facts.selected_otherwise {
+        true -> ROUTE_SKIP,
+        false -> {
+            transition facts.application_valid {
+                false ->
+                    match facts.is_static_machine_contract && facts.contract_param_count > 0u32 {
+                        true -> ROUTE_REFUSE_MISSING_CONTRACT_ARGS,
+                        false -> ROUTE_SKIP
+                    },
+                true -> {
+                    transition facts.is_closed_requirement {
+                        true -> ROUTE_CHECK_CLOSED_REQUIREMENT,
+                        false -> {
+                            transition facts.entered_valid && facts.is_bodyless_preparable && !facts.specializes_sealed_header {
+                                true -> ROUTE_PREPARE_BODYLESS,
+                                false -> {
+                                    transition facts.is_trait_requirement {
+                                        true -> ROUTE_APPLY_REQUIREMENT,
+                                        false -> {
+                                            transition facts.is_static_machine_contract && (facts.contract_param_count > 0u32 || facts.arg_count > 0u32) {
+                                                true -> ROUTE_BIND_CALLABLE_PARAM,
+                                                false -> {
+                                                    transition facts.arg_count == 0u32 {
+                                                        true ->
+                                                            match facts.entered_valid && facts.has_owned_proof_param {
+                                                                true -> ROUTE_REFUSE_MISSING_PROOF_ARG,
+                                                                false -> ROUTE_SKIP
+                                                            },
+                                                        false -> {
+                                                            transition facts.entered_valid {
+                                                                false -> ROUTE_SKIP,
+                                                                true -> {
+                                                                    transition facts.is_generated_copy && facts.callable_param_count == 0u32 {
+                                                                        true -> ROUTE_ENTER_GENERATED,
+                                                                        false -> {
+                                                                            transition facts.has_machine_decl {
+                                                                                false ->
+                                                                                    match facts.is_evidence_requirement {
+                                                                                        true -> ROUTE_BIND_EVIDENCE_REQUIREMENT,
+                                                                                        false -> ROUTE_APPLY_REQUIREMENT
+                                                                                    },
+                                                                                true -> {
+                                                                                    transition facts.callable_param_count == 0u32 || facts.is_declaration_query {
+                                                                                        true -> ROUTE_SKIP,
+                                                                                        false ->
+                                                                                            match facts.callable_param_count == facts.arg_count {
+                                                                                                true -> ROUTE_SPECIALIZE,
+                                                                                                false -> ROUTE_SPECIALIZE_TRIMMED
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_binders_loop(
+    binders: @[ForwardedBinderEntry],
+    dropped: u32,
+    out: @mutable [ForwardedBinderEntry],
+    write_cursor: u64,
+    cursor: u64
+) -> u64
+    requires binders.length <= 4096u64
+    requires out.length <= 1048576u64
+    requires binders.length <= out.length
+    requires cursor <= binders.length
+    requires write_cursor <= cursor
+    requires write_cursor <= out.length
+    terminates by binders.length - cursor
+{
+    transition cursor == binders.length {
+        true -> write_cursor,
+        false -> {
+            let entry: ForwardedBinderEntry = binders[cursor];
+            transition entry.position >= dropped {
+                false -> shift_binders_loop(binders, dropped, out, write_cursor, cursor + 1u64),
+                true -> {
+                    transition write_cursor < out.length {
+                        false -> write_cursor,
+                        true -> {
+                            out[write_cursor] = ForwardedBinderEntry { position: entry.position - dropped, symbol: entry.symbol };
+                            shift_binders_loop(binders, dropped, out, write_cursor + 1u64, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `forwarded_machine_binders` position shifting after stripping `dropped`
+// enclosing arguments in `serve`.
+public machine shift_forwarded_machine_binders(
+    binders: @[ForwardedBinderEntry],
+    dropped: u32,
+    out: @mutable [ForwardedBinderEntry]
+) -> u64
+    requires binders.length <= 4096u64
+    requires out.length <= 1048576u64
+    requires binders.length <= out.length
+{
+    shift_binders_loop(binders, dropped, out, 0u64, 0u64)
+}
+
+machine same_binder_symbols(
+    left: @[u32],
+    right: @[u32],
+    cursor: u64
+) -> bool
+    requires left.length <= 4096u64
+    requires left.length == right.length
+    requires cursor <= left.length
+    terminates by left.length - cursor
+{
+    transition cursor == left.length {
+        true -> true,
+        false -> {
+            transition left[cursor] == right[cursor] {
+                false -> false,
+                true -> same_binder_symbols(left, right, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine bindings_are_positional(
+    source_params: @[u32],
+    selected: @[BoundArgEntry],
+    cursor: u64
+) -> bool
+    requires source_params.length <= 4096u64
+    requires source_params.length == selected.length
+    requires cursor <= source_params.length
+    terminates by source_params.length - cursor
+{
+    transition cursor == source_params.length {
+        true -> true,
+        false -> {
+            transition selected[cursor].parameter_symbol == source_params[cursor] {
+                false -> false,
+                true -> bindings_are_positional(source_params, selected, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine check_positional_identities(
+    requested: @[BoundArgEntry],
+    selected: @[BoundArgEntry],
+    cursor: u64
+) -> bool
+    requires requested.length <= 4096u64
+    requires requested.length == selected.length
+    requires cursor <= requested.length
+    terminates by requested.length - cursor
+{
+    transition cursor == requested.length {
+        true -> true,
+        false -> {
+            let req: BoundArgEntry = requested[cursor];
+            let sel: BoundArgEntry = selected[cursor];
+            transition req.is_open || req.identity != sel.identity {
+                true -> false,
+                false -> check_positional_identities(requested, selected, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine find_binding_matches(
+    selected: @[BoundArgEntry],
+    needle: u32,
+    cursor: u64,
+    found_idx: u64,
+    found_count: u64
+) -> u64
+    requires selected.length <= 4096u64
+    requires cursor <= selected.length
+    requires found_count <= cursor
+    terminates by selected.length - cursor
+{
+    transition cursor == selected.length {
+        true ->
+            match found_count == 1u64 {
+                true -> found_idx,
+                false ->
+                    match found_count == 0u64 {
+                        true -> 18446744073709551615u64,
+                        false -> 18446744073709551614u64
+                    }
+            },
+        false -> {
+            transition selected[cursor].parameter_symbol == needle {
+                true -> find_binding_matches(selected, needle, cursor + 1u64, cursor, found_count + 1u64),
+                false -> find_binding_matches(selected, needle, cursor + 1u64, found_idx, found_count)
+            }
+        }
+    }
+}
+
+machine check_reordered_identities(
+    param_symbols: @[u32],
+    requested: @[BoundArgEntry],
+    selected: @[BoundArgEntry],
+    cursor: u64
+) -> u8
+    requires param_symbols.length <= 4096u64
+    requires requested.length == param_symbols.length
+    requires selected.length == param_symbols.length
+    requires cursor <= param_symbols.length
+    terminates by param_symbols.length - cursor
+{
+    transition cursor == param_symbols.length {
+        true -> BOUND_OK,
+        false -> {
+            let found: u64 = find_binding_matches(selected, param_symbols[cursor], 0u64, 0u64, 0u64);
+            transition found == 18446744073709551615u64 {
+                true -> BOUND_ERR_MISSING_BINDER,
+                false -> {
+                    transition found == 18446744073709551614u64 {
+                        true -> BOUND_ERR_DUPLICATE_BINDER,
+                        false -> {
+                            transition found < selected.length {
+                                false -> BOUND_ERR_MISSING_BINDER,
+                                true -> {
+                                    let req: BoundArgEntry = requested[cursor];
+                                    let sel: BoundArgEntry = selected[found];
+                                    transition req.is_open || req.identity != sel.identity {
+                                        true -> BOUND_ERR_OPEN_OR_DIFF,
+                                        false -> check_reordered_identities(param_symbols, requested, selected, cursor + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `bound_arguments` with positional fast path and out-of-order fallback.
+public machine match_bound_arguments(
+    param_symbols: @[u32],
+    source_param_symbols: @[u32],
+    requested: @[BoundArgEntry],
+    selected: @[BoundArgEntry]
+) -> BoundCheckResult
+    requires param_symbols.length <= 4096u64
+    requires source_param_symbols.length <= 4096u64
+    requires requested.length <= 4096u64
+    requires selected.length <= 4096u64
+{
+    let arity_ok: bool = param_symbols.length == requested.length && param_symbols.length == source_param_symbols.length && selected.length == source_param_symbols.length;
+    transition arity_ok {
+        false -> BoundCheckResult {
+                status: BOUND_ERR_ARITY,
+                used_positional_fast_path: false,
+                matched_count: 0u64
+            },
+        true -> {
+            let same_binders: bool = same_binder_symbols(param_symbols, source_param_symbols, 0u64);
+            transition same_binders {
+                false -> BoundCheckResult {
+                        status: BOUND_ERR_BINDER_MISMATCH,
+                        used_positional_fast_path: false,
+                        matched_count: 0u64
+                    },
+                true -> {
+                    let aligned: bool = bindings_are_positional(source_param_symbols, selected, 0u64);
+                    transition aligned {
+                        true -> {
+                            let ok: bool = check_positional_identities(requested, selected, 0u64);
+                            BoundCheckResult {
+                                status: match ok {
+                                    true -> BOUND_OK,
+                                    false -> BOUND_ERR_OPEN_OR_DIFF
+                                },
+                                used_positional_fast_path: true,
+                                matched_count: match ok {
+                                    true -> param_symbols.length,
+                                    false -> 0u64
+                                }
+                            }
+                        },
+                        false -> {
+                            let st: u8 = check_reordered_identities(param_symbols, requested, selected, 0u64);
+                            BoundCheckResult {
+                                status: st,
+                                used_positional_fast_path: false,
+                                matched_count: match st == BOUND_OK {
+                                    true -> param_symbols.length,
+                                    false -> 0u64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
