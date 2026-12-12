@@ -97,6 +97,11 @@ machine test_machine_table_and_retirement()
     let mixed_plan: |vm|::StructuralRetirementPlan = |vm|::compute_block_retires_structural(blks, 3u64, doms);
     assert_true(mixed_plan.computed_dominators);
     assert_true(!mixed_plan.retires[0u64] && !mixed_plan.retires[1u64] && mixed_plan.retires[2u64]);
+
+    // Single-block machine with structural parameters skips dominator computation.
+    let single_plan: |vm|::StructuralRetirementPlan = |vm|::compute_block_retires_structural(blks, 1u64, zero_doms);
+    assert_true(!single_plan.computed_dominators);
+    assert_true(!single_plan.retires[0u64]);
 }
 
 machine test_fast_ops_and_edge_swap()
@@ -116,12 +121,16 @@ machine test_fast_ops_and_edge_swap()
     assert_true(|vm|::get_frame_slot(cmp_res.slots, 3u64) == 0u64);
     assert_true(sub_trap.flow == |vm|::FLOW_OBLIGATION_VIOLATED);
 
+    let swap_args: [u64; 8] = [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let swap_params: [u64; 8] = [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let swap_self_rebind: bool = |vm|::compute_edge_has_self_rebind(swap_args, swap_params, 2u64);
+    assert_true(swap_self_rebind);
     let edge: |vm|::FastEdgePlan = |vm|::FastEdgePlan {
         target_block: 2u64,
-        arg_slots: [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        param_slots: [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        arg_slots: swap_args,
+        param_slots: swap_params,
         arg_count: 2u64,
-        has_self_rebind: false
+        has_self_rebind: swap_self_rebind
     };
     let swapped: |vm|::VmStepResult = |vm|::execute_fast_edge_binding(add_res.slots, edge, false);
     let blocked: |vm|::VmStepResult = |vm|::execute_fast_edge_binding(add_res.slots, edge, true);
@@ -129,6 +138,40 @@ machine test_fast_ops_and_edge_swap()
     assert_true(|vm|::get_frame_slot(swapped.slots, 0u64) == 2u64);
     assert_true(|vm|::get_frame_slot(swapped.slots, 1u64) == 40u64);
     assert_true(blocked.flow == |vm|::FLOW_FALLBACK);
+
+    // Non-aliasing edge (slot 0 preserved via self-copy, slot 1 copied to slot 5) takes direct path.
+    let direct_args: [u64; 8] = [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let direct_params: [u64; 8] = [0u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let direct_self_rebind: bool = |vm|::compute_edge_has_self_rebind(direct_args, direct_params, 2u64);
+    assert_true(!direct_self_rebind);
+    let direct_edge: |vm|::FastEdgePlan = |vm|::FastEdgePlan {
+        target_block: 3u64,
+        arg_slots: direct_args,
+        param_slots: direct_params,
+        arg_count: 2u64,
+        has_self_rebind: direct_self_rebind
+    };
+    let direct_res: |vm|::VmStepResult = |vm|::execute_fast_edge_binding(add_res.slots, direct_edge, false);
+    assert_true(direct_res.flow == |vm|::FLOW_ADVANCE);
+    assert_true(|vm|::get_frame_slot(direct_res.slots, 0u64) == 40u64);
+    assert_true(|vm|::get_frame_slot(direct_res.slots, 5u64) == 2u64);
+
+    // FastArrayTable reuses allocated slots across version turnover.
+    let a0: |vm|::FastArrayTable = |vm|::empty_fast_array_table();
+    let a1: |vm|::FastArrayTable = |vm|::fast_array_table_set(a0, 1u64, 100u64, 1u64, 0u64, 4u64, 11u64);
+    let a2: |vm|::FastArrayTable = |vm|::fast_array_table_set(a1, 1u64, 100u64, 2u64, 2u64, 4u64, 22u64);
+    let hit_a: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a2, 1u64, 100u64, 1u64, 0u64);
+    let hit_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a2, 1u64, 100u64, 2u64, 2u64);
+    assert_true(hit_a.found && hit_a.value == 11u64);
+    assert_true(hit_b.found && hit_b.value == 22u64);
+    assert_true(a2.active_count == 2u64 && a2.allocated_count == 2u64);
+    let a3: |vm|::FastArrayTable = |vm|::fast_array_table_set(a2, 2u64, 100u64, 2u64, 1u64, 4u64, 33u64);
+    assert_true(a3.active_count == 1u64 && a3.allocated_count == 2u64);
+    let stale_a: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a3, 2u64, 100u64, 1u64, 0u64);
+    let stale_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a3, 2u64, 100u64, 2u64, 2u64);
+    let fresh_b: |vm|::FastArrayLookup = |vm|::fast_array_table_get(a3, 2u64, 100u64, 2u64, 1u64);
+    assert_true(!stale_a.found && !stale_b.found);
+    assert_true(fresh_b.found && fresh_b.value == 33u64);
 }
 
 machine test_processor_state_and_descriptors()
