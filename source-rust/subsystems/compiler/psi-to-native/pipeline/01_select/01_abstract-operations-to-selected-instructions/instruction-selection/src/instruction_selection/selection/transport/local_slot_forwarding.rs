@@ -1,9 +1,10 @@
 use super::{
     CfgDominators, InstructionAccessIndex, RegisterUsage, append_merged_provenance,
-    apply_substitutions, collect_edge_transported_registers, flush_merged_terminator_provenance,
-    is_entry_fixed, is_non_writing_instruction, is_plain_store_with_explicit_writes,
-    remove_deleted_instructions, resolve_substitution, same_register_class_and_type,
-    terminator_accepts_merged_provenance, terminator_is_pure_transfer,
+    apply_substitutions, collect_edge_transported_registers, entry_block_without_predecessors,
+    flush_merged_terminator_provenance, is_entry_fixed, is_non_writing_instruction,
+    is_plain_store_with_explicit_writes, remove_deleted_instructions, resolve_substitution,
+    same_register_class_and_type, terminator_accepts_merged_provenance,
+    terminator_is_pure_transfer,
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -244,7 +245,10 @@ fn resolve_if_active(
 /// `(slot, offset, width)` within the same block or across single-predecessor
 /// pure control-flow edges when no intervening call, opaque write, or
 /// overlapping store can alter that slot.
-pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
+pub(super) fn forward_local_slot_loads(
+    function: &mut SelectedFunction,
+    shared_cfg: &mut Option<CfgDominators>,
+) -> bool {
     let vreg_count = function.virtual_registers.len();
     if vreg_count == 0 {
         return false;
@@ -484,29 +488,8 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
         }
     }
 
-    let cfg = CfgDominators::compute(function);
-    let max_block_id = function
-        .blocks
-        .iter()
-        .map(|b| b.id.0 as usize + 1)
-        .max()
-        .unwrap_or(0);
-    let mut id_to_idx = vec![usize::MAX; max_block_id];
-    for (idx, block) in function.blocks.iter().enumerate() {
-        id_to_idx[block.id.0 as usize] = idx;
-    }
-    let mut edge_pred_counts = vec![0u32; function.blocks.len()];
-    for block in &function.blocks {
-        for succ in terminator_successors(&block.terminator) {
-            let s_idx = id_to_idx
-                .get(succ.block.0 as usize)
-                .copied()
-                .unwrap_or(usize::MAX);
-            if s_idx < edge_pred_counts.len() {
-                edge_pred_counts[s_idx] = edge_pred_counts[s_idx].saturating_add(1);
-            }
-        }
-    }
+    let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
+    let edge_pred_counts = &cfg.edge_pred_counts;
 
     let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
     let mut deleted: Vec<bool> = Vec::new();
@@ -817,7 +800,7 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
     ) {
         visited[block_idx] = true;
         scan_block(block_idx, &mut stored, ctx);
-        if ctx.cfg.dom_children[block_idx].is_empty() {
+        if ctx.cfg.dom_children(block_idx).is_empty() {
             return;
         }
         let block = &ctx.function.blocks[block_idx];
@@ -843,9 +826,9 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
             Vec::new()
         };
         let entry_idx = ctx.cfg.entry_idx;
-        let child_count = ctx.cfg.dom_children[block_idx].len();
+        let child_count = ctx.cfg.dom_children(block_idx).len();
         for child_pos in 0..child_count {
-            let child_idx = ctx.cfg.dom_children[block_idx][child_pos];
+            let child_idx = ctx.cfg.dom_children(block_idx)[child_pos];
             let child_block_id = ctx.function.blocks[child_idx].id;
             let child_stored = if can_propagate
                 && !stored.is_empty()
@@ -894,8 +877,8 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
         local_addr: &local_addr,
         param_ptr: &param_ptr,
         sorted_foreign_ops: &sorted_foreign_ops,
-        cfg: &cfg,
-        edge_pred_counts: &edge_pred_counts,
+        cfg,
+        edge_pred_counts,
         substitutions: &mut substitutions,
         deleted: &mut deleted,
         merged_term_prov: &mut merged_term_prov,
@@ -1160,7 +1143,11 @@ fn is_provenance_host_instruction(kind: SelectedInstructionKind) -> bool {
 /// Also cleans up pure SSA `MaterializeI64` / `PackedMaterializeZero` / `CopyI64` /
 /// `AddressOffset` instructions that lose their last use as a result (leaving
 /// `FrameAddress` and `AddressLocal` evidence rows intact for Stage 07/09).
-pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) -> bool {
+pub(super) fn eliminate_dead_local_slot_stores(
+    function: &mut SelectedFunction,
+    shared_cfg: Option<&CfgDominators>,
+    sorted_foreign_ops: &[semantic_vocabulary::OperationId],
+) -> bool {
     let vreg_count = function.virtual_registers.len();
     if vreg_count == 0 {
         return false;
@@ -1205,18 +1192,6 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
         compute_ssa_const_u64(function, &usage)
     } else {
         Vec::new()
-    };
-    let cfg = CfgDominators::compute(function);
-    let sorted_foreign_ops = if function.normalized_foreign_calls.is_empty() {
-        Vec::new()
-    } else {
-        let mut ops =
-            crate::instruction_selection::selection::view_descriptor_loads::collect_foreign_call_operations(
-                function,
-            );
-        ops.sort_unstable();
-        ops.dedup();
-        ops
     };
 
     let slot_index = |slots: &[LocalStorageSlotId], slot: LocalStorageSlotId| -> Option<usize> {
@@ -1722,48 +1697,51 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
     // that block at which each slot's address can escape. Before that index, no
     // external pointer can alias the slot, so in-block overwrites kill earlier
     // stores (such as zero-initialization) to that slot even if it escapes later.
-    let entry_pre_escape_idx: Option<(usize, Vec<usize>)> =
-        cfg.entry_idx.filter(|_| !cfg.entry_has_preds).map(|e_idx| {
-            let block = &function.blocks[e_idx];
-            let mut first_escape = vec![block.instructions.len(); candidate_slots.len()];
-            for (i_pos, inst) in block.instructions.iter().enumerate() {
-                if let Some(slot) = inst.kind.local_slot()
-                    && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-                    && frame_load_byte_size_and_offset(inst.kind).is_none()
-                    && frame_store_byte_size_and_offset(inst.kind).is_none()
-                    && let Some(s_idx) = slot_index(&candidate_slots, slot)
-                {
+    let entry_without_preds = shared_cfg.map_or_else(
+        || entry_block_without_predecessors(function),
+        |cfg| cfg.entry_idx.filter(|_| !cfg.entry_has_preds),
+    );
+    let entry_pre_escape_idx: Option<(usize, Vec<usize>)> = entry_without_preds.map(|e_idx| {
+        let block = &function.blocks[e_idx];
+        let mut first_escape = vec![block.instructions.len(); candidate_slots.len()];
+        for (i_pos, inst) in block.instructions.iter().enumerate() {
+            if let Some(slot) = inst.kind.local_slot()
+                && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
+                && frame_load_byte_size_and_offset(inst.kind).is_none()
+                && frame_store_byte_size_and_offset(inst.kind).is_none()
+                && let Some(s_idx) = slot_index(&candidate_slots, slot)
+            {
+                first_escape[s_idx] = first_escape[s_idx].min(i_pos);
+            }
+            let is_safe_addr_inst = matches!(
+                inst.kind,
+                SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::AddressOffset { .. }
+                    | SelectedInstructionKind::ZeroBytes
+                    | SelectedInstructionKind::CopyBytes
+            ) || pointer_load_byte_size_and_offset(inst.kind).is_some()
+                || pointer_store_byte_size_and_offset(inst.kind).is_some();
+            for (op_pos, op) in inst.operands.iter().enumerate() {
+                if op.access == RegisterOperandAccess::Def {
+                    continue;
+                }
+                let Some((s_idx, _)) = local_addr
+                    .get(op.virtual_register.0 as usize)
+                    .copied()
+                    .flatten()
+                else {
+                    continue;
+                };
+                let safe_pos = is_safe_addr_inst
+                    && (op_pos == 0
+                        || (op_pos == 1 && inst.kind == SelectedInstructionKind::CopyBytes));
+                if !safe_pos {
                     first_escape[s_idx] = first_escape[s_idx].min(i_pos);
                 }
-                let is_safe_addr_inst = matches!(
-                    inst.kind,
-                    SelectedInstructionKind::CopyI64
-                        | SelectedInstructionKind::AddressOffset { .. }
-                        | SelectedInstructionKind::ZeroBytes
-                        | SelectedInstructionKind::CopyBytes
-                ) || pointer_load_byte_size_and_offset(inst.kind).is_some()
-                    || pointer_store_byte_size_and_offset(inst.kind).is_some();
-                for (op_pos, op) in inst.operands.iter().enumerate() {
-                    if op.access == RegisterOperandAccess::Def {
-                        continue;
-                    }
-                    let Some((s_idx, _)) = local_addr
-                        .get(op.virtual_register.0 as usize)
-                        .copied()
-                        .flatten()
-                    else {
-                        continue;
-                    };
-                    let safe_pos = is_safe_addr_inst
-                        && (op_pos == 0
-                            || (op_pos == 1 && inst.kind == SelectedInstructionKind::CopyBytes));
-                    if !safe_pos {
-                        first_escape[s_idx] = first_escape[s_idx].min(i_pos);
-                    }
-                }
             }
-            (e_idx, first_escape)
-        });
+        }
+        (e_idx, first_escape)
+    });
 
     if escaped.iter().all(|&e| e) && entry_pre_escape_idx.is_none() {
         return false;
@@ -1958,7 +1936,7 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                 && inst.implicit_defs.is_empty()
                 && inst.implicit_uses.is_empty()
                 && !has_protected_origin[inst.id.0 as usize]
-                && !inst_belongs_to_foreign_call(&sorted_foreign_ops, inst)
+                && !inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
                 && inst.provenance.edges.is_empty()
                 && (can_merge_prov
                     || (inst.provenance.operations.is_empty()
@@ -2032,12 +2010,11 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
                 !deleted[inst.id.0 as usize]
                     && is_provenance_host_instruction(inst.kind)
                     && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-                    && !inst_belongs_to_foreign_call(&sorted_foreign_ops, inst)
+                    && !inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
             });
         let can_merge_prov = term_accepts_prov || has_host_inst;
         for inst in block.instructions.iter().rev() {
-            if deleted[inst.id.0 as usize]
-                || inst_belongs_to_foreign_call(&sorted_foreign_ops, inst)
+            if deleted[inst.id.0 as usize] || inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
             {
                 continue;
             }
@@ -2124,7 +2101,7 @@ pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) 
             .find(|inst| {
                 !deleted[inst.id.0 as usize]
                     && matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
-                    && !inst_belongs_to_foreign_call(&sorted_foreign_ops, inst)
+                    && !inst_belongs_to_foreign_call(sorted_foreign_ops, inst)
             })
         {
             let mut data = host.provenance.clone().into_data();

@@ -3082,3 +3082,83 @@ fn hoist_loop_float_constants_hoists_into_jump_preheader_when_abi_allows() {
         "System V x86-64 must not hoist float constants out of call-containing loops"
     );
 }
+
+#[test]
+fn cfg_dominators_csr_tracks_multi_edges_dom_children_and_loop_presence() {
+    let make_succ = |target: u32, src_block: u64| selected_instructions::SelectedSuccessor {
+        role: selected_instructions::SelectedSuccessorRole::Semantic,
+        psi_edge: None,
+        block: SelectedBlockId(target),
+        source_target: BlockId::new(src_block).unwrap(),
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+
+    // Acyclic CFG where B0 has two branch arms targeting the SAME block B1
+    // (testing deduplicated CSR `preds`/`succs` vs raw `edge_pred_counts`).
+    let mut acyclic = make_view_function(
+        Vec::new(),
+        vec![vreg(
+            0,
+            VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(1).unwrap(),
+            },
+        )],
+        Vec::new(),
+        2,
+    );
+    let ret_term = acyclic.blocks[0].terminator.clone();
+    acyclic.blocks[0].instructions.clear();
+    acyclic.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
+        instruction: inst(
+            1,
+            SelectedInstructionKind::ConditionalBranchZero,
+            vec![op(0, 0, RegisterOperandAccess::Use)],
+        ),
+        when_nonzero: make_succ(1, 2),
+        when_zero: make_succ(1, 2),
+    };
+    acyclic.blocks.push(SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: Vec::new(),
+        terminator: ret_term.clone(),
+    });
+
+    let acyclic_cfg = super::CfgDominators::compute(&acyclic);
+    assert_eq!(acyclic_cfg.entry_idx, Some(0));
+    assert!(!acyclic_cfg.entry_has_preds);
+    assert!(!acyclic_cfg.has_any_loop);
+    assert_eq!(acyclic_cfg.succs(0), &[1]);
+    assert_eq!(acyclic_cfg.preds(1), &[0]);
+    assert_eq!(acyclic_cfg.edge_pred_counts, vec![0, 2]);
+    assert_eq!(acyclic_cfg.dom_children(0), &[1]);
+    assert_eq!(acyclic_cfg.dom_children(1), &[] as &[usize]);
+    assert_eq!(super::entry_block_without_predecessors(&acyclic), Some(0));
+
+    // Add a backedge from B1 -> B0 so entry now has a predecessor and a loop.
+    acyclic.blocks[1].terminator = SelectedTerminator::ConditionalBranchZero {
+        instruction: inst(
+            2,
+            SelectedInstructionKind::ConditionalBranchZero,
+            vec![op(0, 0, RegisterOperandAccess::Use)],
+        ),
+        when_nonzero: make_succ(0, 1),
+        when_zero: make_succ(2, 3),
+    };
+    acyclic.blocks.push(SelectedBlock {
+        id: SelectedBlockId(2),
+        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+        instructions: Vec::new(),
+        terminator: ret_term,
+    });
+
+    let cyclic_cfg = super::CfgDominators::compute(&acyclic);
+    assert!(cyclic_cfg.entry_has_preds);
+    assert!(cyclic_cfg.has_any_loop);
+    assert!(cyclic_cfg.in_loop[0] && cyclic_cfg.in_loop[1] && !cyclic_cfg.in_loop[2]);
+    assert_eq!(super::entry_block_without_predecessors(&acyclic), None);
+}
