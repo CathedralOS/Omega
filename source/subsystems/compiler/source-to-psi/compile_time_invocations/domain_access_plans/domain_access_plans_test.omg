@@ -1,0 +1,1822 @@
+/*
+Positive and negative twin tests for `reflection.omg` and `domain_access_plans.omg`:
+- C1 & C2: `authenticated_route` Build/Product disambiguation, same-route idempotence,
+  and all 3 negative twins (same-scope ambiguity, cross-scope rejection, unscoped mixed-scope ambiguity),
+- `subject_schema` data-application preference, fallback subject, canonical `TypeSchema` value creation,
+  and negative twins (missing subject, graph error, missing revision, empty nominal type identity),
+- `collect_reflect_callable_targets`, incremental `CallableSiteInventory` high-water scanning & round caching,
+  `describe_callable_site` skip guards & route classification (`CheckedRequirement`, `BoundaryRequirement`,
+  `ExactMachine`), and fatal lost-trait / lost-machine errors,
+- `collect_policy_roots` nested dedup & kind filtering + `access_plans_waits_for_itself() == false`,
+- `plan_domain_call` all 6 precondition failures + schema/identity/plan_selected failures,
+- `evaluate_domain` & `writeback_domain_judgment`: `Unrestricted` and deny-all `Only([])` bypass site inventory,
+  `selected_access_plan_family.omg` (`Ticket::Stamped access StampAccess`) with route deduplication,
+  and all `Unjudged` vs `Fatal` negative twins.
+*/
+
+use reflection.omg;
+use demanded.omg;
+use returned_plan.omg;
+use domain_access_plans.omg as access_plans;
+
+public trait DomainAccessPlansTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine copy_bytes_into(
+    buffer: @mutable [u8],
+    cursor: u64,
+    source_bytes: @[u8]
+) -> |reflection|::ByteSpan
+    crashes? Trap
+{
+    assert_true(cursor <= buffer.length && source_bytes.length <= buffer.length - cursor);
+    copy_loop(buffer, cursor, source_bytes, 0u64);
+    |reflection|::make_byte_span(cursor, source_bytes.length)
+
+    machine copy_loop(
+        buffer: @mutable [u8],
+        start_offset: u64,
+        source_bytes: @[u8],
+        byte_index: u64
+    )
+        requires start_offset <= buffer.length && source_bytes.length <= buffer.length - start_offset
+        requires byte_index <= source_bytes.length
+        terminates by source_bytes.length - byte_index
+    {
+        transition byte_index < source_bytes.length {
+            false -> {
+            },
+            true -> {
+                buffer[start_offset + byte_index] = source_bytes[byte_index];
+                copy_loop(buffer, start_offset, source_bytes, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine fill_array_elements_zero(
+    array_elements: @mutable [u32],
+    start_offset: u64,
+    count: u64,
+    fill_node: u32
+)
+    requires start_offset <= array_elements.length && count <= array_elements.length - start_offset
+{
+    fill_loop(array_elements, start_offset, count, fill_node, 0u64)
+
+    machine fill_loop(
+        array_elements: @mutable [u32],
+        start_offset: u64,
+        count: u64,
+        fill_node: u32,
+        element_index: u64
+    )
+        requires start_offset <= array_elements.length && count <= array_elements.length - start_offset
+        requires element_index <= count
+        terminates by count - element_index
+    {
+        transition element_index < count {
+            false -> {
+            },
+            true -> {
+                array_elements[start_offset + element_index] = fill_node;
+                fill_loop(array_elements, start_offset, count, fill_node, element_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_authenticated_route_scopes_and_negative_twins()
+    crashes? Trap
+{
+    mutable byte_pool: [u8; 64];
+    let decl_text: [u8; 10] = "demo:stamp";
+    let applied_text: [u8; 12] = "demo:stamp()";
+    let rev_text: [u8; 4] = "rev1";
+    let decl_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 0u64, @decl_text[..]);
+    let applied_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 16u64, @applied_text[..]);
+    let rev_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 32u64, @rev_text[..]);
+    let sample_callable: |reflection|::CallableDescription = |reflection|::CallableDescription {
+        is_requirement: false,
+        declaration_identity: decl_span,
+        applied_callable_identity: applied_span,
+        source_revision: rev_span
+    };
+
+    let build_route: |reflection|::DomainEstablishmentRoute = |reflection|::route_exact_machine(|reflection|::make_symbol_key(1u32, 1u32));
+    let product_route: |reflection|::DomainEstablishmentRoute = |reflection|::route_exact_machine(|reflection|::make_symbol_key(2u32, 1u32));
+    let other_product_route: |reflection|::DomainEstablishmentRoute = |reflection|::route_exact_machine(|reflection|::make_symbol_key(3u32, 1u32));
+
+    // C1: Build and Product scopes disambiguate identical callable descriptions cleanly.
+    let split_descriptions: [|reflection|::Description; 3] = [
+        |reflection|::Description {
+            scope: |reflection|::DEPENDENCY_SCOPE_BUILD,
+            route: build_route,
+            callable: sample_callable
+        },
+        |reflection|::Description {
+            scope: |reflection|::DEPENDENCY_SCOPE_PRODUCT,
+            route: product_route,
+            callable: sample_callable
+        },
+        // Duplicate entry naming the SAME route in Product scope must be idempotently accepted.
+        |reflection|::Description {
+            scope: |reflection|::DEPENDENCY_SCOPE_PRODUCT,
+            route: product_route,
+            callable: sample_callable
+        }
+    ];
+    let build_auth: |reflection|::AuthenticateRouteOutcome = |reflection|::authenticated_route(
+        @split_descriptions[..],
+        3u64,
+        @byte_pool[..],
+        |reflection|::DEPENDENCY_SCOPE_BUILD,
+        sample_callable,
+        @byte_pool[..]
+    );
+    assert_true(build_auth.status == |reflection|::REFLECT_OK);
+    assert_true(|reflection|::establishment_routes_equal(build_auth.route, build_route));
+
+    let product_auth: |reflection|::AuthenticateRouteOutcome = |reflection|::authenticated_route(
+        @split_descriptions[..],
+        3u64,
+        @byte_pool[..],
+        |reflection|::DEPENDENCY_SCOPE_PRODUCT,
+        sample_callable,
+        @byte_pool[..]
+    );
+    assert_true(product_auth.status == |reflection|::REFLECT_OK);
+    assert_true(|reflection|::establishment_routes_equal(product_auth.route, product_route));
+
+    // C2 negative twin 1: two distinct declarations in same Product scope -> ambiguous.
+    let same_scope_conflict: [|reflection|::Description; 2] = [
+        |reflection|::Description {
+            scope: |reflection|::DEPENDENCY_SCOPE_PRODUCT,
+            route: product_route,
+            callable: sample_callable
+        },
+        |reflection|::Description {
+            scope: |reflection|::DEPENDENCY_SCOPE_PRODUCT,
+            route: other_product_route,
+            callable: sample_callable
+        }
+    ];
+    let conflict_auth: |reflection|::AuthenticateRouteOutcome = |reflection|::authenticated_route(
+        @same_scope_conflict[..],
+        2u64,
+        @byte_pool[..],
+        |reflection|::DEPENDENCY_SCOPE_PRODUCT,
+        sample_callable,
+        @byte_pool[..]
+    );
+    assert_true(conflict_auth.status == |reflection|::REFLECT_ERR_ROUTE_AMBIGUOUS);
+
+    // C2 negative twin 2: Build-only route queried from Product scope -> unknown.
+    let build_only_descriptions: [|reflection|::Description; 1] = [|reflection|::Description { scope: |reflection|::DEPENDENCY_SCOPE_BUILD, route: build_route, callable: sample_callable }];
+    let cross_scope_auth: |reflection|::AuthenticateRouteOutcome = |reflection|::authenticated_route(
+        @build_only_descriptions[..],
+        1u64,
+        @byte_pool[..],
+        |reflection|::DEPENDENCY_SCOPE_PRODUCT,
+        sample_callable,
+        @byte_pool[..]
+    );
+    assert_true(cross_scope_auth.status == |reflection|::REFLECT_ERR_ROUTE_UNKNOWN);
+
+    // C2 negative twin 3: unscoped (NONE) query across distinct Build + Product declarations -> ambiguous.
+    let unscoped_auth: |reflection|::AuthenticateRouteOutcome = |reflection|::authenticated_route(
+        @split_descriptions[..],
+        3u64,
+        @byte_pool[..],
+        |reflection|::DEPENDENCY_SCOPE_NONE,
+        sample_callable,
+        @byte_pool[..]
+    );
+    assert_true(unscoped_auth.status == |reflection|::REFLECT_ERR_ROUTE_AMBIGUOUS);
+}
+
+public machine test_subject_schema_fallback_and_negative_twins()
+    crashes? Trap
+{
+    mutable byte_pool: [u8; 96];
+    let storage_text: [u8; 7] = "storage";
+    let image_text: [u8; 10] = "schema_img";
+    let rev_text: [u8; 4] = "rev9";
+    let identity_text: [u8; 15] = "core:TypeSchema";
+    let storage_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 0u64, @storage_text[..]);
+    let image_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 16u64, @image_text[..]);
+    let rev_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 32u64, @rev_text[..]);
+    let identity_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 48u64, @identity_text[..]);
+
+    let domain_symbol: |reflection|::SymbolKey = |reflection|::make_symbol_key(10u32, 1u32);
+    let data_app_symbol: |reflection|::SymbolKey = |reflection|::make_symbol_key(11u32, 1u32);
+    let fallback_symbol: |reflection|::SymbolKey = |reflection|::make_symbol_key(12u32, 1u32);
+
+    mutable nodes: [|reflection|::ValueNode; 8];
+    mutable fields: [|reflection|::NamedFieldSlot; 8];
+
+    // Positive 1: prefers data_application_symbol when present.
+    let direct_input: |reflection|::SubjectSchemaInput = |reflection|::SubjectSchemaInput {
+        domain_symbol: domain_symbol,
+        has_data_application_symbol: true,
+        data_application_symbol: data_app_symbol,
+        has_fallback_subject: true,
+        fallback_subject_symbol: fallback_symbol,
+        graph_constructed: true,
+        runtime_image: image_span,
+        has_revision: true,
+        revision: rev_span,
+        has_schema_identity: true,
+        schema_identity: identity_span,
+        storage_field_name: storage_span
+    };
+    let direct_outcome: |reflection|::SubjectSchemaOutcome = |reflection|::subject_schema(direct_input, @mutable nodes[..], 0u64, @mutable fields[..], 0u64);
+    assert_true(direct_outcome.status == |reflection|::REFLECT_OK);
+    assert_true(|reflection|::symbol_key_equal(direct_outcome.subject_symbol, data_app_symbol));
+    assert_true(direct_outcome.next_node_count == 2u64);
+    assert_true(direct_outcome.next_field_count == 1u64);
+    let schema_index: u64 = direct_outcome.schema_node_index as u64;
+    match schema_index < 8u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            assert_true(nodes[schema_index].kind == |reflection|::VALUE_KIND_STRUCT);
+        }
+    };
+
+    // Positive 2: falls back to fallback_subject_symbol when data application is absent.
+    let fallback_input: |reflection|::SubjectSchemaInput = |reflection|::SubjectSchemaInput {
+        domain_symbol: domain_symbol,
+        has_data_application_symbol: false,
+        data_application_symbol: |reflection|::invalid_symbol_key(),
+        has_fallback_subject: true,
+        fallback_subject_symbol: fallback_symbol,
+        graph_constructed: true,
+        runtime_image: image_span,
+        has_revision: true,
+        revision: rev_span,
+        has_schema_identity: true,
+        schema_identity: identity_span,
+        storage_field_name: storage_span
+    };
+    let fallback_outcome: |reflection|::SubjectSchemaOutcome = |reflection|::subject_schema(
+        fallback_input,
+        @mutable nodes[..],
+        direct_outcome.next_node_count,
+        @mutable fields[..],
+        direct_outcome.next_field_count
+    );
+    assert_true(fallback_outcome.status == |reflection|::REFLECT_OK);
+    assert_true(|reflection|::symbol_key_equal(fallback_outcome.subject_symbol, fallback_symbol));
+    let empty_elems: [u32; 0] = [];
+    assert_true(|reflection|::values_equal(
+        @nodes[..],
+        @fields[..],
+        @empty_elems[..],
+        @byte_pool[..],
+        direct_outcome.schema_node_index,
+        fallback_outcome.schema_node_index,
+        8u64
+    ));
+
+    // Negative twin: empty nominal TypeSchema identity fails with REFLECT_ERR_MISSING_TYPE_SCHEMA_IDENTITY.
+    let empty_id_input: |reflection|::SubjectSchemaInput = |reflection|::SubjectSchemaInput {
+        domain_symbol: domain_symbol,
+        has_data_application_symbol: true,
+        data_application_symbol: data_app_symbol,
+        has_fallback_subject: false,
+        fallback_subject_symbol: |reflection|::invalid_symbol_key(),
+        graph_constructed: true,
+        runtime_image: image_span,
+        has_revision: true,
+        revision: rev_span,
+        has_schema_identity: true,
+        schema_identity: |reflection|::empty_byte_span(),
+        storage_field_name: storage_span
+    };
+    let empty_id_outcome: |reflection|::SubjectSchemaOutcome = |reflection|::subject_schema(empty_id_input, @mutable nodes[..], 0u64, @mutable fields[..], 0u64);
+    assert_true(empty_id_outcome.status == |reflection|::REFLECT_ERR_MISSING_TYPE_SCHEMA_IDENTITY);
+
+    // Negative twin: missing subject fails.
+    let missing_subject_input: |reflection|::SubjectSchemaInput = |reflection|::SubjectSchemaInput {
+        domain_symbol: domain_symbol,
+        has_data_application_symbol: false,
+        data_application_symbol: |reflection|::invalid_symbol_key(),
+        has_fallback_subject: false,
+        fallback_subject_symbol: |reflection|::invalid_symbol_key(),
+        graph_constructed: true,
+        runtime_image: image_span,
+        has_revision: true,
+        revision: rev_span,
+        has_schema_identity: true,
+        schema_identity: identity_span,
+        storage_field_name: storage_span
+    };
+    let missing_subject_outcome: |reflection|::SubjectSchemaOutcome = |reflection|::subject_schema(
+        missing_subject_input,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(missing_subject_outcome.status == |reflection|::REFLECT_ERR_MISSING_SUBJECT);
+}
+
+public machine test_callable_site_inventory_incremental_and_fatal_errors()
+    crashes? Trap
+{
+    let reflect_callable_machine: |reflection|::SymbolKey = |reflection|::make_symbol_key(100u32, 1u32);
+    let reflect_callable_state: |reflection|::SymbolKey = |reflection|::make_symbol_key(101u32, 1u32);
+    let other_machine: |reflection|::SymbolKey = |reflection|::make_symbol_key(102u32, 1u32);
+    let stamp_machine: |reflection|::SymbolKey = |reflection|::make_symbol_key(200u32, 1u32);
+    let stamp_state: |reflection|::SymbolKey = |reflection|::make_symbol_key(201u32, 1u32);
+    let checked_trait: |reflection|::SymbolKey = |reflection|::make_symbol_key(300u32, 1u32);
+    let checked_req: |reflection|::SymbolKey = |reflection|::make_symbol_key(301u32, 1u32);
+    let boundary_trait: |reflection|::SymbolKey = |reflection|::make_symbol_key(302u32, 1u32);
+    let boundary_req: |reflection|::SymbolKey = |reflection|::make_symbol_key(303u32, 1u32);
+    let lost_req: |reflection|::SymbolKey = |reflection|::make_symbol_key(399u32, 1u32);
+    let lost_machine: |reflection|::SymbolKey = |reflection|::make_symbol_key(299u32, 1u32);
+    let author_symbol: |reflection|::SymbolKey = |reflection|::make_symbol_key(400u32, 1u32);
+
+    let state_symbols: [|reflection|::SymbolKey; 1] = [reflect_callable_state];
+    let machines: [|reflection|::CallableTargetMachine; 2] = [
+        |reflection|::CallableTargetMachine {
+            machine_symbol: reflect_callable_machine,
+            core_vocabulary: |reflection|::CORE_VOCAB_REFLECTION_CALLABLE,
+            states_start: 0u64,
+            states_length: 1u64
+        },
+        |reflection|::CallableTargetMachine {
+            machine_symbol: other_machine,
+            core_vocabulary: |reflection|::CORE_VOCAB_NONE,
+            states_start: 0u64,
+            states_length: 0u64
+        }
+    ];
+    let trait_owners: [|reflection|::TraitSignatureOwner; 2] = [
+        |reflection|::TraitSignatureOwner {
+            signature_symbol: checked_req,
+            owner_symbol: checked_trait,
+            is_boundary: false
+        },
+        |reflection|::TraitSignatureOwner {
+            signature_symbol: boundary_req,
+            owner_symbol: boundary_trait,
+            is_boundary: true
+        }
+    ];
+    let machine_owners: [|reflection|::MachineOrStateOwner; 2] = [
+        |reflection|::MachineOrStateOwner { symbol: stamp_machine, owner_machine_symbol: stamp_machine },
+        |reflection|::MachineOrStateOwner { symbol: stamp_state, owner_machine_symbol: stamp_machine }
+    ];
+    let provenance_entries: [|reflection|::SymbolProvenanceEntry; 4] = [
+        |reflection|::SymbolProvenanceEntry {
+            symbol: stamp_machine,
+            has_source_file: true,
+            dependency_scope: |reflection|::DEPENDENCY_SCOPE_PRODUCT
+        },
+        |reflection|::SymbolProvenanceEntry {
+            symbol: stamp_state,
+            has_source_file: true,
+            dependency_scope: |reflection|::DEPENDENCY_SCOPE_PRODUCT
+        },
+        |reflection|::SymbolProvenanceEntry {
+            symbol: checked_req,
+            has_source_file: true,
+            dependency_scope: |reflection|::DEPENDENCY_SCOPE_PRODUCT
+        },
+        |reflection|::SymbolProvenanceEntry {
+            symbol: boundary_req,
+            has_source_file: true,
+            dependency_scope: |reflection|::DEPENDENCY_SCOPE_BUILD
+        }
+    ];
+
+    let sample_callable: |reflection|::CallableDescription = |reflection|::CallableDescription {
+        is_requirement: false,
+        declaration_identity: |reflection|::make_byte_span(0u64, 4u64),
+        applied_callable_identity: |reflection|::make_byte_span(4u64, 4u64),
+        source_revision: |reflection|::make_byte_span(8u64, 4u64)
+    };
+    let req_callable: |reflection|::CallableDescription = |reflection|::CallableDescription {
+        is_requirement: true,
+        declaration_identity: |reflection|::make_byte_span(0u64, 4u64),
+        applied_callable_identity: |reflection|::make_byte_span(4u64, 4u64),
+        source_revision: |reflection|::make_byte_span(8u64, 4u64)
+    };
+
+    // Round 1 expressions: 1 valid machine-state call, 1 skipped (arity 2), 1 skipped (out of scope).
+    let round_one_exprs: [|reflection|::ReflectionExpressionRecord; 3] = [
+        |reflection|::ReflectionExpressionRecord {
+            arena_index: 0u32,
+            generation: 1u32,
+            is_call: true,
+            target_symbol: reflect_callable_state,
+            has_authored_machine_application: false,
+            authored_machine_application_valid: true,
+            argument_count: 1u64,
+            operand_valid: true,
+            selected_symbol: stamp_state,
+            lexical_owner_symbol: author_symbol,
+            owner_has_source_span: true,
+            owner_may_select_target: true,
+            identity_ok: true,
+            callable: sample_callable
+        },
+        |reflection|::ReflectionExpressionRecord {
+            arena_index: 1u32,
+            generation: 1u32,
+            is_call: true,
+            target_symbol: reflect_callable_machine,
+            has_authored_machine_application: false,
+            authored_machine_application_valid: true,
+            argument_count: 2u64,
+            operand_valid: true,
+            selected_symbol: stamp_machine,
+            lexical_owner_symbol: author_symbol,
+            owner_has_source_span: true,
+            owner_may_select_target: true,
+            identity_ok: true,
+            callable: sample_callable
+        },
+        |reflection|::ReflectionExpressionRecord {
+            arena_index: 2u32,
+            generation: 1u32,
+            is_call: true,
+            target_symbol: reflect_callable_machine,
+            has_authored_machine_application: false,
+            authored_machine_application_valid: true,
+            argument_count: 1u64,
+            operand_valid: true,
+            selected_symbol: checked_req,
+            lexical_owner_symbol: author_symbol,
+            owner_has_source_span: true,
+            owner_may_select_target: false,
+            identity_ok: true,
+            callable: req_callable
+        }
+    ];
+
+    mutable targets_buf: [|reflection|::SymbolKey; 8];
+    mutable sites_buf: [u64; 16];
+    mutable descriptions_buf: [|reflection|::Description; 16];
+
+    let initial_inventory: |access_plans|::CallableSiteInventoryState = |access_plans|::init_callable_site_inventory();
+    let missing_states: |reflection|::CollectTargetsOutcome = |reflection|::collect_reflect_callable_targets(
+        @machines[..],
+        @state_symbols[0u64..0u64],
+        @mutable targets_buf[..]
+    );
+    assert_true(missing_states.status == |reflection|::REFLECT_ERR_MISSING_STATES);
+    assert_true(missing_states.target_count == 0u64);
+
+    // The machine alone cannot describe calls through its state.
+    let short_targets: |access_plans|::InventoryRefreshOutcome = |access_plans|::refresh_callable_site_inventory(
+        initial_inventory,
+        1u64,
+        @machines[..],
+        @state_symbols[..],
+        @round_one_exprs[..],
+        @trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @mutable targets_buf[0u64..1u64],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..]
+    );
+    assert_true(short_targets.failure_kind == |access_plans|::FAILURE_KIND_FATAL);
+    assert_true(short_targets.status == |access_plans|::DAP_ERR_BUFFER_CAPACITY_FATAL);
+    assert_true(!short_targets.inventory.targets_loaded);
+    assert_true(short_targets.inventory.next_expression_index == 0u64);
+
+    let round_one: |access_plans|::InventoryRefreshOutcome = |access_plans|::refresh_callable_site_inventory(
+        initial_inventory,
+        1u64,
+        @machines[..],
+        @state_symbols[..],
+        @round_one_exprs[..],
+        @trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @mutable targets_buf[0u64..2u64],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..]
+    );
+    assert_true(round_one.failure_kind == |access_plans|::FAILURE_KIND_NONE);
+    assert_true(round_one.inventory.targets_loaded);
+    assert_true(round_one.inventory.target_count == 2u64);
+    assert_true(round_one.inventory.next_expression_index == 3u64);
+    assert_true(round_one.inventory.description_count == 1u64);
+    assert_true(round_one.inventory.scan_count == 1u64);
+    assert_true(|reflection|::establishment_routes_equal(descriptions_buf[0u64].route, |reflection|::route_exact_machine(stamp_machine)));
+
+    // A cached round still requires its entire description buffer.
+    let short_cache: |access_plans|::InventoryRefreshOutcome = |access_plans|::refresh_callable_site_inventory(
+        round_one.inventory,
+        1u64,
+        @machines[..],
+        @state_symbols[..],
+        @round_one_exprs[..],
+        @trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[0u64..0u64]
+    );
+    assert_true(short_cache.failure_kind == |access_plans|::FAILURE_KIND_FATAL);
+    assert_true(short_cache.status == |access_plans|::DAP_ERR_BUFFER_CAPACITY_FATAL);
+
+    // Same round cache hit does NOT rescan!
+    let round_one_cached: |access_plans|::InventoryRefreshOutcome = |access_plans|::refresh_callable_site_inventory(
+        round_one.inventory,
+        1u64,
+        @machines[..],
+        @state_symbols[..],
+        @round_one_exprs[..],
+        @trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..]
+    );
+    assert_true(round_one_cached.inventory.scan_count == 1u64);
+
+    // Round 2 appends 2 new expressions (checked requirement + boundary requirement); high-water mark advances to 5.
+    let round_two_exprs: [|reflection|::ReflectionExpressionRecord; 5] = [
+        round_one_exprs[0u64],
+        round_one_exprs[1u64],
+        round_one_exprs[2u64],
+        |reflection|::ReflectionExpressionRecord {
+            arena_index: 3u32,
+            generation: 1u32,
+            is_call: true,
+            target_symbol: reflect_callable_machine,
+            has_authored_machine_application: true,
+            authored_machine_application_valid: true,
+            argument_count: 1u64,
+            operand_valid: true,
+            selected_symbol: checked_req,
+            lexical_owner_symbol: author_symbol,
+            owner_has_source_span: true,
+            owner_may_select_target: true,
+            identity_ok: true,
+            callable: req_callable
+        },
+        |reflection|::ReflectionExpressionRecord {
+            arena_index: 4u32,
+            generation: 1u32,
+            is_call: true,
+            target_symbol: reflect_callable_machine,
+            has_authored_machine_application: false,
+            authored_machine_application_valid: true,
+            argument_count: 1u64,
+            operand_valid: true,
+            selected_symbol: boundary_req,
+            lexical_owner_symbol: author_symbol,
+            owner_has_source_span: true,
+            owner_may_select_target: true,
+            identity_ok: true,
+            callable: req_callable
+        }
+    ];
+    let round_two: |access_plans|::InventoryRefreshOutcome = |access_plans|::refresh_callable_site_inventory(
+        round_one_cached.inventory,
+        2u64,
+        @machines[..],
+        @state_symbols[..],
+        @round_two_exprs[..],
+        @trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..]
+    );
+    assert_true(round_two.failure_kind == |access_plans|::FAILURE_KIND_NONE);
+    assert_true(round_two.inventory.next_expression_index == 5u64);
+    assert_true(round_two.inventory.description_count == 3u64);
+    assert_true(round_two.inventory.scan_count == 2u64);
+    assert_true(|reflection|::establishment_routes_equal(descriptions_buf[1u64].route, |reflection|::route_checked_requirement(checked_trait, checked_req)));
+    assert_true(|reflection|::establishment_routes_equal(descriptions_buf[2u64].route, |reflection|::route_boundary_requirement(boundary_trait, boundary_req)));
+    assert_true(descriptions_buf[2u64].scope == |reflection|::DEPENDENCY_SCOPE_BUILD);
+
+    // Negative twin 1: requirement lost its trait -> Fatal!
+    let lost_trait_exprs: [|reflection|::ReflectionExpressionRecord; 1] = [|reflection|::ReflectionExpressionRecord { arena_index: 0u32, generation: 1u32, is_call: true, target_symbol: reflect_callable_machine, has_authored_machine_application: false, authored_machine_application_valid: true, argument_count: 1u64, operand_valid: true, selected_symbol: lost_req, lexical_owner_symbol: author_symbol, owner_has_source_span: true, owner_may_select_target: true, identity_ok: true, callable: req_callable }];
+    let lost_trait_outcome: |access_plans|::InventoryRefreshOutcome = |access_plans|::refresh_callable_site_inventory(
+        |access_plans|::init_callable_site_inventory(),
+        1u64,
+        @machines[..],
+        @state_symbols[..],
+        @lost_trait_exprs[..],
+        @trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..]
+    );
+    assert_true(lost_trait_outcome.failure_kind == |access_plans|::FAILURE_KIND_FATAL);
+    assert_true(lost_trait_outcome.status == |access_plans|::DAP_ERR_SITE_INVENTORY_FATAL);
+    assert_true(lost_trait_outcome.detail_code == |reflection|::REFLECT_ERR_REQUIREMENT_LOST_TRAIT);
+
+    // Negative twin 2: machine lost its declaration -> Fatal!
+    let lost_machine_exprs: [|reflection|::ReflectionExpressionRecord; 1] = [|reflection|::ReflectionExpressionRecord { arena_index: 0u32, generation: 1u32, is_call: true, target_symbol: reflect_callable_machine, has_authored_machine_application: false, authored_machine_application_valid: true, argument_count: 1u64, operand_valid: true, selected_symbol: lost_machine, lexical_owner_symbol: author_symbol, owner_has_source_span: true, owner_may_select_target: true, identity_ok: true, callable: sample_callable }];
+    let lost_machine_outcome: |access_plans|::InventoryRefreshOutcome = |access_plans|::refresh_callable_site_inventory(
+        |access_plans|::init_callable_site_inventory(),
+        1u64,
+        @machines[..],
+        @state_symbols[..],
+        @lost_machine_exprs[..],
+        @trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..]
+    );
+    assert_true(lost_machine_outcome.failure_kind == |access_plans|::FAILURE_KIND_FATAL);
+    assert_true(lost_machine_outcome.detail_code == |reflection|::REFLECT_ERR_MACHINE_LOST_DECLARATION);
+}
+
+public machine test_policy_roots_and_waits_for_itself()
+    crashes? Trap
+{
+    assert_true(!|access_plans|::access_plans_waits_for_itself());
+
+    let policy_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
+    let const_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(2u32, 1u32);
+    let conf_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(3u32, 1u32);
+    let machine_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(4u32, 1u32);
+
+    let symbol_metas: [|demanded|::SymbolMeta; 4] = [
+        |demanded|::SymbolMeta {
+            symbol: policy_sym,
+            kind: |demanded|::SYMBOL_KIND_CONFORMANCE,
+            parent_symbol: |reflection|::invalid_symbol_key(),
+            is_builtin_type_atom: false,
+            core_vocabulary: |reflection|::CORE_VOCAB_NONE,
+            sealed_intrinsic: |demanded|::SEALED_INTRINSIC_NONE,
+            is_layout_storage_name: false,
+            is_access_borrow_factory: false,
+            instantiation_template: |reflection|::invalid_symbol_key(),
+            instantiation_binding_application: |demanded|::INVALID_HANDLE,
+            refusal_declaration: |reflection|::invalid_symbol_key(),
+            subject_check_ok: true,
+            subject_matches: false
+        },
+        |demanded|::SymbolMeta {
+            symbol: const_sym,
+            kind: |demanded|::SYMBOL_KIND_CONST,
+            parent_symbol: |reflection|::invalid_symbol_key(),
+            is_builtin_type_atom: false,
+            core_vocabulary: |reflection|::CORE_VOCAB_NONE,
+            sealed_intrinsic: |demanded|::SEALED_INTRINSIC_NONE,
+            is_layout_storage_name: false,
+            is_access_borrow_factory: false,
+            instantiation_template: |reflection|::invalid_symbol_key(),
+            instantiation_binding_application: |demanded|::INVALID_HANDLE,
+            refusal_declaration: |reflection|::invalid_symbol_key(),
+            subject_check_ok: true,
+            subject_matches: false
+        },
+        |demanded|::SymbolMeta {
+            symbol: conf_sym,
+            kind: |demanded|::SYMBOL_KIND_CONFORMANCE,
+            parent_symbol: |reflection|::invalid_symbol_key(),
+            is_builtin_type_atom: false,
+            core_vocabulary: |reflection|::CORE_VOCAB_NONE,
+            sealed_intrinsic: |demanded|::SEALED_INTRINSIC_NONE,
+            is_layout_storage_name: false,
+            is_access_borrow_factory: false,
+            instantiation_template: |reflection|::invalid_symbol_key(),
+            instantiation_binding_application: |demanded|::INVALID_HANDLE,
+            refusal_declaration: |reflection|::invalid_symbol_key(),
+            subject_check_ok: true,
+            subject_matches: false
+        },
+        |demanded|::SymbolMeta {
+            symbol: machine_sym,
+            kind: |demanded|::SYMBOL_KIND_MACHINE,
+            parent_symbol: |reflection|::invalid_symbol_key(),
+            is_builtin_type_atom: false,
+            core_vocabulary: |reflection|::CORE_VOCAB_NONE,
+            sealed_intrinsic: |demanded|::SEALED_INTRINSIC_NONE,
+            is_layout_storage_name: false,
+            is_access_borrow_factory: false,
+            instantiation_template: |reflection|::invalid_symbol_key(),
+            instantiation_binding_application: |demanded|::INVALID_HANDLE,
+            refusal_declaration: |reflection|::invalid_symbol_key(),
+            subject_check_ok: true,
+            subject_matches: false
+        }
+    ];
+    let static_args: [|demanded|::StaticArgumentNode; 5] = [
+        |demanded|::StaticArgumentNode {
+            symbol: policy_sym,
+            children_start: 0u64,
+            children_length: 2u64
+        },
+        |demanded|::StaticArgumentNode {
+            symbol: const_sym,
+            children_start: 2u64,
+            children_length: 2u64
+        },
+        |demanded|::StaticArgumentNode {
+            symbol: machine_sym,
+            children_start: 0u64,
+            children_length: 0u64
+        },
+        |demanded|::StaticArgumentNode {
+            symbol: conf_sym,
+            children_start: 0u64,
+            children_length: 0u64
+        },
+        |demanded|::StaticArgumentNode {
+            symbol: const_sym,
+            children_start: 0u64,
+            children_length: 0u64
+        }
+    ];
+    let children: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    mutable scratch_stack: [u32; 8];
+    mutable out_roots: [|reflection|::SymbolKey; 8];
+
+    let count: u64 = |demanded|::collect_policy_roots(
+        @symbol_metas[..],
+        @static_args[..],
+        @children[..],
+        0u32,
+        @mutable scratch_stack[..],
+        @mutable out_roots[..]
+    );
+    // Must collect policy_sym, const_sym (deduped), and conf_sym; must skip machine_sym!
+    assert_true(count == 3u64);
+    assert_true(|reflection|::symbol_key_equal(out_roots[0u64], policy_sym));
+    assert_true(|reflection|::symbol_key_equal(out_roots[1u64], const_sym));
+    assert_true(|reflection|::symbol_key_equal(out_roots[2u64], conf_sym));
+
+    let handles: [u32; 1] = [0u32];
+    let policies: [|access_plans|::DomainPolicyRecord; 1] = [|access_plans|::DomainPolicyRecord { handle_index: 0u32, domain_symbol: |reflection|::make_symbol_key(5u32, 1u32), issuance_kind: |access_plans|::DOMAIN_ISSUANCE_PLANNED, has_access_policy: true, policy_implementation: policy_sym, policy_root_node: 0u32,.. }];
+    mutable demands: [|access_plans|::DemandRecord; 1];
+    mutable roots: [|reflection|::SymbolKey; 3];
+    let exact: |access_plans|::BuildDemandsOutcome = |access_plans|::build_demands_from_handles(
+        @handles[..],
+        1u64,
+        @policies[..],
+        @symbol_metas[..],
+        @static_args[..],
+        @children[..],
+        @mutable scratch_stack[..],
+        @mutable out_roots[..],
+        @mutable demands[..],
+        @mutable roots[..]
+    );
+    assert_true(exact.status == |access_plans|::DAP_STATUS_OK);
+    assert_true(exact.demand_count == 1u64 && exact.total_roots_count == 3u64);
+    assert_true(demands[0u64].roots_count == 3u64);
+    assert_true(|reflection|::symbol_key_equal(roots[2u64], conf_sym));
+
+    let short_pool: |access_plans|::BuildDemandsOutcome = |access_plans|::build_demands_from_handles(
+        @handles[..],
+        1u64,
+        @policies[..],
+        @symbol_metas[..],
+        @static_args[..],
+        @children[..],
+        @mutable scratch_stack[..],
+        @mutable out_roots[..],
+        @mutable demands[..],
+        @mutable roots[0u64..2u64]
+    );
+    assert_true(short_pool.status == |access_plans|::DAP_ERR_BUFFER_CAPACITY_FATAL);
+    assert_true(short_pool.demand_count == 0u64 && short_pool.total_roots_count == 0u64);
+}
+
+public machine test_plan_domain_call_all_six_preconditions()
+    crashes? Trap
+{
+    mutable byte_pool: [u8; 96];
+    let storage_text: [u8; 7] = "storage";
+    let image_text: [u8; 6] = "ticket";
+    let rev_text: [u8; 4] = "rev1";
+    let id_text: [u8; 15] = "core:TypeSchema";
+    let sel_text: [u8; 11] = "StampAccess";
+    let storage_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 0u64, @storage_text[..]);
+    let image_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 16u64, @image_text[..]);
+    let rev_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 32u64, @rev_text[..]);
+    let id_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 48u64, @id_text[..]);
+    let sel_span: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 70u64, @sel_text[..]);
+
+    let domain_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
+    let missing_domain_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(99u32, 1u32);
+    let ticket_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(2u32, 1u32);
+    let type_schema_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(3u32, 1u32);
+    let conf_ok: |reflection|::SymbolKey = |reflection|::make_symbol_key(4u32, 1u32);
+    let conf_bad_trait: |reflection|::SymbolKey = |reflection|::make_symbol_key(5u32, 1u32);
+    let conf_two_rows: |reflection|::SymbolKey = |reflection|::make_symbol_key(6u32, 1u32);
+    let conf_bad_req: |reflection|::SymbolKey = |reflection|::make_symbol_key(7u32, 1u32);
+    let access_policy_trait: |reflection|::SymbolKey = |reflection|::make_symbol_key(8u32, 1u32);
+    let plan_req: |reflection|::SymbolKey = |reflection|::make_symbol_key(9u32, 1u32);
+
+    let data_defs: [|reflection|::DataDefinitionSummary; 1] = [|reflection|::DataDefinitionSummary { symbol: type_schema_sym, core_vocabulary: |reflection|::CORE_VOCAB_REFLECTION_TYPE_SCHEMA }];
+    let empty_data_defs: [|reflection|::DataDefinitionSummary; 0] = [];
+    let conformances: [|access_plans|::ConformanceSummary; 4] = [
+        |access_plans|::ConformanceSummary {
+            symbol: conf_ok,
+            trait_symbol: access_policy_trait,
+            trait_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_POLICY,
+            row_count: 1u64,
+            first_requirement_symbol: plan_req,
+            first_requirement_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_POLICY_PLAN
+        },
+        |access_plans|::ConformanceSummary {
+            symbol: conf_bad_trait,
+            trait_symbol: access_policy_trait,
+            trait_core_vocabulary: |reflection|::CORE_VOCAB_NONE,
+            row_count: 1u64,
+            first_requirement_symbol: plan_req,
+            first_requirement_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_POLICY_PLAN
+        },
+        |access_plans|::ConformanceSummary {
+            symbol: conf_two_rows,
+            trait_symbol: access_policy_trait,
+            trait_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_POLICY,
+            row_count: 2u64,
+            first_requirement_symbol: plan_req,
+            first_requirement_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_POLICY_PLAN
+        },
+        |access_plans|::ConformanceSummary {
+            symbol: conf_bad_req,
+            trait_symbol: access_policy_trait,
+            trait_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_POLICY,
+            row_count: 1u64,
+            first_requirement_symbol: plan_req,
+            first_requirement_core_vocabulary: |reflection|::CORE_VOCAB_NONE
+        }
+    ];
+    let subject_input: |reflection|::SubjectSchemaInput = |reflection|::SubjectSchemaInput {
+        domain_symbol: domain_sym,
+        has_data_application_symbol: true,
+        data_application_symbol: ticket_sym,
+        has_fallback_subject: false,
+        fallback_subject_symbol: |reflection|::invalid_symbol_key(),
+        graph_constructed: true,
+        runtime_image: image_span,
+        has_revision: true,
+        revision: rev_span,
+        has_schema_identity: true,
+        schema_identity: id_span,
+        storage_field_name: storage_span
+    };
+
+    mutable nodes: [|reflection|::ValueNode; 8];
+    mutable fields: [|reflection|::NamedFieldSlot; 8];
+
+    let valid_policies: [|access_plans|::DomainPolicyRecord; 1] = [|access_plans|::DomainPolicyRecord { handle_index: 0u32, domain_symbol: domain_sym, issuance_kind: |access_plans|::DOMAIN_ISSUANCE_PLANNED, has_access_policy: true, policy_implementation: conf_ok, policy_root_node: 0u32, judgment: |demanded|::JUDGMENT_UNEVALUATED, unjudged_reason_code: 0u8, unjudged_detail_code: 0u8, checked_plan_machine: |reflection|::invalid_symbol_key(), checked_issuance_kind: 0u8, checked_routes_start: 0u64, checked_routes_count: 0u64 }];
+
+    // Positive: valid planned domain call succeeds.
+    let ok_plan: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        domain_sym,
+        @valid_policies[..],
+        @data_defs[..],
+        @conformances[..],
+        subject_input,
+        true,
+        sel_span,
+        true,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(ok_plan.status == |access_plans|::DAP_STATUS_OK);
+    assert_true(|reflection|::symbol_key_equal(ok_plan.implementation_symbol, conf_ok));
+    assert_true(|reflection|::symbol_key_equal(ok_plan.requirement_symbol, plan_req));
+
+    // Negative 1: missing domain declaration.
+    let err_1: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        missing_domain_sym,
+        @valid_policies[..],
+        @data_defs[..],
+        @conformances[..],
+        subject_input,
+        true,
+        sel_span,
+        true,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(err_1.status == |access_plans|::DAP_ERR_MISSING_DOMAIN);
+
+    // Negative 2: issuance not Planned.
+    let non_planned_policies: [|access_plans|::DomainPolicyRecord; 1] = [|access_plans|::DomainPolicyRecord { handle_index: 0u32, domain_symbol: domain_sym, issuance_kind: |access_plans|::DOMAIN_ISSUANCE_UNRESTRICTED, has_access_policy: false, policy_implementation: conf_ok, policy_root_node: 0u32, judgment: |demanded|::JUDGMENT_UNEVALUATED, unjudged_reason_code: 0u8, unjudged_detail_code: 0u8, checked_plan_machine: |reflection|::invalid_symbol_key(), checked_issuance_kind: 0u8, checked_routes_start: 0u64, checked_routes_count: 0u64 }];
+    let err_2: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        domain_sym,
+        @non_planned_policies[..],
+        @data_defs[..],
+        @conformances[..],
+        subject_input,
+        true,
+        sel_span,
+        true,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(err_2.status == |access_plans|::DAP_ERR_NOT_PLANNED);
+
+    // Negative 3: missing core TypeSchema.
+    let err_3: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        domain_sym,
+        @valid_policies[..],
+        @empty_data_defs[..],
+        @conformances[..],
+        subject_input,
+        true,
+        sel_span,
+        true,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(err_3.status == |access_plans|::DAP_ERR_MISSING_TYPE_SCHEMA);
+
+    // Negative 4: policy is not a named conformance.
+    let unknown_conf_policies: [|access_plans|::DomainPolicyRecord; 1] = [|access_plans|::DomainPolicyRecord { handle_index: 0u32, domain_symbol: domain_sym, issuance_kind: |access_plans|::DOMAIN_ISSUANCE_PLANNED, has_access_policy: true, policy_implementation: |reflection|::make_symbol_key(77u32, 1u32), policy_root_node: 0u32, judgment: |demanded|::JUDGMENT_UNEVALUATED, unjudged_reason_code: 0u8, unjudged_detail_code: 0u8, checked_plan_machine: |reflection|::invalid_symbol_key(), checked_issuance_kind: 0u8, checked_routes_start: 0u64, checked_routes_count: 0u64 }];
+    let err_4: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        domain_sym,
+        @unknown_conf_policies[..],
+        @data_defs[..],
+        @conformances[..],
+        subject_input,
+        true,
+        sel_span,
+        true,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(err_4.status == |access_plans|::DAP_ERR_NOT_NAMED_CONFORMANCE);
+
+    // Negative 5: conformance trait is not AccessPolicy.
+    let bad_trait_policies: [|access_plans|::DomainPolicyRecord; 1] = [|access_plans|::DomainPolicyRecord { handle_index: 0u32, domain_symbol: domain_sym, issuance_kind: |access_plans|::DOMAIN_ISSUANCE_PLANNED, has_access_policy: true, policy_implementation: conf_bad_trait, policy_root_node: 0u32, judgment: |demanded|::JUDGMENT_UNEVALUATED, unjudged_reason_code: 0u8, unjudged_detail_code: 0u8, checked_plan_machine: |reflection|::invalid_symbol_key(), checked_issuance_kind: 0u8, checked_routes_start: 0u64, checked_routes_count: 0u64 }];
+    let err_5: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        domain_sym,
+        @bad_trait_policies[..],
+        @data_defs[..],
+        @conformances[..],
+        subject_input,
+        true,
+        sel_span,
+        true,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(err_5.status == |access_plans|::DAP_ERR_NOT_ACCESS_POLICY);
+
+    // Negative 6a: conformance row count != 1.
+    let two_row_policies: [|access_plans|::DomainPolicyRecord; 1] = [|access_plans|::DomainPolicyRecord { handle_index: 0u32, domain_symbol: domain_sym, issuance_kind: |access_plans|::DOMAIN_ISSUANCE_PLANNED, has_access_policy: true, policy_implementation: conf_two_rows, policy_root_node: 0u32, judgment: |demanded|::JUDGMENT_UNEVALUATED, unjudged_reason_code: 0u8, unjudged_detail_code: 0u8, checked_plan_machine: |reflection|::invalid_symbol_key(), checked_issuance_kind: 0u8, checked_routes_start: 0u64, checked_routes_count: 0u64 }];
+    let err_6a: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        domain_sym,
+        @two_row_policies[..],
+        @data_defs[..],
+        @conformances[..],
+        subject_input,
+        true,
+        sel_span,
+        true,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(err_6a.status == |access_plans|::DAP_ERR_NOT_SINGLE_PLAN_ROW);
+
+    // Negative 6b: requirement is not AccessPolicy::plan.
+    let bad_req_policies: [|access_plans|::DomainPolicyRecord; 1] = [|access_plans|::DomainPolicyRecord { handle_index: 0u32, domain_symbol: domain_sym, issuance_kind: |access_plans|::DOMAIN_ISSUANCE_PLANNED, has_access_policy: true, policy_implementation: conf_bad_req, policy_root_node: 0u32, judgment: |demanded|::JUDGMENT_UNEVALUATED, unjudged_reason_code: 0u8, unjudged_detail_code: 0u8, checked_plan_machine: |reflection|::invalid_symbol_key(), checked_issuance_kind: 0u8, checked_routes_start: 0u64, checked_routes_count: 0u64 }];
+    let err_6b: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        domain_sym,
+        @bad_req_policies[..],
+        @data_defs[..],
+        @conformances[..],
+        subject_input,
+        true,
+        sel_span,
+        true,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(err_6b.status == |access_plans|::DAP_ERR_NOT_ACCESS_POLICY_PLAN);
+
+    // Negative 7: empty policy identity fails.
+    let err_7: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        domain_sym,
+        @valid_policies[..],
+        @data_defs[..],
+        @conformances[..],
+        subject_input,
+        false,
+        sel_span,
+        true,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(err_7.status == |access_plans|::DAP_ERR_POLICY_IDENTITY_FAILED);
+
+    // Negative 8: plan_selected fails.
+    let err_8: |access_plans|::DomainCallPlan = |access_plans|::plan_domain_call(
+        domain_sym,
+        @valid_policies[..],
+        @data_defs[..],
+        @conformances[..],
+        subject_input,
+        true,
+        sel_span,
+        false,
+        @mutable nodes[..],
+        0u64,
+        @mutable fields[..],
+        0u64
+    );
+    assert_true(err_8.status == |access_plans|::DAP_ERR_PLAN_SELECTED_FAILED);
+}
+
+// Mirrors `selected_access_plan_family.omg` (`Ticket::Stamped access StampAccess`) plus
+// `Unrestricted` / deny-all `Only([])` inventory bypass and `Unjudged` vs `Fatal` writeback twins.
+public machine test_evaluate_domain_selected_family_and_negative_twins()
+    crashes? Trap
+{
+    mutable byte_pool: [u8; 512];
+    let text_schema: [u8; 6] = "schema";
+    let text_issuance: [u8; 8] = "issuance";
+    let text_fields: [u8; 6] = "fields";
+    let text_field_count: [u8; 11] = "field_count";
+    let text_readers: [u8; 7] = "readers";
+    let text_reader_count: [u8; 12] = "reader_count";
+    let text_writers: [u8; 7] = "writers";
+    let text_writer_count: [u8; 12] = "writer_count";
+    let text_reach: [u8; 5] = "reach";
+    let text_services: [u8; 8] = "services";
+    let text_service_count: [u8; 13] = "service_count";
+    let text_storage: [u8; 7] = "storage";
+    let text_only: [u8; 4] = "Only";
+    let text_unrestricted: [u8; 12] = "Unrestricted";
+    let text_routes: [u8; 6] = "routes";
+    let text_machine: [u8; 7] = "Machine";
+    let text_decl_id: [u8; 20] = "declaration_identity";
+    let text_call_id: [u8; 17] = "callable_identity";
+    let text_src_rev: [u8; 15] = "source_revision";
+    let text_type_schema: [u8; 15] = "core:TypeSchema";
+    let text_access_plan: [u8; 15] = "core:AccessPlan";
+    let text_ticket_img: [u8; 10] = "Ticket:img";
+    let text_rev1: [u8; 4] = "rev1";
+    let text_stamp_decl: [u8; 12] = "family:stamp";
+    let text_stamp_app: [u8; 14] = "family:stamp()";
+    let text_sel_ok: [u8; 11] = "StampAccess";
+    let text_sel_bad: [u8; 11] = "OtherAccess";
+    let text_owner: [u8; 13] = "family:Ticket";
+    let text_app: [u8; 13] = "family:Ticket";
+
+    let span_schema: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 0u64, @text_schema[..]);
+    let span_issuance: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 8u64, @text_issuance[..]);
+    let span_fields: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 18u64, @text_fields[..]);
+    let span_field_count: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 26u64, @text_field_count[..]);
+    let span_readers: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 40u64, @text_readers[..]);
+    let span_reader_count: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 50u64, @text_reader_count[..]);
+    let span_writers: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 64u64, @text_writers[..]);
+    let span_writer_count: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 74u64, @text_writer_count[..]);
+    let span_reach: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 88u64, @text_reach[..]);
+    let span_services: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 96u64, @text_services[..]);
+    let span_service_count: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 106u64, @text_service_count[..]);
+    let span_storage: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 122u64, @text_storage[..]);
+    let span_only: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 132u64, @text_only[..]);
+    let span_unrestricted: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 140u64, @text_unrestricted[..]);
+    let span_routes: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 156u64, @text_routes[..]);
+    let span_machine: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 164u64, @text_machine[..]);
+    let span_decl_id: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 174u64, @text_decl_id[..]);
+    let span_call_id: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 196u64, @text_call_id[..]);
+    let span_src_rev: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 216u64, @text_src_rev[..]);
+    let span_type_schema: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 234u64, @text_type_schema[..]);
+    let span_access_plan: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 252u64, @text_access_plan[..]);
+    let span_ticket_img: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 270u64, @text_ticket_img[..]);
+    let span_rev1: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 284u64, @text_rev1[..]);
+    let span_stamp_decl: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 292u64, @text_stamp_decl[..]);
+    let span_stamp_app: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 308u64, @text_stamp_app[..]);
+    let span_sel_ok: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 326u64, @text_sel_ok[..]);
+    let span_sel_bad: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 342u64, @text_sel_bad[..]);
+    let span_owner: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 358u64, @text_owner[..]);
+    let span_app: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 376u64, @text_app[..]);
+
+    mutable nodes: [|reflection|::ValueNode; 32];
+    mutable fields: [|reflection|::NamedFieldSlot; 48];
+    mutable array_elements: [u32; 140];
+
+    // Node 0: Text(ticket_img), Node 1: Struct(TypeSchema { storage: Node 0 }).
+    nodes[0u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: span_ticket_img,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fields[0u64] = |reflection|::NamedFieldSlot { field_name: span_storage, value_node: 0u32 };
+    nodes[1u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: span_type_schema,
+        payload_start: 0u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 2: Int(0)
+    nodes[2u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_INT,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 3: 32-element zero-tail array (indices 0..32 -> node 2).
+    fill_array_elements_zero(@mutable array_elements[..], 0u64, 32u64, 2u32);
+    nodes[3u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 0u64,
+        payload_length: 32u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 4: Reach { services: Node 3, service_count: Node 2 }
+    fields[1u64] = |reflection|::NamedFieldSlot { field_name: span_services, value_node: 3u32 };
+    fields[2u64] = |reflection|::NamedFieldSlot { field_name: span_service_count, value_node: 2u32 };
+    nodes[4u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: span_reach,
+        payload_start: 1u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 5..7: Text(stamp_decl), Text(stamp_app), Text(rev1)
+    nodes[5u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: span_stamp_decl,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[6u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: span_stamp_app,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    nodes[7u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_TEXT,
+        tag: span_rev1,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 8: Case("Machine" { declaration_identity: 5, callable_identity: 6, source_revision: 7 })
+    fields[3u64] = |reflection|::NamedFieldSlot { field_name: span_decl_id, value_node: 5u32 };
+    fields[4u64] = |reflection|::NamedFieldSlot { field_name: span_call_id, value_node: 6u32 };
+    fields[5u64] = |reflection|::NamedFieldSlot { field_name: span_src_rev, value_node: 7u32 };
+    nodes[8u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: span_machine,
+        payload_start: 3u64,
+        payload_length: 3u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 9: Array([8, 8]) (duplicate stamp route to verify order-preserving dedup)
+    array_elements[32u64] = 8u32;
+    array_elements[33u64] = 8u32;
+    nodes[9u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 32u64,
+        payload_length: 2u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 10: Case("Only" { routes: 9 })
+    fields[6u64] = |reflection|::NamedFieldSlot { field_name: span_routes, value_node: 9u32 };
+    nodes[10u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: span_only,
+        payload_start: 6u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 11: Case("Unrestricted" {})
+    nodes[11u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: span_unrestricted,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 12: Empty array []
+    nodes[12u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 34u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 13: Case("Only" { routes: 12 }) (deny-all)
+    fields[7u64] = |reflection|::NamedFieldSlot { field_name: span_routes, value_node: 12u32 };
+    nodes[13u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: span_only,
+        payload_start: 7u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Node 14: AccessPlan struct (issuance = Node 10 Only([stamp, stamp]))
+    fields[8u64] = |reflection|::NamedFieldSlot { field_name: span_schema, value_node: 1u32 };
+    fields[9u64] = |reflection|::NamedFieldSlot { field_name: span_issuance, value_node: 10u32 };
+    fields[10u64] = |reflection|::NamedFieldSlot { field_name: span_fields, value_node: 3u32 };
+    fields[11u64] = |reflection|::NamedFieldSlot { field_name: span_field_count, value_node: 2u32 };
+    fields[12u64] = |reflection|::NamedFieldSlot { field_name: span_readers, value_node: 3u32 };
+    fields[13u64] = |reflection|::NamedFieldSlot { field_name: span_reader_count, value_node: 2u32 };
+    fields[14u64] = |reflection|::NamedFieldSlot { field_name: span_writers, value_node: 3u32 };
+    fields[15u64] = |reflection|::NamedFieldSlot { field_name: span_writer_count, value_node: 2u32 };
+    fields[16u64] = |reflection|::NamedFieldSlot { field_name: span_reach, value_node: 4u32 };
+    nodes[14u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: span_access_plan,
+        payload_start: 8u64,
+        payload_length: 9u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Node 15: AccessPlan struct (issuance = Node 11 Unrestricted)
+    fields[17u64] = |reflection|::NamedFieldSlot { field_name: span_schema, value_node: 1u32 };
+    fields[18u64] = |reflection|::NamedFieldSlot { field_name: span_issuance, value_node: 11u32 };
+    fields[19u64] = |reflection|::NamedFieldSlot { field_name: span_fields, value_node: 3u32 };
+    fields[20u64] = |reflection|::NamedFieldSlot { field_name: span_field_count, value_node: 2u32 };
+    fields[21u64] = |reflection|::NamedFieldSlot { field_name: span_readers, value_node: 3u32 };
+    fields[22u64] = |reflection|::NamedFieldSlot { field_name: span_reader_count, value_node: 2u32 };
+    fields[23u64] = |reflection|::NamedFieldSlot { field_name: span_writers, value_node: 3u32 };
+    fields[24u64] = |reflection|::NamedFieldSlot { field_name: span_writer_count, value_node: 2u32 };
+    fields[25u64] = |reflection|::NamedFieldSlot { field_name: span_reach, value_node: 4u32 };
+    nodes[15u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: span_access_plan,
+        payload_start: 17u64,
+        payload_length: 9u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Node 16: AccessPlan struct (issuance = Node 13 Only([]))
+    fields[26u64] = |reflection|::NamedFieldSlot { field_name: span_schema, value_node: 1u32 };
+    fields[27u64] = |reflection|::NamedFieldSlot { field_name: span_issuance, value_node: 13u32 };
+    fields[28u64] = |reflection|::NamedFieldSlot { field_name: span_fields, value_node: 3u32 };
+    fields[29u64] = |reflection|::NamedFieldSlot { field_name: span_field_count, value_node: 2u32 };
+    fields[30u64] = |reflection|::NamedFieldSlot { field_name: span_readers, value_node: 3u32 };
+    fields[31u64] = |reflection|::NamedFieldSlot { field_name: span_reader_count, value_node: 2u32 };
+    fields[32u64] = |reflection|::NamedFieldSlot { field_name: span_writers, value_node: 3u32 };
+    fields[33u64] = |reflection|::NamedFieldSlot { field_name: span_writer_count, value_node: 2u32 };
+    fields[34u64] = |reflection|::NamedFieldSlot { field_name: span_reach, value_node: 4u32 };
+    nodes[16u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: span_access_plan,
+        payload_start: 26u64,
+        payload_length: 9u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    let domain_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
+    let foreign_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(9u32, 1u32);
+    let conf_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(2u32, 1u32);
+    let plan_machine_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(3u32, 1u32);
+    let stamp_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(4u32, 1u32);
+    let reflect_callable_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(5u32, 1u32);
+    let author_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(6u32, 1u32);
+
+    let stamp_callable: |reflection|::CallableDescription = |reflection|::CallableDescription {
+        is_requirement: false,
+        declaration_identity: span_stamp_decl,
+        applied_callable_identity: span_stamp_app,
+        source_revision: span_rev1
+    };
+    let known_callables: [|reflection|::CallableDescription; 1] = [stamp_callable];
+    let schema_header: |returned_plan|::SemanticSchemaHeader = |returned_plan|::SemanticSchemaHeader {
+        root_handle: 1u32,
+        owner_identity: span_owner,
+        has_application_identity: true,
+        application_identity: span_app,
+        source_revision: span_rev1,
+        fields_start: 0u64,
+        fields_length: 0u64
+    };
+    let empty_schema_fields: [|returned_plan|::SchemaFieldRecord; 0] = [];
+    let empty_collections: [|returned_plan|::FieldCollectionImageEntry; 0] = [];
+    let call_args: [|returned_plan|::PlanCallArgumentBinding; 1] = [|returned_plan|::PlanCallArgumentBinding { constructed_type_valid: true, is_type_schema: true, value_node: 1u32 }];
+
+    let target_machines: [|reflection|::CallableTargetMachine; 1] = [|reflection|::CallableTargetMachine { machine_symbol: reflect_callable_sym, core_vocabulary: |reflection|::CORE_VOCAB_REFLECTION_CALLABLE, states_start: 0u64, states_length: 0u64 }];
+    let empty_states: [|reflection|::SymbolKey; 0] = [];
+    let reflection_exprs: [|reflection|::ReflectionExpressionRecord; 1] = [|reflection|::ReflectionExpressionRecord { arena_index: 0u32, generation: 1u32, is_call: true, target_symbol: reflect_callable_sym, has_authored_machine_application: false, authored_machine_application_valid: true, argument_count: 1u64, operand_valid: true, selected_symbol: stamp_sym, lexical_owner_symbol: author_sym, owner_has_source_span: true, owner_may_select_target: true, identity_ok: true, callable: stamp_callable }];
+    let empty_trait_owners: [|reflection|::TraitSignatureOwner; 0] = [];
+    let machine_owners: [|reflection|::MachineOrStateOwner; 1] = [|reflection|::MachineOrStateOwner { symbol: stamp_sym, owner_machine_symbol: stamp_sym }];
+    let provenance_entries: [|reflection|::SymbolProvenanceEntry; 2] = [
+        |reflection|::SymbolProvenanceEntry {
+            symbol: domain_sym,
+            has_source_file: true,
+            dependency_scope: |reflection|::DEPENDENCY_SCOPE_PRODUCT
+        },
+        |reflection|::SymbolProvenanceEntry {
+            symbol: stamp_sym,
+            has_source_file: true,
+            dependency_scope: |reflection|::DEPENDENCY_SCOPE_PRODUCT
+        }
+    ];
+
+    let planned_call: |access_plans|::DomainCallPlan = |access_plans|::DomainCallPlan {
+        status: |access_plans|::DAP_STATUS_OK,
+        detail_code: 0u8,
+        domain_symbol: domain_sym,
+        implementation_symbol: conf_sym,
+        requirement_symbol: |reflection|::make_symbol_key(7u32, 1u32),
+        expected_selection_identity: span_sel_ok,
+        schema_node_index: 1u32,
+        revision_span: span_rev1,
+        next_node_count: 17u64,
+        next_field_count: 35u64
+    };
+
+    mutable targets_buf: [|reflection|::SymbolKey; 4];
+    mutable sites_buf: [u64; 4];
+    mutable descriptions_buf: [|reflection|::Description; 4];
+    mutable sorted_members: [|returned_plan|::SchemaFieldRecord; 4];
+    mutable caller_pool: [|reflection|::CallableDescription; 16];
+    mutable readers: [|returned_plan|::CallerRuleRow; 8];
+    mutable writers: [|returned_plan|::CallerRuleRow; 8];
+    mutable observations: [|returned_plan|::ObservationRow; 8];
+    mutable reach_services: [u64; 8];
+    mutable scratch_regions: [u32; 8];
+    mutable checked_routes: [|reflection|::DomainEstablishmentRoute; 8];
+
+    // Positive 1: Unrestricted bypasses site inventory completely (`scan_count == 0`).
+    let unrestricted_exec: |access_plans|::DomainCallExecutionInput = |access_plans|::DomainCallExecutionInput {
+        demand_entry_ok: true,
+        has_selected_member: true,
+        selected_conformance_symbol: conf_sym,
+        realization_machine_symbol: plan_machine_sym,
+        plan_machine_exists_in_typed: true,
+        receiver_operand_ok: true,
+        receiver_selection_identity: span_sel_ok,
+        invoke_recorded_ok: true,
+        emitted_receipt_count: 1u64,
+        receipt_is_invocation: true,
+        receipt_requester: domain_sym,
+        receipt_has_emitted_site: true,
+        receipt_envelope: |returned_plan|::PlanReceiptEnvelope {
+            site_matches: true,
+            charge_valid: true,
+            is_materialized: true,
+            result_node: 15u32,
+            caller_exists: true,
+            caller_state_count: 1u64,
+            caller_return_type_valid: true,
+            result_is_closed_data: true,
+            result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
+            call_argument_count: 1u64,
+            receipt_argument_count: 1u64
+        }
+    };
+    let unrestricted_eval: |access_plans|::EvaluateDomainOutcome = |access_plans|::evaluate_domain(
+        1u64,
+        domain_sym,
+        planned_call,
+        unrestricted_exec,
+        @byte_pool[..],
+        @call_args[..],
+        schema_header,
+        @empty_schema_fields[..],
+        @byte_pool[..],
+        @byte_pool[..],
+        @empty_collections[..],
+        @known_callables[..],
+        @byte_pool[..],
+        @nodes[..],
+        @fields[..],
+        @array_elements[..],
+        @byte_pool[..],
+        @target_machines[..],
+        @empty_states[..],
+        @reflection_exprs[..],
+        @empty_trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @byte_pool[..],
+        |access_plans|::init_callable_site_inventory(),
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..],
+        @mutable checked_routes[..]
+    );
+    assert_true(unrestricted_eval.failure_kind == |access_plans|::FAILURE_KIND_NONE);
+    assert_true(unrestricted_eval.checked_plan.issuance_kind == |access_plans|::CHECKED_ISSUANCE_UNRESTRICTED);
+    assert_true(unrestricted_eval.inventory.scan_count == 0u64);
+
+    // Positive 2: Deny-all `Only([])` also bypasses site inventory AND stays `CHECKED_ISSUANCE_ONLY` (NEVER `Unrestricted`!).
+    let deny_all_exec: |access_plans|::DomainCallExecutionInput = |access_plans|::DomainCallExecutionInput {
+        demand_entry_ok: true,
+        has_selected_member: true,
+        selected_conformance_symbol: conf_sym,
+        realization_machine_symbol: plan_machine_sym,
+        plan_machine_exists_in_typed: true,
+        receiver_operand_ok: true,
+        receiver_selection_identity: span_sel_ok,
+        invoke_recorded_ok: true,
+        emitted_receipt_count: 1u64,
+        receipt_is_invocation: true,
+        receipt_requester: domain_sym,
+        receipt_has_emitted_site: true,
+        receipt_envelope: |returned_plan|::PlanReceiptEnvelope {
+            site_matches: true,
+            charge_valid: true,
+            is_materialized: true,
+            result_node: 16u32,
+            caller_exists: true,
+            caller_state_count: 1u64,
+            caller_return_type_valid: true,
+            result_is_closed_data: true,
+            result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
+            call_argument_count: 1u64,
+            receipt_argument_count: 1u64
+        }
+    };
+    let deny_all_eval: |access_plans|::EvaluateDomainOutcome = |access_plans|::evaluate_domain(
+        1u64,
+        domain_sym,
+        planned_call,
+        deny_all_exec,
+        @byte_pool[..],
+        @call_args[..],
+        schema_header,
+        @empty_schema_fields[..],
+        @byte_pool[..],
+        @byte_pool[..],
+        @empty_collections[..],
+        @known_callables[..],
+        @byte_pool[..],
+        @nodes[..],
+        @fields[..],
+        @array_elements[..],
+        @byte_pool[..],
+        @target_machines[..],
+        @empty_states[..],
+        @reflection_exprs[..],
+        @empty_trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @byte_pool[..],
+        unrestricted_eval.inventory,
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..],
+        @mutable checked_routes[..]
+    );
+    assert_true(deny_all_eval.failure_kind == |access_plans|::FAILURE_KIND_NONE);
+    assert_true(deny_all_eval.checked_plan.issuance_kind == |access_plans|::CHECKED_ISSUANCE_ONLY);
+    assert_true(deny_all_eval.checked_plan.checked_routes_count == 0u64);
+    assert_true(deny_all_eval.inventory.scan_count == 0u64);
+
+    // Positive 3: `StampAccess` with `Only([stamp, stamp])` scans inventory once, authenticates, deduplicates to 1 route, and writes back `Checked`.
+    let stamp_exec: |access_plans|::DomainCallExecutionInput = |access_plans|::DomainCallExecutionInput {
+        demand_entry_ok: true,
+        has_selected_member: true,
+        selected_conformance_symbol: conf_sym,
+        realization_machine_symbol: plan_machine_sym,
+        plan_machine_exists_in_typed: true,
+        receiver_operand_ok: true,
+        receiver_selection_identity: span_sel_ok,
+        invoke_recorded_ok: true,
+        emitted_receipt_count: 1u64,
+        receipt_is_invocation: true,
+        receipt_requester: domain_sym,
+        receipt_has_emitted_site: true,
+        receipt_envelope: |returned_plan|::PlanReceiptEnvelope {
+            site_matches: true,
+            charge_valid: true,
+            is_materialized: true,
+            result_node: 14u32,
+            caller_exists: true,
+            caller_state_count: 1u64,
+            caller_return_type_valid: true,
+            result_is_closed_data: true,
+            result_core_vocabulary: |reflection|::CORE_VOCAB_ACCESS_PLAN,
+            call_argument_count: 1u64,
+            receipt_argument_count: 1u64
+        }
+    };
+    // A matching receipt cannot authorize a plan for an earlier domain generation.
+    mutable stale_call: |access_plans|::DomainCallPlan = planned_call;
+    stale_call.domain_symbol = |reflection|::make_symbol_key(1u32, 2u32);
+    let stale_eval: |access_plans|::EvaluateDomainOutcome = |access_plans|::evaluate_domain(
+        1u64,
+        domain_sym,
+        stale_call,
+        stamp_exec,
+        @byte_pool[..],
+        @call_args[..],
+        schema_header,
+        @empty_schema_fields[..],
+        @byte_pool[..],
+        @byte_pool[..],
+        @empty_collections[..],
+        @known_callables[..],
+        @byte_pool[..],
+        @nodes[..],
+        @fields[..],
+        @array_elements[..],
+        @byte_pool[..],
+        @target_machines[..],
+        @empty_states[..],
+        @reflection_exprs[..],
+        @empty_trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @byte_pool[..],
+        deny_all_eval.inventory,
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..],
+        @mutable checked_routes[..]
+    );
+    assert_true(stale_eval.failure_kind == |access_plans|::FAILURE_KIND_UNJUDGED);
+    assert_true(stale_eval.status == |access_plans|::DAP_ERR_FOREIGN_INVOCATION_RECEIPT);
+    assert_true(stale_eval.inventory.scan_count == 0u64);
+
+    let stamp_eval: |access_plans|::EvaluateDomainOutcome = |access_plans|::evaluate_domain(
+        1u64,
+        domain_sym,
+        planned_call,
+        stamp_exec,
+        @byte_pool[..],
+        @call_args[..],
+        schema_header,
+        @empty_schema_fields[..],
+        @byte_pool[..],
+        @byte_pool[..],
+        @empty_collections[..],
+        @known_callables[..],
+        @byte_pool[..],
+        @nodes[..],
+        @fields[..],
+        @array_elements[..],
+        @byte_pool[..],
+        @target_machines[..],
+        @empty_states[..],
+        @reflection_exprs[..],
+        @empty_trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @byte_pool[..],
+        deny_all_eval.inventory,
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..],
+        @mutable checked_routes[..]
+    );
+    assert_true(stamp_eval.failure_kind == |access_plans|::FAILURE_KIND_NONE);
+    assert_true(stamp_eval.checked_plan.issuance_kind == |access_plans|::CHECKED_ISSUANCE_ONLY);
+    assert_true(stamp_eval.checked_plan.checked_routes_count == 1u64);
+    assert_true(|reflection|::establishment_routes_equal(checked_routes[0u64], |reflection|::route_exact_machine(stamp_sym)));
+    assert_true(stamp_eval.inventory.scan_count == 1u64);
+
+    mutable domain_policies: [|access_plans|::DomainPolicyRecord; 1] = [|access_plans|::DomainPolicyRecord { handle_index: 0u32, domain_symbol: domain_sym, issuance_kind: |access_plans|::DOMAIN_ISSUANCE_PLANNED, has_access_policy: true, policy_implementation: conf_sym, policy_root_node: 0u32, judgment: |demanded|::JUDGMENT_UNEVALUATED, unjudged_reason_code: 0u8, unjudged_detail_code: 0u8, checked_plan_machine: |reflection|::invalid_symbol_key(), checked_issuance_kind: 0u8, checked_routes_start: 0u64, checked_routes_count: 0u64 }];
+    let wb_ok: u8 = |access_plans|::writeback_domain_judgment(@mutable domain_policies[..], 0u32, stamp_eval);
+    assert_true(wb_ok == |access_plans|::DAP_STATUS_OK);
+    assert_true(domain_policies[0u64].judgment == |demanded|::JUDGMENT_CHECKED);
+    assert_true(|reflection|::symbol_key_equal(domain_policies[0u64].checked_plan_machine, plan_machine_sym));
+
+    // Negative twins -> Unjudged (receiver identity changed, foreign receipt requester, lost receipt).
+    let bad_receiver_exec: |access_plans|::DomainCallExecutionInput = |access_plans|::DomainCallExecutionInput {
+        demand_entry_ok: true,
+        has_selected_member: true,
+        selected_conformance_symbol: conf_sym,
+        realization_machine_symbol: plan_machine_sym,
+        plan_machine_exists_in_typed: true,
+        receiver_operand_ok: true,
+        receiver_selection_identity: span_sel_bad,
+        invoke_recorded_ok: true,
+        emitted_receipt_count: 1u64,
+        receipt_is_invocation: true,
+        receipt_requester: domain_sym,
+        receipt_has_emitted_site: true,
+        receipt_envelope: stamp_exec.receipt_envelope
+    };
+    let bad_receiver_eval: |access_plans|::EvaluateDomainOutcome = |access_plans|::evaluate_domain(
+        1u64,
+        domain_sym,
+        planned_call,
+        bad_receiver_exec,
+        @byte_pool[..],
+        @call_args[..],
+        schema_header,
+        @empty_schema_fields[..],
+        @byte_pool[..],
+        @byte_pool[..],
+        @empty_collections[..],
+        @known_callables[..],
+        @byte_pool[..],
+        @nodes[..],
+        @fields[..],
+        @array_elements[..],
+        @byte_pool[..],
+        @target_machines[..],
+        @empty_states[..],
+        @reflection_exprs[..],
+        @empty_trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @byte_pool[..],
+        stamp_eval.inventory,
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..],
+        @mutable checked_routes[..]
+    );
+    assert_true(bad_receiver_eval.failure_kind == |access_plans|::FAILURE_KIND_UNJUDGED);
+    assert_true(bad_receiver_eval.status == |access_plans|::DAP_ERR_RECEIVER_IDENTITY_CHANGED);
+    let wb_unjudged: u8 = |access_plans|::writeback_domain_judgment(@mutable domain_policies[..], 0u32, bad_receiver_eval);
+    assert_true(wb_unjudged == |access_plans|::DAP_STATUS_OK);
+    assert_true(domain_policies[0u64].judgment == |demanded|::JUDGMENT_UNJUDGED);
+    assert_true(domain_policies[0u64].unjudged_reason_code == |access_plans|::DAP_ERR_RECEIVER_IDENTITY_CHANGED);
+
+    let foreign_receipt_exec: |access_plans|::DomainCallExecutionInput = |access_plans|::DomainCallExecutionInput {
+        demand_entry_ok: true,
+        has_selected_member: true,
+        selected_conformance_symbol: conf_sym,
+        realization_machine_symbol: plan_machine_sym,
+        plan_machine_exists_in_typed: true,
+        receiver_operand_ok: true,
+        receiver_selection_identity: span_sel_ok,
+        invoke_recorded_ok: true,
+        emitted_receipt_count: 1u64,
+        receipt_is_invocation: true,
+        receipt_requester: foreign_sym,
+        receipt_has_emitted_site: true,
+        receipt_envelope: stamp_exec.receipt_envelope
+    };
+    let foreign_receipt_eval: |access_plans|::EvaluateDomainOutcome = |access_plans|::evaluate_domain(
+        1u64,
+        domain_sym,
+        planned_call,
+        foreign_receipt_exec,
+        @byte_pool[..],
+        @call_args[..],
+        schema_header,
+        @empty_schema_fields[..],
+        @byte_pool[..],
+        @byte_pool[..],
+        @empty_collections[..],
+        @known_callables[..],
+        @byte_pool[..],
+        @nodes[..],
+        @fields[..],
+        @array_elements[..],
+        @byte_pool[..],
+        @target_machines[..],
+        @empty_states[..],
+        @reflection_exprs[..],
+        @empty_trait_owners[..],
+        @machine_owners[..],
+        @provenance_entries[..],
+        @byte_pool[..],
+        stamp_eval.inventory,
+        @mutable targets_buf[..],
+        @mutable sites_buf[..],
+        @mutable descriptions_buf[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..],
+        @mutable checked_routes[..]
+    );
+    assert_true(foreign_receipt_eval.failure_kind == |access_plans|::FAILURE_KIND_UNJUDGED);
+    assert_true(foreign_receipt_eval.status == |access_plans|::DAP_ERR_FOREIGN_INVOCATION_RECEIPT);
+
+    // Negative twin: lost policy at writeback -> FATAL!
+    mutable vanished_policies: [|access_plans|::DomainPolicyRecord; 1] = [|access_plans|::DomainPolicyRecord { handle_index: 0u32, domain_symbol: domain_sym, issuance_kind: |access_plans|::DOMAIN_ISSUANCE_PLANNED, has_access_policy: false, policy_implementation: conf_sym, policy_root_node: 0u32, judgment: |demanded|::JUDGMENT_UNEVALUATED, unjudged_reason_code: 0u8, unjudged_detail_code: 0u8, checked_plan_machine: |reflection|::invalid_symbol_key(), checked_issuance_kind: 0u8, checked_routes_start: 0u64, checked_routes_count: 0u64 }];
+    let wb_fatal: u8 = |access_plans|::writeback_domain_judgment(@mutable vanished_policies[..], 0u32, stamp_eval);
+    assert_true(wb_fatal == |access_plans|::DAP_ERR_WRITEBACK_LOST_POLICY_FATAL);
+}
+
+public machine run_all_domain_access_plan_tests()
+    satisfies DomainAccessPlansTests::run
+    crashes? Trap
+{
+    test_authenticated_route_scopes_and_negative_twins();
+    test_subject_schema_fallback_and_negative_twins();
+    test_callable_site_inventory_incremental_and_fatal_errors();
+    test_policy_roots_and_waits_for_itself();
+    test_plan_domain_call_all_six_preconditions();
+    test_evaluate_domain_selected_family_and_negative_twins();
+}

@@ -1,0 +1,1202 @@
+/*
+Positive and negative twin tests for `demanded.omg` covering Rust `tests.rs` scenarios A1–A9:
+- A1: signature-only record domain & unreferenced provider stay unevaluated, while cast/field read,
+  scalar domain in signature, and `LayoutStorage` in signature ARE demanded,
+- A2: `Run` custody type argument & `scan_call_static_bindings` demand placement domain,
+- A3: zero-initialized nested record / variant fields demand inner domain (and cyclic data terminates cleanly),
+- A4: `match` and `transition` destructuring patterns + `MatchFieldAction::Equal` demand inner domain,
+- A5 & A6: boundary entry bindings (unprojected `visible_parameters: []` leaves `Extent::Granted` unevaluated;
+  projected param demands `CheckedShape` data fields; non-plain contract triggers `signature_requires_all_parameters`),
+- A7: `StatementNode::Call` and `TransitionTargetNode::Named` strictly read `statement_arg_pool` (not `expression_arg_pool`),
+- A8: superseded arena copies under the same `domain.symbol` do not hide live demanded root handles
+  and output preserves `live_root_domain_handles` order (filtering prelude & deferred refusals),
+- A9: mutual `reflect::callable` policies (`only_described` edges skipped), `declaration_metadata` alias/inheritance
+  closure + `DEMAND_ERR_ALIAS_EXPANSION`, `DEMAND_ERR_SUBJECT_CHECK`, and `DEMAND_ERR_SPECIALIZATION_BINDING`.
+*/
+
+use reflection.omg;
+use demanded.omg;
+
+public trait DemandedPolicyDomainsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine default_symbol_meta(
+    symbol: |reflection|::SymbolKey,
+    kind: u8
+) -> |demanded|::SymbolMeta
+    reaches none
+{
+    |demanded|::SymbolMeta {
+        symbol: symbol,
+        kind: kind,
+        parent_symbol: |reflection|::invalid_symbol_key(),
+        is_builtin_type_atom: false,
+        core_vocabulary: |reflection|::CORE_VOCAB_NONE,
+        sealed_intrinsic: |demanded|::SEALED_INTRINSIC_NONE,
+        is_layout_storage_name: false,
+        is_access_borrow_factory: false,
+        instantiation_template: |reflection|::invalid_symbol_key(),
+        instantiation_binding_application: |demanded|::INVALID_HANDLE,
+        refusal_declaration: |reflection|::invalid_symbol_key(),
+        subject_check_ok: true,
+        subject_matches: false
+    }
+}
+
+machine default_expr_node(
+    kind: u8
+) -> |demanded|::ExpressionNodeRecord
+    reaches none
+{
+    |demanded|::ExpressionNodeRecord {
+        kind: kind,
+        symbol: |reflection|::invalid_symbol_key(),
+        reserved_result_valid: false,
+        static_application_valid: false,
+        constructed_type: |demanded|::INVALID_HANDLE,
+        required_type: |demanded|::INVALID_HANDLE,
+        materialization_source: |demanded|::INVALID_HANDLE,
+        resolved_cast_domains_start: 0u64,
+        resolved_cast_domains_length: 0u64,
+        executable_test_domains_start: 0u64,
+        executable_test_domains_length: 0u64,
+        primary_expr: |demanded|::INVALID_HANDLE,
+        secondary_expr: |demanded|::INVALID_HANDLE,
+        third_expr: |demanded|::INVALID_HANDLE,
+        target_type: |demanded|::INVALID_HANDLE,
+        result_type: |demanded|::INVALID_HANDLE,
+        field_symbol: |reflection|::invalid_symbol_key(),
+        authored_machine_application: |demanded|::INVALID_HANDLE,
+        requirement_application: |demanded|::INVALID_HANDLE,
+        expr_args_start: 0u64,
+        expr_args_length: 0u64,
+        stmts_start: 0u64,
+        stmts_length: 0u64,
+        witnesses_start: 0u64,
+        witnesses_length: 0u64,
+        match_subjects_start: 0u64,
+        match_subjects_length: 0u64,
+        match_arms_start: 0u64,
+        match_arms_length: 0u64
+    }
+}
+
+machine default_stmt_node(
+    kind: u8
+) -> |demanded|::StatementNodeRecord
+    reaches none
+{
+    |demanded|::StatementNodeRecord {
+        kind: kind,
+        local_symbol: |reflection|::invalid_symbol_key(),
+        local_type: |demanded|::INVALID_HANDLE,
+        local_is_mutable: false,
+        local_has_pattern_fields: false,
+        primary_expr: |demanded|::INVALID_HANDLE,
+        secondary_expr: |demanded|::INVALID_HANDLE,
+        target_symbol: |reflection|::invalid_symbol_key(),
+        authored_machine_application: |demanded|::INVALID_HANDLE,
+        stmt_args_start: 0u64,
+        stmt_args_length: 0u64,
+        transition_patterns_start: 0u64,
+        transition_patterns_length: 0u64,
+        transition_targets_start: 0u64,
+        transition_targets_length: 0u64,
+        assembly_fact_index: 0u64,
+        has_assembly_fact: false
+    }
+}
+
+machine default_domain_entry(
+    handle_index: u32,
+    symbol: |reflection|::SymbolKey,
+    target_type: u32
+) -> |demanded|::DomainArenaEntry
+    reaches none
+{
+    |demanded|::DomainArenaEntry {
+        handle_index: handle_index,
+        symbol: symbol,
+        target_type: target_type,
+        has_access_policy: true,
+        policy_plan_judgment: |demanded|::JUDGMENT_UNEVALUATED,
+        policy_root_node: |demanded|::INVALID_HANDLE,
+        is_build_prelude: false,
+        has_deferred_refusal: false,
+        facts_start: 0u64,
+        facts_length: 0u64,
+        has_alias: false,
+        alias_expand_ok: true,
+        alias_members_start: 0u64,
+        alias_members_length: 0u64,
+        inherited_start: 0u64,
+        inherited_length: 0u64
+    }
+}
+
+// Tests A1 + A2: signature-only record domain & unreferenced provider stay unevaluated;
+// scalar domain, LayoutStorage domain, cast/field use, and Run custody type arg ARE demanded.
+public machine test_signature_only_vs_scalar_layout_and_run_custody()
+    crashes? Trap
+{
+    check_candidate_capacity(5u64);
+    check_candidate_capacity(4u64);
+}
+
+machine check_candidate_capacity(
+    capacity: u64
+)
+    crashes? Trap
+    requires capacity <= 5u64
+{
+    let sym_u32: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
+    let sym_box: |reflection|::SymbolKey = |reflection|::make_symbol_key(2u32, 1u32);
+    let sym_layout_storage: |reflection|::SymbolKey = |reflection|::make_symbol_key(3u32, 1u32);
+    let sym_run: |reflection|::SymbolKey = |reflection|::make_symbol_key(4u32, 1u32);
+    let sym_sig_only_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(10u32, 1u32);
+    let sym_scalar_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(11u32, 1u32);
+    let sym_layout_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(12u32, 1u32);
+    let sym_run_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(13u32, 1u32);
+    let sym_unreached_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(14u32, 1u32);
+    let sym_entry_machine: |reflection|::SymbolKey = |reflection|::make_symbol_key(20u32, 1u32);
+    let sym_unreached_provider: |reflection|::SymbolKey = |reflection|::make_symbol_key(21u32, 1u32);
+    let sym_unreached_trait: |reflection|::SymbolKey = |reflection|::make_symbol_key(22u32, 1u32);
+    let sym_param_0: |reflection|::SymbolKey = |reflection|::make_symbol_key(30u32, 1u32);
+    let sym_param_1: |reflection|::SymbolKey = |reflection|::make_symbol_key(31u32, 1u32);
+    let sym_param_2: |reflection|::SymbolKey = |reflection|::make_symbol_key(32u32, 1u32);
+    let sym_param_3: |reflection|::SymbolKey = |reflection|::make_symbol_key(33u32, 1u32);
+
+    mutable meta_u32: |demanded|::SymbolMeta = default_symbol_meta(sym_u32, |demanded|::SYMBOL_KIND_DATA);
+    meta_u32.is_builtin_type_atom = true;
+    mutable meta_ls: |demanded|::SymbolMeta = default_symbol_meta(sym_layout_storage, |demanded|::SYMBOL_KIND_DATA);
+    meta_ls.sealed_intrinsic = |demanded|::SEALED_INTRINSIC_LAYOUT_STORAGE_DATA;
+    mutable meta_run: |demanded|::SymbolMeta = default_symbol_meta(sym_run, |demanded|::SYMBOL_KIND_DATA);
+    meta_run.core_vocabulary = |reflection|::CORE_VOCAB_RUN;
+
+    let symbol_metas: [|demanded|::SymbolMeta; 11] = [
+        meta_u32,
+        default_symbol_meta(sym_box, |demanded|::SYMBOL_KIND_DATA),
+        meta_ls,
+        meta_run,
+        default_symbol_meta(sym_sig_only_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_scalar_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_layout_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_run_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_unreached_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_entry_machine, |demanded|::SYMBOL_KIND_MACHINE),
+        default_symbol_meta(sym_unreached_provider, |demanded|::SYMBOL_KIND_MACHINE)
+    ];
+
+    // Type nodes:
+    // 0: Named(u32)
+    // 1: Named(Box)
+    // 2: Named(LayoutStorage)
+    // 3: Constrained(Box, [SigOnlyDom])
+    // 4: Constrained(u32, [ScalarDom])
+    // 5: Constrained(LayoutStorage, [LayoutDom])
+    // 6: Constrained(Box, [RunDom])
+    // 7: Generic(Run, [6])
+    let constraint_domains: [|reflection|::SymbolKey; 4] = [sym_sig_only_dom, sym_scalar_dom, sym_layout_dom, sym_run_dom];
+    let type_arg_pool: [u32; 1] = [6u32];
+    let type_nodes: [|demanded|::TypeReferenceNodeRecord; 8] = [
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_NAMED,
+            base_type: |demanded|::INVALID_HANDLE,
+            symbol: sym_u32,
+            constraints_start: 0u64,
+            constraints_length: 0u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_NAMED,
+            base_type: |demanded|::INVALID_HANDLE,
+            symbol: sym_box,
+            constraints_start: 0u64,
+            constraints_length: 0u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_NAMED,
+            base_type: |demanded|::INVALID_HANDLE,
+            symbol: sym_layout_storage,
+            constraints_start: 0u64,
+            constraints_length: 0u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_CONSTRAINED,
+            base_type: 1u32,
+            symbol: |reflection|::invalid_symbol_key(),
+            constraints_start: 0u64,
+            constraints_length: 1u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_CONSTRAINED,
+            base_type: 0u32,
+            symbol: |reflection|::invalid_symbol_key(),
+            constraints_start: 1u64,
+            constraints_length: 1u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_CONSTRAINED,
+            base_type: 2u32,
+            symbol: |reflection|::invalid_symbol_key(),
+            constraints_start: 2u64,
+            constraints_length: 1u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_CONSTRAINED,
+            base_type: 1u32,
+            symbol: |reflection|::invalid_symbol_key(),
+            constraints_start: 3u64,
+            constraints_length: 1u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_GENERIC,
+            base_type: |demanded|::INVALID_HANDLE,
+            symbol: sym_run,
+            constraints_start: 0u64,
+            constraints_length: 0u64,
+            arguments_start: 0u64,
+            arguments_length: 1u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        }
+    ];
+
+    let domain_arena: [|demanded|::DomainArenaEntry; 5] = [
+        default_domain_entry(0u32, sym_sig_only_dom, 1u32),
+        default_domain_entry(1u32, sym_scalar_dom, 0u32),
+        default_domain_entry(2u32, sym_layout_dom, 2u32),
+        default_domain_entry(3u32, sym_run_dom, 1u32),
+        default_domain_entry(4u32, sym_unreached_dom, 1u32)
+    ];
+    let live_roots: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
+
+    let params: [|demanded|::ParameterRecord; 4] = [
+        |demanded|::ParameterRecord { symbol: sym_param_0, type_reference: 3u32 },
+        |demanded|::ParameterRecord { symbol: sym_param_1, type_reference: 4u32 },
+        |demanded|::ParameterRecord { symbol: sym_param_2, type_reference: 5u32 },
+        |demanded|::ParameterRecord { symbol: sym_param_3, type_reference: 7u32 }
+    ];
+    // Provider body casts to UnreachedDom, but provider is NOT reached from entry!
+    mutable unreached_cast: |demanded|::ExpressionNodeRecord = default_expr_node(|demanded|::EXPR_KIND_CAST);
+    unreached_cast.symbol = sym_unreached_dom;
+    let expr_nodes: [|demanded|::ExpressionNodeRecord; 1] = [unreached_cast];
+    mutable unreached_stmt: |demanded|::StatementNodeRecord = default_stmt_node(|demanded|::STMT_KIND_EXPRESSION);
+    unreached_stmt.primary_expr = 0u32;
+    let stmt_nodes: [|demanded|::StatementNodeRecord; 1] = [unreached_stmt];
+    let stmt_arg_pool: [u32; 1] = [0u32];
+
+    let states: [|demanded|::StateRecord; 2] = [
+        |demanded|::StateRecord {
+            state_symbol: sym_entry_machine,
+            params_start: 0u64,
+            params_length: 4u64,
+            return_type: |demanded|::INVALID_HANDLE,
+            contracts_start: 0u64,
+            contracts_length: 0u64,
+            statements_start: 0u64,
+            statements_length: 0u64
+        },
+        |demanded|::StateRecord {
+            state_symbol: sym_unreached_provider,
+            params_start: 0u64,
+            params_length: 0u64,
+            return_type: |demanded|::INVALID_HANDLE,
+            contracts_start: 0u64,
+            contracts_length: 0u64,
+            statements_start: 0u64,
+            statements_length: 1u64
+        }
+    ];
+    let machines: [|demanded|::MachineRecord; 2] = [
+        |demanded|::MachineRecord {
+            symbol: sym_entry_machine,
+            contracts_start: 0u64,
+            contracts_length: 0u64,
+            states_start: 0u64,
+            states_length: 1u64,
+            is_generic: false
+        },
+        |demanded|::MachineRecord {
+            symbol: sym_unreached_provider,
+            contracts_start: 0u64,
+            contracts_length: 0u64,
+            states_start: 1u64,
+            states_length: 1u64,
+            is_generic: false
+        }
+    ];
+    let selected_providers: [|demanded|::SymbolPair; 1] = [|demanded|::SymbolPair { key_symbol: sym_unreached_trait, target_symbol: sym_unreached_provider }];
+    let initial_roots: [|reflection|::SymbolKey; 1] = [sym_entry_machine];
+
+    let empty_static_args: [|demanded|::StaticArgumentNode; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_symbols: [|reflection|::SymbolKey; 0] = [];
+    let empty_facts: [|demanded|::ProofFactRecord; 0] = [];
+    let empty_aliases: [|demanded|::TypeAliasRecord; 0] = [];
+    let empty_bindings_static: [|demanded|::StaticTypeBindingRecord; 0] = [];
+    let empty_data_defs: [|demanded|::DataDefinitionRecord; 0] = [];
+    let empty_data_fields: [|demanded|::DataFieldRecord; 0] = [];
+    let empty_traits: [|demanded|::TraitDefinitionRecord; 0] = [];
+    let empty_trait_sigs: [|demanded|::TraitSignatureRecord; 0] = [];
+    let empty_consts: [|demanded|::ConstDeclarationRecord; 0] = [];
+    let empty_measures: [|demanded|::MeasureRecord; 0] = [];
+    let empty_operators: [|demanded|::OperatorRecord; 0] = [];
+    let empty_contracts: [|demanded|::SignatureContractRecord; 0] = [];
+    let empty_destructure: [|demanded|::DestructurePatternRecord; 0] = [];
+    let empty_match_arms: [|demanded|::MatchArmRecord; 0] = [];
+    let empty_trans_pats: [|demanded|::TransitionPatternRecord; 0] = [];
+    let empty_trans_targets: [|demanded|::TransitionTargetRecord; 0] = [];
+    let empty_entry_bindings: [|demanded|::BoundaryEntryBinding; 0] = [];
+    let empty_visible_params: [|demanded|::ParameterOccurrence; 0] = [];
+    let empty_pairs: [|demanded|::SymbolPair; 0] = [];
+    let empty_specs: [|demanded|::SpecializationReceiptRecord; 0] = [];
+    let empty_dep_rows: [|demanded|::DependencyRowRecord; 0] = [];
+
+    mutable candidates: [|demanded|::CandidateDomain; 8];
+    mutable candidate_index: [|demanded|::CandidateIndexEntry; 8];
+    mutable pending_roots: [|reflection|::SymbolKey; 32];
+    mutable scratch_meta_stack: [|reflection|::SymbolKey; 8];
+    mutable scratch_meta_seen: [|reflection|::SymbolKey; 8];
+    mutable scratch_arg_stack: [u32; 8];
+    mutable scratch_policy_roots: [|reflection|::SymbolKey; 8];
+    mutable visited_full: [u32; 16];
+    mutable visited_sig: [u32; 16];
+    mutable scratch_frames: [|demanded|::TypeScanFrame; 32];
+    mutable visited_zero_t: [u32; 16];
+    mutable visited_zero_d: [u32; 16];
+    mutable scratch_zero_t: [u32; 16];
+    mutable scratch_locals: [|demanded|::LocalBinding; 16];
+    mutable seen_expr_epochs: [u32; 16];
+    mutable scratch_worklist: [|demanded|::WorkItem; 32];
+    mutable scratch_specs: [|demanded|::SymbolPair; 8];
+    mutable visited_dep_rows: [bool; 8];
+    mutable seen_unindexed: [|reflection|::SymbolKey; 16];
+    mutable output_handles: [u32; 8];
+
+    let outcome: |demanded|::DemandOutcome = |demanded|::demanded_policy_domains(
+        @symbol_metas[..],
+        @empty_static_args[..],
+        @empty_u32[..],
+        @domain_arena[..],
+        @live_roots[..],
+        @empty_symbols[..],
+        @empty_facts[..],
+        @type_nodes[..],
+        @empty_aliases[..],
+        @empty_symbols[..],
+        @constraint_domains[..],
+        @type_arg_pool[..],
+        @empty_bindings_static[..],
+        @empty_data_defs[..],
+        @empty_data_fields[..],
+        @machines[..],
+        @states[..],
+        @empty_traits[..],
+        @empty_trait_sigs[..],
+        @empty_consts[..],
+        @empty_measures[..],
+        @empty_operators[..],
+        @params[..],
+        @empty_contracts[..],
+        @expr_nodes[..],
+        @empty_u32[..],
+        @stmt_nodes[..],
+        @stmt_arg_pool[..],
+        @empty_destructure[..],
+        @empty_match_arms[..],
+        @empty_trans_pats[..],
+        @empty_trans_targets[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @initial_roots[..],
+        @empty_entry_bindings[..],
+        @empty_visible_params[..],
+        false,
+        @selected_providers[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_specs[..],
+        @empty_dep_rows[..],
+        @empty_symbols[..],
+        @mutable candidates[..],
+        @mutable candidate_index[0u64..capacity],
+        @mutable pending_roots[..],
+        @mutable scratch_meta_stack[..],
+        @mutable scratch_meta_seen[..],
+        @mutable scratch_arg_stack[..],
+        @mutable scratch_policy_roots[..],
+        @mutable visited_full[..],
+        @mutable visited_sig[..],
+        @mutable scratch_frames[..],
+        @mutable visited_zero_t[..],
+        @mutable visited_zero_d[..],
+        @mutable scratch_zero_t[..],
+        @mutable scratch_locals[..],
+        @mutable seen_expr_epochs[..],
+        @mutable scratch_worklist[..],
+        @mutable scratch_specs[..],
+        @mutable visited_dep_rows[..],
+        @mutable seen_unindexed[..],
+        @mutable output_handles[..]
+    );
+    match capacity < 5u64 {
+        true -> {
+            assert_true(outcome.status == |demanded|::DEMAND_ERR_CAPACITY);
+            assert_true(outcome.demanded_count == 0u64);
+        },
+        false -> {
+            assert_true(outcome.status == |demanded|::DEMAND_OK);
+            // Demanded handles MUST be [1 (ScalarDom), 2 (LayoutDom), 3 (RunDom)];
+            // 0 (SigOnlyDom) and 4 (UnreachedDom) MUST remain unevaluated!
+            assert_true(outcome.demanded_count == 3u64);
+            assert_true(output_handles[0u64] == 1u32);
+            assert_true(output_handles[1u64] == 2u32);
+            assert_true(output_handles[2u64] == 3u32);
+        }
+    }
+}
+
+// Tests A3 + A4 + A7 + A8:
+// - Zero-initialized local recursively demands nested field domain (A3),
+// - Match & transition destructuring demand inner domain (A4),
+// - StatementNode::Call & TransitionTargetNode::Named read `statement_arg_pool` beyond `expression_arg_pool.length` (A7),
+// - Superseded arena copies under same domain symbol do not hide live root handles, prelude & deferred refusals excluded (A8).
+public machine test_zero_init_patterns_statement_arena_and_superseded_copies()
+    crashes? Trap
+{
+    let sym_outer: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
+    let sym_inner: |reflection|::SymbolKey = |reflection|::make_symbol_key(2u32, 1u32);
+    let sym_zero_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(10u32, 1u32);
+    let sym_pattern_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(11u32, 1u32);
+    let sym_tag_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(12u32, 1u32);
+    let sym_gate_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(13u32, 1u32);
+    let sym_prelude_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(14u32, 1u32);
+    let sym_refused_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(15u32, 1u32);
+    let sym_entry: |reflection|::SymbolKey = |reflection|::make_symbol_key(20u32, 1u32);
+    let sym_local_outer: |reflection|::SymbolKey = |reflection|::make_symbol_key(21u32, 1u32);
+    let sym_inner_field: |reflection|::SymbolKey = |reflection|::make_symbol_key(22u32, 1u32);
+
+    let symbol_metas: [|demanded|::SymbolMeta; 9] = [
+        default_symbol_meta(sym_outer, |demanded|::SYMBOL_KIND_DATA),
+        default_symbol_meta(sym_inner, |demanded|::SYMBOL_KIND_DATA),
+        default_symbol_meta(sym_zero_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_pattern_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_tag_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_gate_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_prelude_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_refused_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_entry, |demanded|::SYMBOL_KIND_MACHINE)
+    ];
+
+    // Type nodes:
+    // 0: Named(Outer)
+    // 1: Named(Inner)
+    // 2: Constrained(Inner, [ZeroDom])
+    // 3: Constrained(Inner, [PatternDom])
+    let constraint_domains: [|reflection|::SymbolKey; 2] = [sym_zero_dom, sym_pattern_dom];
+    let type_nodes: [|demanded|::TypeReferenceNodeRecord; 4] = [
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_NAMED,
+            base_type: |demanded|::INVALID_HANDLE,
+            symbol: sym_outer,
+            constraints_start: 0u64,
+            constraints_length: 0u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_NAMED,
+            base_type: |demanded|::INVALID_HANDLE,
+            symbol: sym_inner,
+            constraints_start: 0u64,
+            constraints_length: 0u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_CONSTRAINED,
+            base_type: 1u32,
+            symbol: |reflection|::invalid_symbol_key(),
+            constraints_start: 0u64,
+            constraints_length: 1u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_CONSTRAINED,
+            base_type: 1u32,
+            symbol: |reflection|::invalid_symbol_key(),
+            constraints_start: 1u64,
+            constraints_length: 1u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        }
+    ];
+    let data_defs: [|demanded|::DataDefinitionRecord; 1] = [|demanded|::DataDefinitionRecord { symbol: sym_outer, supply_mode: |demanded|::DATA_SUPPLY_ORDINARY, requires_facts_start: 0u64, requires_facts_length: 0u64, variant_requires_start: 0u64, variant_requires_length: 0u64, fields_start: 0u64, fields_length: 1u64 }];
+    let data_fields: [|demanded|::DataFieldRecord; 1] = [|demanded|::DataFieldRecord { field_symbol: sym_inner_field, type_reference: 2u32, is_variant_payload: false }];
+
+    // Superseded arena copies at handles 0, 1; live root handles are [10, 11, 12, 13, 14, 15].
+    mutable prelude_entry: |demanded|::DomainArenaEntry = default_domain_entry(14u32, sym_prelude_dom, 1u32);
+    prelude_entry.is_build_prelude = true;
+    mutable refused_entry: |demanded|::DomainArenaEntry = default_domain_entry(15u32, sym_refused_dom, 1u32);
+    refused_entry.has_deferred_refusal = true;
+    let domain_arena: [|demanded|::DomainArenaEntry; 8] = [
+        default_domain_entry(0u32, sym_zero_dom, 1u32),
+        default_domain_entry(1u32, sym_tag_dom, 1u32),
+        default_domain_entry(10u32, sym_zero_dom, 1u32),
+        default_domain_entry(11u32, sym_pattern_dom, 1u32),
+        default_domain_entry(12u32, sym_tag_dom, 1u32),
+        default_domain_entry(13u32, sym_gate_dom, 1u32),
+        prelude_entry,
+        refused_entry
+    ];
+    let live_roots: [u32; 6] = [10u32, 11u32, 12u32, 13u32, 14u32, 15u32];
+
+    // Expressions:
+    // 0: Cast(TagDom)
+    // 1: Cast(GateDom)
+    mutable cast_tag: |demanded|::ExpressionNodeRecord = default_expr_node(|demanded|::EXPR_KIND_CAST);
+    cast_tag.symbol = sym_tag_dom;
+    mutable cast_gate: |demanded|::ExpressionNodeRecord = default_expr_node(|demanded|::EXPR_KIND_CAST);
+    cast_gate.symbol = sym_gate_dom;
+    let expr_nodes: [|demanded|::ExpressionNodeRecord; 2] = [cast_tag, cast_gate];
+
+    // CRITICAL A7: expression_arg_pool is EMPTY (length 0), while statement_arg_pool has indices 0..5!
+    // Statement 0: uninitialized local `outer: Outer` -> zero-init demands ZeroDom (10)
+    // Statement 1: StatementNode::Call reading stmt_arg_pool[3..4] -> expr 0 -> TagDom (12)
+    // Statement 2: Transition with destructure pattern (PatternDom 11) + Named target reading stmt_arg_pool[4..5] -> expr 1 -> GateDom (13)
+    mutable stmt_zero_local: |demanded|::StatementNodeRecord = default_stmt_node(|demanded|::STMT_KIND_LOCAL_DATA);
+    stmt_zero_local.local_symbol = sym_local_outer;
+    stmt_zero_local.local_type = 0u32;
+    stmt_zero_local.local_is_mutable = true;
+
+    mutable stmt_call: |demanded|::StatementNodeRecord = default_stmt_node(|demanded|::STMT_KIND_CALL);
+    stmt_call.stmt_args_start = 3u64;
+    stmt_call.stmt_args_length = 1u64;
+
+    mutable stmt_trans: |demanded|::StatementNodeRecord = default_stmt_node(|demanded|::STMT_KIND_TRANSITION);
+    stmt_trans.transition_patterns_start = 0u64;
+    stmt_trans.transition_patterns_length = 1u64;
+    stmt_trans.transition_targets_start = 0u64;
+    stmt_trans.transition_targets_length = 1u64;
+
+    let stmt_nodes: [|demanded|::StatementNodeRecord; 3] = [stmt_zero_local, stmt_call, stmt_trans];
+    let stmt_arg_pool: [u32; 5] = [0u32, 1u32, 2u32, 0u32, 1u32];
+    let destructure_patterns: [|demanded|::DestructurePatternRecord; 1] = [|demanded|::DestructurePatternRecord { application_type: 3u32, head_expr: |demanded|::INVALID_HANDLE, guard_expr: |demanded|::INVALID_HANDLE, condition_expr: |demanded|::INVALID_HANDLE, has_fields: true, equal_exprs_start: 0u64, equal_exprs_length: 0u64 }];
+    let transition_patterns: [|demanded|::TransitionPatternRecord; 1] = [|demanded|::TransitionPatternRecord { subject_expr: |demanded|::INVALID_HANDLE, destructure_index: 0u32 }];
+    let transition_targets: [|demanded|::TransitionTargetRecord; 1] = [|demanded|::TransitionTargetRecord { kind: |demanded|::TRANSITION_TARGET_NAMED, value_expr: |demanded|::INVALID_HANDLE, stmt_args_start: 4u64, stmt_args_length: 1u64 }];
+
+    let states: [|demanded|::StateRecord; 1] = [|demanded|::StateRecord { state_symbol: sym_entry, params_start: 0u64, params_length: 0u64, return_type: |demanded|::INVALID_HANDLE, contracts_start: 0u64, contracts_length: 0u64, statements_start: 0u64, statements_length: 3u64 }];
+    let machines: [|demanded|::MachineRecord; 1] = [|demanded|::MachineRecord { symbol: sym_entry, contracts_start: 0u64, contracts_length: 0u64, states_start: 0u64, states_length: 1u64, is_generic: false }];
+    let initial_roots: [|reflection|::SymbolKey; 1] = [sym_entry];
+
+    let empty_static_args: [|demanded|::StaticArgumentNode; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_symbols: [|reflection|::SymbolKey; 0] = [];
+    let empty_facts: [|demanded|::ProofFactRecord; 0] = [];
+    let empty_aliases: [|demanded|::TypeAliasRecord; 0] = [];
+    let empty_bindings_static: [|demanded|::StaticTypeBindingRecord; 0] = [];
+    let empty_traits: [|demanded|::TraitDefinitionRecord; 0] = [];
+    let empty_trait_sigs: [|demanded|::TraitSignatureRecord; 0] = [];
+    let empty_consts: [|demanded|::ConstDeclarationRecord; 0] = [];
+    let empty_measures: [|demanded|::MeasureRecord; 0] = [];
+    let empty_operators: [|demanded|::OperatorRecord; 0] = [];
+    let empty_params: [|demanded|::ParameterRecord; 0] = [];
+    let empty_contracts: [|demanded|::SignatureContractRecord; 0] = [];
+    let empty_match_arms: [|demanded|::MatchArmRecord; 0] = [];
+    let empty_entry_bindings: [|demanded|::BoundaryEntryBinding; 0] = [];
+    let empty_visible_params: [|demanded|::ParameterOccurrence; 0] = [];
+    let empty_pairs: [|demanded|::SymbolPair; 0] = [];
+    let empty_specs: [|demanded|::SpecializationReceiptRecord; 0] = [];
+    let empty_dep_rows: [|demanded|::DependencyRowRecord; 0] = [];
+
+    mutable candidates: [|demanded|::CandidateDomain; 8];
+    mutable candidate_index: [|demanded|::CandidateIndexEntry; 8];
+    mutable pending_roots: [|reflection|::SymbolKey; 32];
+    mutable scratch_meta_stack: [|reflection|::SymbolKey; 8];
+    mutable scratch_meta_seen: [|reflection|::SymbolKey; 8];
+    mutable scratch_arg_stack: [u32; 8];
+    mutable scratch_policy_roots: [|reflection|::SymbolKey; 8];
+    mutable visited_full: [u32; 16];
+    mutable visited_sig: [u32; 16];
+    mutable scratch_frames: [|demanded|::TypeScanFrame; 32];
+    mutable visited_zero_t: [u32; 16];
+    mutable visited_zero_d: [u32; 16];
+    mutable scratch_zero_t: [u32; 16];
+    mutable scratch_locals: [|demanded|::LocalBinding; 16];
+    mutable seen_expr_epochs: [u32; 16];
+    mutable scratch_worklist: [|demanded|::WorkItem; 32];
+    mutable scratch_specs: [|demanded|::SymbolPair; 8];
+    mutable visited_dep_rows: [bool; 8];
+    mutable seen_unindexed: [|reflection|::SymbolKey; 16];
+    mutable output_handles: [u32; 8];
+
+    let outcome: |demanded|::DemandOutcome = |demanded|::demanded_policy_domains(
+        @symbol_metas[..],
+        @empty_static_args[..],
+        @empty_u32[..],
+        @domain_arena[..],
+        @live_roots[..],
+        @empty_symbols[..],
+        @empty_facts[..],
+        @type_nodes[..],
+        @empty_aliases[..],
+        @empty_symbols[..],
+        @constraint_domains[..],
+        @empty_u32[..],
+        @empty_bindings_static[..],
+        @data_defs[..],
+        @data_fields[..],
+        @machines[..],
+        @states[..],
+        @empty_traits[..],
+        @empty_trait_sigs[..],
+        @empty_consts[..],
+        @empty_measures[..],
+        @empty_operators[..],
+        @empty_params[..],
+        @empty_contracts[..],
+        @expr_nodes[..],
+        @empty_u32[..],
+        @stmt_nodes[..],
+        @stmt_arg_pool[..],
+        @destructure_patterns[..],
+        @empty_match_arms[..],
+        @transition_patterns[..],
+        @transition_targets[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @initial_roots[..],
+        @empty_entry_bindings[..],
+        @empty_visible_params[..],
+        false,
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_specs[..],
+        @empty_dep_rows[..],
+        @empty_symbols[..],
+        @mutable candidates[..],
+        @mutable candidate_index[..],
+        @mutable pending_roots[..],
+        @mutable scratch_meta_stack[..],
+        @mutable scratch_meta_seen[..],
+        @mutable scratch_arg_stack[..],
+        @mutable scratch_policy_roots[..],
+        @mutable visited_full[..],
+        @mutable visited_sig[..],
+        @mutable scratch_frames[..],
+        @mutable visited_zero_t[..],
+        @mutable visited_zero_d[..],
+        @mutable scratch_zero_t[..],
+        @mutable scratch_locals[..],
+        @mutable seen_expr_epochs[..],
+        @mutable scratch_worklist[..],
+        @mutable scratch_specs[..],
+        @mutable visited_dep_rows[..],
+        @mutable seen_unindexed[..],
+        @mutable output_handles[..]
+    );
+    assert_true(outcome.status == |demanded|::DEMAND_OK);
+    // Live handles [10, 11, 12, 13] MUST be returned in exact root order (never superseded 0 or 1, never prelude 14 or refused 15)!
+    assert_true(outcome.demanded_count == 4u64);
+    assert_true(output_handles[0u64] == 10u32);
+    assert_true(output_handles[1u64] == 11u32);
+    assert_true(output_handles[2u64] == 12u32);
+    assert_true(output_handles[3u64] == 13u32);
+}
+
+// Tests A5 + A6 + A9:
+// - Unprojected boundary entry parameter leaves `Extent::Granted` unevaluated (A5),
+// - Projected boundary entry parameter demands `Packet::EntryPolicy` while leaving unprojected param 1 unevaluated (A6),
+// - `only_described` dependency edges are skipped so mutual `reflect::callable` policies do not pull each other (A9),
+// - `declaration_metadata` alias expansion error propagates `DEMAND_ERR_ALIAS_EXPANSION`.
+public machine test_boundary_entry_bindings_only_described_and_alias_error()
+    crashes? Trap
+{
+    let sym_packet: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
+    let sym_extent: |reflection|::SymbolKey = |reflection|::make_symbol_key(2u32, 1u32);
+    let sym_packet_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(10u32, 1u32);
+    let sym_extent_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(11u32, 1u32);
+    let sym_described_only_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(12u32, 1u32);
+    let sym_bad_alias_dom: |reflection|::SymbolKey = |reflection|::make_symbol_key(13u32, 1u32);
+    let sym_impl: |reflection|::SymbolKey = |reflection|::make_symbol_key(20u32, 1u32);
+    let sym_trait: |reflection|::SymbolKey = |reflection|::make_symbol_key(21u32, 1u32);
+    let sym_req: |reflection|::SymbolKey = |reflection|::make_symbol_key(22u32, 1u32);
+    let sym_param_packet: |reflection|::SymbolKey = |reflection|::make_symbol_key(30u32, 1u32);
+    let sym_param_extent: |reflection|::SymbolKey = |reflection|::make_symbol_key(31u32, 1u32);
+    let sym_only_described_fn: |reflection|::SymbolKey = |reflection|::make_symbol_key(40u32, 1u32);
+
+    let symbol_metas: [|demanded|::SymbolMeta; 10] = [
+        default_symbol_meta(sym_packet, |demanded|::SYMBOL_KIND_DATA),
+        default_symbol_meta(sym_extent, |demanded|::SYMBOL_KIND_DATA),
+        default_symbol_meta(sym_packet_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_extent_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_described_only_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_bad_alias_dom, |demanded|::SYMBOL_KIND_DOMAIN),
+        default_symbol_meta(sym_impl, |demanded|::SYMBOL_KIND_MACHINE),
+        default_symbol_meta(sym_trait, |demanded|::SYMBOL_KIND_TRAIT),
+        default_symbol_meta(sym_req, |demanded|::SYMBOL_KIND_TRAIT_SIGNATURE),
+        default_symbol_meta(sym_only_described_fn, |demanded|::SYMBOL_KIND_MACHINE)
+    ];
+
+    // Type nodes: 0 = Named(Packet), 1 = Named(Extent), 2 = Constrained(Packet, [PacketDom]), 3 = Constrained(Extent, [ExtentDom])
+    let constraint_domains: [|reflection|::SymbolKey; 2] = [sym_packet_dom, sym_extent_dom];
+    let type_nodes: [|demanded|::TypeReferenceNodeRecord; 4] = [
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_NAMED,
+            base_type: |demanded|::INVALID_HANDLE,
+            symbol: sym_packet,
+            constraints_start: 0u64,
+            constraints_length: 0u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_NAMED,
+            base_type: |demanded|::INVALID_HANDLE,
+            symbol: sym_extent,
+            constraints_start: 0u64,
+            constraints_length: 0u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_CONSTRAINED,
+            base_type: 0u32,
+            symbol: |reflection|::invalid_symbol_key(),
+            constraints_start: 0u64,
+            constraints_length: 1u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        },
+        |demanded|::TypeReferenceNodeRecord {
+            kind: |demanded|::TYPE_KIND_CONSTRAINED,
+            base_type: 1u32,
+            symbol: |reflection|::invalid_symbol_key(),
+            constraints_start: 1u64,
+            constraints_length: 1u64,
+            arguments_start: 0u64,
+            arguments_length: 0u64,
+            alias_apps_start: 0u64,
+            alias_apps_length: 0u64,
+            has_layout_storage_args: false
+        }
+    ];
+
+    mutable bad_alias_entry: |demanded|::DomainArenaEntry = default_domain_entry(3u32, sym_bad_alias_dom, 0u32);
+    bad_alias_entry.has_alias = true;
+    bad_alias_entry.alias_expand_ok = false;
+    let domain_arena: [|demanded|::DomainArenaEntry; 4] = [
+        default_domain_entry(0u32, sym_packet_dom, 0u32),
+        default_domain_entry(1u32, sym_extent_dom, 1u32),
+        default_domain_entry(2u32, sym_described_only_dom, 0u32),
+        bad_alias_entry
+    ];
+    let live_roots: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+
+    // Synthesized parameter-domain Requires contract on req (must NOT trigger signature_requires_all_parameters!)
+    mutable name_expr: |demanded|::ExpressionNodeRecord = default_expr_node(|demanded|::EXPR_KIND_NAME);
+    name_expr.symbol = sym_param_extent;
+    mutable cast_described: |demanded|::ExpressionNodeRecord = default_expr_node(|demanded|::EXPR_KIND_CAST);
+    cast_described.symbol = sym_described_only_dom;
+    let expr_nodes: [|demanded|::ExpressionNodeRecord; 2] = [name_expr, cast_described];
+    mutable stmt_cast: |demanded|::StatementNodeRecord = default_stmt_node(|demanded|::STMT_KIND_EXPRESSION);
+    stmt_cast.primary_expr = 1u32;
+    let stmt_nodes: [|demanded|::StatementNodeRecord; 1] = [stmt_cast];
+    let stmt_arg_pool: [u32; 1] = [0u32];
+
+    let proof_facts: [|demanded|::ProofFactRecord; 1] = [|demanded|::ProofFactRecord { kind: |demanded|::PROOF_FACT_MEMBERSHIP, domain_symbol: sym_extent_dom, has_domain_arguments: false, value_expression: 0u32 }];
+    let contracts: [|demanded|::SignatureContractRecord; 1] = [|demanded|::SignatureContractRecord { kind: |demanded|::CONTRACT_KIND_REQUIRES, has_keyword_source_span: false, has_binding: false, facts_start: 0u64, facts_length: 1u64 }];
+    let params: [|demanded|::ParameterRecord; 2] = [
+        |demanded|::ParameterRecord { symbol: sym_param_packet, type_reference: 2u32 },
+        |demanded|::ParameterRecord { symbol: sym_param_extent, type_reference: 3u32 }
+    ];
+    let trait_sigs: [|demanded|::TraitSignatureRecord; 1] = [|demanded|::TraitSignatureRecord { signature_symbol: sym_req, owner_trait_symbol: sym_trait, params_start: 0u64, params_length: 2u64, return_type: |demanded|::INVALID_HANDLE, contracts_start: 0u64, contracts_length: 1u64 }];
+    let trait_defs: [|demanded|::TraitDefinitionRecord; 1] = [|demanded|::TraitDefinitionRecord { symbol: sym_trait, requires_facts_start: 0u64, requires_facts_length: 0u64, signatures_start: 0u64, signatures_length: 1u64, fields_start: 0u64, fields_length: 0u64 }];
+    let states: [|demanded|::StateRecord; 2] = [
+        |demanded|::StateRecord {
+            state_symbol: sym_impl,
+            params_start: 0u64,
+            params_length: 0u64,
+            return_type: |demanded|::INVALID_HANDLE,
+            contracts_start: 0u64,
+            contracts_length: 0u64,
+            statements_start: 0u64,
+            statements_length: 0u64
+        },
+        |demanded|::StateRecord {
+            state_symbol: sym_only_described_fn,
+            params_start: 0u64,
+            params_length: 0u64,
+            return_type: |demanded|::INVALID_HANDLE,
+            contracts_start: 0u64,
+            contracts_length: 0u64,
+            statements_start: 0u64,
+            statements_length: 1u64
+        }
+    ];
+    let machines: [|demanded|::MachineRecord; 2] = [
+        |demanded|::MachineRecord {
+            symbol: sym_impl,
+            contracts_start: 0u64,
+            contracts_length: 0u64,
+            states_start: 0u64,
+            states_length: 1u64,
+            is_generic: false
+        },
+        |demanded|::MachineRecord {
+            symbol: sym_only_described_fn,
+            contracts_start: 0u64,
+            contracts_length: 0u64,
+            states_start: 1u64,
+            states_length: 1u64,
+            is_generic: false
+        }
+    ];
+
+    // Dependency row for `sym_impl`: edge `sym_only_described_fn` is ALSO in `only_described`, so MUST be skipped!
+    let dep_edge_pool: [|reflection|::SymbolKey; 2] = [sym_only_described_fn, sym_only_described_fn];
+    let dep_rows: [|demanded|::DependencyRowRecord; 1] = [|demanded|::DependencyRowRecord { declaration_symbol: sym_impl, edges_start: 0u64, edges_length: 1u64, only_described_start: 1u64, only_described_length: 1u64 }];
+
+    // Check synthesized contract detection & signature_requires_all_parameters directly!
+    assert_true(|demanded|::is_synthesized_parameter_domain_contract(@expr_nodes[..], @proof_facts[..], @params[..], trait_sigs[0u64], contracts[0u64]));
+    assert_true(!|demanded|::signature_requires_all_parameters(@expr_nodes[..], @proof_facts[..], @params[..], @contracts[..], trait_sigs[0u64]));
+
+    let empty_static_args: [|demanded|::StaticArgumentNode; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    let empty_symbols: [|reflection|::SymbolKey; 0] = [];
+    let empty_aliases: [|demanded|::TypeAliasRecord; 0] = [];
+    let empty_bindings_static: [|demanded|::StaticTypeBindingRecord; 0] = [];
+    let empty_data_defs: [|demanded|::DataDefinitionRecord; 0] = [];
+    let empty_data_fields: [|demanded|::DataFieldRecord; 0] = [];
+    let empty_consts: [|demanded|::ConstDeclarationRecord; 0] = [];
+    let empty_measures: [|demanded|::MeasureRecord; 0] = [];
+    let empty_operators: [|demanded|::OperatorRecord; 0] = [];
+    let empty_destructure: [|demanded|::DestructurePatternRecord; 0] = [];
+    let empty_match_arms: [|demanded|::MatchArmRecord; 0] = [];
+    let empty_trans_pats: [|demanded|::TransitionPatternRecord; 0] = [];
+    let empty_trans_targets: [|demanded|::TransitionTargetRecord; 0] = [];
+    let empty_pairs: [|demanded|::SymbolPair; 0] = [];
+    let empty_specs: [|demanded|::SpecializationReceiptRecord; 0] = [];
+    let empty_entry_bindings: [|demanded|::BoundaryEntryBinding; 0] = [];
+
+    mutable candidates: [|demanded|::CandidateDomain; 8];
+    mutable candidate_index: [|demanded|::CandidateIndexEntry; 8];
+    mutable pending_roots: [|reflection|::SymbolKey; 32];
+    mutable scratch_meta_stack: [|reflection|::SymbolKey; 8];
+    mutable scratch_meta_seen: [|reflection|::SymbolKey; 8];
+    mutable scratch_arg_stack: [u32; 8];
+    mutable scratch_policy_roots: [|reflection|::SymbolKey; 8];
+    mutable visited_full: [u32; 16];
+    mutable visited_sig: [u32; 16];
+    mutable scratch_frames: [|demanded|::TypeScanFrame; 32];
+    mutable visited_zero_t: [u32; 16];
+    mutable visited_zero_d: [u32; 16];
+    mutable scratch_zero_t: [u32; 16];
+    mutable scratch_locals: [|demanded|::LocalBinding; 16];
+    mutable seen_expr_epochs: [u32; 16];
+    mutable scratch_worklist: [|demanded|::WorkItem; 32];
+    mutable scratch_specs: [|demanded|::SymbolPair; 8];
+    mutable visited_dep_rows: [bool; 8];
+    mutable seen_unindexed: [|reflection|::SymbolKey; 16];
+    mutable output_handles: [u32; 8];
+
+    // Case A5 + A9: unprojected binding (`visible_params_length == 0`) demands ZERO domains and skips `only_described`!
+    let unprojected_bindings: [|demanded|::BoundaryEntryBinding; 1] = [|demanded|::BoundaryEntryBinding { implementation: sym_impl, semantic_schema_symbol: sym_trait, requirement_symbol: sym_req, visible_params_start: 0u64, visible_params_length: 0u64 }];
+    let visible_params: [|demanded|::ParameterOccurrence; 1] = [|demanded|::ParameterOccurrence { ordinal: 0u64, symbol: sym_param_packet }];
+    let a5_outcome: |demanded|::DemandOutcome = |demanded|::demanded_policy_domains(
+        @symbol_metas[..],
+        @empty_static_args[..],
+        @empty_u32[..],
+        @domain_arena[..],
+        @live_roots[..],
+        @empty_symbols[..],
+        @proof_facts[..],
+        @type_nodes[..],
+        @empty_aliases[..],
+        @empty_symbols[..],
+        @constraint_domains[..],
+        @empty_u32[..],
+        @empty_bindings_static[..],
+        @empty_data_defs[..],
+        @empty_data_fields[..],
+        @machines[..],
+        @states[..],
+        @trait_defs[..],
+        @trait_sigs[..],
+        @empty_consts[..],
+        @empty_measures[..],
+        @empty_operators[..],
+        @params[..],
+        @contracts[..],
+        @expr_nodes[..],
+        @empty_u32[..],
+        @stmt_nodes[..],
+        @stmt_arg_pool[..],
+        @empty_destructure[..],
+        @empty_match_arms[..],
+        @empty_trans_pats[..],
+        @empty_trans_targets[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @unprojected_bindings[..],
+        @visible_params[..],
+        false,
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_specs[..],
+        @dep_rows[..],
+        @dep_edge_pool[..],
+        @mutable candidates[..],
+        @mutable candidate_index[..],
+        @mutable pending_roots[..],
+        @mutable scratch_meta_stack[..],
+        @mutable scratch_meta_seen[..],
+        @mutable scratch_arg_stack[..],
+        @mutable scratch_policy_roots[..],
+        @mutable visited_full[..],
+        @mutable visited_sig[..],
+        @mutable scratch_frames[..],
+        @mutable visited_zero_t[..],
+        @mutable visited_zero_d[..],
+        @mutable scratch_zero_t[..],
+        @mutable scratch_locals[..],
+        @mutable seen_expr_epochs[..],
+        @mutable scratch_worklist[..],
+        @mutable scratch_specs[..],
+        @mutable visited_dep_rows[..],
+        @mutable seen_unindexed[..],
+        @mutable output_handles[..]
+    );
+    assert_true(a5_outcome.status == |demanded|::DEMAND_OK);
+    assert_true(a5_outcome.demanded_count == 0u64);
+
+    // Case A6: projected binding on ordinal 0 demands ONLY PacketDom (handle 0), NOT ExtentDom (handle 1)!
+    visited_dep_rows[0u64] = false;
+    let projected_bindings: [|demanded|::BoundaryEntryBinding; 1] = [|demanded|::BoundaryEntryBinding { implementation: sym_impl, semantic_schema_symbol: sym_trait, requirement_symbol: sym_req, visible_params_start: 0u64, visible_params_length: 1u64 }];
+    let a6_outcome: |demanded|::DemandOutcome = |demanded|::demanded_policy_domains(
+        @symbol_metas[..],
+        @empty_static_args[..],
+        @empty_u32[..],
+        @domain_arena[..],
+        @live_roots[..],
+        @empty_symbols[..],
+        @proof_facts[..],
+        @type_nodes[..],
+        @empty_aliases[..],
+        @empty_symbols[..],
+        @constraint_domains[..],
+        @empty_u32[..],
+        @empty_bindings_static[..],
+        @empty_data_defs[..],
+        @empty_data_fields[..],
+        @machines[..],
+        @states[..],
+        @trait_defs[..],
+        @trait_sigs[..],
+        @empty_consts[..],
+        @empty_measures[..],
+        @empty_operators[..],
+        @params[..],
+        @contracts[..],
+        @expr_nodes[..],
+        @empty_u32[..],
+        @stmt_nodes[..],
+        @stmt_arg_pool[..],
+        @empty_destructure[..],
+        @empty_match_arms[..],
+        @empty_trans_pats[..],
+        @empty_trans_targets[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @empty_symbols[..],
+        @projected_bindings[..],
+        @visible_params[..],
+        false,
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_specs[..],
+        @dep_rows[..],
+        @dep_edge_pool[..],
+        @mutable candidates[..],
+        @mutable candidate_index[..],
+        @mutable pending_roots[..],
+        @mutable scratch_meta_stack[..],
+        @mutable scratch_meta_seen[..],
+        @mutable scratch_arg_stack[..],
+        @mutable scratch_policy_roots[..],
+        @mutable visited_full[..],
+        @mutable visited_sig[..],
+        @mutable scratch_frames[..],
+        @mutable visited_zero_t[..],
+        @mutable visited_zero_d[..],
+        @mutable scratch_zero_t[..],
+        @mutable scratch_locals[..],
+        @mutable seen_expr_epochs[..],
+        @mutable scratch_worklist[..],
+        @mutable scratch_specs[..],
+        @mutable visited_dep_rows[..],
+        @mutable seen_unindexed[..],
+        @mutable output_handles[..]
+    );
+    assert_true(a6_outcome.status == |demanded|::DEMAND_OK);
+    assert_true(a6_outcome.demanded_count == 1u64);
+    assert_true(output_handles[0u64] == 0u32);
+
+    // Negative twin: broken alias in `declaration_metadata` propagates DEMAND_ERR_ALIAS_EXPANSION!
+    let bad_metadata: [|reflection|::SymbolKey; 1] = [sym_bad_alias_dom];
+    let alias_err_outcome: |demanded|::DemandOutcome = |demanded|::demanded_policy_domains(
+        @symbol_metas[..],
+        @empty_static_args[..],
+        @empty_u32[..],
+        @domain_arena[..],
+        @live_roots[..],
+        @empty_symbols[..],
+        @proof_facts[..],
+        @type_nodes[..],
+        @empty_aliases[..],
+        @empty_symbols[..],
+        @constraint_domains[..],
+        @empty_u32[..],
+        @empty_bindings_static[..],
+        @empty_data_defs[..],
+        @empty_data_fields[..],
+        @machines[..],
+        @states[..],
+        @trait_defs[..],
+        @trait_sigs[..],
+        @empty_consts[..],
+        @empty_measures[..],
+        @empty_operators[..],
+        @params[..],
+        @contracts[..],
+        @expr_nodes[..],
+        @empty_u32[..],
+        @stmt_nodes[..],
+        @stmt_arg_pool[..],
+        @empty_destructure[..],
+        @empty_match_arms[..],
+        @empty_trans_pats[..],
+        @empty_trans_targets[..],
+        @empty_symbols[..],
+        @bad_metadata[..],
+        @empty_symbols[..],
+        @empty_entry_bindings[..],
+        @visible_params[..],
+        false,
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_pairs[..],
+        @empty_specs[..],
+        @dep_rows[..],
+        @dep_edge_pool[..],
+        @mutable candidates[..],
+        @mutable candidate_index[..],
+        @mutable pending_roots[..],
+        @mutable scratch_meta_stack[..],
+        @mutable scratch_meta_seen[..],
+        @mutable scratch_arg_stack[..],
+        @mutable scratch_policy_roots[..],
+        @mutable visited_full[..],
+        @mutable visited_sig[..],
+        @mutable scratch_frames[..],
+        @mutable visited_zero_t[..],
+        @mutable visited_zero_d[..],
+        @mutable scratch_zero_t[..],
+        @mutable scratch_locals[..],
+        @mutable seen_expr_epochs[..],
+        @mutable scratch_worklist[..],
+        @mutable scratch_specs[..],
+        @mutable visited_dep_rows[..],
+        @mutable seen_unindexed[..],
+        @mutable output_handles[..]
+    );
+    assert_true(alias_err_outcome.status == |demanded|::DEMAND_ERR_ALIAS_EXPANSION);
+}
+
+public machine run_all_demanded_policy_domain_tests()
+    satisfies DemandedPolicyDomainsTests::run
+    crashes? Trap
+{
+    test_signature_only_vs_scalar_layout_and_run_custody();
+    test_zero_init_patterns_statement_arena_and_superseded_copies();
+    test_boundary_entry_bindings_only_described_and_alias_error();
+}

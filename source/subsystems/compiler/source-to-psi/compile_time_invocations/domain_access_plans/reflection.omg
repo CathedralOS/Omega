@@ -1,0 +1,1637 @@
+/*
+source-to-psi/compile_time_invocations/domain_access_plans/reflection.omg:
+1:1 Omega port of `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/reflection.rs`
+and `reflect_callable_targets` from `compile_time_invocations.rs`:
+- Core keys (`SymbolKey`, `ByteSpan`), flat arena `BuildTimeValue` nodes and depth-bounded structural equality,
+- Genuine UTF-8 validation for callable identity payloads,
+- `DependencyScope` (`None`, `Build`, `Product`), `DomainEstablishmentRoute`, `CallableDescription`, `Description`,
+- `core_reflection_data`, `subject_schema` (data-application fallback and canonical nominal type identity check),
+- `symbol_dependency_scope`, `collect_reflect_callable_targets`,
+- Incremental `collect_callable_sites_from` (high-water `next_expression_index`, empty-target fast path),
+- `describe_callable_site` (arity == 1, authored machine application validity, lexical owner in-scope check,
+  trait boundary vs checked requirement vs machine/state classification, lost-trait and lost-machine errors),
+- `callable_descriptions_for_sites`,
+- `authenticated_route` (exact 3-part identity + scope compatibility, duplicate same-route tolerance,
+  refusal on 0 matches and refusal on >1 distinct matching routes).
+*/
+
+public const DEPENDENCY_SCOPE_NONE: u8 = 0u8;
+public const DEPENDENCY_SCOPE_BUILD: u8 = 1u8;
+public const DEPENDENCY_SCOPE_PRODUCT: u8 = 2u8;
+
+public const CORE_VOCAB_NONE: u8 = 0u8;
+public const CORE_VOCAB_ACCESS_POLICY: u8 = 1u8;
+public const CORE_VOCAB_ACCESS_POLICY_PLAN: u8 = 2u8;
+public const CORE_VOCAB_ACCESS_PLAN: u8 = 3u8;
+public const CORE_VOCAB_ACCESS_CUSTODY: u8 = 4u8;
+public const CORE_VOCAB_EXTENT: u8 = 5u8;
+public const CORE_VOCAB_EXTENT_DOMAIN: u8 = 6u8;
+public const CORE_VOCAB_RUN: u8 = 7u8;
+public const CORE_VOCAB_REFLECTION_SCHEMA: u8 = 8u8;
+public const CORE_VOCAB_REFLECTION_TYPE_SCHEMA: u8 = 9u8;
+public const CORE_VOCAB_REFLECTION_CALLABLE: u8 = 10u8;
+
+public const ROUTE_KIND_NONE: u8 = 0u8;
+public const ROUTE_KIND_CHECKED_REQUIREMENT: u8 = 1u8;
+public const ROUTE_KIND_BOUNDARY_REQUIREMENT: u8 = 2u8;
+public const ROUTE_KIND_EXACT_MACHINE: u8 = 3u8;
+
+public const VALUE_KIND_NONE: u8 = 0u8;
+public const VALUE_KIND_STRUCT: u8 = 1u8;
+public const VALUE_KIND_CASE: u8 = 2u8;
+public const VALUE_KIND_ARRAY: u8 = 3u8;
+public const VALUE_KIND_TEXT: u8 = 4u8;
+public const VALUE_KIND_INT: u8 = 5u8;
+public const VALUE_KIND_BOOL: u8 = 6u8;
+
+public const REFLECT_OK: u8 = 0u8;
+public const REFLECT_ERR_MISSING_SUBJECT: u8 = 1u8;
+public const REFLECT_ERR_GRAPH_FAILED: u8 = 2u8;
+public const REFLECT_ERR_MISSING_REVISION: u8 = 3u8;
+public const REFLECT_ERR_MISSING_TYPE_SCHEMA_IDENTITY: u8 = 4u8;
+public const REFLECT_ERR_VALUE_TABLE_FULL: u8 = 5u8;
+public const REFLECT_ERR_REQUIREMENT_LOST_TRAIT: u8 = 6u8;
+public const REFLECT_ERR_MACHINE_LOST_DECLARATION: u8 = 7u8;
+public const REFLECT_ERR_ROUTE_UNKNOWN: u8 = 8u8;
+public const REFLECT_ERR_ROUTE_AMBIGUOUS: u8 = 9u8;
+public const REFLECT_ERR_OUTPUT_CAPACITY: u8 = 10u8;
+public const REFLECT_ERR_MISSING_STATES: u8 = 11u8;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data ByteSpan [copy] {
+    start_offset: u64;
+    byte_length: u64;
+}
+
+public data DomainEstablishmentRoute [copy] {
+    kind: u8;
+    owner_symbol: SymbolKey;
+    target_symbol: SymbolKey;
+}
+
+public data CallableDescription [copy] {
+    is_requirement: bool;
+    declaration_identity: ByteSpan;
+    applied_callable_identity: ByteSpan;
+    source_revision: ByteSpan;
+}
+
+public data Description [copy] {
+    scope: u8;
+    route: DomainEstablishmentRoute;
+    callable: CallableDescription;
+}
+
+public data ValueNode [copy] {
+    kind: u8;
+    tag: ByteSpan;
+    payload_start: u64;
+    payload_length: u64;
+    int_value: u64;
+    int_overflow: bool;
+    bool_value: bool;
+}
+
+public data NamedFieldSlot [copy] {
+    field_name: ByteSpan;
+    value_node: u32;
+}
+
+public data DataDefinitionSummary [copy] {
+    symbol: SymbolKey;
+    core_vocabulary: u8;
+}
+
+public data SymbolProvenanceEntry [copy] {
+    symbol: SymbolKey;
+    has_source_file: bool;
+    dependency_scope: u8;
+}
+
+public data CallableTargetMachine [copy] {
+    machine_symbol: SymbolKey;
+    core_vocabulary: u8;
+    states_start: u64;
+    states_length: u64;
+}
+
+public data SubjectSchemaInput [copy] {
+    domain_symbol: SymbolKey;
+    has_data_application_symbol: bool;
+    data_application_symbol: SymbolKey;
+    has_fallback_subject: bool;
+    fallback_subject_symbol: SymbolKey;
+    graph_constructed: bool;
+    runtime_image: ByteSpan;
+    has_revision: bool;
+    revision: ByteSpan;
+    has_schema_identity: bool;
+    schema_identity: ByteSpan;
+    storage_field_name: ByteSpan;
+}
+
+public data SubjectSchemaOutcome [copy] {
+    status: u8;
+    subject_symbol: SymbolKey;
+    schema_node_index: u32;
+    next_node_count: u64;
+    next_field_count: u64;
+    runtime_image: ByteSpan;
+    revision: ByteSpan;
+}
+
+public data ReflectionExpressionRecord [copy] {
+    arena_index: u32;
+    generation: u32;
+    is_call: bool;
+    target_symbol: SymbolKey;
+    has_authored_machine_application: bool;
+    authored_machine_application_valid: bool;
+    argument_count: u64;
+    operand_valid: bool;
+    selected_symbol: SymbolKey;
+    lexical_owner_symbol: SymbolKey;
+    owner_has_source_span: bool;
+    owner_may_select_target: bool;
+    identity_ok: bool;
+    callable: CallableDescription;
+}
+
+public data CollectTargetsOutcome [copy] {
+    status: u8;
+    target_count: u64;
+}
+
+public data CollectSitesOutcome [copy] {
+    status: u8;
+    collected_count: u64;
+    next_expression_index: u64;
+}
+
+public data TraitSignatureOwner [copy] {
+    signature_symbol: SymbolKey;
+    owner_symbol: SymbolKey;
+    is_boundary: bool;
+}
+
+public data MachineOrStateOwner [copy] {
+    symbol: SymbolKey;
+    owner_machine_symbol: SymbolKey;
+}
+
+public data DescribeSiteOutcome [copy] {
+    status: u8;
+    has_description: bool;
+    description: Description;
+}
+
+public data DescriptionsOutcome [copy] {
+    status: u8;
+    description_count: u64;
+}
+
+public data AuthenticateRouteOutcome [copy] {
+    status: u8;
+    route: DomainEstablishmentRoute;
+}
+
+public machine invalid_symbol_key(
+) -> SymbolKey
+    reaches none
+{
+    SymbolKey { arena_index: 0u32, generation: 0u32 }
+}
+
+public machine make_symbol_key(
+    arena_index: u32,
+    generation: u32
+) -> SymbolKey
+    reaches none
+{
+    SymbolKey { arena_index: arena_index, generation: generation }
+}
+
+public machine symbol_key_is_valid(
+    symbol: SymbolKey
+) -> bool
+    reaches none
+{
+    symbol.generation != 0u32
+}
+
+public machine symbol_key_equal(
+    left_symbol: SymbolKey,
+    right_symbol: SymbolKey
+) -> bool
+    reaches none
+{
+    left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
+}
+
+public machine symbol_key_less(
+    left_symbol: SymbolKey,
+    right_symbol: SymbolKey
+) -> bool
+    reaches none
+{
+    match left_symbol.arena_index != right_symbol.arena_index {
+        true -> left_symbol.arena_index < right_symbol.arena_index,
+        false -> left_symbol.generation < right_symbol.generation
+    }
+}
+
+public machine symbol_key_compare(
+    left_symbol: SymbolKey,
+    right_symbol: SymbolKey
+) -> i8
+    reaches none
+{
+    match symbol_key_less(left_symbol, right_symbol) {
+        true -> -1i8,
+        false ->
+            match symbol_key_equal(left_symbol, right_symbol) {
+                true -> 0i8,
+                false -> 1i8
+            }
+    }
+}
+
+public machine empty_byte_span(
+) -> ByteSpan
+    reaches none
+{
+    ByteSpan { start_offset: 0u64, byte_length: 0u64 }
+}
+
+public machine make_byte_span(
+    start_offset: u64,
+    byte_length: u64
+) -> ByteSpan
+    reaches none
+{
+    ByteSpan { start_offset: start_offset, byte_length: byte_length }
+}
+
+public machine byte_span_in_bounds(
+    pool_length: u64,
+    span: ByteSpan
+) -> bool
+    reaches none
+{
+    span.start_offset <= pool_length && span.byte_length <= pool_length - span.start_offset
+}
+
+machine byte_spans_equal_loop(
+    left_pool: @[u8],
+    left_span: ByteSpan,
+    right_pool: @[u8],
+    right_span: ByteSpan,
+    byte_index: u64
+) -> bool
+    reaches none
+    requires left_span.start_offset <= left_pool.length && left_span.byte_length <= left_pool.length - left_span.start_offset
+    requires right_span.start_offset <= right_pool.length && right_span.byte_length <= right_pool.length - right_span.start_offset
+    requires left_span.byte_length == right_span.byte_length
+    requires byte_index <= left_span.byte_length
+    terminates by left_span.byte_length - byte_index
+{
+    transition byte_index < left_span.byte_length {
+        false -> true,
+        true ->
+            match left_pool[left_span.start_offset + byte_index] == right_pool[right_span.start_offset + byte_index] {
+                false -> false,
+                true -> byte_spans_equal_loop(left_pool, left_span, right_pool, right_span, byte_index + 1u64)
+            }
+    }
+}
+
+public machine byte_spans_equal(
+    left_pool: @[u8],
+    left_span: ByteSpan,
+    right_pool: @[u8],
+    right_span: ByteSpan
+) -> bool
+    reaches none
+{
+    match left_span.start_offset <= left_pool.length && left_span.byte_length <= left_pool.length - left_span.start_offset && right_span.start_offset <= right_pool.length
+            && right_span.byte_length <= right_pool.length - right_span.start_offset {
+        false -> false,
+        true ->
+            match left_span.byte_length == right_span.byte_length {
+                false -> false,
+                true -> byte_spans_equal_loop(left_pool, left_span, right_pool, right_span, 0u64)
+            }
+    }
+}
+
+machine byte_spans_compare_loop(
+    left_pool: @[u8],
+    left_span: ByteSpan,
+    right_pool: @[u8],
+    right_span: ByteSpan,
+    common_length: u64,
+    byte_index: u64
+) -> i8
+    reaches none
+    requires left_span.start_offset <= left_pool.length && left_span.byte_length <= left_pool.length - left_span.start_offset
+    requires right_span.start_offset <= right_pool.length && right_span.byte_length <= right_pool.length - right_span.start_offset
+    requires common_length <= left_span.byte_length && common_length <= right_span.byte_length
+    requires byte_index <= common_length
+    terminates by common_length - byte_index
+{
+    transition byte_index < common_length {
+        false ->
+            match left_span.byte_length < right_span.byte_length {
+                true -> -1i8,
+                false ->
+                    match left_span.byte_length > right_span.byte_length {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            },
+        true -> {
+            let left_byte: u8 = left_pool[left_span.start_offset + byte_index];
+            let right_byte: u8 = right_pool[right_span.start_offset + byte_index];
+            match left_byte < right_byte {
+                true -> -1i8,
+                false ->
+                    match left_byte > right_byte {
+                        true -> 1i8,
+                        false -> byte_spans_compare_loop(left_pool, left_span, right_pool, right_span, common_length, byte_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine byte_spans_compare(
+    left_pool: @[u8],
+    left_span: ByteSpan,
+    right_pool: @[u8],
+    right_span: ByteSpan
+) -> i8
+    reaches none
+{
+    match left_span.start_offset <= left_pool.length && left_span.byte_length <= left_pool.length - left_span.start_offset && right_span.start_offset <= right_pool.length
+            && right_span.byte_length <= right_pool.length - right_span.start_offset {
+        false -> 0i8,
+        true -> {
+            let common_length: u64 = match left_span.byte_length <= right_span.byte_length {
+                true -> left_span.byte_length,
+                false -> right_span.byte_length
+            };
+            byte_spans_compare_loop(left_pool, left_span, right_pool, right_span, common_length, 0u64)
+        }
+    }
+}
+
+public machine byte_span_equals_slice(
+    pool: @[u8],
+    span: ByteSpan,
+    expected_bytes: @[u8]
+) -> bool
+    reaches none
+{
+    byte_spans_equal(pool, span, expected_bytes, ByteSpan { start_offset: 0u64, byte_length: expected_bytes.length })
+}
+
+machine is_valid_utf8_loop(
+    pool: @[u8],
+    span: ByteSpan,
+    byte_index: u64,
+    remaining_continuations: u8,
+    min_next_byte: u8,
+    max_next_byte: u8
+) -> bool
+    reaches none
+    requires span.start_offset <= pool.length && span.byte_length <= pool.length - span.start_offset
+    requires byte_index <= span.byte_length
+    terminates by span.byte_length - byte_index
+{
+    transition byte_index < span.byte_length {
+        false -> {
+            remaining_continuations == 0u8
+        },
+        true -> {
+            let current_byte: u8 = pool[span.start_offset + byte_index];
+            match remaining_continuations > 0u8 {
+                true ->
+                    match current_byte >= min_next_byte && current_byte <= max_next_byte {
+                        false -> false,
+                        true -> is_valid_utf8_loop(pool, span, byte_index + 1u64, remaining_continuations - 1u8, 128u8, 191u8)
+                    },
+                false ->
+                    match current_byte < 128u8 {
+                        true -> is_valid_utf8_loop(pool, span, byte_index + 1u64, 0u8, 128u8, 191u8),
+                        false ->
+                            match current_byte >= 194u8 && current_byte <= 223u8 {
+                                true -> is_valid_utf8_loop(pool, span, byte_index + 1u64, 1u8, 128u8, 191u8),
+                                false ->
+                                    match current_byte == 224u8 {
+                                        true -> is_valid_utf8_loop(pool, span, byte_index + 1u64, 2u8, 160u8, 191u8),
+                                        false ->
+                                            match current_byte == 237u8 {
+                                                true -> is_valid_utf8_loop(pool, span, byte_index + 1u64, 2u8, 128u8, 159u8),
+                                                false ->
+                                                    match current_byte >= 225u8 && current_byte <= 239u8 {
+                                                        true -> is_valid_utf8_loop(pool, span, byte_index + 1u64, 2u8, 128u8, 191u8),
+                                                        false ->
+                                                            match current_byte == 240u8 {
+                                                                true -> is_valid_utf8_loop(pool, span, byte_index + 1u64, 3u8, 144u8, 191u8),
+                                                                false ->
+                                                                    match current_byte == 244u8 {
+                                                                        true -> is_valid_utf8_loop(pool, span, byte_index + 1u64, 3u8, 128u8, 143u8),
+                                                                        false ->
+                                                                            match current_byte >= 241u8 && current_byte <= 243u8 {
+                                                                                true -> is_valid_utf8_loop(pool, span, byte_index + 1u64, 3u8, 128u8, 191u8),
+                                                                                false -> false
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine is_valid_utf8(
+    pool: @[u8],
+    span: ByteSpan
+) -> bool
+    reaches none
+{
+    match span.start_offset <= pool.length && span.byte_length <= pool.length - span.start_offset {
+        false -> false,
+        true -> is_valid_utf8_loop(pool, span, 0u64, 0u8, 128u8, 191u8)
+    }
+}
+
+public machine route_none(
+) -> DomainEstablishmentRoute
+    reaches none
+{
+    DomainEstablishmentRoute {
+        kind: ROUTE_KIND_NONE,
+        owner_symbol: invalid_symbol_key(),
+        target_symbol: invalid_symbol_key()
+    }
+}
+
+public machine route_checked_requirement(
+    trait_definition: SymbolKey,
+    requirement: SymbolKey
+) -> DomainEstablishmentRoute
+    reaches none
+{
+    DomainEstablishmentRoute {
+        kind: ROUTE_KIND_CHECKED_REQUIREMENT,
+        owner_symbol: trait_definition,
+        target_symbol: requirement
+    }
+}
+
+public machine route_boundary_requirement(
+    boundary_trait: SymbolKey,
+    requirement: SymbolKey
+) -> DomainEstablishmentRoute
+    reaches none
+{
+    DomainEstablishmentRoute {
+        kind: ROUTE_KIND_BOUNDARY_REQUIREMENT,
+        owner_symbol: boundary_trait,
+        target_symbol: requirement
+    }
+}
+
+public machine route_exact_machine(
+    machine_symbol: SymbolKey
+) -> DomainEstablishmentRoute
+    reaches none
+{
+    DomainEstablishmentRoute {
+        kind: ROUTE_KIND_EXACT_MACHINE,
+        owner_symbol: invalid_symbol_key(),
+        target_symbol: machine_symbol
+    }
+}
+
+public machine establishment_routes_equal(
+    left_route: DomainEstablishmentRoute,
+    right_route: DomainEstablishmentRoute
+) -> bool
+    reaches none
+{
+    left_route.kind == right_route.kind && symbol_key_equal(left_route.owner_symbol, right_route.owner_symbol) && symbol_key_equal(
+        left_route.target_symbol,
+        right_route.target_symbol
+    )
+}
+
+public machine empty_callable_description(
+) -> CallableDescription
+    reaches none
+{
+    CallableDescription {
+        is_requirement: false,
+        declaration_identity: empty_byte_span(),
+        applied_callable_identity: empty_byte_span(),
+        source_revision: empty_byte_span()
+    }
+}
+
+public machine callable_descriptions_equal(
+    left_pool: @[u8],
+    left_callable: CallableDescription,
+    right_pool: @[u8],
+    right_callable: CallableDescription
+) -> bool
+    reaches none
+{
+    left_callable.is_requirement == right_callable.is_requirement && byte_spans_equal(
+        left_pool,
+        left_callable.declaration_identity,
+        right_pool,
+        right_callable.declaration_identity
+    ) && byte_spans_equal(left_pool, left_callable.applied_callable_identity, right_pool, right_callable.applied_callable_identity) && byte_spans_equal(
+        left_pool,
+        left_callable.source_revision,
+        right_pool,
+        right_callable.source_revision
+    )
+}
+
+public machine callable_descriptions_compare(
+    pool: @[u8],
+    left_callable: CallableDescription,
+    right_callable: CallableDescription
+) -> i8
+    reaches none
+{
+    match left_callable.is_requirement != right_callable.is_requirement {
+        true ->
+            match left_callable.is_requirement {
+                false -> -1i8,
+                true -> 1i8
+            },
+        false -> {
+            let declaration_order: i8 = byte_spans_compare(pool, left_callable.declaration_identity, pool, right_callable.declaration_identity);
+            match declaration_order != 0i8 {
+                true -> declaration_order,
+                false -> {
+                    let applied_order: i8 = byte_spans_compare(pool, left_callable.applied_callable_identity, pool, right_callable.applied_callable_identity);
+                    match applied_order != 0i8 {
+                        true -> applied_order,
+                        false -> byte_spans_compare(pool, left_callable.source_revision, pool, right_callable.source_revision)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine callable_description_is_well_formed(
+    pool: @[u8],
+    callable: CallableDescription
+) -> bool
+    reaches none
+{
+    callable.declaration_identity.byte_length > 0u64 && callable.applied_callable_identity.byte_length > 0u64 && callable.source_revision.byte_length > 0u64
+        && byte_span_in_bounds(pool.length, callable.source_revision) && is_valid_utf8(pool, callable.declaration_identity) && is_valid_utf8(
+        pool,
+        callable.applied_callable_identity
+    )
+}
+
+public machine dependency_scope_compatible(
+    domain_scope: u8,
+    description_scope: u8
+) -> bool
+    reaches none
+{
+    domain_scope == DEPENDENCY_SCOPE_NONE || description_scope == DEPENDENCY_SCOPE_NONE || description_scope == domain_scope
+}
+
+data PushPairsOutcome [copy] {
+    ok: bool;
+    next_stack_length: u64;
+}
+
+machine push_field_pairs_loop(
+    fields: @[NamedFieldSlot],
+    byte_pool: @[u8],
+    left_start: u64,
+    right_start: u64,
+    field_count: u64,
+    field_index: u64,
+    left_stack: @mutable [u32],
+    right_stack: @mutable [u32],
+    stack_length: u64
+) -> PushPairsOutcome
+    reaches none
+    requires left_start <= fields.length && field_count <= fields.length - left_start
+    requires right_start <= fields.length && field_count <= fields.length - right_start
+    requires field_index <= field_count
+    requires stack_length <= left_stack.length && stack_length <= right_stack.length
+    ensures result.next_stack_length <= left_stack.length && result.next_stack_length <= right_stack.length
+    terminates by field_count - field_index
+{
+    transition field_index < field_count {
+        false -> PushPairsOutcome { ok: true, next_stack_length: stack_length },
+        true -> {
+            let left_slot: NamedFieldSlot = fields[left_start + field_index];
+            let right_slot: NamedFieldSlot = fields[right_start + field_index];
+            match byte_spans_equal(byte_pool, left_slot.field_name, byte_pool, right_slot.field_name) && stack_length < left_stack.length && stack_length < right_stack.length {
+                false -> PushPairsOutcome { ok: false, next_stack_length: stack_length },
+                true -> {
+                    left_stack[stack_length] = left_slot.value_node;
+                    right_stack[stack_length] = right_slot.value_node;
+                    push_field_pairs_loop(
+                        fields,
+                        byte_pool,
+                        left_start,
+                        right_start,
+                        field_count,
+                        field_index + 1u64,
+                        left_stack,
+                        right_stack,
+                        stack_length + 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine push_array_pairs_loop(
+    array_elements: @[u32],
+    left_start: u64,
+    right_start: u64,
+    element_count: u64,
+    element_index: u64,
+    left_stack: @mutable [u32],
+    right_stack: @mutable [u32],
+    stack_length: u64
+) -> PushPairsOutcome
+    reaches none
+    requires left_start <= array_elements.length && element_count <= array_elements.length - left_start
+    requires right_start <= array_elements.length && element_count <= array_elements.length - right_start
+    requires element_index <= element_count
+    requires stack_length <= left_stack.length && stack_length <= right_stack.length
+    ensures result.next_stack_length <= left_stack.length && result.next_stack_length <= right_stack.length
+    terminates by element_count - element_index
+{
+    transition element_index < element_count {
+        false -> PushPairsOutcome { ok: true, next_stack_length: stack_length },
+        true ->
+            match stack_length < left_stack.length && stack_length < right_stack.length {
+                false -> PushPairsOutcome { ok: false, next_stack_length: stack_length },
+                true -> {
+                    left_stack[stack_length] = array_elements[left_start + element_index];
+                    right_stack[stack_length] = array_elements[right_start + element_index];
+                    push_array_pairs_loop(
+                        array_elements,
+                        left_start,
+                        right_start,
+                        element_count,
+                        element_index + 1u64,
+                        left_stack,
+                        right_stack,
+                        stack_length + 1u64
+                    )
+                }
+            }
+    }
+}
+
+machine values_equal_worklist_loop(
+    nodes: @[ValueNode],
+    fields: @[NamedFieldSlot],
+    array_elements: @[u32],
+    byte_pool: @[u8],
+    left_stack: @mutable [u32],
+    right_stack: @mutable [u32],
+    stack_length: u64,
+    remaining_steps: u64
+) -> bool
+    reaches none
+    requires stack_length <= left_stack.length && stack_length <= right_stack.length
+    terminates by remaining_steps
+{
+    transition stack_length > 0u64 {
+        false -> true,
+        true ->
+            match remaining_steps > 0u64 {
+                false -> false,
+                true -> {
+                    let popped_length: u64 = stack_length - 1u64;
+                    let left_position: u64 = left_stack[popped_length] as u64;
+                    let right_position: u64 = right_stack[popped_length] as u64;
+                    match left_position < nodes.length && right_position < nodes.length {
+                        false -> false,
+                        true -> {
+                            let left_node: ValueNode = nodes[left_position];
+                            let right_node: ValueNode = nodes[right_position];
+                            match left_node.kind != right_node.kind {
+                                true -> false,
+                                false ->
+                                    match left_node.kind == VALUE_KIND_STRUCT || left_node.kind == VALUE_KIND_CASE {
+                                        true ->
+                                            match byte_spans_equal(byte_pool, left_node.tag, byte_pool, right_node.tag) && left_node.payload_length == right_node.payload_length
+                                                    && left_node.payload_start <= fields.length && left_node.payload_length <= fields.length - left_node.payload_start
+                                                    && right_node.payload_start <= fields.length && right_node.payload_length <= fields.length - right_node.payload_start {
+                                                false -> false,
+                                                true -> {
+                                                    let pushed: PushPairsOutcome = push_field_pairs_loop(
+                                                        fields,
+                                                        byte_pool,
+                                                        left_node.payload_start,
+                                                        right_node.payload_start,
+                                                        left_node.payload_length,
+                                                        0u64,
+                                                        left_stack,
+                                                        right_stack,
+                                                        popped_length
+                                                    );
+                                                    match pushed.ok {
+                                                        false -> false,
+                                                        true ->
+                                                            values_equal_worklist_loop(
+                                                                nodes,
+                                                                fields,
+                                                                array_elements,
+                                                                byte_pool,
+                                                                left_stack,
+                                                                right_stack,
+                                                                pushed.next_stack_length,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match left_node.kind == VALUE_KIND_ARRAY {
+                                                true ->
+                                                    match left_node.payload_length == right_node.payload_length && left_node.payload_start <= array_elements.length
+                                                            && left_node.payload_length <= array_elements.length - left_node.payload_start && right_node.payload_start <= array_elements.length
+                                                            && right_node.payload_length <= array_elements.length - right_node.payload_start {
+                                                        false -> false,
+                                                        true -> {
+                                                            let pushed: PushPairsOutcome = push_array_pairs_loop(
+                                                                array_elements,
+                                                                left_node.payload_start,
+                                                                right_node.payload_start,
+                                                                left_node.payload_length,
+                                                                0u64,
+                                                                left_stack,
+                                                                right_stack,
+                                                                popped_length
+                                                            );
+                                                            match pushed.ok {
+                                                                false -> false,
+                                                                true ->
+                                                                    values_equal_worklist_loop(
+                                                                        nodes,
+                                                                        fields,
+                                                                        array_elements,
+                                                                        byte_pool,
+                                                                        left_stack,
+                                                                        right_stack,
+                                                                        pushed.next_stack_length,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match left_node.kind == VALUE_KIND_TEXT {
+                                                        true ->
+                                                            match byte_spans_equal(byte_pool, left_node.tag, byte_pool, right_node.tag) {
+                                                                false -> false,
+                                                                true ->
+                                                                    values_equal_worklist_loop(
+                                                                        nodes,
+                                                                        fields,
+                                                                        array_elements,
+                                                                        byte_pool,
+                                                                        left_stack,
+                                                                        right_stack,
+                                                                        popped_length,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                            },
+                                                        false ->
+                                                            match left_node.kind == VALUE_KIND_INT {
+                                                                true ->
+                                                                    match left_node.int_value == right_node.int_value && left_node.int_overflow == right_node.int_overflow {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            values_equal_worklist_loop(
+                                                                                nodes,
+                                                                                fields,
+                                                                                array_elements,
+                                                                                byte_pool,
+                                                                                left_stack,
+                                                                                right_stack,
+                                                                                popped_length,
+                                                                                remaining_steps - 1u64
+                                                                            )
+                                                                    },
+                                                                false ->
+                                                                    match left_node.kind == VALUE_KIND_BOOL {
+                                                                        true ->
+                                                                            match left_node.bool_value == right_node.bool_value {
+                                                                                false -> false,
+                                                                                true ->
+                                                                                    values_equal_worklist_loop(
+                                                                                        nodes,
+                                                                                        fields,
+                                                                                        array_elements,
+                                                                                        byte_pool,
+                                                                                        left_stack,
+                                                                                        right_stack,
+                                                                                        popped_length,
+                                                                                        remaining_steps - 1u64
+                                                                                    )
+                                                                            },
+                                                                        false -> false
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine values_equal(
+    nodes: @[ValueNode],
+    fields: @[NamedFieldSlot],
+    array_elements: @[u32],
+    byte_pool: @[u8],
+    left_node_index: u32,
+    right_node_index: u32,
+    remaining_steps: u64
+) -> bool
+    reaches none
+{
+    mutable left_stack: [u32; 64];
+    mutable right_stack: [u32; 64];
+    left_stack[0u64] = left_node_index;
+    right_stack[0u64] = right_node_index;
+    values_equal_worklist_loop(nodes, fields, array_elements, byte_pool, @mutable left_stack[..], @mutable right_stack[..], 1u64, remaining_steps)
+}
+
+// Mirrors `reflection.rs::core_reflection_data`.
+machine core_reflection_data_loop(
+    data_definitions: @[DataDefinitionSummary],
+    target_vocabulary: u8,
+    definition_index: u64
+) -> SymbolKey
+    reaches none
+    requires definition_index <= data_definitions.length
+    terminates by data_definitions.length - definition_index
+{
+    transition definition_index < data_definitions.length {
+        false -> invalid_symbol_key(),
+        true ->
+            match data_definitions[definition_index].core_vocabulary == target_vocabulary {
+                true -> data_definitions[definition_index].symbol,
+                false -> core_reflection_data_loop(data_definitions, target_vocabulary, definition_index + 1u64)
+            }
+    }
+}
+
+public machine core_reflection_data(
+    data_definitions: @[DataDefinitionSummary],
+    target_vocabulary: u8
+) -> SymbolKey
+    reaches none
+{
+    core_reflection_data_loop(data_definitions, target_vocabulary, 0u64)
+}
+
+// Mirrors `reflection.rs::subject_schema`.
+public machine subject_schema(
+    input: SubjectSchemaInput,
+    nodes: @mutable [ValueNode],
+    node_count: u64,
+    fields: @mutable [NamedFieldSlot],
+    field_count: u64
+) -> SubjectSchemaOutcome
+    reaches none
+    requires node_count <= nodes.length
+    requires field_count <= fields.length
+    ensures result.next_node_count <= nodes.length
+    ensures result.next_field_count <= fields.length
+{
+    let subject_symbol: SymbolKey = match input.has_data_application_symbol && symbol_key_is_valid(input.data_application_symbol) {
+        true -> input.data_application_symbol,
+        false ->
+            match input.has_fallback_subject && symbol_key_is_valid(input.fallback_subject_symbol) {
+                true -> input.fallback_subject_symbol,
+                false -> invalid_symbol_key()
+            }
+    };
+    match !symbol_key_is_valid(subject_symbol) {
+        true ->
+            SubjectSchemaOutcome {
+                status: REFLECT_ERR_MISSING_SUBJECT,
+                subject_symbol: invalid_symbol_key(),
+                schema_node_index: 0u32,
+                next_node_count: node_count,
+                next_field_count: field_count,
+                runtime_image: empty_byte_span(),
+                revision: empty_byte_span()
+            },
+        false ->
+            match !input.graph_constructed {
+                true ->
+                    SubjectSchemaOutcome {
+                        status: REFLECT_ERR_GRAPH_FAILED,
+                        subject_symbol: subject_symbol,
+                        schema_node_index: 0u32,
+                        next_node_count: node_count,
+                        next_field_count: field_count,
+                        runtime_image: empty_byte_span(),
+                        revision: empty_byte_span()
+                    },
+                false ->
+                    match !input.has_revision {
+                        true ->
+                            SubjectSchemaOutcome {
+                                status: REFLECT_ERR_MISSING_REVISION,
+                                subject_symbol: subject_symbol,
+                                schema_node_index: 0u32,
+                                next_node_count: node_count,
+                                next_field_count: field_count,
+                                runtime_image: input.runtime_image,
+                                revision: empty_byte_span()
+                            },
+                        false ->
+                            match !input.has_schema_identity || input.schema_identity.byte_length == 0u64 {
+                                true ->
+                                    SubjectSchemaOutcome {
+                                        status: REFLECT_ERR_MISSING_TYPE_SCHEMA_IDENTITY,
+                                        subject_symbol: subject_symbol,
+                                        schema_node_index: 0u32,
+                                        next_node_count: node_count,
+                                        next_field_count: field_count,
+                                        runtime_image: input.runtime_image,
+                                        revision: input.revision
+                                    },
+                                false ->
+                                    match nodes.length >= 2u64 && node_count <= nodes.length - 2u64 && node_count < 4294967294u64 && field_count < fields.length {
+                                        false ->
+                                            SubjectSchemaOutcome {
+                                                status: REFLECT_ERR_VALUE_TABLE_FULL,
+                                                subject_symbol: subject_symbol,
+                                                schema_node_index: 0u32,
+                                                next_node_count: node_count,
+                                                next_field_count: field_count,
+                                                runtime_image: input.runtime_image,
+                                                revision: input.revision
+                                            },
+                                        true -> {
+                                            let text_node_index: u64 = node_count;
+                                            let struct_node_index: u64 = node_count + 1u64;
+                                            nodes[text_node_index] = ValueNode {
+                                                kind: VALUE_KIND_TEXT,
+                                                tag: input.runtime_image,
+                                                payload_start: 0u64,
+                                                payload_length: 0u64,
+                                                int_value: 0u64,
+                                                int_overflow: false,
+                                                bool_value: false
+                                            };
+                                            fields[field_count] = NamedFieldSlot {
+                                                field_name: input.storage_field_name,
+                                                value_node: text_node_index as u32
+                                            };
+                                            nodes[struct_node_index] = ValueNode {
+                                                kind: VALUE_KIND_STRUCT,
+                                                tag: input.schema_identity,
+                                                payload_start: field_count,
+                                                payload_length: 1u64,
+                                                int_value: 0u64,
+                                                int_overflow: false,
+                                                bool_value: false
+                                            };
+                                            SubjectSchemaOutcome {
+                                                status: REFLECT_OK,
+                                                subject_symbol: subject_symbol,
+                                                schema_node_index: struct_node_index as u32,
+                                                next_node_count: node_count + 2u64,
+                                                next_field_count: field_count + 1u64,
+                                                runtime_image: input.runtime_image,
+                                                revision: input.revision
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `reflection.rs::symbol_dependency_scope`.
+machine symbol_dependency_scope_loop(
+    provenance_entries: @[SymbolProvenanceEntry],
+    target_symbol: SymbolKey,
+    entry_index: u64
+) -> u8
+    reaches none
+    requires entry_index <= provenance_entries.length
+    terminates by provenance_entries.length - entry_index
+{
+    transition entry_index < provenance_entries.length {
+        false -> DEPENDENCY_SCOPE_NONE,
+        true ->
+            match symbol_key_equal(provenance_entries[entry_index].symbol, target_symbol) {
+                true ->
+                    match provenance_entries[entry_index].has_source_file {
+                        true -> provenance_entries[entry_index].dependency_scope,
+                        false -> DEPENDENCY_SCOPE_NONE
+                    },
+                false -> symbol_dependency_scope_loop(provenance_entries, target_symbol, entry_index + 1u64)
+            }
+    }
+}
+
+public machine symbol_dependency_scope(
+    provenance_entries: @[SymbolProvenanceEntry],
+    target_symbol: SymbolKey
+) -> u8
+    reaches none
+{
+    match symbol_key_is_valid(target_symbol) {
+        false -> DEPENDENCY_SCOPE_NONE,
+        true -> symbol_dependency_scope_loop(provenance_entries, target_symbol, 0u64)
+    }
+}
+
+// Mirrors `compile_time_invocations.rs::reflect_callable_targets`.
+machine append_state_targets_loop(
+    state_symbols: @[SymbolKey],
+    states_start: u64,
+    states_length: u64,
+    state_offset: u64,
+    output_targets: @mutable [SymbolKey],
+    output_count: u64
+) -> u64
+    reaches none
+    requires states_start <= state_symbols.length && states_length <= state_symbols.length - states_start
+    requires state_offset <= states_length
+    requires output_count <= output_targets.length
+    ensures result <= output_targets.length
+    terminates by states_length - state_offset
+{
+    transition state_offset < states_length {
+        false -> output_count,
+        true ->
+            match output_count < output_targets.length {
+                false -> output_count,
+                true -> {
+                    output_targets[output_count] = state_symbols[states_start + state_offset];
+                    append_state_targets_loop(state_symbols, states_start, states_length, state_offset + 1u64, output_targets, output_count + 1u64)
+                }
+            }
+    }
+}
+
+machine collect_reflect_callable_targets_loop(
+    machines: @[CallableTargetMachine],
+    state_symbols: @[SymbolKey],
+    machine_index: u64,
+    output_targets: @mutable [SymbolKey],
+    output_count: u64
+) -> CollectTargetsOutcome
+    reaches none
+    requires machine_index <= machines.length
+    requires output_count <= output_targets.length
+    ensures result.target_count <= output_targets.length
+    terminates by machines.length - machine_index
+{
+    transition machine_index < machines.length {
+        false -> CollectTargetsOutcome { status: REFLECT_OK, target_count: output_count },
+        true -> {
+            let entry: CallableTargetMachine = machines[machine_index];
+            match entry.core_vocabulary == CORE_VOCAB_REFLECTION_CALLABLE {
+                false -> collect_reflect_callable_targets_loop(machines, state_symbols, machine_index + 1u64, output_targets, output_count),
+                true ->
+                    match entry.states_start <= state_symbols.length && entry.states_length <= state_symbols.length - entry.states_start {
+                        false -> CollectTargetsOutcome {
+                                status: REFLECT_ERR_MISSING_STATES,
+                                target_count: output_count
+                            },
+                        true ->
+                            // A partial target set could hide a competing route.
+                            match output_count < output_targets.length && entry.states_length < output_targets.length - output_count {
+                                false -> CollectTargetsOutcome {
+                                        status: REFLECT_ERR_OUTPUT_CAPACITY,
+                                        target_count: output_count
+                                    },
+                                true -> {
+                                    output_targets[output_count] = entry.machine_symbol;
+                                    let after_states_count: u64 = append_state_targets_loop(
+                                        state_symbols,
+                                        entry.states_start,
+                                        entry.states_length,
+                                        0u64,
+                                        output_targets,
+                                        output_count + 1u64
+                                    );
+                                    collect_reflect_callable_targets_loop(machines, state_symbols, machine_index + 1u64, output_targets, after_states_count)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_reflect_callable_targets(
+    machines: @[CallableTargetMachine],
+    state_symbols: @[SymbolKey],
+    output_targets: @mutable [SymbolKey]
+) -> CollectTargetsOutcome
+    reaches none
+    ensures result.target_count <= output_targets.length
+{
+    collect_reflect_callable_targets_loop(machines, state_symbols, 0u64, output_targets, 0u64)
+}
+
+machine symbol_list_contains_loop(
+    symbols: @[SymbolKey],
+    symbol_count: u64,
+    target_symbol: SymbolKey,
+    entry_index: u64
+) -> bool
+    reaches none
+    requires symbol_count <= symbols.length
+    requires entry_index <= symbol_count
+    terminates by symbol_count - entry_index
+{
+    transition entry_index < symbol_count {
+        false -> false,
+        true ->
+            match symbol_key_equal(symbols[entry_index], target_symbol) {
+                true -> true,
+                false -> symbol_list_contains_loop(symbols, symbol_count, target_symbol, entry_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `reflection.rs::collect_callable_sites_from`.
+machine collect_callable_sites_loop(
+    expressions: @[ReflectionExpressionRecord],
+    callable_targets: @[SymbolKey],
+    callable_target_count: u64,
+    start_arena_index: u64,
+    expression_index: u64,
+    output_site_indices: @mutable [u64],
+    output_cursor: u64,
+    collected_count: u64,
+    next_expression_index: u64
+) -> CollectSitesOutcome
+    reaches none
+    requires callable_target_count <= callable_targets.length
+    requires expression_index <= expressions.length
+    requires output_cursor <= output_site_indices.length
+    requires collected_count <= expression_index
+    terminates by expressions.length - expression_index
+{
+    transition expression_index < expressions.length {
+        false -> CollectSitesOutcome {
+                status: REFLECT_OK,
+                collected_count: collected_count,
+                next_expression_index: next_expression_index
+            },
+        true -> {
+            let record: ReflectionExpressionRecord = expressions[expression_index];
+            let record_arena_index: u64 = record.arena_index as u64;
+            match record_arena_index < start_arena_index {
+                true ->
+                    collect_callable_sites_loop(
+                        expressions,
+                        callable_targets,
+                        callable_target_count,
+                        start_arena_index,
+                        expression_index + 1u64,
+                        output_site_indices,
+                        output_cursor,
+                        collected_count,
+                        next_expression_index
+                    ),
+                false -> {
+                    let candidate_next_index: u64 = record_arena_index + 1u64;
+                    let updated_next_index: u64 = match candidate_next_index > next_expression_index {
+                        true -> candidate_next_index,
+                        false -> next_expression_index
+                    };
+                    let matches_target: bool = record.is_call && symbol_list_contains_loop(callable_targets, callable_target_count, record.target_symbol, 0u64);
+                    match matches_target {
+                        false ->
+                            collect_callable_sites_loop(
+                                expressions,
+                                callable_targets,
+                                callable_target_count,
+                                start_arena_index,
+                                expression_index + 1u64,
+                                output_site_indices,
+                                output_cursor,
+                                collected_count,
+                                updated_next_index
+                            ),
+                        true ->
+                            match output_cursor < output_site_indices.length {
+                                false ->
+                                    CollectSitesOutcome {
+                                        status: REFLECT_ERR_OUTPUT_CAPACITY,
+                                        collected_count: collected_count,
+                                        next_expression_index: updated_next_index
+                                    },
+                                true -> {
+                                    output_site_indices[output_cursor] = expression_index;
+                                    collect_callable_sites_loop(
+                                        expressions,
+                                        callable_targets,
+                                        callable_target_count,
+                                        start_arena_index,
+                                        expression_index + 1u64,
+                                        output_site_indices,
+                                        output_cursor + 1u64,
+                                        collected_count + 1u64,
+                                        updated_next_index
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_callable_sites_from(
+    expressions: @[ReflectionExpressionRecord],
+    callable_targets: @[SymbolKey],
+    callable_target_count: u64,
+    start_arena_index: u64,
+    output_site_indices: @mutable [u64],
+    output_start: u64
+) -> CollectSitesOutcome
+    reaches none
+    requires callable_target_count <= callable_targets.length
+    requires output_start <= output_site_indices.length
+{
+    match callable_target_count == 0u64 {
+        true -> CollectSitesOutcome {
+                status: REFLECT_OK,
+                collected_count: 0u64,
+                next_expression_index: start_arena_index
+            },
+        false ->
+            collect_callable_sites_loop(
+                expressions,
+                callable_targets,
+                callable_target_count,
+                start_arena_index,
+                0u64,
+                output_site_indices,
+                output_start,
+                0u64,
+                start_arena_index
+            )
+    }
+}
+
+machine find_trait_signature_owner_loop(
+    trait_owners: @[TraitSignatureOwner],
+    signature_symbol: SymbolKey,
+    entry_index: u64
+) -> u64
+    reaches none
+    requires entry_index <= trait_owners.length
+    ensures result <= trait_owners.length
+    terminates by trait_owners.length - entry_index
+{
+    transition entry_index < trait_owners.length {
+        false -> trait_owners.length,
+        true ->
+            match symbol_key_equal(trait_owners[entry_index].signature_symbol, signature_symbol) {
+                true -> entry_index,
+                false -> find_trait_signature_owner_loop(trait_owners, signature_symbol, entry_index + 1u64)
+            }
+    }
+}
+
+machine find_machine_owner_loop(
+    machine_owners: @[MachineOrStateOwner],
+    target_symbol: SymbolKey,
+    entry_index: u64
+) -> u64
+    reaches none
+    requires entry_index <= machine_owners.length
+    ensures result <= machine_owners.length
+    terminates by machine_owners.length - entry_index
+{
+    transition entry_index < machine_owners.length {
+        false -> machine_owners.length,
+        true ->
+            match symbol_key_equal(machine_owners[entry_index].symbol, target_symbol) {
+                true -> entry_index,
+                false -> find_machine_owner_loop(machine_owners, target_symbol, entry_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `reflection.rs::describe_callable_site`.
+public machine describe_callable_site(
+    record: ReflectionExpressionRecord,
+    trait_owners: @[TraitSignatureOwner],
+    machine_owners: @[MachineOrStateOwner],
+    provenance_entries: @[SymbolProvenanceEntry]
+) -> DescribeSiteOutcome
+    reaches none
+{
+    let empty_description: Description = Description {
+        scope: DEPENDENCY_SCOPE_NONE,
+        route: route_none(),
+        callable: empty_callable_description()
+    };
+    let should_skip: bool = !record.is_call || (record.has_authored_machine_application && !record.authored_machine_application_valid) || record.argument_count != 1u64
+        || !record.operand_valid || !record.identity_ok || !(record.owner_has_source_span && symbol_key_is_valid(record.selected_symbol) && record.owner_may_select_target);
+    match should_skip {
+        true -> DescribeSiteOutcome {
+                status: REFLECT_OK,
+                has_description: false,
+                description: empty_description
+            },
+        false ->
+            match record.callable.is_requirement {
+                true -> {
+                    let owner_index: u64 = find_trait_signature_owner_loop(trait_owners, record.selected_symbol, 0u64);
+                    match owner_index >= trait_owners.length {
+                        true -> DescribeSiteOutcome {
+                                status: REFLECT_ERR_REQUIREMENT_LOST_TRAIT,
+                                has_description: false,
+                                description: empty_description
+                            },
+                        false -> {
+                            let trait_owner: TraitSignatureOwner = trait_owners[owner_index];
+                            let route: DomainEstablishmentRoute = match trait_owner.is_boundary {
+                                true -> route_boundary_requirement(trait_owner.owner_symbol, record.selected_symbol),
+                                false -> route_checked_requirement(trait_owner.owner_symbol, record.selected_symbol)
+                            };
+                            DescribeSiteOutcome {
+                                status: REFLECT_OK,
+                                has_description: true,
+                                description: Description {
+                                    scope: symbol_dependency_scope(provenance_entries, record.selected_symbol),
+                                    route: route,
+                                    callable: record.callable
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let machine_index: u64 = find_machine_owner_loop(machine_owners, record.selected_symbol, 0u64);
+                    match machine_index >= machine_owners.length {
+                        true -> DescribeSiteOutcome {
+                                status: REFLECT_ERR_MACHINE_LOST_DECLARATION,
+                                has_description: false,
+                                description: empty_description
+                            },
+                        false -> {
+                            let machine_owner: MachineOrStateOwner = machine_owners[machine_index];
+                            DescribeSiteOutcome {
+                                status: REFLECT_OK,
+                                has_description: true,
+                                description: Description {
+                                    scope: symbol_dependency_scope(provenance_entries, record.selected_symbol),
+                                    route: route_exact_machine(machine_owner.owner_machine_symbol),
+                                    callable: record.callable
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `reflection.rs::callable_descriptions_for_sites`.
+machine callable_descriptions_for_sites_loop(
+    expressions: @[ReflectionExpressionRecord],
+    site_indices: @[u64],
+    site_count: u64,
+    site_position: u64,
+    trait_owners: @[TraitSignatureOwner],
+    machine_owners: @[MachineOrStateOwner],
+    provenance_entries: @[SymbolProvenanceEntry],
+    output_descriptions: @mutable [Description],
+    output_count: u64
+) -> DescriptionsOutcome
+    reaches none
+    requires site_count <= site_indices.length
+    requires site_position <= site_count
+    requires output_count <= output_descriptions.length
+    ensures result.description_count <= output_descriptions.length
+    terminates by site_count - site_position
+{
+    transition site_position < site_count {
+        false -> DescriptionsOutcome { status: REFLECT_OK, description_count: output_count },
+        true -> {
+            let expression_index: u64 = site_indices[site_position];
+            match expression_index >= expressions.length {
+                true ->
+                    callable_descriptions_for_sites_loop(
+                        expressions,
+                        site_indices,
+                        site_count,
+                        site_position + 1u64,
+                        trait_owners,
+                        machine_owners,
+                        provenance_entries,
+                        output_descriptions,
+                        output_count
+                    ),
+                false -> {
+                    let described: DescribeSiteOutcome = describe_callable_site(expressions[expression_index], trait_owners, machine_owners, provenance_entries);
+                    match described.status != REFLECT_OK {
+                        true -> DescriptionsOutcome { status: described.status, description_count: output_count },
+                        false ->
+                            match !described.has_description {
+                                true ->
+                                    callable_descriptions_for_sites_loop(
+                                        expressions,
+                                        site_indices,
+                                        site_count,
+                                        site_position + 1u64,
+                                        trait_owners,
+                                        machine_owners,
+                                        provenance_entries,
+                                        output_descriptions,
+                                        output_count
+                                    ),
+                                false ->
+                                    match output_count < output_descriptions.length {
+                                        false -> DescriptionsOutcome {
+                                                status: REFLECT_ERR_OUTPUT_CAPACITY,
+                                                description_count: output_count
+                                            },
+                                        true -> {
+                                            output_descriptions[output_count] = described.description;
+                                            callable_descriptions_for_sites_loop(
+                                                expressions,
+                                                site_indices,
+                                                site_count,
+                                                site_position + 1u64,
+                                                trait_owners,
+                                                machine_owners,
+                                                provenance_entries,
+                                                output_descriptions,
+                                                output_count + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine callable_descriptions_for_sites(
+    expressions: @[ReflectionExpressionRecord],
+    site_indices: @[u64],
+    site_count: u64,
+    trait_owners: @[TraitSignatureOwner],
+    machine_owners: @[MachineOrStateOwner],
+    provenance_entries: @[SymbolProvenanceEntry],
+    output_descriptions: @mutable [Description]
+) -> DescriptionsOutcome
+    reaches none
+    requires site_count <= site_indices.length
+    ensures result.description_count <= output_descriptions.length
+{
+    callable_descriptions_for_sites_loop(
+        expressions,
+        site_indices,
+        site_count,
+        0u64,
+        trait_owners,
+        machine_owners,
+        provenance_entries,
+        output_descriptions,
+        0u64
+    )
+}
+
+// Mirrors `reflection.rs::authenticated_route`.
+machine authenticated_route_loop(
+    descriptions: @[Description],
+    description_count: u64,
+    description_bytes: @[u8],
+    domain_scope: u8,
+    route_callable: CallableDescription,
+    route_bytes: @[u8],
+    entry_index: u64,
+    has_matched: bool,
+    matched_route: DomainEstablishmentRoute
+) -> AuthenticateRouteOutcome
+    reaches none
+    requires description_count <= descriptions.length
+    requires entry_index <= description_count
+    terminates by description_count - entry_index
+{
+    transition entry_index < description_count {
+        false ->
+            match has_matched {
+                true -> AuthenticateRouteOutcome { status: REFLECT_OK, route: matched_route },
+                false -> AuthenticateRouteOutcome { status: REFLECT_ERR_ROUTE_UNKNOWN, route: route_none() }
+            },
+        true -> {
+            let entry: Description = descriptions[entry_index];
+            let entry_matches: bool = dependency_scope_compatible(domain_scope, entry.scope) && callable_descriptions_equal(
+                description_bytes,
+                entry.callable,
+                route_bytes,
+                route_callable
+            );
+            match entry_matches {
+                false ->
+                    authenticated_route_loop(
+                        descriptions,
+                        description_count,
+                        description_bytes,
+                        domain_scope,
+                        route_callable,
+                        route_bytes,
+                        entry_index + 1u64,
+                        has_matched,
+                        matched_route
+                    ),
+                true ->
+                    match !has_matched {
+                        true ->
+                            authenticated_route_loop(
+                                descriptions,
+                                description_count,
+                                description_bytes,
+                                domain_scope,
+                                route_callable,
+                                route_bytes,
+                                entry_index + 1u64,
+                                true,
+                                entry.route
+                            ),
+                        false ->
+                            match establishment_routes_equal(entry.route, matched_route) {
+                                true ->
+                                    authenticated_route_loop(
+                                        descriptions,
+                                        description_count,
+                                        description_bytes,
+                                        domain_scope,
+                                        route_callable,
+                                        route_bytes,
+                                        entry_index + 1u64,
+                                        true,
+                                        matched_route
+                                    ),
+                                false -> AuthenticateRouteOutcome { status: REFLECT_ERR_ROUTE_AMBIGUOUS, route: route_none() }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine authenticated_route(
+    descriptions: @[Description],
+    description_count: u64,
+    description_bytes: @[u8],
+    domain_scope: u8,
+    route_callable: CallableDescription,
+    route_bytes: @[u8]
+) -> AuthenticateRouteOutcome
+    reaches none
+    requires description_count <= descriptions.length
+{
+    authenticated_route_loop(descriptions, description_count, description_bytes, domain_scope, route_callable, route_bytes, 0u64, false, route_none())
+}
