@@ -27,8 +27,33 @@ pub fn prepare_fragment_origins(
             .collect(),
     }
 }
+#[derive(Clone, Copy)]
+enum CallsOrder {
+    StrictlySorted,
+    SortedWithDuplicates,
+    Unsorted,
+}
+
+fn classify_calls_order(function: &selected_instructions::SelectedFunctionContracts) -> CallsOrder {
+    let mut strictly_sorted = true;
+    for pair in function.calls.windows(2) {
+        if pair[0].instruction > pair[1].instruction {
+            return CallsOrder::Unsorted;
+        }
+        if pair[0].instruction == pair[1].instruction {
+            strictly_sorted = false;
+        }
+    }
+    if strictly_sorted {
+        CallsOrder::StrictlySorted
+    } else {
+        CallsOrder::SortedWithDuplicates
+    }
+}
+
 pub fn prepare_function_origin(function: &SelectedFunction) -> FragmentFunctionOrigin {
-    let calls_sorted = function.calls.is_sorted_by_key(|row| row.instruction);
+    let calls_order = classify_calls_order(function);
+    let mut call_cursor = 0usize;
     FragmentFunctionOrigin {
         entry_block: function.entry_block,
         machine: function.machine,
@@ -37,38 +62,48 @@ pub fn prepare_function_origin(function: &SelectedFunction) -> FragmentFunctionO
         blocks: function
             .blocks
             .iter()
-            .map(|block| FragmentBlockOrigin {
-                id: block.id,
-                instructions: block
-                    .instructions
-                    .iter()
-                    .chain(std::iter::once(terminator_instruction(&block.terminator)))
-                    .map(|instruction| {
-                        let control =
-                            control_provenance(function, calls_sorted, block, instruction);
-                        let import_free = if let SelectedInstructionKind::NormalizedForeignCall {
-                            boundary,
-                            ordinal,
-                        } = instruction.kind
-                        {
-                            function
-                                .normalized_foreign_calls
-                                .get(ordinal as usize)
-                                .filter(|call| {
-                                    call.instruction == instruction.id
-                                        && call.call.boundary == boundary
-                                })
-                                .map(|call| {
-                                    call.call.binding.import_locator().is_none()
-                                        && call.call.binding.fixed_activation().is_none()
-                                })
-                                .ok_or(ResolvedFragmentEmissionError::RootMismatch)
-                        } else {
-                            Ok(false)
-                        };
-                        prepare_instruction_origin(instruction, control, import_free)
-                    })
-                    .collect(),
+            .map(|block| {
+                let terminal_id = terminator_instruction(&block.terminator).id;
+                FragmentBlockOrigin {
+                    id: block.id,
+                    instructions: block
+                        .instructions
+                        .iter()
+                        .chain(std::iter::once(terminator_instruction(&block.terminator)))
+                        .map(|instruction| {
+                            let control = control_provenance(
+                                function,
+                                calls_order,
+                                &mut call_cursor,
+                                block,
+                                terminal_id,
+                                instruction,
+                            );
+                            let import_free =
+                                if let SelectedInstructionKind::NormalizedForeignCall {
+                                    boundary,
+                                    ordinal,
+                                } = instruction.kind
+                                {
+                                    function
+                                        .normalized_foreign_calls
+                                        .get(ordinal as usize)
+                                        .filter(|call| {
+                                            call.instruction == instruction.id
+                                                && call.call.boundary == boundary
+                                        })
+                                        .map(|call| {
+                                            call.call.binding.import_locator().is_none()
+                                                && call.call.binding.fixed_activation().is_none()
+                                        })
+                                        .ok_or(ResolvedFragmentEmissionError::RootMismatch)
+                                } else {
+                                    Ok(false)
+                                };
+                            prepare_instruction_origin(instruction, control, import_free)
+                        })
+                        .collect(),
+                }
             })
             .collect(),
     }
@@ -115,35 +150,55 @@ fn require(condition: bool) -> Result<(), ResolvedFragmentEmissionError> {
 
 fn control_provenance(
     function: &selected_instructions::SelectedFunctionContracts,
-    calls_sorted: bool,
+    calls_order: CallsOrder,
+    call_cursor: &mut usize,
     block: &SelectedBlock,
+    terminal_id: selected_instructions::SelectedInstructionId,
     instruction: &SelectedInstruction,
 ) -> Result<FunctionFragmentControlProvenance, ResolvedFragmentEmissionError> {
     if let selected_instructions::selected_call_pattern!(target, ..) = instruction.kind {
-        let row = if calls_sorted {
-            let pos = function
-                .calls
-                .binary_search_by_key(&instruction.id, |row| row.instruction)
-                .map_err(|_| ResolvedFragmentEmissionError::ArtifactMismatch)?;
-            let has_dup = (pos > 0 && function.calls[pos - 1].instruction == instruction.id)
-                || (pos + 1 < function.calls.len()
-                    && function.calls[pos + 1].instruction == instruction.id);
-            if has_dup {
-                return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+        let row = match calls_order {
+            CallsOrder::StrictlySorted => {
+                if let Some(row) = function.calls.get(*call_cursor)
+                    && row.instruction == instruction.id
+                {
+                    *call_cursor += 1;
+                    row
+                } else {
+                    let pos = function
+                        .calls
+                        .binary_search_by_key(&instruction.id, |row| row.instruction)
+                        .map_err(|_| ResolvedFragmentEmissionError::ArtifactMismatch)?;
+                    *call_cursor = pos + 1;
+                    &function.calls[pos]
+                }
             }
-            &function.calls[pos]
-        } else {
-            let mut rows = function
-                .calls
-                .iter()
-                .filter(|row| row.instruction == instruction.id);
-            let row = rows
-                .next()
-                .ok_or(ResolvedFragmentEmissionError::ArtifactMismatch)?;
-            if rows.next().is_some() {
-                return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+            CallsOrder::SortedWithDuplicates => {
+                let pos = function
+                    .calls
+                    .binary_search_by_key(&instruction.id, |row| row.instruction)
+                    .map_err(|_| ResolvedFragmentEmissionError::ArtifactMismatch)?;
+                let has_dup = (pos > 0 && function.calls[pos - 1].instruction == instruction.id)
+                    || (pos + 1 < function.calls.len()
+                        && function.calls[pos + 1].instruction == instruction.id);
+                if has_dup {
+                    return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+                }
+                &function.calls[pos]
             }
-            row
+            CallsOrder::Unsorted => {
+                let mut rows = function
+                    .calls
+                    .iter()
+                    .filter(|row| row.instruction == instruction.id);
+                let row = rows
+                    .next()
+                    .ok_or(ResolvedFragmentEmissionError::ArtifactMismatch)?;
+                if rows.next().is_some() {
+                    return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
+                }
+                row
+            }
         };
         if selected_instructions::SelectedCallTarget::from_native(row.call.target) != target {
             return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
@@ -223,60 +278,44 @@ fn control_provenance(
             ordinal,
         });
     }
+    if terminal_id != instruction.id {
+        return Ok(FunctionFragmentControlProvenance::None);
+    }
     Ok(match &block.terminator {
-        SelectedTerminator::InvokeNoNormal {
-            instruction: terminal,
-            ..
-        }
-        | SelectedTerminator::OperationInvokeNoNormal {
-            instruction: terminal,
-            ..
-        }
-        | SelectedTerminator::TailCall {
-            instruction: terminal,
-            ..
-        } if terminal.id == instruction.id => {
+        SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::TailCall { .. } => {
             return Err(ResolvedFragmentEmissionError::ArtifactMismatch);
         }
-        SelectedTerminator::EliminateEmpty {
-            instruction: terminal,
-            psi_edge,
-        } if terminal.id == instruction.id => FunctionFragmentControlProvenance::EliminateEmpty {
-            psi_edge: *psi_edge,
-        },
-        SelectedTerminator::OperationTrap {
-            instruction: terminal,
-            operation,
-        } if terminal.id == instruction.id => FunctionFragmentControlProvenance::OperationTrap {
-            operation: *operation,
-        },
+        SelectedTerminator::EliminateEmpty { psi_edge, .. } => {
+            FunctionFragmentControlProvenance::EliminateEmpty {
+                psi_edge: *psi_edge,
+            }
+        }
+        SelectedTerminator::OperationTrap { operation, .. } => {
+            FunctionFragmentControlProvenance::OperationTrap {
+                operation: *operation,
+            }
+        }
         SelectedTerminator::Crash {
-            instruction: terminal,
-            psi_edge,
-            cause,
-            ..
-        } if terminal.id == instruction.id => FunctionFragmentControlProvenance::Crash {
+            psi_edge, cause, ..
+        } => FunctionFragmentControlProvenance::Crash {
             psi_edge: *psi_edge,
             cause: *cause,
         },
-        SelectedTerminator::PrivilegeExit {
-            instruction: terminal,
-            psi_edge,
-            ..
-        } if terminal.id == instruction.id => FunctionFragmentControlProvenance::PrivilegeExit {
-            psi_edge: *psi_edge,
-        },
-        SelectedTerminator::Jump {
-            instruction: jump,
-            successor,
-        } if jump.id == instruction.id => FunctionFragmentControlProvenance::Jump {
+        SelectedTerminator::PrivilegeExit { psi_edge, .. } => {
+            FunctionFragmentControlProvenance::PrivilegeExit {
+                psi_edge: *psi_edge,
+            }
+        }
+        SelectedTerminator::Jump { successor, .. } => FunctionFragmentControlProvenance::Jump {
             successor: Box::new(successor_provenance(successor)?),
         },
         SelectedTerminator::ConditionalBranch {
             instruction: branch,
             when_nonzero,
             when_zero,
-        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+        } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: if branch.kind
                 == selected_instructions::SelectedInstructionKind::BranchIfNonZeroI64
             {
@@ -291,7 +330,7 @@ fn control_provenance(
             instruction: branch,
             when_zero,
             when_nonzero,
-        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+        } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: if branch.kind
                 == selected_instructions::SelectedInstructionKind::BranchIfZeroI64
             {
@@ -303,72 +342,69 @@ fn control_provenance(
             when_fallthrough: Box::new(successor_provenance(when_nonzero)?),
         },
         SelectedTerminator::ConditionalBranchU64LessThan {
-            instruction: branch,
             when_less,
             when_not_less,
-        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            ..
+        } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::U64LessThanV1,
             when_taken: Box::new(successor_provenance(when_less)?),
             when_fallthrough: Box::new(successor_provenance(when_not_less)?),
         },
         SelectedTerminator::ConditionalBranchI64LessThan {
-            instruction: branch,
             when_less,
             when_not_less,
-        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            ..
+        } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::I64LessThanV1,
             when_taken: Box::new(successor_provenance(when_less)?),
             when_fallthrough: Box::new(successor_provenance(when_not_less)?),
         },
         SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
-            instruction: branch,
             when_not_less,
             when_less,
-        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            ..
+        } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1,
             when_taken: Box::new(successor_provenance(when_not_less)?),
             when_fallthrough: Box::new(successor_provenance(when_less)?),
         },
         SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
-            instruction: branch,
             when_not_less,
             when_less,
-        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            ..
+        } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::I64GreaterOrEqualV1,
             when_taken: Box::new(successor_provenance(when_not_less)?),
             when_fallthrough: Box::new(successor_provenance(when_less)?),
         },
         SelectedTerminator::ConditionalBranchU64LessOrEqual {
-            instruction: branch,
             when_less_or_equal,
             when_greater,
-        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            ..
+        } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::U64LessOrEqualV1,
             when_taken: Box::new(successor_provenance(when_less_or_equal)?),
             when_fallthrough: Box::new(successor_provenance(when_greater)?),
         },
         SelectedTerminator::ConditionalBranchU64GreaterThan {
-            instruction: branch,
             when_greater,
             when_less_or_equal,
-        } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
+            ..
+        } => FunctionFragmentControlProvenance::ConditionalBranch {
             predicate: FunctionFragmentConditionalBranchPredicate::U64GreaterThanV1,
             when_taken: Box::new(successor_provenance(when_greater)?),
             when_fallthrough: Box::new(successor_provenance(when_less_or_equal)?),
         },
         SelectedTerminator::HostedExitProcess {
-            instruction: exited,
-            completion_edge,
-        } if exited.id == instruction.id => FunctionFragmentControlProvenance::HostedExitProcess {
+            completion_edge, ..
+        } => FunctionFragmentControlProvenance::HostedExitProcess {
             completion_edge: *completion_edge,
         },
         SelectedTerminator::Return {
-            instruction: returned,
-            psi_return_edge,
-        } if returned.id == instruction.id => FunctionFragmentControlProvenance::Return {
+            psi_return_edge, ..
+        } => FunctionFragmentControlProvenance::Return {
             psi_return_edge: *psi_return_edge,
         },
-        _ => FunctionFragmentControlProvenance::None,
     })
 }
 
