@@ -85,6 +85,25 @@ fn sort_and_dedup<T: Ord>(items: &mut Vec<T>) {
     items.dedup();
 }
 
+fn insert_unique_sorted<T: Ord>(items: &mut Vec<T>, item: T) {
+    if let Some(last) = items.last() {
+        match last.cmp(&item) {
+            std::cmp::Ordering::Less => {
+                items.push(item);
+                return;
+            }
+            std::cmp::Ordering::Equal => return,
+            std::cmp::Ordering::Greater => {}
+        }
+    } else {
+        items.push(item);
+        return;
+    }
+    if let Err(insert_index) = items.binary_search(&item) {
+        items.insert(insert_index, item);
+    }
+}
+
 fn extend_sorted_dedup<T: Ord + Copy>(dst: &mut Vec<T>, src: &[T]) {
     if src.is_empty() {
         return;
@@ -96,10 +115,7 @@ fn extend_sorted_dedup<T: Ord + Copy>(dst: &mut Vec<T>, src: &[T]) {
     }
     if is_strictly_increasing(dst) {
         if src.len() == 1 {
-            let item = src[0];
-            if let Err(position) = dst.binary_search(&item) {
-                dst.insert(position, item);
-            }
+            insert_unique_sorted(dst, src[0]);
             return;
         }
         if src.iter().all(|item| dst.binary_search(item).is_ok()) {
@@ -130,9 +146,7 @@ impl<Parameter: Ord + Copy> ContractDependency<bool, Vec<Parameter>> {
         if self.concrete {
             return;
         }
-        if let Err(position) = self.parameters.binary_search(&parameter) {
-            self.parameters.insert(position, parameter);
-        }
+        insert_unique_sorted(&mut self.parameters, parameter);
     }
 
     /// Join another normalized OR term into `self`, keeping canonical form.
@@ -197,9 +211,7 @@ impl<Item: Ord + Copy, Parameter: Ord + Copy> ContractDependency<Vec<Item>, Vec<
     }
 
     pub fn insert_parameter(&mut self, parameter: Parameter) {
-        if let Err(position) = self.parameters.binary_search(&parameter) {
-            self.parameters.insert(position, parameter);
-        }
+        insert_unique_sorted(&mut self.parameters, parameter);
     }
 
     /// Join another set-union term into `self`, keeping canonical form.

@@ -719,10 +719,14 @@ machine test_commit_published_write_frame_and_set_dep_join(
     require_true(!digests_equal(r_one.digest, r_two.digest));
     require_true(!digests_equal(r_one.digest, r_native.digest));
 
-    // Also exercise bool_dep_insert_parameter and set_dep_join
+    // Also exercise bool_dep_insert_parameter (interior, ascending tail, duplicate tail) and set_dep_join
     bufs.p1[0u64] = 2u32;
     let bi: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], 1u64, 0u32);
     require_true(!bi.concrete && bi.param_count == 2u64 && bufs.p1[0u64] == 0u32 && bufs.p1[1u64] == 2u32);
+    let bi_tail: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi.param_count, 5u32);
+    require_true(!bi_tail.concrete && bi_tail.param_count == 3u64 && bufs.p1[2u64] == 5u32);
+    let bi_dup: |ec|::BoolDepResult = |ec|::bool_dep_insert_parameter(false, @mutable bufs.p1[..], bi_tail.param_count, 5u32);
+    require_true(!bi_dup.concrete && bi_dup.param_count == 3u64 && bufs.p1[2u64] == 5u32);
 
     bufs.c1[0u64] = 1u32;
     bufs.c1[1u64] = 3u32;

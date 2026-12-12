@@ -79,6 +79,7 @@ machine dedup_sorted_u32_loop(
     requires w <= r
     requires w > 0u64
     requires r <= len
+    ensures result <= len
     terminates by len - r
 {
     transition r >= len {
@@ -102,12 +103,18 @@ public machine sort_and_dedup_u32(
     len: u64
 ) -> u64
     requires len <= buf.length
+    ensures result <= len
 {
     transition len <= 1u64 {
         true -> len,
         false -> {
-            _ = sort_u32_loop(buf, 1u64, len);
-            dedup_sorted_u32_loop(buf, 1u64, 1u64, len)
+            transition is_strictly_increasing_u32(@buf[..], len) {
+                true -> len,
+                false -> {
+                    _ = sort_u32_loop(buf, 1u64, len);
+                    dedup_sorted_u32_loop(buf, 1u64, 1u64, len)
+                }
+            }
         }
     }
 }
@@ -288,20 +295,43 @@ public machine bool_dep_insert_parameter(
     parameter: u32
 ) -> BoolDepResult
     requires param_count <= params.length
+    ensures result.param_count <= params.length
 {
     transition concrete {
         true -> BoolDepResult { concrete: true, param_count: 0u64 },
         false -> {
-            let cap: u64 = params.length;
-            transition param_count < cap {
+            transition param_count == 0u64 {
                 true -> {
-                    params[param_count] = parameter;
-                    BoolDepResult {
-                        concrete: false,
-                        param_count: sort_and_dedup_u32(params, param_count + 1u64)
+                    transition params.length > 0u64 {
+                        true -> {
+                            params[0u64] = parameter;
+                            BoolDepResult { concrete: false, param_count: 1u64 }
+                        },
+                        false -> BoolDepResult { concrete: false, param_count: 0u64 }
                     }
                 },
-                false -> BoolDepResult { concrete: false, param_count: param_count }
+                false -> {
+                    let last_param: u32 = params[param_count - 1u64];
+                    transition last_param == parameter {
+                        true -> BoolDepResult { concrete: false, param_count: param_count },
+                        false -> {
+                            let cap: u64 = params.length;
+                            transition param_count < cap {
+                                true -> {
+                                    params[param_count] = parameter;
+                                    transition last_param < parameter {
+                                        true -> BoolDepResult { concrete: false, param_count: param_count + 1u64 },
+                                        false -> BoolDepResult {
+                                                concrete: false,
+                                                param_count: sort_and_dedup_u32(params, param_count + 1u64)
+                                            }
+                                    }
+                                },
+                                false -> BoolDepResult { concrete: false, param_count: param_count }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
