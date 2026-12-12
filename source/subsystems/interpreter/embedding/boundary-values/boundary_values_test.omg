@@ -297,6 +297,14 @@ public machine test_entry_result_request_merge_and_lifecycle()
 
     let queried: |rcer|::ObservedEntryResultQuery = |rcer|::query_observed_entry_result(true, false, 1u32, 1u32, @slots[..], built.slot_count, 7u32);
     require_true(queried.status == |rcer|::ENTRY_RESULT_OK && queried.observed_value_word == 77u64);
+    let queried_first: |rcer|::ObservedEntryResultQuery = |rcer|::query_observed_entry_result(true, false, 1u32, 1u32, @slots[..], built.slot_count, 3u32);
+    require_true(queried_first.status == |rcer|::ENTRY_RESULT_OK && queried_first.observed_value_word == 11u64);
+    let queried_last: |rcer|::ObservedEntryResultQuery = |rcer|::query_observed_entry_result(true, false, 1u32, 1u32, @slots[..], built.slot_count, 10u32);
+    require_true(queried_last.status == |rcer|::ENTRY_RESULT_OK && queried_last.observed_value_word == 100u64);
+    let queried_below: |rcer|::ObservedEntryResultQuery = |rcer|::query_observed_entry_result(true, false, 1u32, 1u32, @slots[..], built.slot_count, 1u32);
+    require_true(queried_below.status == |rcer|::ENTRY_RESULT_UNREQUESTED_RESULT);
+    let queried_above: |rcer|::ObservedEntryResultQuery = |rcer|::query_observed_entry_result(true, false, 1u32, 1u32, @slots[..], built.slot_count, 99u32);
+    require_true(queried_above.status == |rcer|::ENTRY_RESULT_UNREQUESTED_RESULT);
 
     let before_completion: |rcer|::ObservedEntryResultQuery = |rcer|::query_observed_entry_result(false, false, 1u32, 1u32, @slots[..], built.slot_count, 7u32);
     require_true(before_completion.status == |rcer|::ENTRY_RESULT_REQUIRES_NORMAL_COMPLETION);
@@ -460,4 +468,47 @@ public machine test_aggregate_plan_summaries_and_indexed_lookup()
     let sum_summary: |ap|::AggregateSummaryResult = |ap|::summarize_sum_aggregate(@sum_cases[..], 2u64, @fields[..], @nodes[..], 2u64);
     require_true(sum_summary.is_valid && sum_summary.has_count && sum_summary.leaf_count == 5u64);
     require_true(!sum_summary.is_scalar_only);
+
+    // Dense node ids exercise the base-offset probe and out-of-range misses reject in O(1).
+    let dense_nodes: [|ap|::IndexedNodeSummary; 3] = [
+        |ap|::IndexedNodeSummary {
+            structural_type_id: 10u64,
+            has_count: true,
+            leaf_count: 2u64,
+            requires_erased_establishment: false,
+            is_scalar_only: true
+        },
+        |ap|::IndexedNodeSummary {
+            structural_type_id: 11u64,
+            has_count: true,
+            leaf_count: 5u64,
+            requires_erased_establishment: false,
+            is_scalar_only: true
+        },
+        |ap|::IndexedNodeSummary {
+            structural_type_id: 12u64,
+            has_count: true,
+            leaf_count: 7u64,
+            requires_erased_establishment: false,
+            is_scalar_only: true
+        }
+    ];
+    let dense_fields: [|ap|::RecordFieldDescriptor; 2] = [
+        |ap|::RecordFieldDescriptor {
+            field_kind: |ap|::AGGREGATE_FIELD_STRUCTURAL,
+            child_structural_type_id: 11u64,
+            is_erased: false
+        },
+        |ap|::RecordFieldDescriptor {
+            field_kind: |ap|::AGGREGATE_FIELD_STRUCTURAL,
+            child_structural_type_id: 12u64,
+            is_erased: false
+        }
+    ];
+    let dense_summary: |ap|::AggregateSummaryResult = |ap|::summarize_record_aggregate_single_pass(@dense_fields[..], 2u64, @dense_nodes[..], 3u64);
+    require_true(dense_summary.is_valid && dense_summary.has_count && dense_summary.leaf_count == 12u64);
+
+    let missing_fields: [|ap|::RecordFieldDescriptor; 1] = [|ap|::RecordFieldDescriptor { field_kind: |ap|::AGGREGATE_FIELD_STRUCTURAL, child_structural_type_id: 99u64, is_erased: false }];
+    let missing_summary: |ap|::AggregateSummaryResult = |ap|::summarize_record_aggregate_single_pass(@missing_fields[..], 1u64, @dense_nodes[..], 3u64);
+    require_true(!missing_summary.is_valid);
 }

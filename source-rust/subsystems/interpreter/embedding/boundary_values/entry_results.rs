@@ -15,6 +15,36 @@ pub(crate) struct EntryResults {
     rows: RuntimeRows<ValueId, (ScalarType, Option<TerminalScalarValue>)>,
 }
 
+fn lookup_expected_entry_result(
+    expected: &[(ValueId, ScalarType, bool)],
+    target: ValueId,
+) -> Option<usize> {
+    let first = expected.first()?;
+    if target < first.0 {
+        return None;
+    }
+    if target == first.0 {
+        return Some(0);
+    }
+    let last_index = expected.len() - 1;
+    let last = &expected[last_index];
+    if target > last.0 {
+        return None;
+    }
+    if target == last.0 {
+        return Some(last_index);
+    }
+    if let Ok(offset) = usize::try_from(target.get() - first.0.get())
+        && let Some(candidate) = expected.get(offset)
+        && candidate.0 == target
+    {
+        return Some(offset);
+    }
+    expected
+        .binary_search_by_key(&target, |(value, _, _)| *value)
+        .ok()
+}
+
 fn failure(reason: &'static str) -> TerminalInterpretError {
     TerminalInterpretError::EntryResultObservation(reason)
 }
@@ -101,14 +131,19 @@ impl TerminalExecution<'_> {
             for &(result, scalar_type) in request.results {
                 expected_by_value.push((result, scalar_type, false));
             }
-            if !expected_by_value.is_sorted_by_key(|(value, _, _)| *value) {
-                expected_by_value.sort_unstable_by_key(|(value, _, _)| *value);
-            }
-            if expected_by_value
+            if !expected_by_value
                 .windows(2)
-                .any(|pair| pair[0].0 == pair[1].0)
+                .all(|pair| pair[0].0 < pair[1].0)
             {
-                return Err(failure("entry result observation request repeats a result"));
+                if !expected_by_value.is_sorted_by_key(|(value, _, _)| *value) {
+                    expected_by_value.sort_unstable_by_key(|(value, _, _)| *value);
+                }
+                if expected_by_value
+                    .windows(2)
+                    .any(|pair| pair[0].0 == pair[1].0)
+                {
+                    return Err(failure("entry result observation request repeats a result"));
+                }
             }
             let mut remaining = expected_by_value.len();
             'scan_blocks: for block in &machine.blocks {
@@ -116,8 +151,8 @@ impl TerminalExecution<'_> {
                     let Some(declaration) = operation.result.scalar() else {
                         continue;
                     };
-                    if let Ok(entry_index) = expected_by_value
-                        .binary_search_by_key(&declaration.id, |(value, _, _)| *value)
+                    if let Some(entry_index) =
+                        lookup_expected_entry_result(&expected_by_value, declaration.id)
                     {
                         let entry = &mut expected_by_value[entry_index];
                         if !entry.2 && entry.1 == declaration.scalar_type {

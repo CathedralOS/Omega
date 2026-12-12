@@ -6,6 +6,36 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape,
 };
 
+fn lookup_node_index_by_identity(
+    nodes: &[(StructuralTypeId, usize)],
+    identity: StructuralTypeId,
+) -> Option<usize> {
+    let first = nodes.first()?;
+    if identity < first.0 {
+        return None;
+    }
+    if identity == first.0 {
+        return Some(first.1);
+    }
+    let last = nodes.last()?;
+    if identity > last.0 {
+        return None;
+    }
+    if identity == last.0 {
+        return Some(last.1);
+    }
+    if let Ok(offset) = usize::try_from(identity.get() - first.0.get())
+        && let Some(&(candidate_id, candidate_index)) = nodes.get(offset)
+        && candidate_id == identity
+    {
+        return Some(candidate_index);
+    }
+    nodes
+        .binary_search_by_key(&identity, |(existing_id, _)| *existing_id)
+        .ok()
+        .map(|entry_index| nodes[entry_index].1)
+}
+
 /// The case result carrier represents a selected case and its payload fields.
 pub(crate) fn result_cases(
     shape: &StructuralTypeShape,
@@ -121,10 +151,7 @@ impl<'declaration> AggregatePlan<'declaration> {
         let mut active = Vec::new();
         let mut pending = vec![(declaration, false)];
         while let Some((declaration, finish)) = pending.pop() {
-            if node_index_by_identity
-                .binary_search_by_key(&declaration.id, |(identity, _)| *identity)
-                .is_ok()
-            {
+            if lookup_node_index_by_identity(&node_index_by_identity, declaration.id).is_some() {
                 continue;
             }
             if !finish {
@@ -134,10 +161,7 @@ impl<'declaration> AggregatePlan<'declaration> {
                 active.push(declaration.id);
                 pending.push((declaration, true));
                 let mut child = |identity| {
-                    if node_index_by_identity
-                        .binary_search_by_key(&identity, |(existing_id, _)| *existing_id)
-                        .is_ok()
-                    {
+                    if lookup_node_index_by_identity(&node_index_by_identity, identity).is_some() {
                         return Ok(());
                     }
                     let declaration = lookup(identity)
@@ -196,10 +220,8 @@ impl<'declaration> AggregatePlan<'declaration> {
                 return Err(malformed());
             }
             let child = |identity| {
-                node_index_by_identity
-                    .binary_search_by_key(&identity, |(node_id, _)| *node_id)
-                    .map(|entry_index| node_index_by_identity[entry_index].1)
-                    .map_err(|_| malformed())
+                lookup_node_index_by_identity(&node_index_by_identity, identity)
+                    .ok_or_else(malformed)
             };
             let (shape, count, requires_erased_establishment) = match &declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(scalar) => {
@@ -303,10 +325,17 @@ impl<'declaration> AggregatePlan<'declaration> {
                 count,
                 requires_erased_establishment,
             });
-            let insert_index = node_index_by_identity
-                .binary_search_by_key(&declaration.id, |(identity, _)| *identity)
-                .unwrap_err();
-            node_index_by_identity.insert(insert_index, (declaration.id, node_index));
+            if node_index_by_identity
+                .last()
+                .is_none_or(|(last, _)| *last < declaration.id)
+            {
+                node_index_by_identity.push((declaration.id, node_index));
+            } else {
+                let insert_index = node_index_by_identity
+                    .binary_search_by_key(&declaration.id, |(identity, _)| *identity)
+                    .unwrap_err();
+                node_index_by_identity.insert(insert_index, (declaration.id, node_index));
+            }
         }
         let root = nodes.len().checked_sub(1).ok_or(malformed())?;
         if nodes[root].count.is_none() {
