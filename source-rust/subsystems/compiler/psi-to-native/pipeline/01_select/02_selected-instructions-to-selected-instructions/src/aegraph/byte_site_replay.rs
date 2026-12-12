@@ -6,6 +6,7 @@ mod bindings;
 pub(super) struct Coverage {
     pending: Vec<bindings::Input>,
     pub(super) correspondence: [usize; 2],
+    pub(super) proof_tokens: [usize; 2],
     legacy: bool,
     serials: Vec<usize>,
     plans: Vec<Plan>,
@@ -254,7 +255,7 @@ impl Coverage {
             };
             let observation = fields.next().unwrap();
             let observation = if line.starts_with("DAGBYTES4 ") {
-                use super::byte_replay::correspondence::{Failure, check};
+                use super::byte_replay::correspondence::{Failure, check_evidence};
                 let (witness, region) = observation.split_once(' ').expect("missing witness");
                 let index = self
                     .pending
@@ -264,8 +265,12 @@ impl Coverage {
                 if self.pending[index].consume(&span, witness) {
                     self.pending.swap_remove(index);
                 }
-                match check(witness, span.width, region) {
-                    Ok(()) => self.correspondence[0] += 1,
+                match check_evidence(witness, span.width, region) {
+                    Ok([input, retained]) => {
+                        self.correspondence[0] += 1;
+                        self.proof_tokens[0] += input;
+                        self.proof_tokens[1] += retained;
+                    }
                     Err(Failure::Unsupported) => self.correspondence[1] += 1,
                     Err(Failure::Invalid(reason)) => panic!("{span:?} {reason}: {observation}"),
                 }

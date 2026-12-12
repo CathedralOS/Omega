@@ -1,6 +1,7 @@
 //! Compare each incoming region to every graph alternative and the retained
 //! definitions before grouping, independently of graph construction or DP.
 //! Inputs and use counts are premises, not derived from the graph being tested.
+mod facts;
 #[cfg(test)]
 mod tests;
 mod values;
@@ -42,8 +43,27 @@ fn rows<'row>(text: &'row str, class: &str, live: &str) -> Check<Vec<Row<'row>>>
         else {
             return Err(Invalid("malformed instruction"));
         };
-        if *implicit != "[]" || *definitions != "[]" || (*clobbers != "[]" && live != "[]") {
+        if *implicit != "[]" || *definitions != "[]" {
             return Err(Unsupported);
+        }
+        if *clobbers != "[]" {
+            let units = |text: &str| -> Check<Vec<u32>> {
+                text.strip_prefix('[')
+                    .and_then(|text| text.strip_suffix(']'))
+                    .ok_or(Unsupported)?
+                    .split_terminator(',')
+                    .map(|unit| {
+                        unit.strip_prefix("RegisterUnitId(")
+                            .and_then(|unit| unit.strip_suffix(')'))
+                            .and_then(|unit| unit.parse().ok())
+                            .ok_or(Unsupported)
+                    })
+                    .collect()
+            };
+            let used = units(live)?;
+            if units(clobbers)?.iter().any(|unit| used.contains(unit)) {
+                return Err(Unsupported);
+            }
         }
         let mut operands = registers.split_terminator(',');
         let register = |operand: &str, access| {
@@ -94,6 +114,7 @@ fn execute(
     inputs: &State,
     instructions: &[Row<'_>],
     price: &str,
+    proofs: &mut Vec<facts::Fact>,
 ) -> Check<State> {
     let mut state = inputs.clone();
     let mut total = 0u32;
@@ -116,7 +137,14 @@ fn execute(
         {
             return Err(Unsupported);
         }
-        let value = algebra.apply(row.kind, &arguments)?;
+        let value = if row.kind.starts_with("Exact") {
+            let fact = facts::decode(row.kind, arguments)?;
+            let value = fact.evaluate(algebra)?;
+            proofs.push(fact);
+            value
+        } else {
+            algebra.apply(row.kind, &arguments)?
+        };
         state.push((row.destination, value));
     }
     if bytes(price) != Some(total) {
@@ -214,7 +242,12 @@ fn evaluate(
     Ok(values.into_iter().map(Option::unwrap).collect())
 }
 
-pub(crate) fn check(witness: &str, width: usize, observation: &str) -> Check<()> {
+#[cfg(test)]
+fn check(witness: &str, width: usize, observation: &str) -> Check<()> {
+    check_evidence(witness, width, observation).map(|_| ())
+}
+
+pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> Check<[usize; 2]> {
     let fields = witness.split('!').collect::<Vec<_>>();
     let [class, live, constants, incoming, external, emitted] = fields.as_slice() else {
         return Err(Invalid("missing witness fields"));
@@ -266,10 +299,53 @@ pub(crate) fn check(witness: &str, width: usize, observation: &str) -> Check<()>
             *value = constant;
         }
     }
-    let reference = execute(&mut algebra, &inputs, &original, before)?;
+    let mut incoming_facts = Vec::new();
+    let reference = execute(
+        &mut algebra,
+        &inputs,
+        &original,
+        before,
+        &mut incoming_facts,
+    )?;
+    let mut counts = [incoming_facts.len(); 2];
     let retained = match (*mode, *emitted) {
         ("keep", "=") if before == after => reference.clone(),
-        ("rewrite", text) => execute(&mut algebra, &inputs, &rows(text, class, live)?, after)?,
+        ("rewrite", text) => {
+            let rewritten = rows(text, class, live)?;
+            // An input whose final read preceded the original result may
+            // share its home. A same-row read happens before its write.
+            for &(register, _) in &inputs {
+                let Some(last) = rewritten
+                    .iter()
+                    .rposition(|row| row.reads.contains(&register))
+                else {
+                    continue;
+                };
+                let original_last = original
+                    .iter()
+                    .rposition(|row| row.reads.contains(&register))
+                    .unwrap();
+                for &(output, position) in &demands {
+                    if original_last <= position
+                        && rewritten[..last]
+                            .iter()
+                            .any(|row| row.destination == output)
+                    {
+                        return Err(Invalid("overlapping output precedes last input read"));
+                    }
+                }
+            }
+            let mut retained_facts = Vec::new();
+            let state = execute(
+                &mut algebra,
+                &inputs,
+                &rewritten,
+                after,
+                &mut retained_facts,
+            )?;
+            counts = facts::compare(incoming_facts, retained_facts)?;
+            state
+        }
         _ => return Err(Invalid("missing retained rows")),
     };
     let (proposal, key) = payload.split_once(' ').ok_or(Invalid("missing graph"))?;
@@ -303,5 +379,5 @@ pub(crate) fn check(witness: &str, width: usize, observation: &str) -> Check<()>
             return Err(Invalid("retained output differs"));
         }
     }
-    Ok(())
+    Ok(counts)
 }

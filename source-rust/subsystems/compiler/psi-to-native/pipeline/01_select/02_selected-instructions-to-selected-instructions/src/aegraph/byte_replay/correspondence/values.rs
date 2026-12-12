@@ -8,6 +8,14 @@ use super::{Check, Failure::Unsupported};
 pub(super) struct Value(Vec<(Vec<usize>, u64)>);
 
 impl Value {
+    fn constant(&self) -> Option<u64> {
+        match self.0.as_slice() {
+            [] => Some(0),
+            [(terms, bits)] if terms.is_empty() => Some(*bits),
+            _ => None,
+        }
+    }
+
     pub(super) fn literal(bits: u64) -> Self {
         Self(if bits == 0 {
             Vec::new()
@@ -168,7 +176,7 @@ impl Algebra {
                         }
                     }
                 };
-                Ok(self.intern(Symbol::Unary(operation, amount, value.clone())))
+                self.unary(operation, amount, value)
             }
             [left, right] => {
                 let operation = match name {
@@ -201,12 +209,8 @@ impl Algebra {
                         let amount = shift(count)?;
                         let shifted = match direction {
                             "Left" => right.clone().product(literal(1 << amount))?,
-                            "RightUnsigned" => {
-                                self.intern(Symbol::Unary("logical", amount, right.clone()))
-                            }
-                            "RightSigned" => {
-                                self.intern(Symbol::Unary("arithmetic", amount, right.clone()))
-                            }
+                            "RightUnsigned" => self.unary("logical", amount, right)?,
+                            "RightSigned" => self.unary("arithmetic", amount, right)?,
                             _ => return Err(Unsupported),
                         };
                         let basic = match operation {
@@ -233,6 +237,20 @@ impl Algebra {
                 } else {
                     (right, left)
                 };
+                if let (Some(left), Some(right)) = (first.constant(), second.constant()) {
+                    return Ok(literal(match operation {
+                        "and" => left & right,
+                        "or" => left | right,
+                        "xor" => left ^ right,
+                        _ => return Err(Unsupported),
+                    }));
+                }
+                if first == second || first.constant() == Some(0) {
+                    return Ok(match (operation, first == second) {
+                        ("and", false) | ("xor", true) => literal(0),
+                        _ => second.clone(),
+                    });
+                }
                 Ok(self.intern(Symbol::Binary(operation, first.clone(), second.clone())))
             }
             [left, right, addend]
@@ -242,5 +260,19 @@ impl Algebra {
             }
             _ => Err(Unsupported),
         }
+    }
+
+    fn unary(&mut self, operation: &'static str, amount: u8, value: &Value) -> Check<Value> {
+        if let Some(bits) = value.constant() {
+            return Ok(Value::literal(match operation {
+                "not" => !bits,
+                "mask" => bits & ((1 << amount) - 1),
+                "sign" => (((bits << (64 - amount)) as i64) >> (64 - amount)) as u64,
+                "logical" => bits >> amount,
+                "arithmetic" => ((bits as i64) >> amount) as u64,
+                _ => return Err(Unsupported),
+            }));
+        }
+        Ok(self.intern(Symbol::Unary(operation, amount, value.clone())))
     }
 }

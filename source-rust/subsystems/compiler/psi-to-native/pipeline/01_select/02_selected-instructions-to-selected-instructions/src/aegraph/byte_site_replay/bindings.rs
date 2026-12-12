@@ -174,7 +174,11 @@ impl Input {
         assert!(observed.next().is_none());
         assert_eq!(*constants, expected, "wrong literal premises");
         if *retained != "=" {
+            // A fold can consolidate many references on its first row.
+            // Empty rewrites have no carrier and are counted separately.
+            let mut references = Vec::new();
             for record in retained.split_terminator(';') {
+                references.extend(record.split('~').nth(8).unwrap().split_terminator(','));
                 let operands = record.split('~').nth(2).unwrap();
                 let destination = operands
                     .split_terminator(',')
@@ -197,6 +201,17 @@ impl Input {
                     );
                     self.fresh.push(destination);
                 }
+            }
+            if !retained.is_empty() {
+                let mut originals = region
+                    .iter()
+                    .flat_map(|site| site.operations.split_terminator(','))
+                    .collect::<Vec<_>>();
+                for identities in [&mut references, &mut originals] {
+                    identities.sort_unstable();
+                    identities.dedup();
+                }
+                assert_eq!(references, originals, "changed provenance in retained rows");
             }
         }
         self.remaining -= 1;

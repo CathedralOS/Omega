@@ -1,0 +1,90 @@
+//! Compare proof tokens together with the operation and ordered argument
+//! values they justify. A rewrite may erase an exact instruction. Report that
+//! separately, even when the low-word result still agrees.
+use super::{
+    Check,
+    Failure::{Invalid, Unsupported},
+    Value,
+};
+
+#[derive(PartialEq)]
+pub(super) struct Fact {
+    evidence: String,
+    operation: &'static str,
+    arguments: Vec<Value>,
+}
+
+pub(super) fn decode(name: &str, mut arguments: Vec<Value>) -> Check<Fact> {
+    let (kind, fields) = name.split_once('{').ok_or(Unsupported)?;
+    let (parameters, evidence) = fields
+        .split_once("obligation:ObligationId(")
+        .ok_or(Unsupported)?;
+    let (obligation, digest) = evidence
+        .strip_suffix("])}")
+        .and_then(|text| text.split_once("),accepted_fact:AcceptedObligationFactIdentity(["))
+        .ok_or(Unsupported)?;
+    if obligation.parse::<u32>().is_err()
+        || digest.split(',').count() != 32
+        || digest.split(',').any(|byte| byte.parse::<u8>().is_err())
+    {
+        return Err(Invalid("malformed proof"));
+    }
+    let base = if let Some(base) = kind.strip_suffix("Immediate") {
+        let immediate = parameters
+            .strip_prefix("immediate:")
+            .and_then(|text| text.strip_suffix(','))
+            .ok_or(Unsupported)?;
+        let bits = if base == "ExactMultiplyI64" {
+            i64::from(immediate.parse::<i32>().map_err(|_| Unsupported)?) as u64
+        } else if let Some(bits) = immediate
+            .strip_prefix("Unsigned(")
+            .and_then(|text| text.strip_suffix(')'))
+        {
+            bits.parse().map_err(|_| Unsupported)?
+        } else {
+            immediate
+                .strip_prefix("Signed(")
+                .and_then(|text| text.strip_suffix(')'))
+                .and_then(|text| text.parse::<i64>().ok())
+                .ok_or(Unsupported)? as u64
+        };
+        arguments.push(Value::literal(bits));
+        base
+    } else if parameters.is_empty() {
+        kind
+    } else {
+        return Err(Unsupported);
+    };
+    if arguments.len() != 2 {
+        return Err(Invalid("wrong exact arity"));
+    }
+    let operation = match base {
+        "ExactSubtractI64" => "Sub(_,_)",
+        "ExactAddI64" => "Add(_,_)",
+        "ExactMultiplyI64" => "Mul(_,_)",
+        _ => return Err(Unsupported),
+    };
+    Ok(Fact {
+        evidence: evidence.into(),
+        operation,
+        arguments,
+    })
+}
+
+impl Fact {
+    pub(super) fn evaluate(&self, algebra: &mut super::Algebra) -> Check<Value> {
+        algebra.apply(self.operation, &self.arguments)
+    }
+}
+
+pub(super) fn compare(mut incoming: Vec<Fact>, retained: Vec<Fact>) -> Check<[usize; 2]> {
+    let count = incoming.len();
+    for observed in retained {
+        let index = incoming
+            .iter()
+            .position(|expected| *expected == observed)
+            .ok_or(Invalid("proof token or subjects differ"))?;
+        incoming.swap_remove(index);
+    }
+    Ok([count, count - incoming.len()])
+}

@@ -7,6 +7,29 @@ const SUBTRACT: &str = "3![]!!0~WrappingSubtractI64~1.3.Use,2.3.Use,7.3.Def,~1~6
 const GRAPH: &str = "keep 6 6 0,0,0/,0,0 0 Sub(_,_)~1@6,1,2|input~0@0|input~0@0";
 
 #[test]
+fn exact_proofs_require_the_same_token_and_subjects() {
+    let digest = [7u8; 32].map(|byte| byte.to_string()).join(",");
+    let name = format!(
+        "ExactAddI64{{obligation:ObligationId(1),accepted_fact:AcceptedObligationFactIdentity([{digest}])}}"
+    );
+    let row = format!("0~{name}~1.3.Use,2.3.Use,7.3.Def,~1~6~[]~[]~[]~o1,;");
+    let graph = GRAPH.replace("keep", "rewrite").replace("Sub", "Add");
+    let verify =
+        |retained: &str| super::check_evidence(&format!("3![]!!{row}!1,2,!{retained}"), 1, &graph);
+    assert_eq!(verify(&row), Ok([1, 1]));
+    for altered in [
+        row.replacen("[7", "[8", 1),
+        row.replace("1.3.Use,2.3.Use", "2.3.Use,1.3.Use"),
+    ] {
+        assert_eq!(
+            verify(&altered),
+            Err(Invalid("proof token or subjects differ"))
+        );
+    }
+    assert_eq!(verify(&row.replace(&name, "WrappingAddI64")), Ok([1, 0]));
+}
+
+#[test]
 fn inventory_rejects_a_wrong_operand_operation_use_or_scratch_destination() {
     let registers = "0~3~u64~ActivationOwner~None~None;1~3~u64~ActivationOwner~None~None;2~3~u64~ActivationOwner~None~None;";
     let witness = "3![]!!1~CopyI64~0.3.Use,1.3.Def,~1~3~[]~[]~[]~9,;!0,!1~CopyI64~0.3.Use,1.3.Def,~0~3~[]~[]~[]~9,;";
@@ -24,6 +47,7 @@ fn inventory_rejects_a_wrong_operand_operation_use_or_scratch_destination() {
     for changed in [
         witness.replace("0.3.Use", "2.3.Use"),
         witness.replace("~9,", "~8,"),
+        witness.replace("~0~3~[]~[]~[]~9,", "~0~3~[]~[]~[]~10,"),
         witness.replace("~1~3", "~0~3"),
         witness
             .replace(
@@ -66,6 +90,22 @@ fn second_occurrence_of_same_graph_has_wrong_input() {
             "DAGBYTES4 X86_64 {serial} 2 0 1 {original} {KEEP}"
         ));
     }
+}
+
+#[test]
+fn semantically_equal_virtual_copies_can_destroy_a_live_physical_input() {
+    let first = "1~CopyI64~0.3.Use,7.3.Def,~1~3~[]~[]~[]~;";
+    let second = "2~CopyI64~1.3.Use,8.3.Def,~1~3~[]~[]~[]~;";
+    let graph = "rewrite 6 6 0,0/,0,1 0,1 input~0@0|input~0@0";
+    let witness = format!("3![]!!{first}{second}!0,1,!");
+    assert_eq!(
+        check(&format!("{witness}{first}{second}"), 2, graph),
+        Ok(())
+    );
+    assert_eq!(
+        check(&format!("{witness}{second}{first}"), 2, graph),
+        Err(Invalid("overlapping output precedes last input read"))
+    );
 }
 
 #[test]

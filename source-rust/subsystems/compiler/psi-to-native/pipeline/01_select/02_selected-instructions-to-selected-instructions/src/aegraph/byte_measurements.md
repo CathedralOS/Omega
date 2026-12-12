@@ -1,6 +1,6 @@
 # Measuring instruction selection in encoded bytes
 
-The [follow-up run](placement_measurements.md) describes the current trace format and independent placement proofs. This page preserves the first baseline.
+The [follow-up run](placement_measurements.md) describes the placement format and independent placement proofs. The [occurrence checks](#checking-each-occurrence) require a newer capture. This page preserves the first baseline.
 
 A fast instruction can be larger than two slow ones. A minimum under the [latency reference](dag_oracle.rs) therefore cannot answer how often the selected graph has minimum encoded size.
 
@@ -13,6 +13,30 @@ These results concern choices exposed to the graph extractor. Earlier missed fac
 Prior to replay, the [identity checks](byte_replay/identity.rs) inspect all alternatives, including unselected ones. They reject conflicting literals, invalid scalar shift counts, extension widths, bit fields, scales and malformed immediate operands. An offset, a constant multiplication and a left shift can describe the same expression. For alternatives with the same single input, replay compares the factor and offset modulo 2^64. For example, shifting left by 16 agrees with multiplication by 65,536 for every input. A factor of 65,537 gives a different answer at 1 even if both encodings cost seven bytes.
 
 The comparison count covers adjacent forms grouped by source within each class of a distinct trace key. It excludes operations outside that arithmetic subset and alternatives with different input identities. A single literal can still be wrong without contradicting another alternative. The trace records operation IDs and byte counts, so comparing that literal with its original definition requires an independent input record. These checks do not certify the entire graph, prices or completeness of the catalog.
+
+## Checking each occurrence
+
+A move of zero and a move of one can both cost five bytes. The graph and its cost cannot distinguish a correct move of one from a substitution for zero. With `dag-bytes` and `OMEGA_DAG_COVERAGE=1`, the compiler now records the selected input before transforming a function and the outcome of each region. [Replay](byte_replay/correspondence.rs) checks the occurrence before sorting or deduplicating graphs.
+
+- `DAGPASS2` extends the admission roster with register classes, scalar types, origins, defining sites, entry bindings, ordered reads and writes, and successor roles. The reader counts uses across the entire function. It independently identifies incoming literal definitions and checks the instruction, operand and provenance identities of each span against this inventory.
+- `DAGBYTES4` retains the architecture, visit, block, start and width. Its additional field records the scalar class, live implicit units, constant premises, incoming rows, external register numbers in serialized graph order and winning rows. A retained original uses `=`. Per-row prices must sum to the recorded sequence prices. Joined spans remain unsupported. This diagnostic format uses Rust debug spellings and has no cross-version compatibility promise.
+- The reader identifies each demanded definition by subtracting internal reads from total uses. It checks output order, external last uses and repeated output multiplicity. An external input can share a home with a result if its last original read occurred at or before that result. A rewrite must finish reading that input before or at the new write. A scratch definition may not overwrite another pre-existing register.
+- Over wrapping 64-bit words, the verifier sorts monomials and adds coefficients modulo 2^64. Equal polynomials suffice for equality on all inputs. It interns opaque operations by full normalized operands and operation parameters. It distinguishes signed and unsigned right shifts. Failure to normalize to identical terms can also mean that an additional range or bit identity is needed. The check uses neither the production matcher nor its extraction decision.
+
+Only the selected scalar subset can earn a correspondence count. Unsupported forms, effects and resource limits remain unproved. Legacy captures report missing evidence even when the placement search succeeds. The optional strict gate requires every occurrence to have a successful witness. It cannot be enabled retroactively by combining an old graph with rows from a different build.
+
+Every nonempty rewrite must preserve the set of operation, value and obligation references. On checked spans, `checked_exact_facts` reports incoming exact arithmetic facts, retained matches and absent tokens separately. It matches the obligation and 32-byte fact identity with the exact arithmetic operation and both ordered values, expanding immediate forms to a second operand. It refuses a changed subject even for commutative addition. Eliminating an exact subtraction by zero can leave a copy with just an obligation reference. This is an absent fact token. The trace alone cannot establish discharge or continued applicability. Equality of low words assumes the admitted domain and does not verify source proofs or all effects.
+
+```sh
+timeout 1800 mbx build --release -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/dag-bytes < /dev/null
+OMEGA_DAG_COVERAGE=1 timeout 180 target/release/omega build --target windows_x86_64 --build-dir target/dot-observation samples/programs/arithmetic/dot_product/build.omg < /dev/null 2>target/dot.trace
+OMEGA_DAG_COVERAGE=1 OMEGA_DAG_TRACES="$PWD/target/dot.trace" timeout 360 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
+timeout 360 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::correspondence < /dev/null
+```
+
+Repeat the replay with `OMEGA_DAG_REQUIRE_IDENTITY=1` to require complete scalar coverage. Record the denominator before interpreting failures. Capture overhead belongs outside production timing.
+
+The trust boundary is the incoming selected function. The inventory records types and provenance for diagnosis. Equality of scalar bit patterns alone cannot validate upstream checked Psi lowering, prove exact arithmetic premises, establish that all legal tiles were offered, independently price their encodings, or validate the register allocator's final homes and spills. Each needs separate evidence.
 
 ## First paired run
 
