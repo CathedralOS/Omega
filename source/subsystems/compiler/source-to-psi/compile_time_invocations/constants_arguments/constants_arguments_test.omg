@@ -1,0 +1,257 @@
+use constants_arguments.omg as ca;
+
+public trait CompileTimeConstantsArgumentsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_carrier_resolution_and_pending_admission()
+    satisfies CompileTimeConstantsArgumentsTests::run
+    crashes? Trap
+{
+    // Node 0: bare u64
+    // Node 1: Data with requires_facts
+    // Node 2: FixedArray of Node 1
+    // Node 3: TypeParam T (symbol 50) with closed domain
+    let nodes: [|ca|::CarrierNode; 4] = [
+        |ca|::CarrierNode {
+            kind: |ca|::CARRIER_NAMED,
+            has_domains: false,
+            domains_closed: true,
+            symbol: 10u32,
+            is_builtin_int: true,
+            is_builtin_bool: false,
+            is_canonical_supported: true,
+            is_closed_data: false,
+            has_requires_facts: false,
+            has_closed_array_len: false,
+            element_index: 0u64,
+            field_start: 0u64,
+            field_end: 0u64
+        },
+        |ca|::CarrierNode {
+            kind: |ca|::CARRIER_NAMED,
+            has_domains: false,
+            domains_closed: true,
+            symbol: 20u32,
+            is_builtin_int: false,
+            is_builtin_bool: false,
+            is_canonical_supported: true,
+            is_closed_data: true,
+            has_requires_facts: true,
+            has_closed_array_len: false,
+            element_index: 0u64,
+            field_start: 0u64,
+            field_end: 0u64
+        },
+        |ca|::CarrierNode {
+            kind: |ca|::CARRIER_FIXED_ARRAY,
+            has_domains: false,
+            domains_closed: true,
+            symbol: 0u32,
+            is_builtin_int: false,
+            is_builtin_bool: false,
+            is_canonical_supported: true,
+            is_closed_data: false,
+            has_requires_facts: false,
+            has_closed_array_len: true,
+            element_index: 1u64,
+            field_start: 0u64,
+            field_end: 0u64
+        },
+        |ca|::CarrierNode {
+            kind: |ca|::CARRIER_NAMED,
+            has_domains: true,
+            domains_closed: true,
+            symbol: 50u32,
+            is_builtin_int: false,
+            is_builtin_bool: false,
+            is_canonical_supported: false,
+            is_closed_data: false,
+            has_requires_facts: false,
+            has_closed_array_len: false,
+            element_index: 0u64,
+            field_start: 0u64,
+            field_end: 0u64
+        }
+    ];
+    let fields: [u64; 1] = [0u64];
+    let subs: [|ca|::CarrierSubRow; 1] = [|ca|::CarrierSubRow { param_symbol: 50u32, binding_kind: |ca|::SUB_TYPE_REF, target_ref: 0u64, target_symbol: 0u32, target_valid_non_tparam: true, target_is_builtin_int: false, target_is_builtin_bool: false, target_has_named_ref: false, target_named_ref: 0u64 }];
+
+    assert_true(!|ca|::carrier_requires_predicate_check(@nodes[..], @fields[..], 0u64));
+    assert_true(|ca|::carrier_requires_predicate_check(@nodes[..], @fields[..], 2u64));
+
+    let r0: |ca|::CarrierResolution = |ca|::resolve_const_carrier(@nodes[..], @fields[..], @subs[..], 0u64, false);
+    assert_true(r0.supported && !r0.requires_checked_eval);
+
+    // Dependent parameter T substituted to u64, with declared domain -> requires checked eval.
+    let r3: |ca|::CarrierResolution = |ca|::resolve_const_carrier(@nodes[..], @fields[..], @subs[..], 3u64, true);
+    assert_true(r3.supported && r3.requires_checked_eval);
+
+    // FixedArray of Data with requires_facts -> aggregate allowed, requires checked eval.
+    let r2: |ca|::CarrierResolution = |ca|::resolve_const_carrier(@nodes[..], @fields[..], @subs[..], 2u64, true);
+    assert_true(r2.supported && r2.requires_checked_eval);
+    let r2_no_agg: |ca|::CarrierResolution = |ca|::resolve_const_carrier(@nodes[..], @fields[..], @subs[..], 2u64, false);
+    assert_true(!r2_no_agg.supported);
+
+    // Bare literal admitted only when carrier requires checked evaluation.
+    let known: [u64; 1] = [99u64];
+    let lit_info: |ca|::PendingArgInfo = |ca|::PendingArgInfo {
+        argument_id: 42u64,
+        type_ref_valid: true,
+        is_unevaluated: false,
+        is_const_expr_literal: true,
+        has_materialization_source: false,
+        is_closed_argument: true,
+        is_pending_range_endpoint: false,
+        has_existing_recipe: false
+    };
+    assert_true(!|ca|::admit_pending_argument(lit_info, r0, @known[..]));
+    assert_true(|ca|::admit_pending_argument(lit_info, r3, @known[..]));
+}
+
+public machine test_extent_carrier_holders_and_deferral()
+    satisfies CompileTimeConstantsArgumentsTests::run
+    crashes? Trap
+{
+    // Binary(u32_lit, untyped_lit) -> infers u32 carrier.
+    let exprs_ok: [|ca|::ExtentExprNode; 3] = [
+        |ca|::ExtentExprNode {
+            kind: |ca|::EXTENT_BINARY,
+            left_child: 1u64,
+            right_child: 2u64,
+            has_landing: false,
+            carrier_symbol: 0u32,
+            carrier_domain: 0u32
+        },
+        |ca|::ExtentExprNode {
+            kind: |ca|::EXTENT_INTEGER,
+            left_child: 0u64,
+            right_child: 0u64,
+            has_landing: true,
+            carrier_symbol: 32u32,
+            carrier_domain: 1u32
+        },
+        |ca|::ExtentExprNode {
+            kind: |ca|::EXTENT_INTEGER,
+            left_child: 0u64,
+            right_child: 0u64,
+            has_landing: false,
+            carrier_symbol: 0u32,
+            carrier_domain: 0u32
+        }
+    ];
+    let r_inf: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier(false, 0u32, 0u32, @exprs_ok[..], 0u64);
+    assert_eq_u8(r_inf.status, |ca|::EXTENT_OK_INFERRED);
+    assert_eq_u32(r_inf.carrier_symbol, 32u32);
+    assert_eq_u32(r_inf.carrier_domain, 1u32);
+
+    // Mixed carriers (u32 + u64) -> unsupported.
+    let exprs_mix: [|ca|::ExtentExprNode; 3] = [
+        |ca|::ExtentExprNode {
+            kind: |ca|::EXTENT_BINARY,
+            left_child: 1u64,
+            right_child: 2u64,
+            has_landing: false,
+            carrier_symbol: 0u32,
+            carrier_domain: 0u32
+        },
+        |ca|::ExtentExprNode {
+            kind: |ca|::EXTENT_INTEGER,
+            left_child: 0u64,
+            right_child: 0u64,
+            has_landing: true,
+            carrier_symbol: 32u32,
+            carrier_domain: 1u32
+        },
+        |ca|::ExtentExprNode {
+            kind: |ca|::EXTENT_CONST_NAME,
+            left_child: 0u64,
+            right_child: 0u64,
+            has_landing: true,
+            carrier_symbol: 64u32,
+            carrier_domain: 1u32
+        }
+    ];
+    let r_mix: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier(false, 0u32, 0u32, @exprs_mix[..], 0u64);
+    assert_eq_u8(r_mix.status, |ca|::EXTENT_UNSUPPORTED);
+
+    // Single-pass owner and sorted-holder collection.
+    let owner_rows: [|ca|::OwnerDeclRow; 4] = [
+        |ca|::OwnerDeclRow { is_valid: true, refusal_decl: 30u32, is_demanded: false },
+        |ca|::OwnerDeclRow { is_valid: true, refusal_decl: 10u32, is_demanded: true },
+        |ca|::OwnerDeclRow { is_valid: true, refusal_decl: 30u32, is_demanded: true },
+        |ca|::OwnerDeclRow { is_valid: false, refusal_decl: 5u32, is_demanded: true }
+    ];
+    mutable holders: [u32; 8];
+    let collected: |ca|::OwnerCollectResult = |ca|::collect_job_holders_and_owner(@owner_rows[..], @mutable holders[..]);
+    assert_true(collected.found_owner);
+    assert_eq_u32(collected.owner, 10u32);
+    assert_eq_u64(collected.holder_count, 2u64);
+    assert_eq_u32(holders[0u64], 10u32);
+    assert_eq_u32(holders[1u64], 30u32);
+
+    assert_true(|ca|::should_defer_array_extent(true, true, true));
+    assert_true(|ca|::should_defer_array_extent(true, false, false));
+    assert_true(!|ca|::should_defer_array_extent(true, false, true));
+    assert_true(!|ca|::should_defer_array_extent(false, true, false));
+}
