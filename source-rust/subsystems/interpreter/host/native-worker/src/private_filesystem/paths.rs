@@ -1,5 +1,32 @@
 use super::*;
 
+fn search_directory_entry(entries: &[(Vec<u8>, NodeId)], name: &[u8]) -> Result<usize, usize> {
+    let Some((first, _)) = entries.first() else {
+        return Err(0);
+    };
+    match first.as_slice().cmp(name) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match entries[last_index].0.as_slice().cmp(name) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(entries.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match entries[1..last_index].binary_search_by(|(entry, _)| entry.as_slice().cmp(name)) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 impl PrivateLinuxFilesystem {
     /// Canonicalize `path` within this private namespace, following symbolic
     /// links and resolving `.` and `..` components from `/`.
@@ -163,8 +190,7 @@ impl PrivateLinuxFilesystem {
         else {
             return None;
         };
-        entries
-            .binary_search_by(|(entry, _)| entry.as_slice().cmp(name))
+        search_directory_entry(entries, name)
             .ok()
             .map(|index| entries[index].1)
     }
@@ -342,10 +368,7 @@ impl PrivateLinuxFilesystem {
         let Contents::Directory { entries, .. } = &mut parent.contents else {
             return Err(ENOTDIR);
         };
-        let index = entries
-            .binary_search_by(|(entry, _)| entry.as_slice().cmp(name))
-            .err()
-            .ok_or(EEXIST)?;
+        let index = search_directory_entry(entries, name).err().ok_or(EEXIST)?;
         entries.insert(index, (name.to_vec(), node));
         parent.modified = now;
         parent.changed = now;
@@ -358,9 +381,7 @@ impl PrivateLinuxFilesystem {
         let Contents::Directory { entries, .. } = &mut parent.contents else {
             return Err(ENOTDIR);
         };
-        let index = entries
-            .binary_search_by(|(entry, _)| entry.as_slice().cmp(name))
-            .map_err(|_| ENOENT)?;
+        let index = search_directory_entry(entries, name).map_err(|_| ENOENT)?;
         let (_, node) = entries.remove(index);
         parent.modified = now;
         parent.changed = now;

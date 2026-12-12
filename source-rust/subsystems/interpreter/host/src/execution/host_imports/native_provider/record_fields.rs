@@ -86,6 +86,36 @@ enum SchemaVisit<'declaration> {
     Complete(usize, &'declaration StructuralTypeDeclaration),
 }
 
+fn search_node_by_identity(
+    nodes: &[(StructuralTypeId, usize)],
+    identity: StructuralTypeId,
+) -> Result<usize, usize> {
+    let Some(&(first, _)) = nodes.first() else {
+        return Err(0);
+    };
+    match first.cmp(&identity) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = nodes.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match nodes[last_index].0.cmp(&identity) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(nodes.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match nodes[1..last_index].binary_search_by_key(&identity, |(node_id, _)| *node_id) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 impl Schema {
     fn derive<'types>(
         declaration_for: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
@@ -97,17 +127,19 @@ impl Schema {
         while let Some(visit) = pending.pop() {
             match visit {
                 SchemaVisit::Type(identity) => {
-                    if let Ok(entry_index) = node_index_by_identity
-                        .binary_search_by_key(&identity, |(node_id, _)| *node_id)
-                    {
-                        let existing_node_index = node_index_by_identity[entry_index].1;
-                        if nodes[existing_node_index].shape.is_none() {
-                            return Err(rejection(
-                                "native embedded record has cyclic semantic storage",
-                            ));
-                        }
-                        continue;
-                    }
+                    let insert_index =
+                        match search_node_by_identity(&node_index_by_identity, identity) {
+                            Ok(entry_index) => {
+                                let existing_node_index = node_index_by_identity[entry_index].1;
+                                if nodes[existing_node_index].shape.is_none() {
+                                    return Err(rejection(
+                                        "native embedded record has cyclic semantic storage",
+                                    ));
+                                }
+                                continue;
+                            }
+                            Err(insert_index) => insert_index,
+                        };
                     let declaration = declaration_for(identity)
                         .filter(|declaration| declaration.id == identity)
                         .ok_or_else(|| {
@@ -121,9 +153,6 @@ impl Schema {
                         shape: None,
                         leaves: None,
                     });
-                    let insert_index = node_index_by_identity
-                        .binary_search_by_key(&identity, |(node_id, _)| *node_id)
-                        .unwrap_err();
                     node_index_by_identity.insert(insert_index, (identity, index));
                     pending.push(SchemaVisit::Complete(index, declaration));
                     match &declaration.shape {

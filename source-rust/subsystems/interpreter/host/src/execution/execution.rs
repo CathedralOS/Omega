@@ -435,8 +435,25 @@ fn execute_installed_with_analysis_mode<'program>(
                     }
                 }
             } else {
+                let bounds = component_slots.first().copied().map(|first| {
+                    let last_index = component_slots.len() - 1;
+                    (first, last_index, component_slots[last_index])
+                });
                 for &boundary in &requirements.imports {
-                    if component_slots.binary_search(&boundary).is_err() {
+                    let present = bounds.is_some_and(|(first, last_index, last)| {
+                        if boundary < first || boundary > last {
+                            false
+                        } else if boundary == first || boundary == last {
+                            true
+                        } else if last_index <= 1 {
+                            false
+                        } else {
+                            component_slots[1..last_index]
+                                .binary_search(&boundary)
+                                .is_ok()
+                        }
+                    });
+                    if !present {
                         filtered.push(boundary);
                     }
                 }
