@@ -110,6 +110,19 @@ machine domain_issuance_routes_and_exclusion_test()
     };
     expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
 
+    // A matching provider cannot authorize an unknown kind or absent issuer.
+    routes[0u64] = |di|::IssuanceRouteRow {
+        kind: |di|::ROUTE_BOUNDARY_REQUIREMENT,
+        issuer_declaration_id: 666u32,
+        target_identity: 888u32
+    };
+    expect(!|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    routes[0u64].kind = 255u8;
+    expect(|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+    routes[0u64].kind = |di|::ROUTE_BOUNDARY_REQUIREMENT;
+    routes[0u64].issuer_declaration_id = 0u32;
+    expect(|di|::excludes_machine(m, @routes[..], 1u64, @confs[..], 1u64, @cands[..], 1u64));
+
     // Unrelated route excludes the machine.
     routes[0u64] = |di|::IssuanceRouteRow {
         kind: |di|::ROUTE_EXACT_MACHINE,

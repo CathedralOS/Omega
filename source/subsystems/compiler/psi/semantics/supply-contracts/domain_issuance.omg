@@ -98,40 +98,46 @@ machine provider_candidate_authorizes_step(
 
 // Mirrors `issuer_route_authorizes(module, machine, declaration, route)`.
 public machine issuer_route_authorizes(
-    machine: CheckedMachineDeclRow,
+    declaration: CheckedMachineDeclRow,
     route: IssuanceRouteRow,
-    confs: @[ConformanceRow],
-    confs_len: u64,
-    cands: @[ProviderCandidateRow],
-    cands_len: u64
+    conformances: @[ConformanceRow],
+    conformance_count: u64,
+    candidates: @[ProviderCandidateRow],
+    candidate_count: u64
 ) -> bool
-    requires confs_len <= confs.length
-    requires cands_len <= cands.length
+    requires conformance_count <= conformances.length
+    requires candidate_count <= candidates.length
 {
-    transition route.kind == ROUTE_EXACT_MACHINE {
-        true -> {
-            let direct_ok: bool = route.issuer_declaration_id ==
-            machine.semantic_declaration_id && route.target_identity == machine.callable_evidence_identity;
-            let spec_ok: bool =
-            machine.has_specialization && route.target_identity == machine.template_callable_identity && route.issuer_declaration_id == machine.template_semantic_declaration_id && machine.template_callable_nonempty;
-            direct_ok || spec_ok
-        },
-        false -> {
-            transition route.kind == ROUTE_CHECKED_REQUIREMENT {
-                true -> closed_conformance_authorizes_step(confs, 0u64, confs_len, machine, route.issuer_declaration_id, route.target_identity),
-                false -> {
-                    transition provider_candidate_authorizes_step(
-                            cands,
-                            0u64,
-                            cands_len,
-                            machine.machine_id,
-                            route.issuer_declaration_id,
-                            route.target_identity
-                        ) {
-                        true -> true,
-                        false -> closed_conformance_authorizes_step(confs, 0u64, confs_len, machine, route.issuer_declaration_id, route.target_identity)
-                    }
-                }
+    transition !declaration.has_declaration || declaration.callable_identity == 0u32 || route.issuer_declaration_id == 0u32 || route.target_identity == 0u32 {
+        true -> false,
+        _ -> {
+            transition route.kind {
+                0u8 -> {
+                    let direct: bool = route.issuer_declaration_id == declaration.semantic_declaration_id && route.target_identity == declaration.callable_evidence_identity;
+                    let via_template: bool = declaration.has_specialization && route.target_identity == declaration.template_callable_identity
+                        && route.issuer_declaration_id == declaration.template_semantic_declaration_id && declaration.template_callable_nonempty;
+                    direct || via_template
+                },
+                1u8 ->
+                    closed_conformance_authorizes_step(conformances, 0u64, conformance_count, declaration, route.issuer_declaration_id, route.target_identity),
+                2u8 -> {
+                    provider_candidate_authorizes_step(
+                        candidates,
+                        0u64,
+                        candidate_count,
+                        declaration.machine_id,
+                        route.issuer_declaration_id,
+                        route.target_identity
+                    ) || closed_conformance_authorizes_step(
+                        conformances,
+                        0u64,
+                        conformance_count,
+                        declaration,
+                        route.issuer_declaration_id,
+                        route.target_identity
+                    )
+                },
+                _ -> false
             }
         }
     }

@@ -885,34 +885,33 @@ machine provider_candidate_loop(
 }
 
 public machine issuer_route_authorizes(
-    decl: MachineDecl,
+    declaration: MachineDecl,
     route: IssuanceRoute,
     conformances: @[ConformanceRow],
     candidates: @[ProviderCandidateRow]
 ) -> bool {
-    match route.kind == ROUTE_EXACT_MACHINE {
-        true -> {
-            let direct: bool = route.issuer_decl == decl.semantic_declaration && route.target_identity == decl.evidence_identity;
-            let via_template: bool = decl.has_specialization && route.target_identity == decl.template_callable && route.issuer_decl == decl.template_semantic_decl
-                && decl.template_callable != 0u64;
-            direct || via_template
-        },
-        false ->
-            match route.kind == ROUTE_CHECKED_REQUIREMENT {
-                true -> closed_conformance_loop(conformances, decl, route.issuer_decl, route.target_identity, 0u64),
-                false ->
-                    match route.kind == ROUTE_BOUNDARY_REQUIREMENT {
-                        true ->
-                            provider_candidate_loop(candidates, decl.machine_id, route.issuer_decl, route.target_identity, 0u64) || closed_conformance_loop(
-                                conformances,
-                                decl,
-                                route.issuer_decl,
-                                route.target_identity,
-                                0u64
-                            ),
-                        false -> false
-                    }
+    transition route.issuer_decl == 0u64 || route.target_identity == 0u64 || declaration.callable_identity == 0u64 {
+        true -> false,
+        _ -> {
+            transition route.kind {
+                0u8 -> {
+                    let direct: bool = route.issuer_decl == declaration.semantic_declaration && route.target_identity == declaration.evidence_identity;
+                    let via_template: bool = declaration.has_specialization && route.target_identity == declaration.template_callable && route.issuer_decl == declaration.template_semantic_decl;
+                    direct || via_template
+                },
+                1u8 -> closed_conformance_loop(conformances, declaration, route.issuer_decl, route.target_identity, 0u64),
+                2u8 -> {
+                    provider_candidate_loop(candidates, declaration.machine_id, route.issuer_decl, route.target_identity, 0u64) || closed_conformance_loop(
+                        conformances,
+                        declaration,
+                        route.issuer_decl,
+                        route.target_identity,
+                        0u64
+                    )
+                },
+                _ -> false
             }
+        }
     }
 }
 

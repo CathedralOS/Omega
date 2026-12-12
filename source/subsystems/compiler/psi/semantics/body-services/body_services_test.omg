@@ -254,6 +254,37 @@ public machine test_service_dag_validation_and_reach_propagation()
     require_true(rows[0u64] == 5u64 && rows[1u64] == 5u64 && rows[2u64] == 5u64 && rows[3u64] == 5u64);
 }
 
+public machine test_missing_identities_never_match_an_issuer()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    mutable declaration: |bs|::MachineDecl = |bs|::MachineDecl {
+        machine_id: 7u64,
+        semantic_declaration: 100u64,
+        callable_identity: 0u64,
+        evidence_identity: 0u64,
+        has_specialization: false,
+        template_callable: 0u64,
+        template_semantic_decl: 0u64
+    };
+    mutable route: |bs|::IssuanceRoute = |bs|::IssuanceRoute {
+        kind: |bs|::ROUTE_EXACT_MACHINE,
+        issuer_decl: 100u64,
+        target_identity: 0u64
+    };
+    mutable conformances: [|bs|::ConformanceRow; 1];
+    mutable candidates: [|bs|::ProviderCandidateRow; 1];
+    require_true(!|bs|::issuer_route_authorizes(declaration, route, @conformances[..], @candidates[..]));
+    declaration.callable_identity = 200u64;
+    require_true(!|bs|::issuer_route_authorizes(declaration, route, @conformances[..], @candidates[..]));
+    declaration.evidence_identity = 200u64;
+    route.target_identity = 200u64;
+    require_true(|bs|::issuer_route_authorizes(declaration, route, @conformances[..], @candidates[..]));
+    route.issuer_decl = 0u64;
+    declaration.semantic_declaration = 0u64;
+    require_true(!|bs|::issuer_route_authorizes(declaration, route, @conformances[..], @candidates[..]));
+}
+
 public machine test_domain_issuance_routes()
     satisfies BodyServicesTests::run
     crashes? Trap
