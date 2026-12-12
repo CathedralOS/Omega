@@ -91,60 +91,91 @@ public machine collapse_fixed_ranges(
     }
 }
 
-machine tail_all_inline_loop(
-    inline: [bool; 8],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= 8u64
-    requires idx <= len
-    terminates by len - idx
-{
-    transition (idx < len) {
-        false -> true,
-        true -> {
-            transition (inline[idx]) {
-                false -> false,
-                true -> tail_all_inline_loop(inline, len, idx + 1u64)
-            }
-        }
-    }
+// Typed element steps can leave the current value without crossing an
+// address. Borrow checks distinguish that case from following a referent.
+public data StorageStep [copy] {
+    case Unsupported;
+    case Inline;
+    case ExternalElement;
+    case Referent;
+    case ExternalAddress;
 }
 
-// Mirrors `contents_address_hidden`: given an unknown strict ancestor prefix
-// of length `prefix_len`, determines whether the leaf's address is hidden.
-public machine unknown_prefix_hides_address(
-    leaf_known: bool,
-    ends_with_referent: bool,
-    inline_steps: [bool; 8],
-    steps_len: u64,
-    prefix_len: u64
-) -> bool
-    requires steps_len <= 8u64
-    requires prefix_len <= steps_len
-{
-    transition (leaf_known) {
-        true -> false,
-        false -> {
-            transition (ends_with_referent) {
-                true -> true,
-                false -> {
-                    !tail_all_inline_loop(inline_steps, steps_len, prefix_len)
+public data InlineLayout [copy] {
+    valid: bool;
+    step_count: u64;
+    tail_start: u64;
+    crosses_referent: bool;
+    crosses_other_address: bool;
+}
+
+public machine inline_layout(
+    steps: @[StorageStep]
+) -> InlineLayout {
+    scan(steps, 0u64, 0u64, false, false)
+
+    machine scan(
+        steps: @[StorageStep],
+        index: u64,
+        tail_start: u64,
+        crosses_referent: bool,
+        crosses_other_address: bool
+    ) -> InlineLayout
+        requires tail_start <= index && index <= steps.length
+        terminates by steps.length - index
+    {
+        transition {
+            index == steps.length ->
+                InlineLayout {
+                    valid: true,
+                    step_count: steps.length,
+                    tail_start: tail_start,
+                    crosses_referent: crosses_referent,
+                    crosses_other_address: crosses_other_address
+                },
+            _ -> {
+                let next: u64 = index + 1u64;
+                let step: StorageStep = steps[index];
+                transition {
+                    step == StorageStep::Unsupported ->
+                        InlineLayout {
+                            valid: false,
+                            step_count: steps.length,
+                            tail_start: 0u64,
+                            crosses_referent: false,
+                            crosses_other_address: false
+                        },
+                    step == StorageStep::Inline -> scan(steps, next, tail_start, crosses_referent, crosses_other_address),
+                    step == StorageStep::ExternalElement -> scan(steps, next, next, crosses_referent, crosses_other_address),
+                    step == StorageStep::Referent -> scan(steps, next, next, true, crosses_other_address),
+                    _ -> scan(steps, next, next, crosses_referent, true)
                 }
             }
         }
     }
 }
 
-// Mirrors `access_view_provider_contents` tail validation.
+public machine address_steps_inline(
+    layout: InlineLayout,
+    allow_referents: bool
+) -> bool {
+    layout.valid && !layout.crosses_other_address && (allow_referents || !layout.crosses_referent)
+}
+
+// Reuse one summary for every unknown strict ancestor.
+public machine unknown_prefix_hides_address(
+    leaf_known: bool,
+    ends_with_referent: bool,
+    layout: InlineLayout,
+    prefix_length: u64
+) -> bool {
+    !leaf_known && (ends_with_referent || !layout.valid || prefix_length < layout.tail_start)
+}
+
 public machine access_view_tail_is_inline(
-    inline_steps: [bool; 8],
-    steps_len: u64,
-    boundary_idx: u64,
+    layout: InlineLayout,
+    boundary: u64,
     all_providers_are_access_views: bool
-) -> bool
-    requires steps_len <= 8u64
-    requires boundary_idx < steps_len
-{
-    all_providers_are_access_views && tail_all_inline_loop(inline_steps, steps_len, boundary_idx + 1u64)
+) -> bool {
+    layout.valid && all_providers_are_access_views && boundary < layout.step_count && layout.tail_start <= boundary + 1u64
 }

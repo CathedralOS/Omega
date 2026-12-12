@@ -277,12 +277,7 @@ impl DescriptorStoredEffect {
             steps: self.steps.clone(),
         };
         query.validate(types, root_type)?;
-        if !query.is_symbolic_location()
-            || !query
-                .inline_steps(types, root_type)?
-                .into_iter()
-                .all(|inline| inline)
-        {
+        if !query.is_symbolic_location() || !query.inline_layout(types, root_type)?.is_inline() {
             return None;
         }
         let paths: Vec<_> = DescriptorSlotKind::References

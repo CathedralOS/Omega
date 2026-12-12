@@ -159,23 +159,8 @@ pub(crate) fn incoming_view_query_indexed(
                 .ok_or("the view's original borrowed field cannot be identified")?;
             let path_valid = if allows_reference_steps {
                 query
-                    .inline_steps_indexed(type_index, parameter.structural_type)
-                    .is_some_and(|inline| {
-                        query
-                            .steps
-                            .iter()
-                            .zip(inline)
-                            .all(|(step, is_inline)| match step {
-                                DescriptorContentsStep::Address(segment) => {
-                                    is_inline
-                                        || matches!(
-                                            segment,
-                                            terminal_psi::ResolvedStructuralPathSegment::Referent
-                                        )
-                                }
-                                DescriptorContentsStep::Element { .. } => true,
-                            })
-                    })
+                    .inline_layout_indexed(type_index, parameter.structural_type)
+                    .is_some_and(|layout| layout.address_steps_inline(true))
             } else {
                 crate::projection_stays_in_inline_storage(
                     type_index,
@@ -205,26 +190,10 @@ pub(crate) fn incoming_view_query_indexed(
             query
                 .validate_indexed(type_index, parameter.structural_type)
                 .ok_or("the view's original borrowed field cannot be identified")?;
-            let inline = query
-                .inline_steps_indexed(type_index, parameter.structural_type)
+            let layout = query
+                .inline_layout_indexed(type_index, parameter.structural_type)
                 .ok_or("the view's original borrowed field cannot be identified")?;
-            let address_steps_inline =
-                query
-                    .steps
-                    .iter()
-                    .zip(inline)
-                    .all(|(step, is_inline)| match step {
-                        DescriptorContentsStep::Address(segment) => {
-                            is_inline
-                                || (allows_reference_steps
-                                    && matches!(
-                                        segment,
-                                        terminal_psi::ResolvedStructuralPathSegment::Referent
-                                    ))
-                        }
-                        DescriptorContentsStep::Element { .. } => true,
-                    });
-            if !address_steps_inline {
+            if !layout.address_steps_inline(allows_reference_steps) {
                 return Err("the view's original borrowed field cannot be identified");
             }
             borrowed_query_descriptor_shape(type_index, parameter.structural_type, &query).is_some()

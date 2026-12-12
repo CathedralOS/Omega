@@ -164,8 +164,10 @@ impl<'a> DescriptorAnalysis<'a> {
         )?;
         if !query.is_symbolic_location()
             || query.selected_type_indexed(indexed, parameter.structural_type)? != Some(current)
-            || !matches!(query.inline_steps_indexed(indexed, parameter.structural_type)?.as_slice(),
-                [false, suffix @ ..] if suffix.iter().all(|step| *step))
+            || query
+                .inline_layout_indexed(indexed, parameter.structural_type)?
+                .tail_start
+                != 1
         {
             return None;
         }

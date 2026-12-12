@@ -45,8 +45,8 @@ impl ReturnedStorage {
                 None,
                 |_| None,
             )
-            .and_then(|query| query.inline_steps_indexed(type_index, ty))
-            .is_some_and(|steps| steps.iter().all(|inline| *inline))
+            .and_then(|query| query.inline_layout_indexed(type_index, ty))
+            .is_some_and(|layout| layout.is_inline())
         })
     }
 
@@ -65,8 +65,8 @@ impl ReturnedStorage {
                 None,
                 |_| None,
             )
-            .and_then(|query| query.inline_steps_indexed(type_index, ty))
-            .is_some_and(|steps| steps.iter().all(|inline| *inline))
+            .and_then(|query| query.inline_layout_indexed(type_index, ty))
+            .is_some_and(|layout| layout.is_inline())
         })
     }
 

@@ -91,8 +91,8 @@ impl super::DescriptorMachine {
                 .get(&location.root)
                 .is_some_and(|root_type| {
                     super::DescriptorContentsQuery::from_location(location)
-                        .inline_steps_indexed(type_index, *root_type)
-                        .is_some_and(|steps| !steps.contains(&false))
+                        .inline_layout_indexed(type_index, *root_type)
+                        .is_some_and(|layout| layout.is_inline())
                 })
     }
 }

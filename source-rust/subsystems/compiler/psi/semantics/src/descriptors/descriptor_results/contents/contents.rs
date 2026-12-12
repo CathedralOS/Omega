@@ -285,6 +285,80 @@ fn unknown_payload_transfers_require_the_same_exact_carrier() {
     assert!(indexed(first, true, Some(term)).is_none());
 }
 
+#[cfg(test)]
+#[test]
+fn inline_layout_tracks_the_last_crossing_and_address_permissions() {
+    use DescriptorContentsStep::Address;
+    use DescriptorPathSegment::{Case, Extent, Field, FixedIndex, Referent};
+    use semantic_vocabulary::{StructuralCaseId, StructuralFieldId};
+
+    let root_type = StructuralTypeId::new(1).unwrap();
+    let view = StructuralTypeShape::ElementView {
+        element: root_type,
+        access: None,
+    };
+    let array = StructuralTypeShape::FixedArray {
+        element: root_type,
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    let case = Address(Case(StructuralCaseId::new(1).unwrap()));
+    let field = Address(Field(StructuralFieldId::new(1).unwrap()));
+    let element = DescriptorContentsStep::any_element(root_type);
+    let mut query = DescriptorContentsQuery {
+        root: PlaceId::new(1).unwrap(),
+        steps: Vec::new(),
+    };
+    let classify =
+        |query: &DescriptorContentsQuery| query.inline_layout_with(root_type, |_, _| Some(&view));
+    assert!(classify(&query).unwrap().is_inline());
+    query
+        .steps
+        .extend([element.clone(), case.clone(), field.clone()]);
+    let selected = classify(&query).unwrap();
+    assert_eq!(selected.tail_start, 1);
+    assert!(selected.address_steps_inline(false));
+    assert!(
+        query
+            .inline_layout_with(root_type, |_, _| Some(&array))
+            .unwrap()
+            .is_inline()
+    );
+
+    query
+        .steps
+        .extend([Address(Referent), element, case, field]);
+    let borrowed = classify(&query).unwrap();
+    assert_eq!(borrowed.tail_start, 5);
+    assert!(!borrowed.address_steps_inline(false));
+    assert!(borrowed.address_steps_inline(true));
+    query.steps.push(Address(FixedIndex(0)));
+    let external = classify(&query).unwrap();
+    assert_eq!(external.tail_start, 8);
+    assert!(!external.address_steps_inline(true));
+    query.steps.push(Address(Extent));
+    assert_eq!(classify(&query), None);
+}
+
+/// A suffix stays in the selected value when it starts at or after
+/// `tail_start`. Typed element steps can leave the value without crossing
+/// an address step, so borrow checks track address crossings separately.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct InlineLayout {
+    pub(crate) tail_start: usize,
+    crosses_referent: bool,
+    crosses_other_address: bool,
+}
+
+impl InlineLayout {
+    pub(crate) fn is_inline(self) -> bool {
+        self.tail_start == 0
+    }
+
+    pub(crate) fn address_steps_inline(self, allow_referents: bool) -> bool {
+        !self.crosses_other_address && (allow_referents || !self.crosses_referent)
+    }
+}
+
 impl DescriptorContentsQuery {
     pub(crate) fn selects_inline_slot(&self, location: &DescriptorLocation) -> bool {
         self.root == location.root
@@ -337,8 +411,8 @@ impl DescriptorContentsQuery {
             return true;
         }
         if !self
-            .inline_steps(types, root_type)
-            .is_some_and(|steps| steps.into_iter().all(|inline| inline))
+            .inline_layout(types, root_type)
+            .is_some_and(InlineLayout::is_inline)
         {
             return false;
         }
@@ -375,44 +449,43 @@ impl DescriptorContentsQuery {
         saw_selector
     }
 
-    /// Whether each step stays inside the selected value's own
-    /// storage. A reference, view backing or accessor crosses out.
-    pub(crate) fn inline_steps(
+    /// Summarize where the query crosses into external storage.
+    pub(crate) fn inline_layout(
         &self,
         types: &[StructuralTypeDeclaration],
         root_type: StructuralTypeId,
-    ) -> Option<Vec<bool>> {
-        self.inline_steps_with(root_type, |base, path| {
+    ) -> Option<InlineLayout> {
+        self.inline_layout_with(root_type, |base, path| {
             let container = descriptor_location_type(types, base, path)?;
             Some(&terminal_psi::find_structural_type(types, container)?.shape)
         })
     }
 
-    pub(crate) fn inline_steps_indexed(
+    pub(crate) fn inline_layout_indexed(
         &self,
         types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
         root_type: StructuralTypeId,
-    ) -> Option<Vec<bool>> {
-        self.inline_steps_with(root_type, |base, path| {
+    ) -> Option<InlineLayout> {
+        self.inline_layout_with(root_type, |base, path| {
             let container = types.descriptor_location_type(base, path)?;
             Some(&types.find(container)?.shape)
         })
     }
 
-    fn inline_steps_with<'a>(
+    fn inline_layout_with<'a>(
         &self,
         root_type: StructuralTypeId,
         mut container_shape: impl FnMut(
             StructuralTypeId,
             &[DescriptorPathSegment],
         ) -> Option<&'a StructuralTypeShape>,
-    ) -> Option<Vec<bool>> {
+    ) -> Option<InlineLayout> {
         let mut base = root_type;
         let mut path = Vec::new();
-        let mut inline = Vec::with_capacity(self.steps.len());
-        for step in &self.steps {
+        let mut layout = InlineLayout::default();
+        for (index, step) in self.steps.iter().enumerate() {
             let mut container = || container_shape(base, &path);
-            inline.push(match step {
+            let inline = match step {
                 // Storage coordinates do not establish a scalar
                 // value equation across a change of presentation.
                 DescriptorContentsStep::Address(
@@ -440,7 +513,20 @@ impl DescriptorContentsQuery {
                 DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(_))
                 | DescriptorContentsStep::Element { .. } => container()
                     .is_some_and(|shape| matches!(shape, StructuralTypeShape::FixedArray { .. })),
-            });
+            };
+            if !inline {
+                layout.tail_start = index + 1;
+                match step {
+                    DescriptorContentsStep::Address(DescriptorPathSegment::Referent) => {
+                        layout.crosses_referent = true
+                    }
+                    DescriptorContentsStep::Address(_) => layout.crosses_other_address = true,
+                    DescriptorContentsStep::Element { .. } => {}
+                }
+            }
+            if index + 1 == self.steps.len() {
+                break;
+            }
             match step {
                 DescriptorContentsStep::Address(segment) => path.push(*segment),
                 DescriptorContentsStep::Element { element, .. } => {
@@ -449,7 +535,7 @@ impl DescriptorContentsQuery {
                 }
             }
         }
-        Some(inline)
+        Some(layout)
     }
 
     pub fn exact_location(&self) -> Option<DescriptorLocation> {
@@ -1549,8 +1635,8 @@ pub fn descriptor_leaf_store(
         if let Some(query) = query.filter(|query| {
             query.retains_selector()
                 && query
-                    .inline_steps(types, destination.root_type)
-                    .is_some_and(|steps| steps.iter().all(|inline| *inline))
+                    .inline_layout(types, destination.root_type)
+                    .is_some_and(InlineLayout::is_inline)
         }) {
             transfers
                 .entry_or_default(position)
@@ -1616,8 +1702,8 @@ pub(crate) fn descriptor_leaf_store_indexed(
         if let Some(query) = query.filter(|query| {
             query.retains_selector()
                 && query
-                    .inline_steps_indexed(types, destination.root_type)
-                    .is_some_and(|steps| steps.iter().all(|inline| *inline))
+                    .inline_layout_indexed(types, destination.root_type)
+                    .is_some_and(InlineLayout::is_inline)
         }) {
             transfers
                 .entry_or_default(position)

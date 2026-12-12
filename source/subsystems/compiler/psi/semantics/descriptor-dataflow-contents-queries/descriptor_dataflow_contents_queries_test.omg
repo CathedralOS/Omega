@@ -150,24 +150,55 @@ public machine test_address_hidden_and_access_view_tail()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap
 {
-    let steps_all_inline: [bool; 8] = [true, true, true, true, false, false, false, false];
-    let steps_ref_at_2: [bool; 8] = [true, true, false, true, false, false, false, false];
+    let inside: |ra|::StorageStep = |ra|::StorageStep::Inline;
+    let reference: |ra|::StorageStep = |ra|::StorageStep::Referent;
+    let steps: [|ra|::StorageStep; 11] = [
+        inside,
+        inside,
+        reference,
+        inside,
+        inside,
+        inside,
+        inside,
+        inside,
+        |ra|::StorageStep::ExternalElement,
+        inside,
+        |ra|::StorageStep::ExternalAddress
+    ];
+    let empty: |ra|::InlineLayout = |ra|::inline_layout(@steps[..0u64]);
+    assert_true(empty.valid && empty.tail_start == 0u64);
+    assert_true(!|ra|::access_view_tail_is_inline(empty, 0u64, true));
+    let local: |ra|::InlineLayout = |ra|::inline_layout(@steps[3u64..7u64]);
+    assert_true(local.valid && local.tail_start == 0u64);
+    assert_true(|ra|::unknown_prefix_hides_address(false, true, local, 1u64));
+    assert_true(!|ra|::unknown_prefix_hides_address(false, false, local, 1u64));
 
-    // Known leaf is never hidden
-    assert_true(!|ra|::unknown_prefix_hides_address(true, true, steps_ref_at_2, 4u64, 1u64));
-    // Prefix ending in Referent hides address
-    assert_true(|ra|::unknown_prefix_hides_address(false, true, steps_all_inline, 4u64, 1u64));
-    // Inline record/array tail does not hide address
-    assert_true(!|ra|::unknown_prefix_hides_address(false, false, steps_all_inline, 4u64, 1u64));
-    // Non-inline step at/after prefix_len hides address
-    assert_true(|ra|::unknown_prefix_hides_address(false, false, steps_ref_at_2, 4u64, 1u64));
-    // Non-inline step strictly before prefix_len does not hide address
-    assert_true(!|ra|::unknown_prefix_hides_address(false, false, steps_ref_at_2, 4u64, 3u64));
+    let borrowed: |ra|::InlineLayout = |ra|::inline_layout(@steps[..4u64]);
+    assert_true(!|ra|::unknown_prefix_hides_address(true, true, borrowed, 1u64));
+    assert_true(|ra|::unknown_prefix_hides_address(false, false, borrowed, 1u64));
+    assert_true(!|ra|::unknown_prefix_hides_address(false, false, borrowed, 3u64));
+    assert_true(|ra|::access_view_tail_is_inline(borrowed, 2u64, true));
+    assert_true(!|ra|::access_view_tail_is_inline(borrowed, 2u64, false));
+    assert_true(!|ra|::access_view_tail_is_inline(borrowed, 0u64, true));
+    assert_true(!|ra|::address_steps_inline(borrowed, false));
+    assert_true(|ra|::address_steps_inline(borrowed, true));
 
-    // Access view provider tail check: boundary at index 2 (non-inline), tail [3..4] all inline
-    assert_true(|ra|::access_view_tail_is_inline(steps_ref_at_2, 4u64, 2u64, true));
-    assert_true(!|ra|::access_view_tail_is_inline(steps_ref_at_2, 4u64, 2u64, false));
-    assert_true(!|ra|::access_view_tail_is_inline(steps_ref_at_2, 4u64, 0u64, true));
+    let selected: |ra|::InlineLayout = |ra|::inline_layout(@steps[..10u64]);
+    assert_true(selected.tail_start == 9u64);
+    assert_true(|ra|::unknown_prefix_hides_address(false, false, selected, 8u64));
+    assert_true(!|ra|::unknown_prefix_hides_address(false, false, selected, 9u64));
+    assert_true(!|ra|::access_view_tail_is_inline(selected, 2u64, true));
+    assert_true(|ra|::access_view_tail_is_inline(selected, 8u64, true));
+    assert_true(|ra|::address_steps_inline(selected, true));
+    assert_true(|ra|::address_steps_inline(|ra|::inline_layout(@steps[8u64..10u64]), false));
+    assert_true(!|ra|::address_steps_inline(|ra|::inline_layout(@steps[..]), true));
+
+    let unresolved: [|ra|::StorageStep; 2] = [reference, |ra|::StorageStep::Unsupported];
+    let invalid: |ra|::InlineLayout = |ra|::inline_layout(@unresolved[..]);
+    assert_true(!invalid.valid && !|ra|::address_steps_inline(invalid, true));
+    assert_true(!|ra|::access_view_tail_is_inline(invalid, 0u64, true));
+    assert_true(|ra|::unknown_prefix_hides_address(false, false, invalid, 1u64));
+    assert_true(!|ra|::unknown_prefix_hides_address(true, false, invalid, 1u64));
 }
 
 public machine test_replacement_strength()

@@ -260,12 +260,8 @@ pub fn reference_result_contents(
             if query.exact_location().is_none()
                 && (!declaration.is_copyable()
                     || !query
-                        .inline_steps_indexed(&type_index, parameter.structural_type)
-                        .is_some_and(|inline| {
-                            inline.iter().zip(&query.steps).all(|(inside, step)| {
-                                *inside || matches!(step, DescriptorContentsStep::Element { .. })
-                            })
-                        }))
+                        .inline_layout_indexed(&type_index, parameter.structural_type)
+                        .is_some_and(|layout| layout.address_steps_inline(false)))
             {
                 return Err(
                     "indexed generic contents require a copyable element with a known backing",
