@@ -116,11 +116,18 @@ fn select_provider_candidates(
     ),
     ProviderInstallationError,
 > {
+    if candidates.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let mut selections = Vec::with_capacity(selected.len().min(candidates.len()));
     let mut installed_candidates = Vec::with_capacity(selected.len().min(candidates.len()));
     let mut sorted_candidates: Vec<&terminal_psi::ProviderCandidateConformance> =
         candidates.iter().collect();
-    sorted_candidates.sort_unstable_by_key(|candidate| candidate.boundary);
+    if sorted_candidates.len() > 1
+        && !sorted_candidates.is_sorted_by_key(|candidate| candidate.boundary)
+    {
+        sorted_candidates.sort_unstable_by_key(|candidate| candidate.boundary);
+    }
     let mut selected_rows: Vec<(&str, (&str, &str, &str))> = selected
         .iter()
         .map(|row| {
@@ -134,7 +141,9 @@ fn select_provider_candidates(
             )
         })
         .collect();
-    selected_rows.sort_by_key(|(req, _)| *req);
+    if selected_rows.len() > 1 && !selected_rows.is_sorted_by_key(|(req, _)| *req) {
+        selected_rows.sort_by_key(|(req, _)| *req);
+    }
     for candidates in sorted_candidates.chunk_by(|a, b| a.boundary == b.boundary) {
         let boundary = candidates[0].boundary;
         let requirement_identity = identities.text(candidates[0].requirement_identity);
@@ -147,10 +156,10 @@ fn select_provider_candidates(
         }
         let req_key = requirement_identity.unwrap_or_default();
         let start = selected_rows.partition_point(|(req, _)| *req < req_key);
-        let end = selected_rows.partition_point(|(req, _)| *req <= req_key);
-        if start == end {
+        if start == selected_rows.len() || selected_rows[start].0 != req_key {
             return Err(ProviderInstallationError::MissingSelectedProvider { boundary });
         }
+        let end = start + selected_rows[start..].partition_point(|(req, _)| *req == req_key);
         let matching_selected = &selected_rows[start..end];
         let mut exact = candidates.iter().filter(|candidate| {
             matching_selected

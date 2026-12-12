@@ -20,6 +20,9 @@ pub(crate) fn settle<'execution>(
         NormalizedForeignCallMechanism, NormalizedForeignExecution, NormalizedSystemCallBinding,
     };
     let retained = request.native_bindings;
+    if retained.rows.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let refuse = |reason: String| {
         vec![
             diagnostics::Diagnostic::error(format!("native Build binding admission: {reason}"))
@@ -28,14 +31,16 @@ pub(crate) fn settle<'execution>(
     };
     let mut settlements = Vec::with_capacity(retained.rows.len());
     let mut mechanisms = Vec::with_capacity(retained.rows.len());
-    let mut seen_boundaries = arena::IdSet::default();
-    for row in &retained.rows {
-        if !seen_boundaries.insert(row.boundary) {
-            return Err(refuse("duplicate exact boundary supply".into()));
+    if retained.rows.len() > 1 {
+        let mut seen_boundaries = arena::IdSet::default();
+        for row in &retained.rows {
+            if !seen_boundaries.insert(row.boundary) {
+                return Err(refuse("duplicate exact boundary supply".into()));
+            }
         }
     }
+    let module = input.module();
     for row in &retained.rows {
-        let module = input.module();
         let contract =
             CheckedNativeBinding::admit(row, retained, module, request.profile).map_err(refuse)?;
         let requirement = module
