@@ -1141,3 +1141,56 @@ public machine test_math_field_last_index_cutoff()
     assert_equal_bool(c_tail.has_any, true);
     assert_equal_bool(c_tail.last_index == 2u64, true);
 }
+
+// Descriptor parameter filter skips allocation when no TypeParameterKind::Value parameter exists.
+public machine test_domain_fact_descriptor_param_filter_gate()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+{
+    let empty_flags: [bool; 0] = [];
+    assert_equal_bool(|domain_fact_expressions|::should_build_descriptor_param_filter(@empty_flags[..]), false);
+
+    let type_only: [bool; 3] = [false, false, false];
+    assert_equal_bool(|domain_fact_expressions|::should_build_descriptor_param_filter(@type_only[..]), false);
+
+    let has_value: [bool; 3] = [false, true, false];
+    assert_equal_bool(|domain_fact_expressions|::should_build_descriptor_param_filter(@has_value[..]), true);
+}
+
+// In-place data zero-gate evaluation short-circuits before scanning memberships when decided early.
+public machine test_in_place_data_zero_gate_short_circuit()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+{
+    let variant_gated: |domain_fact_expressions|::ZeroGatePlan = |domain_fact_expressions|::evaluate_data_zero_gate_short_circuit(true, false, true, true, true);
+    assert_equal_bool(variant_gated.zero_gated, true);
+    assert_equal_bool(variant_gated.evaluated_memberships, false);
+
+    let no_facts: |domain_fact_expressions|::ZeroGatePlan = |domain_fact_expressions|::evaluate_data_zero_gate_short_circuit(false, false, false, false, false);
+    assert_equal_bool(no_facts.zero_gated, false);
+    assert_equal_bool(no_facts.evaluated_memberships, false);
+
+    let expr_gated: |domain_fact_expressions|::ZeroGatePlan = |domain_fact_expressions|::evaluate_data_zero_gate_short_circuit(true, true, false, true, true);
+    assert_equal_bool(expr_gated.zero_gated, true);
+    assert_equal_bool(expr_gated.evaluated_memberships, false);
+
+    let membership_gated: |domain_fact_expressions|::ZeroGatePlan = |domain_fact_expressions|::evaluate_data_zero_gate_short_circuit(
+        true,
+        false,
+        false,
+        true,
+        false
+    );
+    assert_equal_bool(membership_gated.zero_gated, true);
+    assert_equal_bool(membership_gated.evaluated_memberships, true);
+
+    let membership_open: |domain_fact_expressions|::ZeroGatePlan = |domain_fact_expressions|::evaluate_data_zero_gate_short_circuit(
+        true,
+        false,
+        false,
+        true,
+        true
+    );
+    assert_equal_bool(membership_open.zero_gated, false);
+    assert_equal_bool(membership_open.evaluated_memberships, true);
+}
