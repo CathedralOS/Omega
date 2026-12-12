@@ -615,6 +615,21 @@ public data SomeTable {
     field_witness_ref: [u16; 4096]; // Per-Member witness/callable/owner ref (GParam idx or DeclId)
 }
 
+// Boolean constants carry either 0, 1, or this unevaluated state. Streamed
+// summaries retain the state even when they cannot retain an initializer.
+public const PENDING_BOOLEAN: u64 = 2;
+
+public machine pending_boolean(
+    source: @[u8],
+    declaration: Decl
+) -> bool {
+    transition {
+        declaration.kind != DECL_CONST || declaration.const_val != PENDING_BOOLEAN -> false,
+        declaration.ret_type_len == 0 -> (declaration.byte_size == 2), // streamed TY_BOOL
+        _ -> (resolve_stream_scalar_ty(source, declaration.ret_type_start, declaration.ret_type_len) == 2)
+    }
+}
+
 public const CONSTF_EVALUATED: u8 = 1;
 public const CONSTF_MATERIALIZABLE: u8 = 2;
 public const CONSTF_NON_HERMETIC: u8 = 4;
@@ -1441,8 +1456,7 @@ public machine reset_access_policies(
     ap.af_count = 0;
     match was_dirty != 0 {
         true -> clear_all_ap(ap, prev_doms, prev_af),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine clear_all_ap(
@@ -1463,8 +1477,7 @@ public machine reset_access_policies(
     {
         transition i <= lim && i < 64 {
             true -> step_a(ap, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_a(
@@ -1505,8 +1518,7 @@ public machine reset_access_policies(
     {
         transition i <= lim && i < 256 {
             true -> step_f(ap, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_f(
@@ -1882,8 +1894,7 @@ public machine reset_act_plans(
     t.count = 0;
     match was_dirty != 0 {
         true -> clear_ap(t, 1, prev),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_ap(
         t: @mutable ActivationPlanTable,
@@ -1895,8 +1906,7 @@ public machine reset_act_plans(
     {
         transition i <= lim && i < 64 {
             true -> step_ap(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_ap(
@@ -1930,8 +1940,7 @@ public machine reset_content_schemas(
     t.count = 0;
     match was_dirty != 0 {
         true -> clear_cs(t, 1, prev),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_cs(
         t: @mutable ContentSchemaTable,
@@ -1943,8 +1952,7 @@ public machine reset_content_schemas(
     {
         transition i <= lim && i < 64 {
             true -> step_cs(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_cs(
@@ -1979,8 +1987,7 @@ public machine reset_entry_stacks(
     t.epoch_count = 0;
     match was_dirty != 0 {
         true -> clear_all(t, prev_r, prev_e),
-        _ -> {
-        }
+        _ -> {}
     };
     machine clear_all(
         t: @mutable EntryStackTable,
@@ -2000,8 +2007,7 @@ public machine reset_entry_stacks(
     {
         transition i <= lim && i < 32 {
             true -> step_r(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_r(
@@ -2034,8 +2040,7 @@ public machine reset_entry_stacks(
     {
         transition i <= lim && i < 64 {
             true -> step_e(t, i, lim),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_e(

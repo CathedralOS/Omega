@@ -641,8 +641,7 @@ public machine refresh_data_layout_with_prov(
                 prog.members[slot].byte_offset = offsets[slot];
                 publish_offsets(prog, offsets, slot + 1, left - 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine has_selected_field(
@@ -793,8 +792,7 @@ public machine refresh_data_layout_with_prov(
                                     _ -> aligned
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         let next_align: u64 = match field.align > frame.align {
                             true -> field.align,
@@ -968,6 +966,22 @@ machine skip_ws_fwd(
     }
 }
 
+public machine evaluate_closed_boolean_initializer(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    providers: @|ptab|::ProviderTable,
+    file: u64,
+    start: u64,
+    length: u64
+) -> |mcor|::ConstEvalRes
+    terminates?
+{
+    transition start < source.length && length > 0 && length <= source.length - start {
+        true -> eval_prov_const_expr(source, program, providers, file, start, start + length, 0, |psi|::TY_BOOL, true, true),
+        _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+    }
+}
+
 public machine evaluate_closed_integer_observation(
     source: @[u8],
     program: @|pops|::ProgramArena,
@@ -1026,7 +1040,9 @@ machine eval_prov_const_expr(
     transition depth < 8 && s < e && e <= src.length {
         true ->
             match {
-                (src[s] >= 48 && src[s] <= 57) || src[s] == 40 -> literal_extent_value(src, prog, s, e, expected_ty),
+                expected_ty == |psi|::TY_BOOL && |lcor|::span_eq(src, s, e - s, "true") -> |mcor|::ConstEvalRes { ok: true, val: 1 },
+                expected_ty == |psi|::TY_BOOL && |lcor|::span_eq(src, s, e - s, "false") -> |mcor|::ConstEvalRes { ok: true, val: 0 },
+                expected_ty != |psi|::TY_BOOL && ((src[s] >= 48 && src[s] <= 57) || src[s] == 40) -> literal_extent_value(src, prog, s, e, expected_ty),
                 permit_calls -> eval_call_const(src, prog, prov, fid, s, e, depth, expected_ty, observing_contract),
                 _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
             },
@@ -1154,8 +1170,11 @@ machine eval_extent_body(
             let callee: |ptab|::Decl = prog.decls[did];
             let file: u64 = |lali|::effective_decl_fid(prog, did, fid);
             let result_type: u16 = |llfp|::resolve_type_in_file(src, prog, file, callee.ret_type_start, callee.ret_type_len);
-            match callee.kind == |arena|::DECL_MACHINE && callee.param_count == 0 && callee.gparam_count == 0 && result_type != |psi|::TY_BOOL
-                    && |psi|::int_bit_width(result_type) > 0 && (expected_ty == |psi|::TY_NONE || expected_ty == result_type) && callee.body_len > 0
+            let carrier_ok: bool = match result_type == |psi|::TY_BOOL {
+                true -> observing_contract && expected_ty == |psi|::TY_BOOL,
+                false -> |psi|::int_bit_width(result_type) > 0 && (expected_ty == |psi|::TY_NONE || expected_ty == result_type)
+            };
+            match callee.kind == |arena|::DECL_MACHINE && callee.param_count == 0 && callee.gparam_count == 0 && carrier_ok && callee.body_len > 0
                     && callee.body_start <= src.length && callee.body_len <= src.length - callee.body_start {
                 true ->
                     eval_prov_const_expr(

@@ -414,29 +414,25 @@ public machine install_import(
                 true -> {
                     prog.proof_import_id = import_handle;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match is_uns {
                 true -> {
                     prog.unsafe_import_id = import_handle;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match is_acc {
                 true -> {
                     prog.access_import_id = import_handle;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match is_atm {
                 true -> {
                     prog.atomic_import_id = import_handle;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         },
@@ -918,8 +914,7 @@ public machine record_decl_term(
 ) {
     transition td.has_term != 0 && did > 0 && did < |arena|::MAX_DECLS {
         true -> do_rec(prog, did, td),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_rec(
         prog: @mutable |pops|::ProgramArena,
@@ -945,8 +940,7 @@ public machine record_decl_effects(
 ) {
     transition eff.op_flags != 0 && did > 0 && did < |arena|::MAX_DECLS {
         true -> do_rec(prog, did, eff),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_rec(
         prog: @mutable |pops|::ProgramArena,
@@ -1302,8 +1296,7 @@ public machine shift_tokens(
 ) {
     transition base > 0 && base <= 1000000000 {
         true -> walk(ts, base, 1),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         ts: @mutable |lex|::TokenStream,
@@ -1321,12 +1314,10 @@ public machine shift_tokens(
                         ts.tokens[i].start = base + s;
                         walk(ts, base, i + 1)
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1354,8 +1345,7 @@ public machine tag_file_entries(
                 prog.imports[i].file_id = fid;
                 tag_imps(prog, fid, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine tag_decls(
@@ -1371,8 +1361,7 @@ public machine tag_file_entries(
                 prog.decls[i].file_id = fid;
                 tag_decls(prog, fid, i + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1962,7 +1951,7 @@ public machine lookup_const_extent(
 ) -> ConstExtentRes {
     let cdid: u64 = lookup_decl_qual_or_scoped(src, prog, prog.mods.active_fid, |arena|::DECL_CONST, ns, nl);
     transition {
-        cdid > 0 && cdid < |arena|::MAX_DECLS -> read_c(prog, cdid),
+        cdid > 0 && cdid < |arena|::MAX_DECLS && !|ptab|::pending_boolean(src, prog.decls[cdid]) -> read_c(prog, cdid),
         nl >= 3 && ns < 1000000000 && nl < 1000000000 && ns <= src.length && nl <= src.length - ns -> try_call_extent(src, prog, ns, ns + nl),
         _ -> ConstExtentRes { ok: false, fixed: false, val: 0 }
     }
@@ -3021,8 +3010,7 @@ public machine close_boundary_parents(
 ) {
     match prog.trait_parent_count > 0 {
         true -> outer(prog, 0),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine outer(
@@ -3037,12 +3025,10 @@ public machine close_boundary_parents(
                 let changed: bool = inner(prog, 1, false);
                 transition changed {
                     true -> outer(prog, pass + 1),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine inner(
@@ -3078,8 +3064,7 @@ public machine close_boundary_parents(
             true -> {
                 prog.effects.boundary_parent_mask[c] = new_m;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         both_b && new_m != old_m
     }
@@ -3229,8 +3214,7 @@ public machine inherit_dom_access_one(
                 true -> {
                     prog.access_policies.has_policy[bit] = 3;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match prog.access_policies.reader_restricted[bit] == 0 && prog.access_policies.reader_restricted[pb] != 0 {
                 true -> {
@@ -3238,8 +3222,7 @@ public machine inherit_dom_access_one(
                     prog.access_policies.reader_first[bit] = prog.access_policies.reader_first[pb];
                     prog.access_policies.reader_count[bit] = prog.access_policies.reader_count[pb];
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match prog.access_policies.writer_restricted[bit] == 0 && prog.access_policies.writer_restricted[pb] != 0 {
                 true -> {
@@ -3247,12 +3230,10 @@ public machine inherit_dom_access_one(
                     prog.access_policies.writer_first[bit] = prog.access_policies.writer_first[pb];
                     prog.access_policies.writer_count[bit] = prog.access_policies.writer_count[pb];
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

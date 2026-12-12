@@ -529,8 +529,7 @@ machine shift_tok_starts(
 {
     transition idx <= ts.count && idx < |lex|::MAX_TOKENS {
         true -> step_sh(ts, base_off, idx),
-        _ -> {
-        }
+        _ -> {}
     }
     machine step_sh(
         ts: @mutable |lex|::TokenStream,
@@ -544,8 +543,7 @@ machine shift_tok_starts(
             true -> {
                 ts.tokens[idx].start = ts.tokens[idx].start + base_off;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         shift_tok_starts(ts, base_off, idx + 1)
     }
@@ -580,8 +578,7 @@ machine lex_decl_body_shifted(
                 let ok: bool = |lex|::lex_slice(src[bs..bs + bl], ts);
                 match ok {
                     true -> shift_tok_starts(ts, bs, 1),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ok
             },
@@ -2521,6 +2518,8 @@ machine lower_selected_const_index_leaf(
     selected.arg_kinds[0] = |arena|::GPARAM_CONST;
     selected.arg_consts[0] = 3;
     |psi|::reset_terminal_machine(ir);
+    // A reset machine starts invalid. Leaf lowering runs inside an active body.
+    ir.ok = true;
     let value: |lcor|::ExprResult = |llfp|::lower_contract_index_sub(@src[..], prog, @clause, 1, 6, owner, 0, 6, @selected, ir);
     require_true(value.val_id > 0 && value.val_id < |psi|::MAX_VALS && value.type_id == |psi|::TY_U64 && ir.ok);
     let def: u64 = match value.val_id > 0 && value.val_id < |psi|::MAX_VALS {
@@ -2533,6 +2532,7 @@ machine lower_selected_const_index_leaf(
     };
     require_true(const_ok);
     |psi|::reset_terminal_machine(ir);
+    ir.ok = true;
     selected.arg_count = 0;
     let missing: |lcor|::ExprResult = |llfp|::lower_contract_index_sub(@src[..], prog, @clause, 1, 6, owner, 0, 6, @selected, ir);
     require_true(missing.val_id == 0 && !ir.ok);
