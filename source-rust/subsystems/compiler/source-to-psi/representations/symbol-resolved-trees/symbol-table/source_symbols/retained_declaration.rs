@@ -43,14 +43,14 @@ impl SourceSpanCandidates {
             names.len(),
         );
         if self.built_for != Some(key) {
-            self.rows = nodes
-                .iter()
-                .filter_map(|(symbol, _)| {
-                    let span = symbols.symbol_source_span(symbol)?.span;
-                    Some((span.start, span.end, symbol))
-                })
-                .collect();
-            self.rows.sort_by_key(|&(start, end, _)| (start, end));
+            self.rows.clear();
+            self.rows.extend(nodes.iter().filter_map(|(symbol, _)| {
+                let span = symbols.symbol_source_span(symbol)?.span;
+                Some((span.start, span.end, symbol))
+            }));
+            if self.rows.len() > 1 && !self.rows.is_sorted_by_key(|&(start, end, _)| (start, end)) {
+                self.rows.sort_by_key(|&(start, end, _)| (start, end));
+            }
             self.built_for = Some(key);
         }
         let first = self

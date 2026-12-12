@@ -170,11 +170,21 @@ impl SymbolTable {
                     .is_none()
             })
             .collect::<Vec<_>>();
-        missing.sort_unstable();
-        missing.dedup();
         if missing.is_empty() {
             return;
         }
+        if missing.len() == 1 {
+            let name = missing[0].to_string();
+            self.append_children(
+                self.root,
+                std::iter::once((SymbolKind::BuiltinType, SymbolNameRef::Borrowed(&name))),
+            );
+            return;
+        }
+        if !missing.is_sorted() {
+            missing.sort_unstable();
+        }
+        missing.dedup();
         let names = missing
             .iter()
             .map(|carrier| carrier.to_string())
