@@ -47,9 +47,11 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
     };
     for row in rows {
         let provenance = metadata.as_ref().map(|m| m.machine_provenance());
+        let path = omega_source::complexity::display_path(module, row.machine);
         let name = provenance
             .and_then(|p| p.exact_name(row.machine))
             .unwrap_or("<generated>");
+        let name = if path.is_empty() { name } else { &path };
         let location = provenance
             .and_then(|p| p.source_span(row.machine))
             .map(|s| format!("{}@{}..{}", s.source_id.0, s.span.start, s.span.end))
@@ -91,7 +93,69 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
                 target.get()
             );
         }
+        let mut sites = Vec::new();
+        if let Some(machine) = module.machine(row.machine) {
+            let mut regions = Vec::new();
+            if let Ok(cycles) = terminal_semantics::control_graph::control_cycle_members(machine) {
+                for cycle in cycles {
+                    if let Some(&first) = cycle.first() {
+                        regions.extend(cycle.into_iter().map(|id| (id, first)));
+                    }
+                }
+                regions.sort_unstable();
+            }
+            for b in &machine.blocks {
+                let region = regions
+                    .binary_search_by_key(&b.id, |r| r.0)
+                    .ok()
+                    .map(|i| regions[i].1);
+                let ids = b
+                    .operations
+                    .iter()
+                    .map(|op| terminal_work::WorkChargeSite::Operation(op.id))
+                    .chain(
+                        b.terminator
+                            .edges()
+                            .map(terminal_work::WorkChargeSite::Edge),
+                    );
+                sites.extend(ids.map(|id| (id, (b.id, region))));
+            }
+            sites.sort_unstable();
+        }
         for block in row.blocks {
+            let ids = block
+                .operations
+                .into_iter()
+                .map(terminal_work::WorkChargeSite::Operation)
+                .chain(
+                    block
+                        .edges
+                        .into_iter()
+                        .map(terminal_work::WorkChargeSite::Edge),
+                );
+            let mut origins: Vec<_> = ids
+                .filter_map(|id| {
+                    sites
+                        .binary_search_by_key(&id, |s| s.0)
+                        .ok()
+                        .map(|i| sites[i].1)
+                })
+                .collect();
+            origins.sort_unstable();
+            origins.dedup();
+            let mut psi = String::new();
+            for (id, cycle) in origins {
+                if !psi.is_empty() {
+                    psi.push(',');
+                }
+                let _ = write!(psi, "b{}", id.get());
+                if let Some(cycle) = cycle {
+                    let _ = write!(psi, "/cycle{}", cycle.get());
+                }
+            }
+            if psi.is_empty() {
+                psi.push_str("unknown");
+            }
             let t = block.transfers;
             let count: u64 = t.stores.iter().sum();
             let distinct = t
@@ -100,7 +164,7 @@ pub(super) fn append(report: &mut String, product: &CompletedProduct) {
             let bytes: u64 = t.stores.iter().enumerate().map(|(i, n)| n << i).sum();
             let _ = write!(
                 report,
-                "\n    b{} +{:#x} loads={:?} stores={:?} store_count={count} store_bytes={bytes} distinct_bytes={distinct} sp_stores={} zero_stores={} zero_backedges={} repeat_candidates={} unclassified={}",
+                "\n    b{} +{:#x} psi={psi} loads={:?} stores={:?} store_count={count} store_bytes={bytes} distinct_bytes={distinct} sp_stores={} zero_stores={} zero_backedges={} repeat_candidates={} unclassified={}",
                 block.block,
                 block.function_offset,
                 t.loads,

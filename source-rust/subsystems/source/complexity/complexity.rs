@@ -47,7 +47,8 @@ impl Failure {
     }
 }
 
-fn display_path(module: &TerminalModule, id: MachineId) -> String {
+/// Qualified callable path from the published Psi declaration, when present.
+pub fn display_path(module: &TerminalModule, id: MachineId) -> String {
     module
         .machine(id)
         .and_then(|machine| machine.declaration.as_ref())

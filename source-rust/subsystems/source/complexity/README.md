@@ -181,3 +181,92 @@ No result certifies elapsed time or discharges a proof obligation.
   records `WorkUsage` under that schedule. Debug spans are optional and
   runtime scalar declarations have IDs, types and qualifications, without
   source parameter names. Keep machine-local IDs in attribution.
+
+## Native memory and measured cases
+
+A dispatcher can reach a loop whose bound is unknown before it reaches
+the helper you changed. After a failed walk, Omega shares the remaining
+analysis steps among the machines in the same published program. Each
+helper starts with its own parameter requirements and fresh analysis
+state. These bounds can overlap. Never add them to estimate the entry.
+The comparison still requests review for incomplete entry evidence.
+
+Use `--machine` to publish the desired product entry. Add `--helper` to
+analyze one machine already in that publication with the full analysis
+budget. Use its qualified path if the short name is ambiguous. The helper
+report assumes one independent invocation. It cannot tell whether the
+dispatcher took that branch. For example, from the repository root run
+
+```sh
+root=source-rust/application/tests/fixtures/complexity/valid/traversal/build.omg
+target/debug/omega source complexity --helper pairs "$root"
+target/debug/omega build --stats --target macos_arm64 --build-dir /tmp/omega-example "$root"
+target/debug/omega source complexity --compare "$root" "$root"
+```
+
+### Reading a build
+
+The native report inspects the published root body. Private adapters have
+separate identities. The entry stack uses the compiler's physical stack
+calculation. Its peak path shows the chain of simultaneously live frames.
+A caller's live bytes at a call exclude the callee. Sibling calls can reuse
+the same space. Hosted frames can add an unknown amount. Frame size and
+the largest local slot describe reservations per invocation. Borrowed view
+parameters refer to storage provided by the caller. These counts cannot
+predict process RSS.
+
+For AArch64, a native block starts at the displayed function-relative
+byte offset. The Psi block list uses emitted source attribution where
+available. A cycle number identifies a member of the corresponding
+control-flow component. It does not establish dominance. Optimizations
+can combine several sites or remove their provenance. Source coordinates
+are source IDs and byte ranges when retained.
+
+Load and store buckets count static instructions transferring 1, 2, 4,
+8, 16 or 32 bytes each. A pair counts once. For example, sixteen 4-byte
+stores and four 16-byte stores both issue 64 bytes per complete pass.
+Only uninterrupted stores at fixed offsets on one unchanged base yield
+a distinct-byte count. Unknown forms are counted separately. An adjacent
+identical store or load written straight back is a review candidate.
+Observable writes may still be necessary. Zero stores use integer zero
+registers. Local backward branches over such a store flag possible
+repetition, including loops inside one lowered operation. The selected
+copy, clear and temporary site counts describe compiler operations. One
+site can expand into many instructions.
+
+### Comparing observations
+
+Batch interpretation with `omega run --inputs inputs --outputs results build.omg`
+adds a program fingerprint and observed conditional edge rows to each
+`*.psi.work.tsv`. A branch row gives machine, Psi block, edge and execution
+count in that order. Use matching fingerprints when looking up sites.
+Native and Psi block numbers are independent.
+
+For native timings, run the comparison without measurements first. Copy
+its tab-separated `pair` line (target, baseline and current Psi fingerprints)
+as the first line of a TSV file. Keep the same roots, selected entry and
+target. Append the header below and one row per distinct workload. This
+illustrative row uses 32 observations per build.
+
+```text
+case	n	a1_ns	b1_ns	b2_ns	a2_ns	a_cycles	b_cycles	a_ref_ns	b_ref_ns	aa1_ns	aa2_ns
+ramp	32	20000	22000	22400	20000	80000	88000	9000	9000	20000	20100
+```
+
+Use equal sample sizes in two passes, baseline then candidate and
+candidate then baseline. Supply each pass's mean elapsed nanoseconds,
+pooled mean cycles for each build, and pooled mean times for an
+unchanged reference workload on each side. The last two fields are
+means from a separate comparison using the same baseline binary on both
+sides. Keep the raw timings and binary identities. The pair line checks
+the declared Psi programs and target only. It cannot authenticate the
+measurements or distinguish compiler versions.
+
+Run `omega source complexity --compare before/build.omg --measurements cases.tsv after/build.omg`.
+The file limit is 4 MiB. A regression requests review even if logical
+work is unchanged. The screen requires a baseline and control of at
+least 10 µs, a control difference below 5%, the same elapsed direction
+in both passes and at least 5% change in that direction in pooled elapsed
+time, cycles and elapsed time divided by reference time. A zero mean
+leaves the case unresolved. These descriptive thresholds give no
+statistical guarantee. Keep sibling inputs separate to see mixed results.

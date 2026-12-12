@@ -21,6 +21,8 @@ pub struct FunctionMemory {
 pub struct BlockMemory {
     pub block: u32,
     pub function_offset: u64,
+    pub operations: Vec<semantic_vocabulary::OperationId>,
+    pub edges: Vec<semantic_vocabulary::EdgeId>,
     pub transfers: Transfers,
 }
 
@@ -40,6 +42,14 @@ impl ObjectArtifact {
             return None;
         }
         let body = self.publication().body().code();
+        let mut sites: Vec<_> = self
+            .semantic_code_attribution()
+            .iter()
+            .filter(|row| row.attribution.byte_count != 0)
+            .collect();
+        let key =
+            |row: &&super::ObjectCodeAttribution| (row.machine, row.attribution.code_offset as u64);
+        sites.sort_unstable_by_key(key);
         let mut rows = Vec::with_capacity(section.functions.len());
         for function in &section.functions {
             let mut blocks = Vec::new();
@@ -48,7 +58,26 @@ impl ObjectArtifact {
                 let end = start.checked_add(usize::try_from(block.byte_count).ok()?)?;
                 let transfers = Transfers::inspect(section.bytes.get(start..end)?)?;
                 if transfers != Transfers::default() {
+                    // Attribution offsets are local to the function even
+                    // when private bodies change its final image offset.
+                    let lo = (function.machine, block.function_offset);
+                    let hi = (
+                        function.machine,
+                        block.function_offset.checked_add(block.byte_count)?,
+                    );
+                    let mut operations = Vec::new();
+                    let mut edges = Vec::new();
+                    for row in &sites[sites.partition_point(|r| key(r) < lo)
+                        ..sites.partition_point(|r| key(r) < hi)]
+                    {
+                        match row.attribution.site {
+                            machine_code::SemanticCodeSite::Operation(id) => operations.push(id),
+                            machine_code::SemanticCodeSite::Edge(id) => edges.push(id),
+                        }
+                    }
                     blocks.push(BlockMemory {
+                        operations,
+                        edges,
                         block: block.block.0,
                         function_offset: block.function_offset,
                         transfers,
