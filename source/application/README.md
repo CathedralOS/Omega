@@ -18,7 +18,7 @@ with two standalone companion applications (`construction/` and `ocreq/`).
 
 `omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]` reads
 portable PSIART v3/v4 envelopes through EOF. The current Omega inspector supports
-a selected scalar machine and its acyclic graph of direct calls. It also reads
+a selected scalar machine and acyclic graphs of direct calls. It also reads
 ordinary Package and SharedLibrary products containing scalar machines and no
 process entry, including empty packages. The reader checks effect-free
 scalar control flow with typed block arguments, jumps, branches and returns.
@@ -28,10 +28,10 @@ booleans or unqualified signed and unsigned integers with fixed widths from 1 to
 a boolean. Wrapping addition preserves the common integer type of its operands.
 The inspector also reads signed and unsigned integer constants. The reader binds each call's arguments and result to its callee's
 checked declaration. It compares every executable call with its authored
-formation, scope call summary and unoptimized behavior record. All machine
-bodies must be reachable when an entry is selected. Without an entry, the
-reader validates every component of the call graph, including disconnected
-exports. The reader checks the
+formation, scope call summary and unoptimized behavior record. A selected
+machine must exist. The reader validates every call graph component, including
+bodies outside the selected machine's call tree and independent library exports.
+Each body's blocks must be reachable from its own entry. The reader checks the
 optimization record, publication declaration owners, semantic fingerprint
 and empty operation evidence roster before printing the program. Other semantic
 shapes, debug companions and nonempty evidence rosters currently return a refusal.

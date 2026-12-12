@@ -751,6 +751,38 @@ public machine test_scalar_leaf_program(
     }
 }
 
+machine check_independent_bodies(
+    bufs: @mutable PublishTestBufs,
+    accepted: bool
+)
+    crashes? Trap
+{
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let used: u64 = published.written;
+    transition published.ok && used > 35 && used <= bufs.artifact.length {
+        true -> {
+            let inspected: |si|::Inspection = |si|::read_with_arguments(
+                @bufs.artifact[0..used],
+                |cm|::default_load_limits(),
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..]
+            );
+            mutable profile: [u8; 122];
+            require_ok(
+                match inspected {
+                    |si|::Inspection::Program { summary } ->
+                        accepted && summary.count == 2 && summary.machines[0].body.operation_count == 1 && summary.machines[1].body.operation_count == 2
+                            && |si|::observation_profile(@summary, @bufs.parameters[..], @mutable profile[..]) == 122 && profile[78] == 2,
+                    |si|::Inspection::UnsupportedShape -> !accepted,
+                    _ -> false
+                }
+            );
+        },
+        _ -> require_ok(false)
+    }
+}
+
 public machine test_canonical_publish_roundtrip(
     bufs: @mutable PublishTestBufs
 )
@@ -902,6 +934,23 @@ public machine test_canonical_publish_roundtrip(
             _ -> false
         }
     );
+
+    // Select the leaf. The caller is outside its call tree, but is still
+    // checked, reported, and bound by the semantic fingerprint.
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 2 };
+    check_independent_bodies(bufs, true);
+    // A disconnected self-call still needs recursion evidence.
+    bufs.input.ops[0].callee = 1;
+    check_independent_bodies(bufs, false);
+    bufs.input.ops[0].callee = 2;
+    // An independent sibling with no calls is also a valid component.
+    let call: |scalar|::ScalarOperation = bufs.input.ops[0];
+    bufs.input.ops[0] = bufs.input.ops[1];
+    bufs.input.arg_count = 0;
+    check_independent_bodies(bufs, true);
+    bufs.input.ops[0] = call;
+    bufs.input.arg_count = 1;
+    bufs.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
 
     // The same direct call in a non-entry block must be reported at the
     // correct block in both the operation table and the behavior record.

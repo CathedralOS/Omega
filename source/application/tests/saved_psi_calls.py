@@ -202,9 +202,6 @@ def check_direct_calls(producer, receiver, root, sources, run, inspected, republ
     inspected(producer, path, expected=None)
     if receiver != producer:
         inspected(receiver, path, expected=1)
-    # Selecting the leaf in a valid acyclic graph leaves the other bodies
-    # unreachable without introducing a cycle or changing any call record.
-    changed("entry-leaves-unreachable-machines", raw, 14, 8, struct.pack("<Q", 4), rust_exit=None)
 
     # Rust accepts each of these genuine named publications. Its v3 envelope
     # carries the same semantic program without the optional v4 provenance
