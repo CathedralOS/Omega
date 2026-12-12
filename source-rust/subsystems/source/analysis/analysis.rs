@@ -10,6 +10,11 @@ use semantic_vocabulary::{BlockId, MachineId, OperationId, StructuralTypeId};
 
 /// Optional display metadata. Rules must work with semantic identities alone.
 pub trait Origins {
+    /// Only a unique logical path can stand in for a captured source identity.
+    fn unique_source_path(&self, _path: &str) -> bool {
+        false
+    }
+
     /// Set only for source products whose ranking obligations the compiler checked.
     fn checked_rankings(&self) -> bool {
         false
@@ -149,7 +154,7 @@ pub fn analyze(
             .then_with(|| left.evidence.cmp(&right.evidence))
             .then_with(|| left.cmp(right))
     });
-    findings.dedup_by(|later, first| duplicate(module, first, later));
+    findings.dedup_by(|later, first| duplicate(module, origins, first, later));
     Ok(Report {
         target: target.target_name().into(),
         config,
@@ -165,7 +170,7 @@ pub fn analyze(
 // A mutually recursive family can publish the same cycle under several
 // entry machines. Keep one representative only when the complete observation
 // agrees, including the site, inferred visit bound and lifetime.
-fn duplicate(module: &Psi, first: &Finding, later: &Finding) -> bool {
+fn duplicate(module: &Psi, origins: &dyn Origins, first: &Finding, later: &Finding) -> bool {
     if first == later {
         return true;
     }
@@ -184,6 +189,16 @@ fn duplicate(module: &Psi, first: &Finding, later: &Finding) -> bool {
         };
         return owner(first.subject_id)
             .is_some_and(|id| !id.is_absent() && Some(id) == owner(later.subject_id));
+    }
+    // A source cycle can be duplicated with different entry bindings. A
+    // matching site and equal evidence (including the semantic element ID
+    // for sparse projections) suffice even when those bindings differ.
+    if first
+        .location
+        .as_ref()
+        .is_some_and(|site| origins.unique_source_path(&site.path))
+    {
+        return true;
     }
     let machine = |id| module.machine(MachineId::new(id)?);
     let (Some(left), Some(right)) = (machine(first.subject_id), machine(later.subject_id)) else {

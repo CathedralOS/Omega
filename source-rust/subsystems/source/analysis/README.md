@@ -13,7 +13,7 @@ omega source analyze build.omg --sparse-access --allocations --details
 omega source analyze --artifact program.psi --target linux_x86_64
 ```
 
-The default view prints up to three examples per rule. Use the same inputs and options for a numbered finding. Numbers are one-based positions in this report. They can change when the program, target, thresholds or selected rules change. No global score compares byte savings with repeated execution. The first semantic ID represents equivalent findings. The tool groups identical layouts of one declaration and identical loop evidence from machines with the same body but different initial jumps. It keeps distinct geometry, locations, visit bounds and lifetimes separate.
+The default view prints up to three examples per rule. Use the same inputs and options for a numbered finding. Numbers are one-based positions in this report. They can change when the program, target, thresholds or selected rules change. No global score compares byte savings with repeated execution. The first semantic ID represents equivalent findings. The tool groups identical layouts of one declaration and identical loop evidence at the same unambiguous source location. Without a unique source path, loop findings can still share a representative if their machines have the same body but different initial jumps. It keeps distinct geometry, locations, visit bounds and lifetimes separate.
 
 | Rule and selection | Defaults | Order within the group |
 | --- | --- | --- |

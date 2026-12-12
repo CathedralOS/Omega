@@ -53,6 +53,10 @@ fn location(site: compiler::InspectionLocation<'_>) -> Option<Location> {
 }
 
 impl Origins for SourceInspection {
+    fn unique_source_path(&self, path: &str) -> bool {
+        self.0.unique_source_path(path)
+    }
+
     fn checked_rankings(&self) -> bool {
         true
     }
@@ -106,6 +110,8 @@ fn transient_origins_refer_to_the_ordinary_psi_module() {
             .expect("nested record");
         let site = inspection.record_location(reading.id).unwrap();
         assert_eq!(site.path, "main.omg");
+        assert!(inspection.unique_source_path(&site.path));
+        assert!(!inspection.unique_source_path("missing.omg"));
         assert_eq!((site.line, site.column), (6, 6));
         assert_eq!(
             inspection.field_name(reading.id, 3).as_deref(),

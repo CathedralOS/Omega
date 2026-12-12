@@ -8,7 +8,8 @@ No application entry ran during analysis.
 
 ## Ordinary compilation
 
-Before edits, the preinstalled compiler (unrecorded revision) emitted Psi
+Before edits, the preinstalled compiler (unrecorded revision, binary
+SHA-256 prefix `6186aca8a711f76b`) emitted Psi
 for the collection sample in 13.224 s at 813 MiB peak RSS, the numerical
 benchmark in 10.666 s at 840 MiB and the generics benchmark in 2.755 s at
 407 MiB. Use the matched builds below for comparisons.
@@ -18,15 +19,45 @@ Use zsh 5.9's `TIMEFMT='%*E %M'` for elapsed seconds and peak MiB,
 run from the same directory and keep output files outside the sources.
 
 ```sh
-time timeout -k 2s 60s omega --emit-psi "$file.psi" "$entry" </dev/null
+time timeout -k 2s 60s env OMEGA_CACHE_DIR="$(mktemp -d)" taskset -c 1 omega --timings --stats --emit-psi "$file.psi" "$entry" </dev/null
 sha256sum "$file.psi"
-time timeout -k 2s 60s omega source analyze --wire "$file.omanalysis" "$entry" --details </dev/null
+time timeout -k 2s 200s omega source analyze --wire "$file.omanalysis" "$entry" --details </dev/null
 wc -c "$file.omanalysis"
 ```
+
+Use a new absolute cache directory per compile. A preliminary comparison
+against one populated cache skipped resolution and typing in the baseline
+while the changed compiler repeated them. The table uses three matched
+pairs per workload, alternating which binary ran first, pinned to CPU 1.
+
+| Workload | Baseline wall s, median (range) | Changed wall s, median (range) | Median peak RSS, MiB before / after | Psi bytes | SHA-256 prefix |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Generics | 3.780 (3.432–5.544) | 4.183 (4.049–11.389) | 319 / 318 | 1,185,434 | `008760eb9bed525c` |
+| Graph | 6.427 (4.717–12.064) | 5.036 (4.744–5.617) | 344 / 350 | 1,586,038 | `eb1269ef022249e0` |
+
+All six outputs per workload had the same SHA-256 digest. Work counters
+matched exactly, including kernel verifications (1,188 and 1,020), join
+preparations (155 and 95) and lowered machines (105 and 95). No invocation
+requested a wire report. On the invalid sample
+`samples/spec/language/array_element_default_domain/invalid_local/build.omg`,
+baseline emission and source analysis both returned 1 with identical
+diagnostics for the unproved postcondition at `main.omg:14:17`. No wire
+file appeared on failure.
+
+A single warm repeat of Generics with each compiler's own populated
+directory skipped resolution and typing in both binaries. The CLI
+reported 232,196 and 230,212 KiB peak RSS respectively and the same
+manifest. Wall medians on fresh directories moved in opposite directions.
+The broad ranges on a shared host do not resolve small regressions.
+Isolation rests on [the call path](origins.md). The data cannot exclude
+changes in binary layout or cache behavior.
 
 ## Inputs and counting
 
 The Omega tree starts at `ca06db0de8b83d5c3eb1c8453f775b03542c4aa4`.
+Measurements used the baseline compiler and the CLI at `0eb906d267a`
+before grouping equivalent findings from shared control cycles. Their
+binary SHA-256 prefixes were `1e4734b4e123f493` and `976cf2957fe6eb49`.
 The other two checkouts were available locally and unchanged.
 
 | Workload | Entry relative to checkout, append `/build.omg` |
@@ -52,6 +83,73 @@ requirements can produce advice. Densities use 1,000 physical lines in
 selected non-toolchain Product sources, including imports. Two roots can
 share dependencies, so summing their results can double-count code.
 
+## Default reports
+
+These are individual source invocations with full detail and binary output.
+Other builds, tests and analysis runs shared the machine and the default
+cache. Membership, Dependency closure and Prism HLS ran at niceness 8.
+Treat the times as observations of end-to-end cost on this host. The count
+triplet gives padding, sparse fields and allocation sites in that order.
+
+| Workload | Lines | Types | Machines | Cycles | Counts | Per 1k lines | Wall s | RSS MiB | Report bytes |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Generics | 234 | 58 | 103 | 36 | 0/0/0 | 0 | 2.205 | 351 | 112 |
+| Collection | 5,369 | 57 | 80 | 12 | 0/0/0 | 0 | 19.970 | 807 | 112 |
+| Numerical | 32,969 | 83 | 510 | 73 | 0/0/0 | 0 | 10.518 | 808 | 112 |
+| Game | 28,103 | 63 | 339 | 32 | 0/0/0 | 0 | 8.959 | 668 | 112 |
+| Interpreter | 43,935 | 260 | 1,196 | 323 | 1/1/0 | 0.046 | 29.635 | 1,064 | 632 |
+| Graph | 2,928 | 36 | 94 | 19 | 0/0/0 | 0 | 2.500 | 451 | 112 |
+| Membership | 658 | 23 | 16 | 10 | 1/0/0 | 1.520 | 5.383 | 431 | 402 |
+| Dependency closure | 1,827 | 45 | 36 | 24 | 1/0/0 | 0.547 | 6.033 | 364 | 388 |
+| Allocation library | 5 | 1 | 0 | 0 | 0/0/0 | 0 | 1.903 | 347 | 112 |
+| Squalr CLI | 229,448 | 1,173 | 12,261 | 2,576 | 3/2/0 | 0.022 | 183.95 | 4,140 | 3,346 |
+| Squalr scanning | 72,410 | 268 | 2,165 | 591 | 0/0/0 | 0 | 31.234 | 1,351 | 112 |
+| Prism frame scaling | 27,868 | 64 | 154 | 13 | 0/0/0 | 0 | 8.543 | 835 | 112 |
+| Prism HLS | 37,851 | 175 | 872 | 124 | 2/0/0 | 0.053 | 31.768 | 957 | 618 |
+
+The initial full compiler run hit the 200-second limit at 4,273 MiB.
+Prism CLI hit the same limit at 5,178 MiB. These runs and the interpreter
+and Squalr CLI runs also had an 8 GiB virtual address limit. Incomplete
+runs count as missing data. All completed default rows above reported
+zero exact duplicates.
+
+The allocation package root published no machines. It provides no evidence
+about callers of generic allocation routines. Squalr scanning succeeded
+from source. On its saved Psi file both the baseline `psi inspect --artifact`
+and the new `source analyze --artifact` refused unresolved structural store
+backing in `seed_each`, block 5, operation 4. This existing admission failure
+prevents a standalone threshold sweep there.
+
+Six default findings were checked manually against their source.
+`MembershipRow`, `GitExactRevisionResult` and HLS `Request` each interleave
+two eight-byte fields and three single bytes. HLS `Object` adds a 16-byte
+span. The first three move from 40 to 24 bytes and the last from 56 to 40.
+The interpreter's `PsiHostRunResult` also moves from 56 to 40 bytes.
+All five have 14 interior and seven trailing padding bytes. The sixth
+observation matches `psi_wire_codec.omg:562`. The reset loop writes only
+the eight-byte `requirement` field in each 1,272-byte provider signature.
+It visits just 32 entries and only runs under a guard. Treat this as a
+likely low-priority suggestion. None of these six observations was false,
+but that does not estimate the value of the suggested changes.
+
+The Squalr CLI review found three consistent padding observations.
+Two request types place presence markers next to their values, which
+keeps related fields together for human readers. Their potential 40- and
+16-byte savings should be weighed against that convention. The third
+record, `ResolverDecodeFrame`, interleaves flags and 64-bit indices.
+The two sparse rows both describe a single 16-entry reset at
+`debugger_service.omg:1823`. Each iteration writes one flag and one
+count in a 102,984-byte element. This is a real direct-access pattern,
+but the short reset is weak evidence for a storage change. The initial
+report counted the same access under two machine entries, leaving one
+redundant recommendation despite zero exact duplicates.
+
+An independent Linux native probe imported the real `MembershipRow` from a
+scratch copy of `membership_inputs.omg`. It used the example below with 32
+elements, one call and `formal_id` at index 31. Putting `formal_id` and
+`domain_id` first reduced the checked array size from 1,280 to 768 bytes
+and ELF writable bytes from 1,328 to 816. Both files were 4,296 bytes.
+
 See the [allocation experiment](allocation.md#native-claim-experiment) for
 a separate measurement of repeated activation requests versus shared storage.
 
@@ -66,6 +164,21 @@ The benchmark console paths alone contributed three of six findings,
 including `ConsoleChunkWrite` in two distinct reports. The default 16-byte
 cutoff avoids this repeated dependency advice at the cost of missing
 smaller array elements.
+
+At the same relaxed thresholds, source analysis of Squalr scanning yielded
+four layout findings and five sparse observations. Manual review traced the
+latter to just **two** loops in `pointer_scan_results.omg` at lines 540
+and 582. Multiple machine entries share the same count-field read. The
+records occupy 32 and 56 bytes, below the default 64-byte minimum.
+The stricter cutoff avoids advice about these small records even though
+the two loops have direct fractions below or equal to 25%. An additional
+run with the initial shared-cycle grouping change (binary SHA-256 prefix
+`b1a9cf3b850fa53f`) gave a byte-identical 2,017-byte report with zero
+duplicates removed. The conservative whole-body comparison did not
+collapse these three redundant rows. No positive allocation site surfaced
+in the completed rows above. Retain the inclusive request threshold until
+larger workloads can calibrate it. The activation fixtures provide separate
+positive evidence.
 
 For example, `enode.omg` in Graph interleaves one byte, four 64-bit fields
 and two bytes. Moving `kind` immediately after `imm` in a scratch copy

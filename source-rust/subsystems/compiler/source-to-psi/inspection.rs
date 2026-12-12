@@ -121,6 +121,21 @@ impl SourceInspection {
         self.location(sources.operations.get(operation)?.authored_span()?)
     }
 
+    pub fn unique_source_path(&self, path: &str) -> bool {
+        let Some(files) = self
+            .accepted()
+            .and_then(|accepted| accepted.source().symbols.source_map())
+        else {
+            return false;
+        };
+        files
+            .selected_files()
+            .filter(|file| files.logical_filename(file.source_id) == Some(Ok(path)))
+            .take(2)
+            .count()
+            == 1
+    }
+
     /// Physical lines in selected user Product files, including dependencies.
     pub fn source_lines(&self) -> Option<u64> {
         let sources = self.accepted()?.source().symbols.source_map()?;
