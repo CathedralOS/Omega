@@ -1,0 +1,379 @@
+// Component function object preparation and shared component container planning.
+// Ported 1:1 from:
+// - `image-emission/src/object/component_object.rs`
+// - `image-emission/src/object/component_shared_image.rs`
+
+public const COMP_OBJ_OK: u32 = 0u32;
+public const COMP_OBJ_ERR_INVALID_SLOT_OR_ENTRY: u32 = 1u32;
+public const COMP_OBJ_ERR_BRIDGE_TARGET_MISMATCH: u32 = 2u32;
+public const COMP_OBJ_ERR_BRIDGE_OFFSET_OVERFLOW: u32 = 3u32;
+public const COMP_OBJ_ERR_BRIDGE_CALL_OFFSET_OVERFLOW: u32 = 4u32;
+public const COMP_OBJ_ERR_MISSING_IDENTITY_REGION: u32 = 5u32;
+public const COMP_OBJ_ERR_STACK_DEMAND_OVERFLOW: u32 = 6u32;
+
+public const OBJECT_FORMAT_ELF: u32 = 1u32;
+public const OBJECT_FORMAT_MACHO: u32 = 2u32;
+public const OBJECT_FORMAT_COFF: u32 = 3u32;
+public const OBJECT_FORMAT_WASM_MODULE: u32 = 4u32;
+public const OBJECT_FORMAT_WASM_COMPONENT: u32 = 5u32;
+
+public const CONTAINER_UNSUPPORTED: u32 = 0u32;
+public const CONTAINER_ELF: u32 = 1u32;
+public const CONTAINER_MACHO: u32 = 2u32;
+public const CONTAINER_PE: u32 = 3u32;
+
+public const EXPORT_SYMBOL_LEN: u64 = 77u64;
+
+public data ExecutableRegionSpan [copy] {
+    section_offset: u64;
+    byte_count: u64;
+}
+
+public data ComponentPrepareInput [copy] {
+    slot_commitment: [u8; 32];
+    has_hosted_receiver_binding: bool;
+    has_physical_entry_binding: bool;
+    private_function_count: u64;
+    body_target_id: u32;
+    body_text_len: u64;
+    body_entry_offset: u64;
+    body_entry_size: u64;
+    has_entry_bridge: bool;
+    bridge_target_id: u32;
+    bridge_byte_len: u64;
+    bridge_call_relocation_offset: u64;
+}
+
+public data ComponentPreparePlan [copy] {
+    status: u32;
+    export_offset: u64;
+    export_size: u64;
+    call_relocation_offset: u64;
+    matched_existing_region: bool;
+    matched_region_index: u64;
+    append_compiler_region: bool;
+}
+
+public data ComponentStackDemandResult [copy] {
+    status: u32;
+    demand_bytes: u64;
+    stack_alignment: u32;
+}
+
+machine hex_nibble(
+    nibble: u8
+) -> u8
+    requires nibble < 16u8
+{
+    match nibble < 10u8 {
+        true -> 48u8 + nibble,
+        false -> 87u8 + nibble
+    }
+}
+
+// Mirrors `component_object.rs::component_export_symbol`:
+// `"__omega_slot_"` (13 bytes) + 64 lowercase hex characters = 77 bytes.
+public machine component_export_symbol(
+    commitment: @[u8; 32],
+    out_bytes: @mutable [u8; 77]
+) {
+    // "__omega_slot_"
+    out_bytes[0u64] = 95u8;
+    out_bytes[1u64] = 95u8;
+    out_bytes[2u64] = 111u8;
+    out_bytes[3u64] = 109u8;
+    out_bytes[4u64] = 101u8;
+    out_bytes[5u64] = 103u8;
+    out_bytes[6u64] = 97u8;
+    out_bytes[7u64] = 95u8;
+    out_bytes[8u64] = 115u8;
+    out_bytes[9u64] = 108u8;
+    out_bytes[10u64] = 111u8;
+    out_bytes[11u64] = 116u8;
+    out_bytes[12u64] = 95u8;
+    write_hex(commitment, out_bytes, 0u64);
+
+    machine write_hex(
+        commitment: @[u8; 32],
+        out_bytes: @mutable [u8; 77],
+        byte_index: u64
+    )
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> {
+            },
+            true -> {
+                let raw_byte: u8 = commitment[byte_index];
+                let high_nibble: u8 = (raw_byte >> 4u8) & 15u8;
+                let low_nibble: u8 = raw_byte & 15u8;
+                let output_offset: u64 = 13u64 + byte_index * 2u64;
+                out_bytes[output_offset] = hex_nibble(high_nibble);
+                out_bytes[output_offset + 1u64] = hex_nibble(low_nibble);
+                write_hex(commitment, out_bytes, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine slot_commitment_is_zero(
+    commitment: @[u8; 32]
+) -> bool {
+    scan(commitment, 0u64)
+
+    machine scan(
+        commitment: @[u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            false -> true,
+            true -> {
+                transition commitment[byte_index] != 0u8 {
+                    true -> false,
+                    false -> scan(commitment, byte_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine find_matching_region(
+    regions: @[ExecutableRegionSpan],
+    section_offset: u64,
+    byte_count: u64
+) -> u64 {
+    scan(regions, 0u64, section_offset, byte_count)
+
+    machine scan(
+        regions: @[ExecutableRegionSpan],
+        region_index: u64,
+        section_offset: u64,
+        byte_count: u64
+    ) -> u64
+        requires region_index <= regions.length
+        terminates by regions.length - region_index
+    {
+        transition region_index < regions.length {
+            false -> regions.length,
+            true -> {
+                let row: ExecutableRegionSpan = regions[region_index];
+                transition row.section_offset == section_offset && row.byte_count == byte_count {
+                    true -> region_index,
+                    false -> scan(regions, region_index + 1u64, section_offset, byte_count)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `component_object.rs::prepare_component_function_image`.
+public machine prepare_component_function_plan(
+    input: @ComponentPrepareInput,
+    regions: @[ExecutableRegionSpan]
+) -> ComponentPreparePlan {
+    let invalid_slot_or_entry: bool = slot_commitment_is_zero(@input.slot_commitment) || input.has_hosted_receiver_binding || input.has_physical_entry_binding
+        || input.private_function_count != 0u64;
+    transition invalid_slot_or_entry {
+        true ->
+            ComponentPreparePlan {
+                status: COMP_OBJ_ERR_INVALID_SLOT_OR_ENTRY,
+                export_offset: 0u64,
+                export_size: 0u64,
+                call_relocation_offset: 0u64,
+                matched_existing_region: false,
+                matched_region_index: 0u64,
+                append_compiler_region: false
+            },
+        false -> {
+            transition input.has_entry_bridge {
+                false -> {
+                    let found: u64 = find_matching_region(regions, input.body_entry_offset, input.body_entry_size);
+                    match found < regions.length {
+                        true ->
+                            ComponentPreparePlan {
+                                status: COMP_OBJ_OK,
+                                export_offset: input.body_entry_offset,
+                                export_size: input.body_entry_size,
+                                call_relocation_offset: 0u64,
+                                matched_existing_region: true,
+                                matched_region_index: found,
+                                append_compiler_region: false
+                            },
+                        false ->
+                            ComponentPreparePlan {
+                                status: COMP_OBJ_ERR_MISSING_IDENTITY_REGION,
+                                export_offset: 0u64,
+                                export_size: 0u64,
+                                call_relocation_offset: 0u64,
+                                matched_existing_region: false,
+                                matched_region_index: 0u64,
+                                append_compiler_region: false
+                            }
+                    }
+                },
+                true -> {
+                    transition input.bridge_target_id != input.body_target_id {
+                        true ->
+                            ComponentPreparePlan {
+                                status: COMP_OBJ_ERR_BRIDGE_TARGET_MISMATCH,
+                                export_offset: 0u64,
+                                export_size: 0u64,
+                                call_relocation_offset: 0u64,
+                                matched_existing_region: false,
+                                matched_region_index: 0u64,
+                                append_compiler_region: false
+                            },
+                        false -> {
+                            transition input.body_text_len <= 18446744073709551615u64 - 15u64 {
+                                false ->
+                                    ComponentPreparePlan {
+                                        status: COMP_OBJ_ERR_BRIDGE_OFFSET_OVERFLOW,
+                                        export_offset: 0u64,
+                                        export_size: 0u64,
+                                        call_relocation_offset: 0u64,
+                                        matched_existing_region: false,
+                                        matched_region_index: 0u64,
+                                        append_compiler_region: false
+                                    },
+                                true -> {
+                                    let bridge_offset: u64 = (input.body_text_len + 15u64) & 18446744073709551600u64;
+                                    transition bridge_offset <= 18446744073709551615u64 - input.bridge_call_relocation_offset {
+                                        false ->
+                                            ComponentPreparePlan {
+                                                status: COMP_OBJ_ERR_BRIDGE_CALL_OFFSET_OVERFLOW,
+                                                export_offset: 0u64,
+                                                export_size: 0u64,
+                                                call_relocation_offset: 0u64,
+                                                matched_existing_region: false,
+                                                matched_region_index: 0u64,
+                                                append_compiler_region: false
+                                            },
+                                        true -> {
+                                            let call_offset: u64 = bridge_offset + input.bridge_call_relocation_offset;
+                                            let found: u64 = find_matching_region(regions, bridge_offset, input.bridge_byte_len);
+                                            match found < regions.length {
+                                                true ->
+                                                    ComponentPreparePlan {
+                                                        status: COMP_OBJ_OK,
+                                                        export_offset: bridge_offset,
+                                                        export_size: input.bridge_byte_len,
+                                                        call_relocation_offset: call_offset,
+                                                        matched_existing_region: true,
+                                                        matched_region_index: found,
+                                                        append_compiler_region: false
+                                                    },
+                                                false ->
+                                                    ComponentPreparePlan {
+                                                        status: COMP_OBJ_OK,
+                                                        export_offset: bridge_offset,
+                                                        export_size: input.bridge_byte_len,
+                                                        call_relocation_offset: call_offset,
+                                                        matched_existing_region: false,
+                                                        matched_region_index: 0u64,
+                                                        append_compiler_region: true
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine max_u32(
+    left: u32,
+    right: u32
+) -> u32 {
+    match left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+// Mirrors `component_shared_image.rs::ComponentSharedImage::stack_demand`.
+public machine component_shared_stack_demand(
+    base_demand_bytes: u64,
+    base_alignment: u32,
+    has_entry_bridge: bool,
+    bridge_frame_bytes: u32,
+    bridge_call_stack_bias: u32,
+    bridge_inbound_alignment: u16,
+    bridge_internal_alignment: u16
+) -> ComponentStackDemandResult {
+    match has_entry_bridge {
+        false -> ComponentStackDemandResult {
+                status: COMP_OBJ_OK,
+                demand_bytes: base_demand_bytes,
+                stack_alignment: base_alignment
+            },
+        true -> {
+            let align_step: u32 = max_u32(base_alignment, bridge_inbound_alignment as u32);
+            let final_alignment: u32 = max_u32(align_step, bridge_internal_alignment as u32);
+            let entry_cost: u64 = (bridge_frame_bytes as u64) + (bridge_call_stack_bias as u64);
+            match base_demand_bytes <= 18446744073709551615u64 - entry_cost {
+                false -> ComponentStackDemandResult {
+                        status: COMP_OBJ_ERR_STACK_DEMAND_OVERFLOW,
+                        demand_bytes: 0u64,
+                        stack_alignment: 0u32
+                    },
+                true -> {
+                    let raw_total: u64 = base_demand_bytes + entry_cost;
+                    let align_u64: u64 = final_alignment as u64;
+                    match align_u64 > 1u64 {
+                        false -> ComponentStackDemandResult {
+                                status: COMP_OBJ_OK,
+                                demand_bytes: raw_total,
+                                stack_alignment: final_alignment
+                            },
+                        true -> {
+                            let rem: u64 = raw_total % align_u64;
+                            let pad: u64 = match rem == 0u64 {
+                                true -> 0u64,
+                                false -> align_u64 - rem
+                            };
+                            match raw_total <= 18446744073709551615u64 - pad {
+                                false -> ComponentStackDemandResult {
+                                        status: COMP_OBJ_ERR_STACK_DEMAND_OVERFLOW,
+                                        demand_bytes: 0u64,
+                                        stack_alignment: 0u32
+                                    },
+                                true -> ComponentStackDemandResult {
+                                        status: COMP_OBJ_OK,
+                                        demand_bytes: raw_total + pad,
+                                        stack_alignment: final_alignment
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `component_shared_image.rs::emit_foreign_shared_library_container` format dispatch.
+public machine select_shared_container_format(
+    object_format: u32
+) -> u32 {
+    match object_format == OBJECT_FORMAT_ELF {
+        true -> CONTAINER_ELF,
+        false ->
+            match object_format == OBJECT_FORMAT_MACHO {
+                true -> CONTAINER_MACHO,
+                false ->
+                    match object_format == OBJECT_FORMAT_COFF {
+                        true -> CONTAINER_PE,
+                        false -> CONTAINER_UNSUPPORTED
+                    }
+            }
+    }
+}

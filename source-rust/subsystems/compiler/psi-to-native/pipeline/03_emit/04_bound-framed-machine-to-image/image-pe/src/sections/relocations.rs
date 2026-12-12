@@ -30,7 +30,9 @@ pub(crate) fn build_base_relocations(
     if rvas.is_empty() {
         return BaseRelocations { bytes: Vec::new() };
     }
-    rvas.sort_unstable();
+    if !rvas.is_sorted() {
+        rvas.sort_unstable();
+    }
 
     let mut bytes = Vec::with_capacity(rvas.len() * 2 + 8);
     let mut index = 0;

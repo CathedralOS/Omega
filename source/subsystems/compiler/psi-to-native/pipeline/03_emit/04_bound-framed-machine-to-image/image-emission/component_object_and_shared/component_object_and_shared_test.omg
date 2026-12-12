@@ -1,0 +1,250 @@
+use component_object_and_shared.omg as cos;
+
+public trait ComponentObjectAndSharedTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine nonzero_commitment(
+) -> [u8; 32] {
+    [
+        10u8,
+        255u8,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        16u8,
+        32u8,
+        48u8,
+        64u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        171u8
+    ]
+}
+
+machine zero_commitment(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+public machine test_component_export_symbol_and_prepare_plan()
+    satisfies ComponentObjectAndSharedTests::run
+    crashes? Trap
+{
+    let commit: [u8; 32] = nonzero_commitment();
+    let zeros: [u8; 32] = zero_commitment();
+    require_true(!|cos|::slot_commitment_is_zero(@commit));
+    require_true(|cos|::slot_commitment_is_zero(@zeros));
+
+    mutable sym: [u8; 77] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    |cos|::component_export_symbol(@commit, @mutable sym);
+    // Prefix "__omega_slot_" + byte 0 = 0x0a ("0a"), byte 1 = 0xff ("ff"), byte 31 = 0xab ("ab").
+    require_true(sym[0u64] == 95u8 && sym[1u64] == 95u8 && sym[2u64] == 111u8 && sym[12u64] == 95u8);
+    require_true(sym[13u64] == 48u8 && sym[14u64] == 97u8);
+    require_true(sym[15u64] == 102u8 && sym[16u64] == 102u8);
+    require_true(sym[75u64] == 97u8 && sym[76u64] == 98u8);
+
+    let regions: [|cos|::ExecutableRegionSpan; 1] = [|cos|::ExecutableRegionSpan { section_offset: 0u64, byte_count: 20u64 }];
+
+    // 1. Identity entry matches existing body region.
+    mutable input: |cos|::ComponentPrepareInput = |cos|::ComponentPrepareInput {
+        slot_commitment: commit,
+        has_hosted_receiver_binding: false,
+        has_physical_entry_binding: false,
+        private_function_count: 0u64,
+        body_target_id: 1u32,
+        body_text_len: 20u64,
+        body_entry_offset: 0u64,
+        body_entry_size: 20u64,
+        has_entry_bridge: false,
+        bridge_target_id: 1u32,
+        bridge_byte_len: 12u64,
+        bridge_call_relocation_offset: 4u64
+    };
+    let plan_id: |cos|::ComponentPreparePlan = |cos|::prepare_component_function_plan(@input, @regions[..]);
+    require_true(plan_id.status == |cos|::COMP_OBJ_OK && plan_id.matched_existing_region && plan_id.matched_region_index == 0u64 && !plan_id.append_compiler_region);
+
+    // 2. Entry bridge aligns text_len=20 up to 32, sets call_relocation_offset = 32 + 4 = 36, appends compiler region.
+    input.has_entry_bridge = true;
+    let plan_bridge: |cos|::ComponentPreparePlan = |cos|::prepare_component_function_plan(@input, @regions[..]);
+    require_true(plan_bridge.status == |cos|::COMP_OBJ_OK && plan_bridge.export_offset == 32u64 && plan_bridge.export_size == 12u64 && plan_bridge.call_relocation_offset == 36u64
+        && !plan_bridge.matched_existing_region && plan_bridge.append_compiler_region);
+
+    // 3. Bridge target mismatch is refused.
+    input.bridge_target_id = 2u32;
+    require_true(|cos|::prepare_component_function_plan(@input, @regions[..]).status == |cos|::COMP_OBJ_ERR_BRIDGE_TARGET_MISMATCH);
+    input.bridge_target_id = 1u32;
+
+    // 4. Zero slot commitment is refused.
+    input.slot_commitment = zeros;
+    require_true(|cos|::prepare_component_function_plan(@input, @regions[..]).status == |cos|::COMP_OBJ_ERR_INVALID_SLOT_OR_ENTRY);
+}
+
+public machine test_component_shared_stack_demand_and_container_dispatch()
+    satisfies ComponentObjectAndSharedTests::run
+    crashes? Trap
+{
+    let base_only: |cos|::ComponentStackDemandResult = |cos|::component_shared_stack_demand(64u64, 16u32, false, 32u32, 8u32, 16u16, 16u16);
+    require_true(base_only.status == |cos|::COMP_OBJ_OK && base_only.demand_bytes == 64u64 && base_only.stack_alignment == 16u32);
+
+    // Bridge adds 24 + 8 = 32 bytes with max alignment 32 -> 64 + 32 = 96 (already 32-aligned).
+    let with_bridge: |cos|::ComponentStackDemandResult = |cos|::component_shared_stack_demand(64u64, 16u32, true, 24u32, 8u32, 32u16, 16u16);
+    require_true(with_bridge.status == |cos|::COMP_OBJ_OK && with_bridge.demand_bytes == 96u64 && with_bridge.stack_alignment == 32u32);
+
+    // Unaligned sum rounds up to alignment: 64 + 8 + 0 = 72 -> 80 (16-aligned).
+    let rounded: |cos|::ComponentStackDemandResult = |cos|::component_shared_stack_demand(64u64, 16u32, true, 8u32, 0u32, 16u16, 16u16);
+    require_true(rounded.status == |cos|::COMP_OBJ_OK && rounded.demand_bytes == 80u64 && rounded.stack_alignment == 16u32);
+
+    // Container format dispatch.
+    require_true(|cos|::select_shared_container_format(|cos|::OBJECT_FORMAT_ELF) == |cos|::CONTAINER_ELF);
+    require_true(|cos|::select_shared_container_format(|cos|::OBJECT_FORMAT_MACHO) == |cos|::CONTAINER_MACHO);
+    require_true(|cos|::select_shared_container_format(|cos|::OBJECT_FORMAT_COFF) == |cos|::CONTAINER_PE);
+    require_true(|cos|::select_shared_container_format(|cos|::OBJECT_FORMAT_WASM_MODULE) == |cos|::CONTAINER_UNSUPPORTED);
+    require_true(|cos|::select_shared_container_format(|cos|::OBJECT_FORMAT_WASM_COMPONENT) == |cos|::CONTAINER_UNSUPPORTED);
+}

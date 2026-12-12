@@ -174,7 +174,9 @@ fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>
         }
     }
     for frame in &mut frames {
-        frame.saved.sort_unstable();
+        if !frame.saved.is_sorted() {
+            frame.saved.sort_unstable();
+        }
         if frame.saved.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(format!(
                 "x64 function at {:#x} restores one register twice",
@@ -358,7 +360,9 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
         }
         let prologue = arm64_codes(codes, 0)?;
         let mut saved = prologue.saved;
-        saved.sort_unstable();
+        if !saved.is_sorted() {
+            saved.sort_unstable();
+        }
         if saved.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(format!(
                 "ARM64 function at {begin:#x} restores one register twice"
@@ -373,7 +377,9 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
             }
             // An epilogue undoes the same frame the prologue built.
             let mut epilogue = arm64_codes(codes, index)?;
-            epilogue.saved.sort_unstable();
+            if !epilogue.saved.is_sorted() {
+                epilogue.saved.sort_unstable();
+            }
             if epilogue.frame_bytes != prologue.frame_bytes || epilogue.saved != saved {
                 return Err(format!(
                     "ARM64 epilogue at {:#x} undoes a different frame than the prologue",

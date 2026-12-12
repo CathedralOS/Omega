@@ -86,7 +86,9 @@ pub(crate) fn build_unwind_tables(
             frame: &unwind.frame,
         });
     }
-    functions.sort_unstable_by_key(|function| function.begin);
+    if !functions.is_sorted_by_key(|function| function.begin) {
+        functions.sort_unstable_by_key(|function| function.begin);
+    }
     if functions
         .windows(2)
         .any(|pair| pair[0].end > pair[1].begin || pair[0].begin == pair[1].begin)
