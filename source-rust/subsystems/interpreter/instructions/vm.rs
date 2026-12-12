@@ -383,7 +383,7 @@ impl CompiledProgram {
                 overflow_machine_map.push((m.id, idx));
             }
         }
-        if overflow_machine_map.len() > 1 {
+        if overflow_machine_map.len() > 1 && !overflow_machine_map.is_sorted_by_key(|&(id, _)| id) {
             overflow_machine_map.sort_unstable_by_key(|&(id, _)| id);
         }
 
@@ -571,8 +571,12 @@ impl CompiledProgram {
                             );
                         }
                     }
-                    retire.sort_unstable();
-                    retire.dedup();
+                    if retire.len() > 1 && !retire.windows(2).all(|pair| pair[0] < pair[1]) {
+                        if !retire.is_sorted() {
+                            retire.sort_unstable();
+                        }
+                        retire.dedup();
+                    }
                     Some(retire.into_boxed_slice())
                 })
                 .collect()
@@ -649,6 +653,20 @@ impl CompiledProgram {
             && idx != u32::MAX
         {
             return Some(idx as usize);
+        }
+        let &(first, first_idx) = self.overflow_machine_map.first()?;
+        if id < first {
+            return None;
+        }
+        if id == first {
+            return Some(first_idx);
+        }
+        let &(last, last_idx) = self.overflow_machine_map.last()?;
+        if id > last {
+            return None;
+        }
+        if id == last {
+            return Some(last_idx);
         }
         self.overflow_machine_map
             .binary_search_by_key(&id, |&(candidate, _)| candidate)
@@ -2276,8 +2294,15 @@ impl TerminalExecution<'_> {
         }
         if !edge.retire_places.is_empty() {
             if self.structural_values.len() < edge.retire_places.len() {
-                self.structural_values
-                    .retain(|place, _| edge.retire_places.binary_search(place).is_err());
+                let first_retire = edge.retire_places[0];
+                let last_retire = edge.retire_places[edge.retire_places.len() - 1];
+                self.structural_values.retain(|place, _| {
+                    *place < first_retire
+                        || *place > last_retire
+                        || (*place != first_retire
+                            && *place != last_retire
+                            && edge.retire_places.binary_search(place).is_err())
+                });
             } else {
                 for &place in edge.retire_places.iter() {
                     self.structural_values.remove(&place);
