@@ -82,6 +82,7 @@ mod error {
 
 pub use error::AbstractInputError;
 
+use operation_evidence::value_ranges::SealedIndexOrder;
 use optimization_unit::{AcceptedObligationFact, PsiOptimizationUnit};
 use verified_optimization_input::VerifiedPsiOptimizationInput;
 
@@ -99,8 +100,7 @@ fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
     }
 }
 
-/// Builds the optimization unit for target lowering and returns the unchanged
-/// plan paired with its lowering facts.
+/// Builds the optimization unit and carries validated site facts in the plan.
 pub(crate) fn admit_abstract_body(
     input: VerifiedPsiOptimizationInput,
     target: target::NativeTarget,
@@ -118,12 +118,14 @@ pub(crate) fn admit_abstract_body(
         .authorization()
         .authorized()
         .map_err(|_| AbstractInputError::ProducerTrustRequired)?;
-    let mut unit = build_unit(
+    let (mut unit, index_orders) = build_unit(
         &input,
         target,
         terminal_work::WorkSchedule::CURRENT.identity(),
     )?;
     let (mut plan, lowering_facts) = input.into_plan_and_lowering_facts();
+    plan.proved_value_ranges
+        .set_sealed_index_orders(index_orders);
     if !selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion) {
         plan.structural_types = plan
             .structural_types
@@ -146,7 +148,7 @@ fn build_unit(
     input: &VerifiedPsiOptimizationInput,
     target: target::NativeTarget,
     work_schedule: semantic_vocabulary::WorkScheduleIdentity,
-) -> Result<PsiOptimizationUnit, AbstractInputError> {
+) -> Result<(PsiOptimizationUnit, Vec<SealedIndexOrder>), AbstractInputError> {
     let mut seed = input.reconstruct_unit(work_schedule)?;
     let context = input.context();
     optimization_unit::attach_verified_module_context(&mut seed, context.module())
@@ -160,16 +162,18 @@ fn build_unit(
         _ => terminal_codec::EvidenceSealValidator::new(module, seals),
     };
     validator.precheck_intact();
-    let facts = source_checked_obligation_facts(&seed, module, seals, target, validator)?;
+    let CheckedObligations {
+        facts,
+        index_orders,
+    } = source_checked_obligation_facts(&seed, module, seals, target, validator)?;
     if std::env::var_os("OMEGA_PROOF_MEASUREMENTS").is_some() {
         eprint!(
             "{}",
             product_obligation_census(context.module(), &facts, seals.len())
         );
     }
-    Ok(optimization_unit::attach_accepted_obligation_facts(
-        seed, facts,
-    )?)
+    let unit = optimization_unit::attach_accepted_obligation_facts(seed, facts)?;
+    Ok((unit, index_orders))
 }
 
 /// Prints a per-operation census of accepted checks and how many carry proof
@@ -250,18 +254,23 @@ fn product_obligation_census(
     census
 }
 
+struct CheckedObligations {
+    facts: Vec<AcceptedObligationFact>,
+    index_orders: Vec<SealedIndexOrder>,
+}
+
 fn source_checked_obligation_facts(
     unit: &PsiOptimizationUnit,
     module: &terminal_psi::TerminalModule,
     seals: &[terminal_codec::ObligationEvidenceSeal],
     target: target::NativeTarget,
     validator: terminal_codec::EvidenceSealValidator<'_, '_>,
-) -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {
+) -> Result<CheckedObligations, AbstractInputError> {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let attached: Vec<AtomicBool> = (0..seals.len()).map(|_| AtomicBool::new(false)).collect();
 
-    let process_function = |function: &optimization_unit::PsiOptimizationFunction| -> Result<Vec<AcceptedObligationFact>, AbstractInputError> {
+    let process_function = |function: &optimization_unit::PsiOptimizationFunction| -> Result<CheckedObligations, AbstractInputError> {
         // Index the two operation kinds inspected per fact once per function
         // so fact building runs in O(F log N) instead of rescanning blocks.
         let mut whole_reps: Vec<(
@@ -363,6 +372,7 @@ fn source_checked_obligation_facts(
 
         let mut coordinates = Vec::new();
         let mut facts = Vec::new();
+        let mut index_orders = Vec::new();
         for fact in &function.facts {
             let optimization_unit::OptimizationFact::OperationObligationReference {
                 obligation,
@@ -428,7 +438,7 @@ fn source_checked_obligation_facts(
                 } else {
                     Vec::new()
                 };
-                let fingerprint = sealed_fingerprint(
+                let (fingerprint, seal) = sealed_fingerprint(
                     &validator,
                     &attached,
                     function.machine,
@@ -515,10 +525,16 @@ fn source_checked_obligation_facts(
                             restriction,
                         })
                     });
-                facts.push(match receiving {
+                let fact = match receiving {
                     Some(receiving) => fact.with_scalar_receiving(receiving),
                     None => fact,
-                });
+                };
+                if let Some(position) = seal
+                    && let Some(order) = sealed_index_order(&seals[position], &fact)
+                {
+                    index_orders.push(order);
+                }
+                facts.push(fact);
             }
         }
         // Terminators prove storage bounds at the block before choosing an
@@ -578,6 +594,7 @@ fn source_checked_obligation_facts(
                                 site,
                                 obligation,
                             )?
+                            .0
                         } else {
                             [0; 32]
                         };
@@ -593,10 +610,10 @@ fn source_checked_obligation_facts(
                 }
             }
         }
-        Ok(facts)
+        Ok(CheckedObligations { facts, index_orders })
     };
 
-    let per_function: Vec<Vec<AcceptedObligationFact>> =
+    let per_function: Vec<CheckedObligations> =
         if worker_budget::current_workers() > 1 && unit.functions.len() >= 2 {
             use worker_budget::prelude::*;
             unit.functions
@@ -609,10 +626,12 @@ fn source_checked_obligation_facts(
                 .map(process_function)
                 .collect::<Result<Vec<_>, _>>()?
         };
-    let total_len: usize = per_function.iter().map(Vec::len).sum();
+    let total_len: usize = per_function.iter().map(|part| part.facts.len()).sum();
+    let mut index_orders = Vec::new();
     let mut facts = Vec::with_capacity(total_len);
     for mut chunk in per_function {
-        facts.append(&mut chunk);
+        facts.append(&mut chunk.facts);
+        index_orders.append(&mut chunk.index_orders);
     }
     if let Some(position) = attached
         .iter()
@@ -624,11 +643,57 @@ fn source_checked_obligation_facts(
             obligation: seal.obligation,
         });
     }
-    Ok(facts)
+    Ok(CheckedObligations {
+        facts,
+        index_orders,
+    })
 }
 
-/// Returns the proof-bundle fingerprint for one accepted check at its site, or
-/// zeros if no seal names it.
+/// Project only a checked strict bound between two distinct u64 SSA values.
+/// No widening, arithmetic simplification or use of proof assumptions.
+fn sealed_index_order(
+    seal: &terminal_codec::ObligationEvidenceSeal,
+    fact: &AcceptedObligationFact,
+) -> Option<SealedIndexOrder> {
+    use semantic_vocabulary::{IntegerSign, Proposition, ScalarTerm, ScalarType};
+
+    let optimization_unit::AcceptedObligationOwner::Operation(operation) = fact.owner else {
+        return None;
+    };
+    let Proposition::LessThan(
+        ScalarTerm::Value {
+            id: index,
+            scalar_type: ScalarType::Integer(index_type),
+        },
+        ScalarTerm::Value {
+            id: length,
+            scalar_type: ScalarType::Integer(length_type),
+        },
+    ) = &seal.goal
+    else {
+        return None;
+    };
+    if index == length
+        || index_type != length_type
+        || index_type.sign() != IntegerSign::Unsigned
+        || index_type.is_address()
+        || index_type.bits() != Some(64)
+        || fact.proof_bundle_fingerprint == [0; 32]
+    {
+        return None;
+    }
+    Some(SealedIndexOrder {
+        machine: fact.machine,
+        operation,
+        obligation: fact.obligation,
+        accepted_fact: fact.identity.bytes(),
+        index: *index,
+        length: *length,
+    })
+}
+
+/// Returns the proof fingerprint and matched seal position for this site.
+/// An absent seal supplies neither a fingerprint nor an order.
 ///
 /// Validates three things before accepting a seal: the digest matches its
 /// parts, the site exists and owns the check, and the reconstructed goal
@@ -639,7 +704,7 @@ fn sealed_fingerprint(
     machine: semantic_vocabulary::MachineId,
     site: terminal_psi::ExecutionSite,
     obligation: semantic_vocabulary::ObligationId,
-) -> Result<[u8; 32], AbstractInputError> {
+) -> Result<([u8; 32], Option<usize>), AbstractInputError> {
     let found = validator
         .fingerprint(machine, site, obligation)
         .map_err(|error| match error {
@@ -653,8 +718,181 @@ fn sealed_fingerprint(
             },
         })?;
     let Some((position, fingerprint)) = found else {
-        return Ok([0; 32]);
+        return Ok(([0; 32], None));
     };
     attached[position].store(true, std::sync::atomic::Ordering::Relaxed);
-    Ok(fingerprint)
+    Ok((fingerprint, Some(position)))
+}
+
+#[test]
+fn admission_projects_an_intact_index_goal_and_rejects_a_stale_seal() {
+    use crate::test_support::{
+        HOST, block_id, edge, entry, function_with_body, machine, op, parameter, plan,
+        reference_type, ty, u64_type, val,
+    };
+    use abstract_operations::{AbstractOperation, AbstractParameter, AbstractResult};
+    use semantic_vocabulary::{
+        ContractId, EvidenceIdentity, IntegerSign, IntegerType, ObligationId, Proposition,
+        ScalarTerm, ScalarType, WorkScheduleIdentity,
+    };
+    use terminal_psi::{
+        Block, ByteSequenceCarrier, MachineContract, Operation, OperationKind, OperationResult,
+        ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker,
+        RegisterTargetApplicability, StructuralAccess, StructuralArgument, StructuralTypeShape,
+        TerminalIdentityTableBuilder, TerminalMachine, TerminalModule, Terminator,
+        ValueDeclaration,
+    };
+
+    let scalar_type = ScalarType::Integer(u64_type());
+    let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let index = val(1);
+    let length = val(2);
+    let obligation = ObligationId::new(1).unwrap();
+    let access = op(1);
+    let receiver = parameter(ty(1));
+    let source = StructuralArgument::whole(receiver.place, StructuralAccess::SharedBorrow);
+    let goal = Proposition::LessThan(
+        ScalarTerm::value(index, scalar_type),
+        ScalarTerm::value(length, scalar_type),
+    );
+    let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+    contract.structural_parameters.push(receiver.clone());
+    contract.parameters = [index, length]
+        .map(|id| ValueDeclaration {
+            id,
+            scalar_type,
+            qualifications: Default::default(),
+        })
+        .to_vec();
+    contract.requires.push(goal.clone());
+    let mut block = Block::plain(
+        block_id(1),
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: edge(1),
+            cleanup_actions: Vec::new(),
+        },
+    );
+    block.operations.push(Operation::unsuspended(
+        access,
+        OperationResult::Scalar(ValueDeclaration {
+            id: val(3),
+            scalar_type: byte,
+            qualifications: Default::default(),
+        }),
+        OperationKind::ByteSequenceRead {
+            source: source.clone(),
+            index,
+            length,
+            obligation,
+        },
+    ));
+    let mut module = TerminalModule::for_entry(machine());
+    module.machines.push(TerminalMachine {
+        id: machine(),
+        call_formations: Vec::new(),
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        attachment: None,
+        ranked_scc: None,
+        structural_places: Vec::new(),
+        block_entry_claims: Vec::new(),
+        loan_completions: Vec::new(),
+        content_identity_reshuffles: Vec::new(),
+        content_partition_compositions: Vec::new(),
+        entry: block_id(1),
+        blocks: vec![block],
+        contract,
+    });
+    let seal = terminal_codec::ObligationEvidenceSeal::seal(
+        machine(),
+        obligation,
+        goal.clone(),
+        vec![goal.clone()],
+        Vec::new(),
+        ProofEvidenceEnvelope {
+            identity: EvidenceIdentity::new(1).unwrap(),
+            proof_system_marker: ProofSystemMarker::CURRENT,
+            proof: ProofNode {
+                conclusion: goal,
+                rule: ProofRule::Assumption { index: 0 },
+            },
+        },
+    )
+    .unwrap();
+
+    let mut names = TerminalIdentityTableBuilder::default();
+    let mut bytes = reference_type(1, names.intern("Bytes"), ty(1));
+    bytes.shape = StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+        access: Some(StructuralAccess::SharedBorrow),
+    });
+    let mut function = function_with_body(
+        vec![receiver],
+        vec![entry(
+            1,
+            vec![
+                AbstractOperation::ByteSequenceRead {
+                    psi_operation: access,
+                    result: AbstractResult {
+                        value: val(3),
+                        scalar_type: byte,
+                    },
+                    source,
+                    index,
+                    length,
+                    obligation,
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: edge(1),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    function.parameters = [index, length]
+        .map(|value| AbstractParameter { value, scalar_type })
+        .to_vec();
+    let plan = plan(names, vec![bytes], function);
+    let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
+        &plan,
+        WorkScheduleIdentity::new(1).unwrap(),
+    )
+    .unwrap();
+    let admit = |seals: &[terminal_codec::ObligationEvidenceSeal]| {
+        let validator = terminal_codec::EvidenceSealValidator::new(&module, seals);
+        source_checked_obligation_facts(&unit, &module, seals, HOST(), validator)
+    };
+    let companion = terminal_codec::EvidenceSeals {
+        module: plan.psi,
+        seals: vec![seal.clone()].into(),
+    };
+    let encoded = terminal_codec::encode_operation_evidence(&companion).unwrap();
+    let decoded = terminal_codec::decode_operation_evidence(&encoded).unwrap();
+    assert_eq!(decoded.module, plan.psi);
+    let accepted = admit(&decoded.seals).unwrap();
+    assert_eq!(accepted.facts.len(), 1);
+    assert_eq!(accepted.facts[0].proof_bundle_fingerprint, seal.fingerprint);
+    assert_eq!(
+        accepted.index_orders,
+        [SealedIndexOrder {
+            machine: machine(),
+            operation: access,
+            obligation,
+            accepted_fact: accepted.facts[0].identity.bytes(),
+            index,
+            length,
+        }]
+    );
+    assert!(admit(&[]).unwrap().index_orders.is_empty());
+
+    let mut stale = seal;
+    stale.goal = Proposition::LessThan(
+        ScalarTerm::value(length, scalar_type),
+        ScalarTerm::value(index, scalar_type),
+    );
+    // An intact digest alone cannot authorize a different goal at this site.
+    stale.fingerprint = stale.recompute().unwrap();
+    assert!(matches!(
+        admit(&[stale]),
+        Err(AbstractInputError::EvidenceSealMismatch { .. })
+    ));
 }

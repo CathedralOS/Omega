@@ -1974,6 +1974,275 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
 }
 
 #[test]
+fn a_sealed_index_order_applies_only_after_its_exact_access() {
+    use super::super::scoped_ranges::ScopedValueRanges;
+    use legalized_operations::LegalizedScalarComparison::{Equal, LessThan};
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use operation_evidence::value_ranges::{ProvedValueRanges, SealedIndexOrder};
+    use optimization_unit::AcceptedObligationFact;
+    use semantic_vocabulary::PlaceId;
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let value = |number| ValueId::new(number).unwrap();
+    let index = value(1);
+    let length = value(2);
+    let other = value(3);
+    let obligation = ObligationId::new(1).unwrap();
+    let identity = |product: u8, fingerprint: u8| {
+        let mut psi = target_lowering::test_support::psi();
+        psi.program_fingerprint = terminal_psi::SemanticFingerprint::from_bytes([product; 32]);
+        AcceptedObligationFact::new(
+            psi,
+            [fingerprint; 32],
+            MachineId::new(1).unwrap(),
+            OperationId::new(5).unwrap(),
+            obligation,
+            Vec::new(),
+        )
+        .identity
+    };
+    let accepted_fact = identity(1, 71);
+    let mut load = inst(
+        5,
+        Some(def(5, u8_type())),
+        LegalizedScalarInstructionKind::ByteSequenceRead {
+            source: StructuralArgument::whole(
+                PlaceId::new(1).unwrap(),
+                StructuralAccess::SharedBorrow,
+            ),
+            indices: Vec::new(),
+            index,
+            length,
+            obligation,
+            accepted_fact,
+        },
+    );
+    load.effect = EffectLink {
+        input: 2,
+        output: 3,
+    };
+    let compare = |number, predicate, left, right| {
+        let mut instruction = inst(
+            number,
+            Some(def(number, ClosedScalarType::Boolean)),
+            LegalizedScalarInstructionKind::Compare {
+                predicate,
+                operand_type: u64_type(),
+                right_operand_type: u64_type(),
+                left,
+                right,
+            },
+        );
+        instruction.effect = EffectLink {
+            input: number - 3,
+            output: number - 2,
+        };
+        instruction.work.push(WorkSettlement {
+            site: PsiProvenance::Operation(instruction.operation),
+            units: 1,
+        });
+        instruction
+    };
+    let mut barrier = inst(
+        9,
+        Some(def(9, u64_type())),
+        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
+    );
+    // The prior comparison leaves token 6. A missing link must close the window.
+    barrier.effect = EffectLink {
+        input: 99,
+        output: 100,
+    };
+    let mut after_effect = compare(10, Equal, index, length);
+    after_effect.effect = EffectLink {
+        input: 100,
+        output: 101,
+    };
+    let block = |number, instructions, terminator| LegalizedScalarBlock {
+        id: BlockId::new(number).unwrap(),
+        parameters: Vec::new(),
+        structural_parameters: std::sync::Arc::new([]),
+        instructions,
+        terminator,
+    };
+    let function = function_with_blocks(
+        vec![
+            (index, u64_type()),
+            (length, u64_type()),
+            (other, u64_type()),
+        ],
+        vec![
+            block(
+                1,
+                vec![
+                    compare(4, Equal, index, length),
+                    load,
+                    compare(6, Equal, index, length),
+                    compare(7, LessThan, length, index),
+                    compare(8, Equal, index, other),
+                ],
+                LegalizedScalarTerminator::Jump {
+                    successor: succ(1, 2, Vec::new()),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                },
+            ),
+            block(
+                2,
+                vec![compare(11, Equal, index, length)],
+                LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(2).unwrap(),
+                    value: LegalizedScalarReturnValue::Value {
+                        value: index,
+                        scalar_type: u64_type(),
+                    },
+                    work: Vec::new(),
+                    effect: effect(),
+                    ownership: Vec::new(),
+                }),
+            ),
+        ],
+    );
+    let order = SealedIndexOrder {
+        machine: function.machine,
+        operation: OperationId::new(5).unwrap(),
+        obligation,
+        accepted_fact: accepted_fact.bytes(),
+        index,
+        length,
+    };
+    let analyze = |function: &LegalizedScalarFunction, orders| {
+        let mut ranges = ProvedValueRanges::empty();
+        ranges.set_sealed_index_orders(orders);
+        ScopedValueRanges::analyze(function, None, Some(&ranges))
+    };
+    let proved = analyze(&function, vec![order]);
+    let answer = |number| proved.sealed_index_decision(value(number));
+    assert_eq!(answer(4), None);
+    assert_eq!(answer(6), Some((false, accepted_fact)));
+    assert_eq!(function.blocks[0].instructions[2].work[0].units, 1);
+    assert_eq!(answer(7), Some((false, accepted_fact)));
+    assert_eq!(answer(8), None);
+    assert_eq!(answer(11), None);
+    let comparisons = &function.blocks[0].instructions;
+    let constants = ImmediateConstants {
+        scoped_ranges: proved,
+        ..ImmediateConstants::default()
+    };
+    assert!(constants.static_compare(&comparisons[0]).is_none());
+    assert!(!constants.static_compare(&comparisons[2]).unwrap().result);
+    assert!(!constants.static_compare(&comparisons[3]).unwrap().result);
+    assert!(constants.static_compare(&comparisons[4]).is_none());
+    assert!(
+        constants
+            .static_compare(&function.blocks[1].instructions[0])
+            .is_none()
+    );
+
+    for stale in [
+        Vec::new(),
+        vec![SealedIndexOrder {
+            accepted_fact: identity(2, 71).bytes(),
+            ..order
+        }],
+        vec![SealedIndexOrder {
+            accepted_fact: identity(1, 72).bytes(),
+            ..order
+        }],
+        vec![SealedIndexOrder {
+            operation: OperationId::new(4).unwrap(),
+            ..order
+        }],
+        vec![SealedIndexOrder {
+            machine: MachineId::new(2).unwrap(),
+            ..order
+        }],
+        vec![SealedIndexOrder {
+            obligation: ObligationId::new(2).unwrap(),
+            ..order
+        }],
+        vec![SealedIndexOrder {
+            index: other,
+            ..order
+        }],
+        vec![SealedIndexOrder {
+            length: other,
+            ..order
+        }],
+    ] {
+        let missing = analyze(&function, stale);
+        assert_eq!(missing.sealed_index_decision(value(6)), None);
+        assert_eq!(missing.decided_comparison(&comparisons[2]), None);
+    }
+
+    // Source indexing creates a private length measurement. Its u64
+    // carrier still makes comparison with the maximum a usable consequence.
+    let mut maximum = barrier.clone();
+    maximum.kind =
+        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(u128::from(u64::MAX)));
+    maximum.effect = EffectLink {
+        input: 6,
+        output: 7,
+    };
+    maximum.work.push(WorkSettlement {
+        site: PsiProvenance::Operation(maximum.operation),
+        units: 1,
+    });
+    let mut with_literal = function.clone();
+    with_literal.blocks[0]
+        .instructions
+        .extend([maximum, compare(10, Equal, index, value(9))]);
+    let upper = analyze(&with_literal, vec![order]);
+    assert_eq!(
+        upper.sealed_index_decision(value(10)),
+        Some((false, accepted_fact))
+    );
+    let exact = ImmediateConstants {
+        scoped_ranges: upper,
+        ..ImmediateConstants::default()
+    };
+    assert!(
+        !exact
+            .static_compare(&with_literal.blocks[0].instructions[6])
+            .unwrap()
+            .result
+    );
+    with_literal.blocks[0].instructions[5].kind =
+        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(u128::from(u64::MAX - 1)));
+    let weaker = analyze(&with_literal, vec![order]);
+    assert_eq!(
+        weaker.decided_comparison(&with_literal.blocks[0].instructions[6]),
+        None
+    );
+
+    let mut interrupted = function;
+    interrupted.blocks[0]
+        .instructions
+        .extend([barrier, after_effect]);
+    let stopped = analyze(&interrupted, vec![order]);
+    assert_eq!(stopped.sealed_index_decision(value(10)), None);
+    assert_eq!(
+        stopped.decided_comparison(&interrupted.blocks[0].instructions[6]),
+        None
+    );
+    // A different read ends the window even when its token is contiguous.
+    let mut other_read = interrupted.blocks[0].instructions[1].clone();
+    other_read.operation = OperationId::new(9).unwrap();
+    other_read.result = Some(def(9, u8_type()));
+    other_read.effect = EffectLink {
+        input: 6,
+        output: 7,
+    };
+    interrupted.blocks[0].instructions[5] = other_read;
+    interrupted.blocks[0].instructions[6].effect = EffectLink {
+        input: 7,
+        output: 8,
+    };
+    let replaced = analyze(&interrupted, vec![order]);
+    assert_eq!(replaced.sealed_index_decision(value(10)), None);
+}
+
+#[test]
 fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
     use super::super::scoped_ranges::ScopedValueRanges;
     use legalized_operations::LegalizedScalarComparison::{Equal, LessOrEqual, LessThan};

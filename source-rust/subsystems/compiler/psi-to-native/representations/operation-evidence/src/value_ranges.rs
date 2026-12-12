@@ -751,19 +751,29 @@ impl MachineFacts {
     }
 }
 
-/// Immutable, shared entry parameter facts and scalar result ranges.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProvedValueRanges(Arc<[MachineFacts]>);
+/// A validated strict index bound. The accepted fact identity binds the
+/// product and proof fingerprint as well as the machine, site and obligation.
+/// The operands must still match after target lowering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SealedIndexOrder {
+    pub machine: MachineId,
+    pub operation: semantic_vocabulary::OperationId,
+    pub obligation: semantic_vocabulary::ObligationId,
+    pub accepted_fact: [u8; 32],
+    pub index: ValueId,
+    pub length: ValueId,
+}
 
-impl Default for ProvedValueRanges {
-    fn default() -> Self {
-        Self::empty()
-    }
+/// Immutable shared ranges and order facts. Site facts never seed entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProvedValueRanges {
+    machines: Arc<[MachineFacts]>,
+    index_orders: Arc<[SealedIndexOrder]>,
 }
 
 impl ProvedValueRanges {
     pub fn empty() -> Self {
-        Self(Arc::from([]))
+        Self::default()
     }
 
     pub fn from_entries(entries: Vec<(MachineId, MachineValueRanges)>) -> Self {
@@ -777,7 +787,10 @@ impl ProvedValueRanges {
     fn collect(machines: impl Iterator<Item = MachineFacts>) -> Self {
         let mut entries: Vec<_> = machines.filter(|facts| !facts.ranges.is_empty()).collect();
         entries.sort_unstable_by_key(|facts| facts.id);
-        Self(Arc::from(entries))
+        Self {
+            machines: Arc::from(entries),
+            ..Self::default()
+        }
     }
 
     pub fn from_machines<'a>(machines: impl IntoIterator<Item = &'a TerminalMachine>) -> Self {
@@ -789,10 +802,10 @@ impl ProvedValueRanges {
     }
 
     fn facts(&self, id: MachineId) -> Option<&MachineFacts> {
-        self.0
+        self.machines
             .binary_search_by_key(&id, |facts| facts.id)
             .ok()
-            .map(|index| &self.0[index])
+            .map(|index| &self.machines[index])
     }
 
     pub fn machine(&self, id: MachineId) -> Option<&MachineValueRanges> {
@@ -818,8 +831,22 @@ impl ProvedValueRanges {
         })
     }
 
+    /// Replace any prior site facts with this admitted product's evidence.
+    pub fn set_sealed_index_orders(&mut self, mut orders: Vec<SealedIndexOrder>) {
+        orders.sort_unstable();
+        self.index_orders = orders.into();
+    }
+
+    pub fn sealed_index_orders(&self, machine: MachineId) -> &[SealedIndexOrder] {
+        let start = self
+            .index_orders
+            .partition_point(|order| order.machine < machine);
+        let tail = &self.index_orders[start..];
+        &tail[..tail.partition_point(|order| order.machine == machine)]
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.machines.is_empty() && self.index_orders.is_empty()
     }
 }
 

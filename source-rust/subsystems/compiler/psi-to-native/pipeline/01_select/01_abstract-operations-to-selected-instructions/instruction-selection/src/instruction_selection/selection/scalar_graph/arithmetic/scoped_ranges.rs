@@ -78,6 +78,11 @@ pub(crate) struct ScopedValueRanges {
     block_refinements: Vec<Vec<(ValueId, ValueRange)>>,
     /// Sorted map from `OperationId` to its owning block index in `source.blocks`.
     op_blocks: Vec<(OperationId, usize)>,
+    sealed_comparisons: Vec<(
+        ValueId,
+        bool,
+        optimization_core::AcceptedObligationFactIdentity,
+    )>,
 }
 
 impl ScopedValueRanges {
@@ -109,9 +114,19 @@ impl ScopedValueRanges {
 
         // Collect all reachable condition definitions (`Compare`, `BooleanNot`,
         // Boolean `And`/`Or`) for branch-guard edge refinement.
+        let sealed_orders = all_proved_ranges
+            .map(|ranges| ranges.sealed_index_orders(source.machine))
+            .unwrap_or_default();
+        let mut analysis = Self::default();
         let mut cond_defs: Vec<(ValueId, ConditionDef)> = Vec::new();
         for &b_idx in &rpo {
+            let mut access = relations::CheckedAccess::default();
             for inst in &source.blocks[b_idx].instructions {
+                if !sealed_orders.is_empty()
+                    && let Some(decision) = access.observe(source.machine, sealed_orders, inst)
+                {
+                    analysis.sealed_comparisons.push(decision);
+                }
                 let Some(result) = inst.result else {
                     continue;
                 };
@@ -154,6 +169,9 @@ impl ScopedValueRanges {
             }
         }
         cond_defs.sort_unstable_by_key(|(id, _)| *id);
+        analysis
+            .sealed_comparisons
+            .sort_unstable_by_key(|entry| entry.0);
 
         // Build flat sorted table of all ranged SSA values and their carrier ranges.
         let mut value_carriers: Vec<(ValueId, ValueRange)> = Vec::new();
@@ -303,7 +321,7 @@ impl ScopedValueRanges {
             loop_headers: &is_loop_header,
             entry: entry_idx,
         }
-        .decisions();
+        .decisions(&analysis);
 
         // Per-edge refinement state computed when the predecessor block finishes:
         // `edge_refinements[pred][edge_idx]` = sorted `Vec<(ValueId, ValueRange)>`.
@@ -559,6 +577,7 @@ impl ScopedValueRanges {
             def_ranges,
             block_refinements,
             op_blocks,
+            ..analysis
         }
     }
 
@@ -992,27 +1011,26 @@ fn transfer_instruction(
             left,
             right,
             ..
-        } => match (get(*left), get(*right)) {
-            (Some(l), Some(r)) => {
-                let decided = match predicate {
-                    LegalizedScalarComparison::Equal => l.compare_equal(r),
-                    LegalizedScalarComparison::LessThan => l.compare_less_than(r),
-                    LegalizedScalarComparison::LessOrEqual => l.compare_less_or_equal(r),
-                }
+        } => {
+            let decided = order_decisions
+                .binary_search_by_key(&result.value, |(value, _)| *value)
+                .ok()
+                .map(|position| order_decisions[position].1)
                 .or_else(|| {
-                    let index = order_decisions
-                        .binary_search_by_key(&result.value, |(value, _)| *value)
-                        .ok()?;
-                    Some(order_decisions[index].1)
+                    let left = get(*left)?;
+                    let right = get(*right)?;
+                    match predicate {
+                        LegalizedScalarComparison::Equal => left.compare_equal(right),
+                        LegalizedScalarComparison::LessThan => left.compare_less_than(right),
+                        LegalizedScalarComparison::LessOrEqual => left.compare_less_or_equal(right),
+                    }
                 });
-                match decided {
-                    Some(true) => ValueRange { min: 1, max: 1 },
-                    Some(false) => ValueRange { min: 0, max: 0 },
-                    None => carrier,
-                }
+            match decided {
+                Some(true) => ValueRange { min: 1, max: 1 },
+                Some(false) => ValueRange { min: 0, max: 0 },
+                None => carrier,
             }
-            _ => carrier,
-        },
+        }
         LegalizedScalarInstructionKind::BooleanNot { operand } => match get(*operand) {
             Some(r) if r.min == 0 && r.max == 0 => ValueRange { min: 1, max: 1 },
             Some(r) if r.min == 1 && r.max == 1 => ValueRange { min: 0, max: 0 },
