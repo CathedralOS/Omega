@@ -31,13 +31,13 @@ impl Program<'_> {
         let Some((target, predicate)) = self.byte_observation_declaration(target) else {
             return Ok(None);
         };
-        let signature = self.byte_observation_signature(id, target)?;
         let [argument] = arguments else {
             return Err(identity(
                 id,
                 "byte observation needs exactly one shared byte view",
             ));
         };
+        let signature = self.byte_observation_signature(id, target)?;
         let formal = &signature.borrowed[0];
         let declared = signature.parameters[0];
         let free = self.machine_lifetimes(target);
@@ -150,7 +150,6 @@ impl Program<'_> {
                 "byte observation has another call operation or runtime receiver",
             ));
         }
-        self.byte_observation_signature(id, target)?;
         let [argument] = self
             .typed
             .expression_table
@@ -161,6 +160,7 @@ impl Program<'_> {
                 "byte observation needs exactly one shared byte view",
             ));
         };
+        self.byte_observation_signature(id, target)?;
         Ok(Some((predicate, *argument)))
     }
 }
