@@ -56,18 +56,22 @@ mod case_members {
 
     impl ProofExpressionContext<'_> {
         pub(in crate::names) fn collect_case_selections(&mut self, expression: ExpressionHandle) {
-            match self.expression_table.expression(expression).clone() {
+            let next = match self.expression_table.expression(expression) {
                 ExpressionNode::Membership(membership) if membership.case_symbol.is_valid() => {
                     self.case_selections.push(CaseSelection {
                         subject: membership.value,
                         variant: membership.case_symbol,
                     });
+                    None
                 }
                 ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And => {
-                    self.collect_case_selections(binary.left);
-                    self.collect_case_selections(binary.right);
+                    Some((binary.left, binary.right))
                 }
-                _ => {}
+                _ => None,
+            };
+            if let Some((left, right)) = next {
+                self.collect_case_selections(left);
+                self.collect_case_selections(right);
             }
         }
 
@@ -75,6 +79,9 @@ mod case_members {
             &mut self,
             expression: ExpressionHandle,
         ) {
+            if self.case_selections.is_empty() {
+                return;
+            }
             let ExpressionNode::Member(member) = self.expression_table.expression(expression)
             else {
                 return;
@@ -154,43 +161,49 @@ pub(in crate::names) fn assign_domain_fact_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
-    let alias_symbols = program
+    if program
         .domain_definitions
         .iter()
-        .map(|domain| {
-            domain
-                .alias
-                .as_ref()
-                .map(|alias| {
-                    alias
-                        .constituents
-                        .iter()
-                        .map(|constituent| {
-                            let members = program.domain_path_members(constituent.domain);
-                            let name = members.joined_path();
-                            resolve_domain_symbol(
-                                symbols,
-                                &name,
-                                diagnostic_path_source_span(members),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>();
-    let mut alias_symbols = alias_symbols.into_iter();
-    program.domain_definitions.for_each_mut(|domain| {
-        let resolved = alias_symbols
-            .next()
-            .expect("one alias-resolution set per domain");
-        let Some(alias) = domain.alias.as_mut() else {
-            return;
-        };
-        for (constituent, symbol) in alias.constituents.iter_mut().zip(resolved) {
-            constituent.domain_symbol = symbol;
-        }
-    });
+        .any(|domain| domain.alias.is_some())
+    {
+        let alias_symbols = program
+            .domain_definitions
+            .iter()
+            .map(|domain| {
+                domain
+                    .alias
+                    .as_ref()
+                    .map(|alias| {
+                        alias
+                            .constituents
+                            .iter()
+                            .map(|constituent| {
+                                let members = program.domain_path_members(constituent.domain);
+                                let name = members.joined_path();
+                                resolve_domain_symbol(
+                                    symbols,
+                                    &name,
+                                    diagnostic_path_source_span(members),
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        let mut alias_symbols = alias_symbols.into_iter();
+        program.domain_definitions.for_each_mut(|domain| {
+            let resolved = alias_symbols
+                .next()
+                .expect("one alias-resolution set per domain");
+            let Some(alias) = domain.alias.as_mut() else {
+                return;
+            };
+            for (constituent, symbol) in alias.constituents.iter_mut().zip(resolved) {
+                constituent.domain_symbol = symbol;
+            }
+        });
+    }
     let mut proof_fact_scopes = program
         .domain_definitions
         .iter()
@@ -805,11 +818,122 @@ impl ProofExpressionContext<'_> {
     }
 
     fn assign(&mut self, expression: ExpressionHandle) {
-        let expression_node = self.expression_table.expression(expression).clone();
-        match expression_node {
+        enum Action {
+            Done,
+            One(ExpressionHandle),
+            Two(ExpressionHandle, ExpressionHandle),
+            Match(crate::source_resolved::expression::TableMatchExpression),
+            Atomic {
+                value: ExpressionHandle,
+                result: ExpressionHandle,
+            },
+            ArrayLiteral(arena::HandleSpan<ExpressionHandle>),
+            Binary {
+                left: ExpressionHandle,
+                right: ExpressionHandle,
+                operator: BinaryOperator,
+            },
+            Call {
+                receiver: ExpressionHandle,
+                arguments: arena::HandleSpan<ExpressionHandle>,
+                target_symbol: SymbolHandle,
+                target: Option<DiagnosticName>,
+                has_machine_arguments: bool,
+            },
+            Cast {
+                value: ExpressionHandle,
+                target_type: arena::Handle<crate::source_resolved::types::TypeReference>,
+                semantic_domain_arguments:
+                    arena::HandleSpan<crate::source_resolved::types::TypeReference>,
+            },
+            Range {
+                start: ExpressionHandle,
+                end: ExpressionHandle,
+            },
+            Membership {
+                value: ExpressionHandle,
+                domain: arena::HandleSpan<DiagnosticName>,
+                domain_arguments: arena::HandleSpan<crate::source_resolved::types::TypeReference>,
+            },
+            Member {
+                receiver: ExpressionHandle,
+                member: DiagnosticName,
+            },
+            StructLiteral(
+                arena::HandleSpan<crate::source_resolved::expression::TableStructLiteralField>,
+            ),
+            Name(TableNamePath),
+            RequirementBinding(ExpressionHandle),
+        }
+
+        let action = match self.expression_table.expression(expression) {
             // Typing refuses a block value in a fact.
-            ExpressionNode::Block(_) => {}
-            ExpressionNode::Match(dispatch) => {
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => Action::Done,
+            ExpressionNode::Match(dispatch) => Action::Match(*dispatch),
+            ExpressionNode::Atomic(atomic) => Action::Atomic {
+                value: atomic.value,
+                result: atomic.result,
+            },
+            ExpressionNode::ArrayLiteral(values) => Action::ArrayLiteral(*values),
+            ExpressionNode::Binary(binary) => Action::Binary {
+                left: binary.left,
+                right: binary.right,
+                operator: binary.operator,
+            },
+            ExpressionNode::Call(call) => Action::Call {
+                receiver: call.receiver,
+                arguments: call.arguments,
+                target_symbol: call.target_symbol,
+                target: (!call.receiver.is_valid() && !call.target_symbol.is_valid())
+                    .then(|| call.target.clone()),
+                has_machine_arguments: !call.machine_arguments.is_empty(),
+            },
+            ExpressionNode::Cast(cast) => Action::Cast {
+                value: cast.value,
+                target_type: cast.target_type,
+                semantic_domain_arguments: cast.semantic_domain_arguments,
+            },
+            ExpressionNode::Indexed(indexed) => Action::Two(indexed.collection, indexed.index),
+            ExpressionNode::Range(range) => Action::Range {
+                start: range.start,
+                end: range.end,
+            },
+            ExpressionNode::Membership(membership) => Action::Membership {
+                value: membership.value,
+                domain: membership.domain,
+                domain_arguments: membership.domain_arguments,
+            },
+            ExpressionNode::Member(member) => Action::Member {
+                receiver: member.receiver,
+                member: member.member.clone(),
+            },
+            ExpressionNode::Borrow(inner) => Action::One(inner.target),
+            ExpressionNode::Unary(unary) => Action::One(unary.operand),
+            ExpressionNode::StructLiteral(struct_literal) => {
+                Action::StructLiteral(struct_literal.fields)
+            }
+            ExpressionNode::Name(path) => Action::Name(*path),
+            ExpressionNode::RequirementBinding(binding) => {
+                Action::RequirementBinding(binding.machine)
+            }
+        };
+
+        match action {
+            Action::Done => {}
+            Action::One(child) => self.assign(child),
+            Action::Two(first, second) => {
+                self.assign(first);
+                self.assign(second);
+            }
+            Action::Match(dispatch) => {
                 for subject in self
                     .expression_table
                     .match_subject_values(dispatch)
@@ -840,37 +964,46 @@ impl ProofExpressionContext<'_> {
                     self.assign(arm.value);
                 }
             }
-            ExpressionNode::SavedSubject(_) => {}
-            ExpressionNode::Atomic(atomic) => {
-                self.assign(atomic.value);
-                if atomic.result.is_valid() {
-                    self.assign(atomic.result);
+            Action::Atomic { value, result } => {
+                self.assign(value);
+                if result.is_valid() {
+                    self.assign(result);
                 }
             }
-            ExpressionNode::ArrayLiteral(values) => {
-                for value in self.expression_table.expression_handles(values).to_vec() {
-                    self.assign(value);
+            Action::ArrayLiteral(values) => {
+                if !values.is_empty() {
+                    for value in self.expression_table.expression_handles(values).to_vec() {
+                        self.assign(value);
+                    }
                 }
             }
-            ExpressionNode::Binary(binary) => {
-                self.assign(binary.left);
+            Action::Binary {
+                left,
+                right,
+                operator,
+            } => {
+                self.assign(left);
                 let selection_count = self.case_selections.len();
-                if binary.operator == BinaryOperator::And {
-                    self.collect_case_selections(binary.left);
+                if operator == BinaryOperator::And {
+                    self.collect_case_selections(left);
                 }
-                self.assign(binary.right);
+                self.assign(right);
                 self.case_selections.truncate(selection_count);
             }
-            ExpressionNode::Call(call) => {
-                if call.receiver.is_valid() {
-                    self.assign(call.receiver);
+            Action::Call {
+                receiver,
+                arguments,
+                target_symbol,
+                target,
+                has_machine_arguments,
+            } => {
+                if receiver.is_valid() {
+                    self.assign(receiver);
                 }
-                for argument in self
-                    .expression_table
-                    .expression_handles(call.arguments)
-                    .to_vec()
-                {
-                    self.assign(argument);
+                if !arguments.is_empty() {
+                    for argument in self.expression_table.expression_handles(arguments).to_vec() {
+                        self.assign(argument);
+                    }
                 }
                 // A declaration predicate takes the same source-scoped
                 // static namespace as an ordinary body or callable clause.
@@ -881,13 +1014,15 @@ impl ProofExpressionContext<'_> {
                     expression,
                 );
                 if normalized.is_none()
-                    && !call.receiver.is_valid()
-                    && !call.target_symbol.is_valid()
+                    && !receiver.is_valid()
+                    && !target_symbol.is_valid()
+                    && let Some(target) = target
                 {
+                    let target_str = target.as_str();
                     let mut lexical_matches = self
                         .local_symbols
                         .iter()
-                        .filter(|(name, _)| name == call.target.as_str());
+                        .filter(|(name, _)| name == target_str);
                     let (target_symbol, unresolved_name) =
                         match (lexical_matches.next(), lexical_matches.next()) {
                             (Some((_, symbol)), None) => {
@@ -899,7 +1034,7 @@ impl ProofExpressionContext<'_> {
                             ),
                             (None, _) => {
                                 let selected =
-                                    resolve_free_call_target_symbol(self.symbols, &call.target);
+                                    resolve_free_call_target_symbol(self.symbols, &target);
                                 let outcome = if selected.is_valid() {
                                     Default::default()
                                 } else {
@@ -907,7 +1042,7 @@ impl ProofExpressionContext<'_> {
                                         self.symbols,
                                         SymbolHandle::invalid(),
                                         &[],
-                                        &call.target,
+                                        &target,
                                     )
                                 };
                                 (selected, outcome)
@@ -921,45 +1056,60 @@ impl ProofExpressionContext<'_> {
                         call.target_symbol = target_symbol;
                     }
                 }
-                let mut arguments = call.machine_arguments;
-                for argument in &mut arguments {
-                    self.assign_static_argument(argument);
-                }
-                if let ExpressionNode::Call(call) = self.expression_table.expression_mut(expression)
-                {
-                    call.machine_arguments = arguments;
+                if has_machine_arguments {
+                    let mut machine_arguments = if let ExpressionNode::Call(call) =
+                        self.expression_table.expression_mut(expression)
+                    {
+                        std::mem::take(&mut call.machine_arguments)
+                    } else {
+                        Default::default()
+                    };
+                    for argument in &mut machine_arguments {
+                        self.assign_static_argument(argument);
+                    }
+                    if let ExpressionNode::Call(call) =
+                        self.expression_table.expression_mut(expression)
+                    {
+                        call.machine_arguments = machine_arguments;
+                    }
                 }
             }
-            ExpressionNode::Cast(cast) => {
+            Action::Cast {
+                value,
+                target_type,
+                semantic_domain_arguments,
+            } => {
                 self.assign_type_arguments(
-                    once(cast.target_type).chain(cast.semantic_domain_arguments.handles()),
+                    once(target_type).chain(semantic_domain_arguments.handles()),
                 );
-                self.assign(cast.value);
+                self.assign(value);
             }
-            ExpressionNode::Indexed(indexed) => {
-                self.assign(indexed.collection);
-                self.assign(indexed.index);
-            }
-            ExpressionNode::Range(range) => {
-                if range.start.is_valid() {
-                    self.assign(range.start);
+            Action::Range { start, end } => {
+                if start.is_valid() {
+                    self.assign(start);
                 }
-                if range.end.is_valid() {
-                    self.assign(range.end);
+                if end.is_valid() {
+                    self.assign(end);
                 }
             }
-            ExpressionNode::Membership(membership) => {
-                self.assign_type_arguments(membership.domain_arguments.handles());
-                self.assign(membership.value);
+            Action::Membership {
+                value,
+                domain,
+                domain_arguments,
+            } => {
+                if !domain_arguments.is_empty() {
+                    self.assign_type_arguments(domain_arguments.handles());
+                }
+                self.assign(value);
                 let (name, reference_span) = {
-                    let members = self.expression_table.name_path_members(membership.domain);
+                    let members = self.expression_table.name_path_members(domain);
                     (members.joined_path(), diagnostic_path_source_span(members))
                 };
                 assign_membership_symbol(
                     self.symbols,
                     None,
                     self.expression_table,
-                    membership.domain,
+                    domain,
                     expression,
                 );
                 let domain_symbol =
@@ -974,28 +1124,26 @@ impl ProofExpressionContext<'_> {
                     }
                 }
             }
-            ExpressionNode::Member(member) => {
+            Action::Member { receiver, member } => {
                 let logical_receiver = self.logical_data_subject
-                    && matches!(self.expression_table.expression(member.receiver),
+                    && matches!(self.expression_table.expression(receiver),
                     ExpressionNode::Name(path)
                     if self.expression_table.name_path_members(path.members).len() == 1
                         && self.expression_table.name_path_members(path.members)[0].as_str() == "self");
                 if logical_receiver {
+                    let member_str = member.as_str();
                     let mut candidates = self
                         .local_symbols
                         .iter()
                         .filter(|(name, symbol)| {
-                            name == member.member.as_str()
+                            name == member_str
                                 && self.symbols.get(*symbol).kind == SymbolKind::Field
                         })
                         .map(|(_, symbol)| *symbol);
                     if let (Some(symbol), None) = (candidates.next(), candidates.next()) {
                         let members = self.expression_table.reserve_name_path_members(1);
-                        self.expression_table.set_name_path_member_at_offset(
-                            members,
-                            0,
-                            member.member,
-                        );
+                        self.expression_table
+                            .set_name_path_member_at_offset(members, 0, member);
                         let member_symbols =
                             self.expression_table.reserve_name_path_member_symbols(1);
                         self.expression_table.set_name_path_member_symbol_at_offset(
@@ -1009,22 +1157,14 @@ impl ProofExpressionContext<'_> {
                         return;
                     }
                 }
-                self.assign(member.receiver);
+                self.assign(receiver);
                 self.assign_guarded_case_member(expression);
             }
-            ExpressionNode::Borrow(inner) => {
-                self.assign(inner.target);
-            }
-            ExpressionNode::Unary(unary) => {
-                self.assign(unary.operand);
-            }
-            ExpressionNode::StructLiteral(struct_literal) => {
-                for field in self
-                    .expression_table
-                    .struct_fields(struct_literal.fields)
-                    .to_vec()
-                {
-                    self.assign(field.value);
+            Action::StructLiteral(fields) => {
+                if !fields.is_empty() {
+                    for field in self.expression_table.struct_fields(fields).to_vec() {
+                        self.assign(field.value);
+                    }
                 }
                 assign_struct_literal_symbols(
                     self.symbols,
@@ -1033,7 +1173,7 @@ impl ProofExpressionContext<'_> {
                     expression,
                 );
             }
-            ExpressionNode::Name(path) => {
+            Action::Name(path) => {
                 if path.static_application.is_valid() {
                     if let Some(written) = crate::names::propositions::foundation_arguments(
                         self.symbols,
@@ -1110,21 +1250,14 @@ impl ProofExpressionContext<'_> {
                     path.symbol = symbol;
                 }
             }
-            ExpressionNode::RequirementBinding(binding) => {
-                self.assign(binding.machine);
+            Action::RequirementBinding(machine) => {
+                self.assign(machine);
                 crate::names::expressions::assign_requirement_binding_symbols(
                     self.symbols,
                     self.expression_table,
                     expression,
                 );
             }
-            ExpressionNode::Boolean(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => {}
         }
     }
 }

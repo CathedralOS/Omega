@@ -1,0 +1,417 @@
+/*
+    Guarded case-member resolution, exact storage-path identity, lexical
+    subject ambiguity refusal, and contract reserved-result classification for
+    stage 02 (`names/clauses/{domain_facts.rs, contracts.rs}`).
+*/
+
+public const CLAUSE_SYMBOL_INVALID: u32 = 0u32;
+
+public data ClauseExprKind [copy] {
+    case Other;
+    case Name;
+    case Member;
+    case Membership;
+    case BinaryAnd;
+}
+
+public data ClauseExprNode [copy] {
+    kind: ClauseExprKind;
+    head_symbol: u32;
+    resolved_symbol: u32;
+    member_symbol: u32;
+    case_symbol: u32;
+    path_hash: u64;
+    all_members_valid: bool;
+    left_or_receiver: u64;
+    right: u64;
+}
+
+public data CaseSelectionRow [copy] {
+    subject_expr: u64;
+    variant_symbol: u32;
+}
+
+public data LocalSymbolRow [copy] {
+    name_hash: u64;
+    symbol: u32;
+}
+
+public data LexicalSubjectOutcome [copy] {
+    case NotLocal;
+    case Bound;
+    case Suppressed;
+    case Ambiguous;
+}
+
+public data LexicalSubjectResult [copy] {
+    outcome: LexicalSubjectOutcome;
+    symbol: u32;
+}
+
+public data ContractResultDecision [copy] {
+    case ReservedResult;
+    case OrdinaryNameLookup;
+}
+
+machine collect_case_worklist_step(
+    exprs: @[ClauseExprNode],
+    stack: @mutable [u64],
+    stack_len: u64,
+    out: @mutable [CaseSelectionRow],
+    out_len: u64,
+    budget: u64
+) -> u64
+    requires stack_len <= stack.length && out_len <= out.length
+    ensures result <= out.length
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> out_len,
+        false -> {
+            match stack_len == 0u64 {
+                true -> out_len,
+                false -> {
+                    let top_idx: u64 = stack_len - 1u64;
+                    let expr_idx: u64 = stack[top_idx];
+                    match expr_idx < exprs.length {
+                        false -> collect_case_worklist_step(exprs, stack, top_idx, out, out_len, budget - 1u64),
+                        true -> {
+                            let node: ClauseExprNode = exprs[expr_idx];
+                            match node.kind {
+                                ClauseExprKind::Membership -> {
+                                    let next_out: u64 = match node.case_symbol != CLAUSE_SYMBOL_INVALID {
+                                        false -> out_len,
+                                        true -> {
+                                            match out_len < out.length {
+                                                true -> {
+                                                    out[out_len] = CaseSelectionRow {
+                                                        subject_expr: node.left_or_receiver,
+                                                        variant_symbol: node.case_symbol
+                                                    };
+                                                    out_len + 1u64
+                                                },
+                                                false -> out_len
+                                            }
+                                        }
+                                    };
+                                    collect_case_worklist_step(exprs, stack, top_idx, out, next_out, budget - 1u64)
+                                },
+                                ClauseExprKind::BinaryAnd -> {
+                                    stack[top_idx] = node.right;
+                                    let p1: u64 = top_idx + 1u64;
+                                    let p2: u64 = match p1 < stack.length {
+                                        true -> {
+                                            stack[p1] = node.left_or_receiver;
+                                            p1 + 1u64
+                                        },
+                                        false -> p1
+                                    };
+                                    collect_case_worklist_step(exprs, stack, p2, out, out_len, budget - 1u64)
+                                },
+                                _ -> collect_case_worklist_step(exprs, stack, top_idx, out, out_len, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Iteratively collects `(subject_expr, variant_symbol)` guards from an `&&`
+    conjunction tree without cloning expression nodes.
+*/
+public machine collect_and_case_selections(
+    exprs: @[ClauseExprNode],
+    root_expr: u64,
+    stack: @mutable [u64],
+    out: @mutable [CaseSelectionRow]
+) -> u64
+    ensures result <= out.length
+{
+    match stack.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            match exprs.length <= 1000000u64 {
+                false -> 0u64,
+                true -> {
+                    stack[0u64] = root_expr;
+                    let budget: u64 = exprs.length * 4u64 + 1u64;
+                    collect_case_worklist_step(exprs, stack, 1u64, out, 0u64, budget)
+                }
+            }
+        }
+    }
+}
+
+machine same_case_subject_step(
+    exprs: @[ClauseExprNode],
+    left_idx: u64,
+    right_idx: u64,
+    steps: u64
+) -> bool
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> false,
+        false -> {
+            match left_idx < exprs.length {
+                false -> false,
+                true -> {
+                    match right_idx < exprs.length {
+                        false -> false,
+                        true -> {
+                            let l: ClauseExprNode = exprs[left_idx];
+                            let r: ClauseExprNode = exprs[right_idx];
+                            match l.kind {
+                                ClauseExprKind::Name -> {
+                                    match r.kind {
+                                        ClauseExprKind::Name -> {
+                                            let valid_syms: bool = match l.head_symbol != CLAUSE_SYMBOL_INVALID {
+                                                true -> l.resolved_symbol != CLAUSE_SYMBOL_INVALID,
+                                                false -> false
+                                            };
+                                            let same_syms: bool = match l.head_symbol == r.head_symbol {
+                                                true -> l.resolved_symbol == r.resolved_symbol,
+                                                false -> false
+                                            };
+                                            let same_path: bool = match l.all_members_valid {
+                                                true -> {
+                                                    match r.all_members_valid {
+                                                        true -> l.path_hash == r.path_hash,
+                                                        false -> false
+                                                    }
+                                                },
+                                                false -> false
+                                            };
+                                            match valid_syms {
+                                                false -> false,
+                                                true -> {
+                                                    match same_syms {
+                                                        true -> same_path,
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                },
+                                ClauseExprKind::Member -> {
+                                    match r.kind {
+                                        ClauseExprKind::Member -> {
+                                            let valid_member: bool = match l.member_symbol != CLAUSE_SYMBOL_INVALID {
+                                                true -> l.member_symbol == r.member_symbol,
+                                                false -> false
+                                            };
+                                            match valid_member {
+                                                false -> false,
+                                                true -> same_case_subject_step(exprs, l.left_or_receiver, r.left_or_receiver, steps - 1u64)
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Checks whether two expression nodes denote the exact same resolved storage
+    path (`Name` or nested `Member` chain), rejecting calls or unvalidated paths.
+*/
+public machine same_case_subject(
+    exprs: @[ClauseExprNode],
+    left_idx: u64,
+    right_idx: u64
+) -> bool {
+    same_case_subject_step(exprs, left_idx, right_idx, 64u64)
+}
+
+machine select_guarded_variant_step(
+    exprs: @[ClauseExprNode],
+    selections: @[CaseSelectionRow],
+    selection_len: u64,
+    receiver_idx: u64,
+    idx: u64,
+    found_variant: u32
+) -> u32
+    requires selection_len <= selections.length && idx <= selection_len
+    terminates by selection_len - idx
+{
+    match idx >= selection_len {
+        true -> found_variant,
+        false -> {
+            let row: CaseSelectionRow = selections[idx];
+            match same_case_subject(exprs, row.subject_expr, receiver_idx) {
+                false -> select_guarded_variant_step(exprs, selections, selection_len, receiver_idx, idx + 1u64, found_variant),
+                true -> {
+                    match found_variant == CLAUSE_SYMBOL_INVALID {
+                        true -> select_guarded_variant_step(exprs, selections, selection_len, receiver_idx, idx + 1u64, row.variant_symbol),
+                        false -> {
+                            match found_variant == row.variant_symbol {
+                                true -> select_guarded_variant_step(exprs, selections, selection_len, receiver_idx, idx + 1u64, found_variant),
+                                false -> CLAUSE_SYMBOL_INVALID
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Returns the unique guarded case variant symbol matching `receiver_idx`, or
+    `CLAUSE_SYMBOL_INVALID` if no guard matches or two guards disagree.
+*/
+public machine select_guarded_case_variant(
+    exprs: @[ClauseExprNode],
+    selections: @[CaseSelectionRow],
+    selection_len: u64,
+    receiver_idx: u64
+) -> u32
+    requires selection_len <= selections.length
+{
+    match selection_len == 0u64 {
+        true -> CLAUSE_SYMBOL_INVALID,
+        false -> select_guarded_variant_step(exprs, selections, selection_len, receiver_idx, 0u64, CLAUSE_SYMBOL_INVALID)
+    }
+}
+
+machine resolve_lexical_subject_step(
+    locals: @[LocalSymbolRow],
+    target_hash: u64,
+    idx: u64,
+    match_count: u64,
+    found_symbol: u32
+) -> LexicalSubjectResult
+    requires idx <= locals.length
+    terminates by locals.length - idx
+{
+    match idx >= locals.length {
+        true -> {
+            match match_count == 0u64 {
+                true -> LexicalSubjectResult {
+                        outcome: LexicalSubjectOutcome::NotLocal,
+                        symbol: CLAUSE_SYMBOL_INVALID
+                    },
+                false -> {
+                    match found_symbol == CLAUSE_SYMBOL_INVALID {
+                        true -> LexicalSubjectResult {
+                                outcome: LexicalSubjectOutcome::Suppressed,
+                                symbol: CLAUSE_SYMBOL_INVALID
+                            },
+                        false -> LexicalSubjectResult { outcome: LexicalSubjectOutcome::Bound, symbol: found_symbol }
+                    }
+                }
+            }
+        },
+        false -> {
+            let row: LocalSymbolRow = locals[idx];
+            match row.name_hash == target_hash {
+                false -> resolve_lexical_subject_step(locals, target_hash, idx + 1u64, match_count, found_symbol),
+                true -> {
+                    match match_count >= 1u64 {
+                        true -> LexicalSubjectResult {
+                                outcome: LexicalSubjectOutcome::Ambiguous,
+                                symbol: CLAUSE_SYMBOL_INVALID
+                            },
+                        false -> resolve_lexical_subject_step(locals, target_hash, idx + 1u64, 1u64, row.symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Binds a fact's lexical subject uniquely, or marks it ambiguous when multiple
+    locals share the same spelling (never falling through to an outer declaration).
+*/
+public machine resolve_lexical_subject(
+    locals: @[LocalSymbolRow],
+    target_name_hash: u64
+) -> LexicalSubjectResult {
+    resolve_lexical_subject_step(locals, target_name_hash, 0u64, 0u64, CLAUSE_SYMBOL_INVALID)
+}
+
+machine contains_hash_step(
+    hashes: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= hashes.length
+    terminates by hashes.length - idx
+{
+    match idx >= hashes.length {
+        true -> false,
+        false -> {
+            match hashes[idx] == target {
+                true -> true,
+                false -> contains_hash_step(hashes, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+/*
+    Contract reserved `result` rule (`contracts.rs`): a single-segment name
+    spelled `result` is reserved as the contract's return subject iff no formal
+    parameter in scope is spelled `result`.
+*/
+public machine classify_contract_result_name(
+    is_single_segment_result: bool,
+    parameter_name_hashes: @[u64],
+    reserved_result_hash: u64
+) -> ContractResultDecision {
+    match is_single_segment_result {
+        false -> ContractResultDecision::OrdinaryNameLookup,
+        true -> {
+            match contains_hash_step(parameter_name_hashes, reserved_result_hash, 0u64) {
+                true -> ContractResultDecision::OrdinaryNameLookup,
+                false -> ContractResultDecision::ReservedResult
+            }
+        }
+    }
+}
+
+/*
+    Fast-path gate for `assign_callable_value_symbols`: skip all work when a
+    callable/state has no evidence bounds, no static carriers, no parameters,
+    no return type, and no contracts.
+*/
+public machine callable_needs_value_symbol_pass(
+    evidence_bound_count: u64,
+    static_type_param_count: u64,
+    parameter_count: u64,
+    has_return_type: bool,
+    contract_count: u64
+) -> bool {
+    match evidence_bound_count > 0u64 {
+        true -> true,
+        false -> {
+            match static_type_param_count > 0u64 {
+                true -> true,
+                false -> {
+                    match parameter_count > 0u64 {
+                        true -> true,
+                        false -> {
+                            match has_return_type {
+                                true -> true,
+                                false -> contract_count > 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -337,18 +337,30 @@ fn assign_callable_value_symbols(
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
 ) {
+    if evidence_bounds.is_empty()
+        && signature_type_parameters.is_empty()
+        && parameters.is_empty()
+        && return_type.is_none()
+        && contracts.is_empty()
+    {
+        return;
+    }
     let type_parameters =
         scoped_type_parameters(signature_type_parameters, machine.type_parameters);
     let contract_scope = &MachineScope {
         type_parameters: &type_parameters,
-        contract_result_data: return_type
-            .and_then(|reference| {
-                crate::names::expression_paths::projected_receivers::declared_nominal(
-                    reference,
-                    child_type_references,
-                )
-            })
-            .unwrap_or_default(),
+        contract_result_data: if contracts.is_empty() && evidence_bounds.is_empty() {
+            Default::default()
+        } else {
+            return_type
+                .and_then(|reference| {
+                    crate::names::expression_paths::projected_receivers::declared_nominal(
+                        reference,
+                        child_type_references,
+                    )
+                })
+                .unwrap_or_default()
+        },
         ..*machine
     };
     for bound in evidence_bounds {
@@ -385,6 +397,9 @@ fn assign_callable_value_symbols(
             child_type_references,
             &mut reference,
         );
+    }
+    if contracts.is_empty() {
+        return;
     }
     for contract in signature_contracts.span_or_empty(contracts) {
         for fact in proof_facts.span_or_empty(contract.facts) {
@@ -478,10 +493,88 @@ fn assign_contract_call_symbols(
         };
     }
 
-    match expression_table.expression(expression).clone() {
+    enum Action {
+        Done,
+        One(crate::source_resolved::expression::ExpressionHandle),
+        Two(
+            crate::source_resolved::expression::ExpressionHandle,
+            crate::source_resolved::expression::ExpressionHandle,
+        ),
+        Match(crate::source_resolved::expression::TableMatchExpression),
+        ArrayLiteral(arena::HandleSpan<crate::source_resolved::expression::ExpressionHandle>),
+        Cast {
+            value: crate::source_resolved::expression::ExpressionHandle,
+            target_type: arena::Handle<crate::source_resolved::types::TypeReference>,
+            semantic_domain: arena::HandleSpan<DiagnosticName>,
+            semantic_domain_arguments:
+                arena::HandleSpan<crate::source_resolved::types::TypeReference>,
+        },
+        Call(Box<crate::source_resolved::expression::TableCallExpression>),
+        Member {
+            receiver: crate::source_resolved::expression::ExpressionHandle,
+            member: DiagnosticName,
+        },
+        Membership {
+            value: crate::source_resolved::expression::ExpressionHandle,
+            domain: arena::HandleSpan<DiagnosticName>,
+            domain_arguments: arena::HandleSpan<crate::source_resolved::types::TypeReference>,
+        },
+        StructLiteral(
+            arena::HandleSpan<crate::source_resolved::expression::TableStructLiteralField>,
+        ),
+        RequirementBinding(crate::source_resolved::expression::ExpressionHandle),
+        TypeRef(arena::Handle<crate::source_resolved::types::TypeReference>),
+        Name(crate::source_resolved::expression::TableNamePath),
+    }
+
+    let action = match expression_table.expression(expression) {
         // Typing refuses a block value in a contract.
-        ExpressionNode::Block(_) => {}
-        ExpressionNode::Match(dispatch) => {
+        ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::String(_) => Action::Done,
+        ExpressionNode::Match(dispatch) => Action::Match(*dispatch),
+        ExpressionNode::ArrayLiteral(values) => Action::ArrayLiteral(*values),
+        ExpressionNode::Atomic(atomic) => Action::One(atomic.value),
+        ExpressionNode::Binary(binary) => Action::Two(binary.left, binary.right),
+        ExpressionNode::Cast(cast) => Action::Cast {
+            value: cast.value,
+            target_type: cast.target_type,
+            semantic_domain: cast.semantic_domain,
+            semantic_domain_arguments: cast.semantic_domain_arguments,
+        },
+        ExpressionNode::Call(call) => Action::Call(call.clone()),
+        ExpressionNode::Indexed(indexed) => Action::Two(indexed.collection, indexed.index),
+        ExpressionNode::Member(member) => Action::Member {
+            receiver: member.receiver,
+            member: member.member.clone(),
+        },
+        ExpressionNode::Membership(membership) => Action::Membership {
+            value: membership.value,
+            domain: membership.domain,
+            domain_arguments: membership.domain_arguments,
+        },
+        ExpressionNode::Borrow(inner) => Action::One(inner.target),
+        ExpressionNode::Range(range) => Action::Two(range.start, range.end),
+        ExpressionNode::StructLiteral(literal) => Action::StructLiteral(literal.fields),
+        ExpressionNode::RequirementBinding(binding) => Action::RequirementBinding(binding.machine),
+        ExpressionNode::Unary(unary) => Action::One(unary.operand),
+        ExpressionNode::TypeExpression(type_reference)
+        | ExpressionNode::ZeroValue(type_reference) => Action::TypeRef(*type_reference),
+        ExpressionNode::Name(path) => Action::Name(*path),
+    };
+
+    match action {
+        Action::Done => {}
+        Action::One(child) => assign_calls!(child),
+        Action::Two(first, second) => {
+            assign_calls!(first);
+            assign_calls!(second);
+        }
+        Action::Match(dispatch) => {
             for subject in expression_table
                 .match_subject_values(dispatch)
                 .collect::<Vec<_>>()
@@ -509,23 +602,21 @@ fn assign_contract_call_symbols(
                 assign_calls!(arm.value);
             }
         }
-        ExpressionNode::SavedSubject(_) => {}
-        ExpressionNode::ArrayLiteral(values) => {
-            let values = expression_table.expression_handles(values).to_vec();
-            for value in values {
-                assign_calls!(value);
+        Action::ArrayLiteral(values) => {
+            if !values.is_empty() {
+                let values = expression_table.expression_handles(values).to_vec();
+                for value in values {
+                    assign_calls!(value);
+                }
             }
         }
-        ExpressionNode::Atomic(atomic) => {
-            assign_calls!(atomic.value);
-        }
-        ExpressionNode::Binary(binary) => {
-            for child in [binary.left, binary.right] {
-                assign_calls!(child);
-            }
-        }
-        ExpressionNode::Cast(cast) => {
-            assign_calls!(cast.value);
+        Action::Cast {
+            value,
+            target_type,
+            semantic_domain,
+            semantic_domain_arguments,
+        } => {
+            assign_calls!(value);
             crate::names::type_references::reassign_type_reference_symbols_and_values(
                 symbols,
                 machine,
@@ -533,18 +624,18 @@ fn assign_contract_call_symbols(
                 state_symbol,
                 expression_table,
                 child_type_references,
-                cast.target_type,
+                target_type,
             );
             assign_contract_domain_arguments(
                 symbols,
                 machine,
                 parameters,
-                expression_table.name_path_members(cast.semantic_domain),
-                cast.semantic_domain_arguments,
+                expression_table.name_path_members(semantic_domain),
+                semantic_domain_arguments,
                 child_type_references,
             );
         }
-        ExpressionNode::Call(call) => {
+        Action::Call(call) => {
             assign_calls!(call.callee);
             if call.requirement_application.is_valid() {
                 crate::names::type_references::reassign_type_reference_symbols_and_values(
@@ -558,9 +649,11 @@ fn assign_contract_call_symbols(
                 );
             }
             assign_calls!(call.receiver);
-            let arguments = expression_table.expression_handles(call.arguments).to_vec();
-            for argument in arguments {
-                assign_calls!(argument);
+            if !call.arguments.is_empty() {
+                let arguments = expression_table.expression_handles(call.arguments).to_vec();
+                for argument in arguments {
+                    assign_calls!(argument);
+                }
             }
             let callback_relation =
                 crate::names::expression_paths::resolve_callback_result_relation(
@@ -594,35 +687,40 @@ fn assign_contract_call_symbols(
                         symbols,
                     )
                 });
-            crate::names::expressions::assign_static_arguments_type_symbols(
-                symbols,
-                machine,
-                parameters,
-                state_symbol,
-                expression_table,
-                child_type_references,
-                &call.machine_arguments,
-            );
+            if !call.machine_arguments.is_empty() {
+                crate::names::expressions::assign_static_arguments_type_symbols(
+                    symbols,
+                    machine,
+                    parameters,
+                    state_symbol,
+                    expression_table,
+                    child_type_references,
+                    &call.machine_arguments,
+                );
+            }
             if let ExpressionNode::Call(call) = expression_table.expression_mut(expression) {
                 call.target_symbol = target_symbol;
                 if let Some(binder) = callback_relation {
                     call.callback_result_relation = binder;
                 }
-                let mut arguments = std::mem::take(&mut call.machine_arguments);
-                for (position, argument) in arguments.iter_mut().enumerate() {
-                    crate::names::targets::assign_call_static_argument_symbol(
-                        symbols,
-                        machine,
-                        state_symbol,
-                        expression_table,
-                        child_type_references,
-                        target_symbol,
-                        position,
-                        argument,
-                    );
-                }
-                if let ExpressionNode::Call(call) = expression_table.expression_mut(expression) {
-                    call.machine_arguments = arguments;
+                if !call.machine_arguments.is_empty() {
+                    let mut arguments = std::mem::take(&mut call.machine_arguments);
+                    for (position, argument) in arguments.iter_mut().enumerate() {
+                        crate::names::targets::assign_call_static_argument_symbol(
+                            symbols,
+                            machine,
+                            state_symbol,
+                            expression_table,
+                            child_type_references,
+                            target_symbol,
+                            position,
+                            argument,
+                        );
+                    }
+                    if let ExpressionNode::Call(call) = expression_table.expression_mut(expression)
+                    {
+                        call.machine_arguments = arguments;
+                    }
                 }
             }
             crate::names::expressions::retain_unresolved_call(
@@ -635,65 +733,52 @@ fn assign_contract_call_symbols(
                 expression,
             );
         }
-        ExpressionNode::Indexed(indexed) => {
-            for child in [indexed.collection, indexed.index] {
-                assign_calls!(child);
-            }
-        }
-        ExpressionNode::Member(member) => {
-            assign_calls!(member.receiver);
+        Action::Member { receiver, member } => {
+            assign_calls!(receiver);
             assign_member_symbol(
                 symbols,
                 machine,
                 state_symbol,
                 expression_table,
-                member.receiver,
-                &member.member,
+                receiver,
+                &member,
                 expression,
             );
         }
-        ExpressionNode::Membership(membership) => {
-            assign_calls!(membership.value);
+        Action::Membership {
+            value,
+            domain,
+            domain_arguments,
+        } => {
+            assign_calls!(value);
             assign_contract_domain_arguments(
                 symbols,
                 machine,
                 parameters,
-                expression_table.name_path_members(membership.domain),
-                membership.domain_arguments,
+                expression_table.name_path_members(domain),
+                domain_arguments,
                 child_type_references,
             );
-            assign_membership_symbol(
-                symbols,
-                None,
-                expression_table,
-                membership.domain,
-                expression,
-            );
+            assign_membership_symbol(symbols, None, expression_table, domain, expression);
         }
-        ExpressionNode::Borrow(inner) => assign_calls!(inner.target),
-        ExpressionNode::Range(range) => {
-            for child in [range.start, range.end] {
-                assign_calls!(child);
-            }
-        }
-        ExpressionNode::StructLiteral(literal) => {
-            let fields = expression_table.struct_fields(literal.fields).to_vec();
-            for field in fields {
-                assign_calls!(field.value);
+        Action::StructLiteral(fields) => {
+            if !fields.is_empty() {
+                let fields = expression_table.struct_fields(fields).to_vec();
+                for field in fields {
+                    assign_calls!(field.value);
+                }
             }
             assign_struct_literal_symbols(symbols, None, expression_table, expression);
         }
-        ExpressionNode::RequirementBinding(binding) => {
-            assign_calls!(binding.machine);
+        Action::RequirementBinding(machine_expr) => {
+            assign_calls!(machine_expr);
             crate::names::expressions::assign_requirement_binding_symbols(
                 symbols,
                 expression_table,
                 expression,
             );
         }
-        ExpressionNode::Unary(unary) => assign_calls!(unary.operand),
-        ExpressionNode::TypeExpression(type_reference)
-        | ExpressionNode::ZeroValue(type_reference) => {
+        Action::TypeRef(type_reference) => {
             crate::names::type_references::reassign_type_reference_symbols_and_values(
                 symbols,
                 machine,
@@ -704,7 +789,7 @@ fn assign_contract_call_symbols(
                 type_reference,
             );
         }
-        ExpressionNode::Name(path) => {
+        Action::Name(path) => {
             if path.static_application.is_valid()
                 && let Some(written) = crate::names::propositions::foundation_arguments(
                     symbols,
@@ -748,11 +833,6 @@ fn assign_contract_call_symbols(
                 expression,
             )
         }
-        ExpressionNode::Boolean(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::String(_) => {}
     }
 }
 
@@ -764,6 +844,9 @@ pub(crate) fn finalize_outcome_specific_contract_symbols(
     program: &mut crate::source_resolved::SymbolResolvedTrees,
     pending: &[crate::lowering::lowerer::PendingOutcomeSpecificContract],
 ) -> Result<(), Diagnostic> {
+    if pending.is_empty() {
+        return Ok(());
+    }
     for pending in pending {
         let (result_data, result_case) = {
             let data_symbol = program
