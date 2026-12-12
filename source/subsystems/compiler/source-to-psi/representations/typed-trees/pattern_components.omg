@@ -259,74 +259,80 @@ machine pc_is_leaf_source(
 }
 
 // Pure tail-recursive explicit-stack evaluator for `pattern_component`:
-// - `returning == false`: evaluate `expr_idx`
-// - `returning == true`: deliver `val` to the top pending frame (or return if stack empty)
+// - `substep == 0u64`: deliver `val` to the top pending frame (or return if stack empty)
+// - `substep == 1u64`: evaluate a leaf source expression
+// - `substep == 2u64`: evaluate a general expression `expr_idx`
 machine pc_step(
     graph: @PatternExprGraph,
     visited: @mutable PatternVisitedTable,
-    returning: bool,
     expr_idx: u32,
     val: u8,
-    fuel: u64
+    rem_unvisited: u64,
+    rem_slots: u64,
+    depth: u64,
+    substep: u64
 ) -> u8
+    requires rem_unvisited <= PC_MAX_EXPRS
+    requires rem_slots <= 4160u64
+    requires depth <= PC_MAX_FRAMES
+    requires substep <= 2u64
     reaches none
-    terminates by fuel
+    terminates by 13000u64 * rem_unvisited + 3u64 * rem_slots + substep
 {
-    transition fuel == 0u64 {
-        true -> PC_NONE,
-        _ -> {
-            transition returning {
-                true -> {
-                    let depth: u64 = visited.depth;
-                    transition depth == 0u64 {
-                        true -> val,
+    match substep > 0u64 {
+        false -> {
+            transition depth == 0u64 {
+                true -> val,
+                _ -> {
+                    let top_idx: u64 = depth - 1u64;
+                    let frame: PatternFrame = visited.frames[top_idx];
+                    transition rem_slots == 0u64 {
+                        true -> PC_NONE,
                         _ -> {
-                            transition depth <= PC_MAX_FRAMES {
+                            transition frame.kind == FRAME_FINISH_SINGLE {
                                 true -> {
-                                    let top_idx: u64 = depth - 1u64;
-                                    let frame: PatternFrame = visited.frames[top_idx];
-                                    transition frame.kind == FRAME_FINISH_SINGLE {
+                                    visited.depth = top_idx;
+                                    pv_upsert(visited, frame.expr_idx, frame.generation, val);
+                                    pc_step(graph, visited, 0u32, val, rem_unvisited, rem_slots - 1u64, top_idx, 0u64)
+                                },
+                                _ -> {
+                                    // FRAME_MATCH_ARMS: merge arm result `val` with `frame.selected`.
+                                    let conflict: bool = val == PC_NONE || (frame.selected != PC_NONE && frame.selected != val);
+                                    transition conflict {
                                         true -> {
                                             visited.depth = top_idx;
-                                            pv_upsert(visited, frame.expr_idx, frame.generation, val);
-                                            pc_step(graph, visited, true, 0u32, val, fuel - 1u64)
+                                            pv_upsert(visited, frame.expr_idx, frame.generation, PC_NONE);
+                                            pc_step(graph, visited, 0u32, PC_NONE, rem_unvisited, rem_slots - 1u64, top_idx, 0u64)
                                         },
                                         _ -> {
-                                            // FRAME_MATCH_ARMS: merge arm result `val` with `frame.selected`.
-                                            let conflict: bool = val == PC_NONE || (frame.selected != PC_NONE && frame.selected != val);
-                                            transition conflict {
+                                            transition frame.next_arm < frame.arm_end && frame.arm_end <= PC_MAX_ARMS {
                                                 true -> {
-                                                    visited.depth = top_idx;
-                                                    pv_upsert(visited, frame.expr_idx, frame.generation, PC_NONE);
-                                                    pc_step(graph, visited, true, 0u32, PC_NONE, fuel - 1u64)
+                                                    let arm_expr: u32 = graph.arms[frame.next_arm];
+                                                    visited.frames[top_idx].next_arm = frame.next_arm + 1u64;
+                                                    visited.frames[top_idx].selected = val;
+                                                    pc_step(graph, visited, arm_expr, PC_NONE, rem_unvisited, rem_slots - 1u64, depth, 2u64)
                                                 },
                                                 _ -> {
-                                                    transition frame.next_arm < frame.arm_end && frame.arm_end <= PC_MAX_ARMS {
-                                                        true -> {
-                                                            let arm_expr: u32 = graph.arms[frame.next_arm];
-                                                            visited.frames[top_idx].next_arm = frame.next_arm + 1u64;
-                                                            visited.frames[top_idx].selected = val;
-                                                            pc_step(graph, visited, false, arm_expr, PC_NONE, fuel - 1u64)
-                                                        },
-                                                        _ -> {
-                                                            visited.depth = top_idx;
-                                                            pv_upsert(visited, frame.expr_idx, frame.generation, val);
-                                                            pc_step(graph, visited, true, 0u32, val, fuel - 1u64)
-                                                        }
-                                                    }
+                                                    visited.depth = top_idx;
+                                                    pv_upsert(visited, frame.expr_idx, frame.generation, val);
+                                                    pc_step(graph, visited, 0u32, val, rem_unvisited, rem_slots - 1u64, top_idx, 0u64)
                                                 }
                                             }
                                         }
                                     }
-                                },
-                                _ -> PC_NONE
+                                }
                             }
                         }
                     }
-                },
-                _ -> {
-                    let idx: u64 = expr_idx as u64;
-                    let glen: u64 = graph.len;
+                }
+            }
+        },
+        true -> {
+            let idx: u64 = expr_idx as u64;
+            let glen: u64 = graph.len;
+            match 13000u64 * rem_unvisited + 3u64 * rem_slots + 0u64 < 13000u64 * rem_unvisited + 3u64 * rem_slots + substep {
+                false -> PC_NONE,
+                true -> {
                     transition idx < glen && glen <= PC_MAX_EXPRS {
                         true -> {
                             let node: PatternExprNode = graph.nodes[idx];
@@ -343,35 +349,37 @@ machine pc_step(
                                                 },
                                                 _ -> PC_NONE
                                             };
-                                            pc_step(graph, visited, true, 0u32, res, fuel - 1u64)
+                                            pc_step(graph, visited, 0u32, res, rem_unvisited, rem_slots, depth, 0u64)
                                         },
                                         _ -> {
                                             transition node.direct_component == PC_CASE {
-                                                true -> pc_step(graph, visited, true, 0u32, PC_CASE, fuel - 1u64),
+                                                true -> pc_step(graph, visited, 0u32, PC_CASE, rem_unvisited, rem_slots, depth, 0u64),
                                                 _ -> {
                                                     transition node.kind == EXPR_NAME_RESULT || node.kind == EXPR_NAME_NON_LOCAL || node.kind == EXPR_OTHER {
-                                                        true -> pc_step(graph, visited, true, 0u32, PC_FIELDS, fuel - 1u64),
+                                                        true -> pc_step(graph, visited, 0u32, PC_FIELDS, rem_unvisited, rem_slots, depth, 0u64),
                                                         _ -> {
                                                             transition node.kind == EXPR_NAME_LOCAL && !node.local_runtime_binding {
-                                                                true -> pc_step(graph, visited, true, 0u32, PC_NONE, fuel - 1u64),
+                                                                true -> pc_step(graph, visited, 0u32, PC_NONE, rem_unvisited, rem_slots, depth, 0u64),
                                                                 _ -> {
                                                                     transition node.kind == EXPR_NAME_LOCAL && node.target_expr == PC_INVALID_EXPR {
-                                                                        true -> pc_step(graph, visited, true, 0u32, PC_FIELDS, fuel - 1u64),
+                                                                        true -> pc_step(graph, visited, 0u32, PC_FIELDS, rem_unvisited, rem_slots, depth, 0u64),
                                                                         _ -> {
                                                                             transition node.kind != EXPR_MATCH {
                                                                                 true -> {
                                                                                     let src_u64: u64 = node.target_expr as u64;
                                                                                     transition src_u64 < glen && graph.nodes[src_u64].valid {
                                                                                         true -> {
-                                                                                            transition pc_is_leaf_source(graph, src_u64) {
+                                                                                            transition pc_is_leaf_source(graph, src_u64) && 13000u64 * rem_unvisited + 3u64 * rem_slots + 1u64 < 13000u64 * rem_unvisited + 3u64 * rem_slots + substep {
                                                                                                 true ->
                                                                                                     pc_step(
                                                                                                         graph,
                                                                                                         visited,
-                                                                                                        false,
                                                                                                         node.target_expr,
                                                                                                         PC_NONE,
-                                                                                                        fuel - 1u64
+                                                                                                        rem_unvisited,
+                                                                                                        rem_slots,
+                                                                                                        depth,
+                                                                                                        1u64
                                                                                                     ),
                                                                                                 _ -> {
                                                                                                     let seen: VisitedLookup = pv_lookup(
@@ -384,14 +392,17 @@ machine pc_step(
                                                                                                             pc_step(
                                                                                                                 graph,
                                                                                                                 visited,
-                                                                                                                true,
                                                                                                                 0u32,
                                                                                                                 seen.component,
-                                                                                                                fuel - 1u64
+                                                                                                                rem_unvisited,
+                                                                                                                rem_slots,
+                                                                                                                depth,
+                                                                                                                0u64
                                                                                                             ),
                                                                                                         _ -> {
-                                                                                                            let depth: u64 = visited.depth;
-                                                                                                            transition depth < PC_MAX_FRAMES {
+                                                                                                            transition depth < PC_MAX_FRAMES && rem_unvisited > 0u64
+                                                                                                                    && rem_slots + 1u64 <= 4160u64
+                                                                                                                    && 13000u64 * (rem_unvisited - 1u64) + 3u64 * (rem_slots + 1u64) + 2u64 < 13000u64 * rem_unvisited + 3u64 * rem_slots + substep {
                                                                                                                 true -> {
                                                                                                                     pv_upsert(
                                                                                                                         visited,
@@ -411,10 +422,12 @@ machine pc_step(
                                                                                                                     pc_step(
                                                                                                                         graph,
                                                                                                                         visited,
-                                                                                                                        false,
                                                                                                                         node.target_expr,
                                                                                                                         PC_NONE,
-                                                                                                                        fuel - 1u64
+                                                                                                                        rem_unvisited - 1u64,
+                                                                                                                        rem_slots + 1u64,
+                                                                                                                        depth + 1u64,
+                                                                                                                        2u64
                                                                                                                     )
                                                                                                                 },
                                                                                                                 _ -> PC_NONE
@@ -424,20 +437,41 @@ machine pc_step(
                                                                                                 }
                                                                                             }
                                                                                         },
-                                                                                        _ -> pc_step(graph, visited, true, 0u32, PC_NONE, fuel - 1u64)
+                                                                                        _ ->
+                                                                                            pc_step(
+                                                                                                graph,
+                                                                                                visited,
+                                                                                                0u32,
+                                                                                                PC_NONE,
+                                                                                                rem_unvisited,
+                                                                                                rem_slots,
+                                                                                                depth,
+                                                                                                0u64
+                                                                                            )
                                                                                     }
                                                                                 },
                                                                                 _ -> {
                                                                                     let seen: VisitedLookup = pv_lookup(visited, expr_idx, node.generation);
                                                                                     transition seen.found {
-                                                                                        true -> pc_step(graph, visited, true, 0u32, seen.component, fuel - 1u64),
+                                                                                        true ->
+                                                                                            pc_step(
+                                                                                                graph,
+                                                                                                visited,
+                                                                                                0u32,
+                                                                                                seen.component,
+                                                                                                rem_unvisited,
+                                                                                                rem_slots,
+                                                                                                depth,
+                                                                                                0u64
+                                                                                            ),
                                                                                         _ -> {
                                                                                             let start: u64 = node.arms_start as u64;
                                                                                             let count: u64 = node.arms_len as u64;
                                                                                             let alen: u64 = graph.arms_len;
-                                                                                            let depth: u64 = visited.depth;
-                                                                                            transition count > 0u64 && alen <= PC_MAX_ARMS && start < alen
-                                                                                                    && count <= alen - start && depth < PC_MAX_FRAMES {
+                                                                                            transition count > 0u64 && count <= PC_MAX_ARMS && alen <= PC_MAX_ARMS
+                                                                                                    && start < alen && count <= alen - start && depth < PC_MAX_FRAMES
+                                                                                                    && rem_unvisited > 0u64 && rem_slots <= 4160u64 - count
+                                                                                                    && 13000u64 * (rem_unvisited - 1u64) + 3u64 * (rem_slots + count) + 2u64 < 13000u64 * rem_unvisited + 3u64 * rem_slots + substep {
                                                                                                 true -> {
                                                                                                     pv_upsert(visited, expr_idx, node.generation, PC_NONE);
                                                                                                     let first_arm: u32 = graph.arms[start];
@@ -453,15 +487,26 @@ machine pc_step(
                                                                                                     pc_step(
                                                                                                         graph,
                                                                                                         visited,
-                                                                                                        false,
                                                                                                         first_arm,
                                                                                                         PC_NONE,
-                                                                                                        fuel - 1u64
+                                                                                                        rem_unvisited - 1u64,
+                                                                                                        rem_slots + count,
+                                                                                                        depth + 1u64,
+                                                                                                        2u64
                                                                                                     )
                                                                                                 },
                                                                                                 _ -> {
                                                                                                     pv_upsert(visited, expr_idx, node.generation, PC_NONE);
-                                                                                                    pc_step(graph, visited, true, 0u32, PC_NONE, fuel - 1u64)
+                                                                                                    pc_step(
+                                                                                                        graph,
+                                                                                                        visited,
+                                                                                                        0u32,
+                                                                                                        PC_NONE,
+                                                                                                        rem_unvisited,
+                                                                                                        rem_slots,
+                                                                                                        depth,
+                                                                                                        0u64
+                                                                                                    )
                                                                                                 }
                                                                                             }
                                                                                         }
@@ -479,10 +524,10 @@ machine pc_step(
                                         }
                                     }
                                 },
-                                _ -> pc_step(graph, visited, true, 0u32, PC_NONE, fuel - 1u64)
+                                _ -> pc_step(graph, visited, 0u32, PC_NONE, rem_unvisited, rem_slots, depth, 0u64)
                             }
                         },
-                        _ -> pc_step(graph, visited, true, 0u32, PC_NONE, fuel - 1u64)
+                        _ -> pc_step(graph, visited, 0u32, PC_NONE, rem_unvisited, rem_slots, depth, 0u64)
                     }
                 }
             }
@@ -498,5 +543,5 @@ public machine pattern_component_query(
     reaches none
 {
     pc_visited_reset(visited);
-    pc_step(graph, visited, false, expr_idx, PC_NONE, 256u64)
+    pc_step(graph, visited, expr_idx, PC_NONE, PC_MAX_EXPRS, 0u64, 0u64, 2u64)
 }
