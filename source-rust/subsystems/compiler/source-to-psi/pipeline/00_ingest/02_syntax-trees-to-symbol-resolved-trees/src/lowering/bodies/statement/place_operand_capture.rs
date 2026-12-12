@@ -22,7 +22,6 @@ use super::value_call_hoisting::expression_contains;
 use crate::lowering::expression::expression_table;
 use crate::lowering::lowerer::Lowerer;
 use crate::lowering::statement::hoist_temps::{hoist_into_temp, hoist_operand_into_temp};
-use crate::lowering::statement::statement_nodes::set_expression;
 use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode, UnaryOperator};
 use crate::source_resolved::statement::Statement;
 
@@ -96,15 +95,30 @@ fn capture_formation(
     capture: bool,
     hoisted: &mut Vec<Statement>,
 ) {
-    let node = expression_table(lowerer).expression(formation).clone();
-    match node {
-        ExpressionNode::Borrow(mut borrow) => {
-            borrow.target = capture_operands(lowerer, borrow.target, capture, hoisted);
-            set_expression(lowerer, formation, ExpressionNode::Borrow(borrow));
+    match expression_table(lowerer).expression(formation) {
+        ExpressionNode::Borrow(borrow) => {
+            let orig_target = borrow.target;
+            let target = capture_operands(lowerer, orig_target, capture, hoisted);
+            if target != orig_target {
+                let ExpressionNode::Borrow(borrow) =
+                    expression_table(lowerer).expression_mut(formation)
+                else {
+                    unreachable!()
+                };
+                borrow.target = target;
+            }
         }
-        ExpressionNode::Cast(mut cast) if cast.form.is_recast() => {
-            cast.value = capture_operands(lowerer, cast.value, capture, hoisted);
-            set_expression(lowerer, formation, ExpressionNode::Cast(cast));
+        ExpressionNode::Cast(cast) if cast.form.is_recast() => {
+            let orig_value = cast.value;
+            let value = capture_operands(lowerer, orig_value, capture, hoisted);
+            if value != orig_value {
+                let ExpressionNode::Cast(cast) =
+                    expression_table(lowerer).expression_mut(formation)
+                else {
+                    unreachable!()
+                };
+                cast.value = value;
+            }
         }
         _ => {}
     }
@@ -116,44 +130,75 @@ fn capture_operands(
     capture: bool,
     hoisted: &mut Vec<Statement>,
 ) -> ExpressionHandle {
-    let node = expression_table(lowerer).expression(address).clone();
-    match node {
+    match expression_table(lowerer).expression(address) {
         ExpressionNode::Name(_) | ExpressionNode::SavedSubject(_) => address,
-        ExpressionNode::Unary(mut unary) if unary.operator == UnaryOperator::Dereference => {
-            unary.operand = capture_operands(lowerer, unary.operand, capture, hoisted);
-            set_expression(lowerer, address, ExpressionNode::Unary(unary));
+        ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
+            let orig_operand = unary.operand;
+            let operand = capture_operands(lowerer, orig_operand, capture, hoisted);
+            if operand != orig_operand {
+                let ExpressionNode::Unary(unary) =
+                    expression_table(lowerer).expression_mut(address)
+                else {
+                    unreachable!()
+                };
+                unary.operand = operand;
+            }
             address
         }
-        ExpressionNode::Member(mut member) => {
-            member.receiver = capture_operands(lowerer, member.receiver, capture, hoisted);
-            set_expression(lowerer, address, ExpressionNode::Member(member));
+        ExpressionNode::Member(member) => {
+            let orig_receiver = member.receiver;
+            let receiver = capture_operands(lowerer, orig_receiver, capture, hoisted);
+            if receiver != orig_receiver {
+                let ExpressionNode::Member(member) =
+                    expression_table(lowerer).expression_mut(address)
+                else {
+                    unreachable!()
+                };
+                member.receiver = receiver;
+            }
             address
         }
-        ExpressionNode::Indexed(mut indexed) => {
-            let selector_writes = operand_may_write(lowerer, indexed.index);
-            indexed.collection = capture_operands(
-                lowerer,
-                indexed.collection,
-                capture || selector_writes,
-                hoisted,
-            );
-            indexed.index = capture_selector(lowerer, indexed.index, capture, hoisted);
-            set_expression(lowerer, address, ExpressionNode::Indexed(indexed));
+        ExpressionNode::Indexed(indexed) => {
+            let orig_collection = indexed.collection;
+            let orig_index = indexed.index;
+            let collection_capture = capture || operand_may_write(lowerer, orig_index);
+            let collection =
+                capture_operands(lowerer, orig_collection, collection_capture, hoisted);
+            let index = capture_selector(lowerer, orig_index, capture, hoisted);
+            if collection != orig_collection || index != orig_index {
+                let ExpressionNode::Indexed(indexed) =
+                    expression_table(lowerer).expression_mut(address)
+                else {
+                    unreachable!()
+                };
+                indexed.collection = collection;
+                indexed.index = index;
+            }
             address
         }
         ExpressionNode::Borrow(_) => {
             capture_formation(lowerer, address, capture, hoisted);
             address
         }
-        ExpressionNode::Cast(mut cast) if cast.form.is_recast() => {
-            cast.value = capture_operands(lowerer, cast.value, capture, hoisted);
-            set_expression(lowerer, address, ExpressionNode::Cast(cast));
+        ExpressionNode::Cast(cast) if cast.form.is_recast() => {
+            let orig_value = cast.value;
+            let value = capture_operands(lowerer, orig_value, capture, hoisted);
+            if value != orig_value {
+                let ExpressionNode::Cast(cast) = expression_table(lowerer).expression_mut(address)
+                else {
+                    unreachable!()
+                };
+                cast.value = value;
+            }
             address
         }
-        _ if capture || operand_may_write(lowerer, address) => {
-            hoist_into_temp(lowerer, address, hoisted)
+        _ => {
+            if capture || operand_may_write(lowerer, address) {
+                hoist_into_temp(lowerer, address, hoisted)
+            } else {
+                address
+            }
         }
-        _ => address,
     }
 }
 
@@ -166,24 +211,40 @@ fn capture_selector(
     if is_numeric_literal_expression(lowerer, selector) {
         return selector;
     }
-    let node = expression_table(lowerer).expression(selector).clone();
-    match node {
-        ExpressionNode::Range(mut range) => {
-            let end_writes = range.end.is_valid() && operand_may_write(lowerer, range.end);
-            if range.start.is_valid() {
-                range.start =
-                    capture_selector(lowerer, range.start, capture || end_writes, hoisted);
+    match expression_table(lowerer).expression(selector) {
+        ExpressionNode::Range(range) => {
+            let orig_start = range.start;
+            let orig_end = range.end;
+            let start_capture =
+                capture || (orig_end.is_valid() && operand_may_write(lowerer, orig_end));
+            let start = if orig_start.is_valid() {
+                capture_selector(lowerer, orig_start, start_capture, hoisted)
+            } else {
+                orig_start
+            };
+            let end = if orig_end.is_valid() {
+                capture_selector(lowerer, orig_end, capture, hoisted)
+            } else {
+                orig_end
+            };
+            if start != orig_start || end != orig_end {
+                let ExpressionNode::Range(range) =
+                    expression_table(lowerer).expression_mut(selector)
+                else {
+                    unreachable!()
+                };
+                range.start = start;
+                range.end = end;
             }
-            if range.end.is_valid() {
-                range.end = capture_selector(lowerer, range.end, capture, hoisted);
-            }
-            set_expression(lowerer, selector, ExpressionNode::Range(range));
             selector
         }
-        _ if capture || operand_may_write(lowerer, selector) => {
-            hoist_operand_into_temp(lowerer, selector, hoisted)
+        _ => {
+            if capture || operand_may_write(lowerer, selector) {
+                hoist_operand_into_temp(lowerer, selector, hoisted)
+            } else {
+                selector
+            }
         }
-        _ => selector,
     }
 }
 
@@ -197,19 +258,25 @@ fn operand_may_write(lowerer: &Lowerer, operand: ExpressionHandle) -> bool {
     })
 }
 
-fn is_numeric_literal_expression(lowerer: &Lowerer, expression: ExpressionHandle) -> bool {
+fn is_numeric_literal_expression(lowerer: &Lowerer, mut expression: ExpressionHandle) -> bool {
     let expressions = &lowerer.symbol_resolved_trees.tables.bodies.expressions;
-    let mut pending = vec![expression];
-    while let Some(expression) = pending.pop() {
+    let mut pending = Vec::new();
+    loop {
         match expressions.expression(expression) {
-            ExpressionNode::Integer(_) | ExpressionNode::Float(_) => {}
-            ExpressionNode::Unary(unary) => pending.push(unary.operand),
+            ExpressionNode::Integer(_) | ExpressionNode::Float(_) => {
+                let Some(next) = pending.pop() else {
+                    return true;
+                };
+                expression = next;
+            }
+            ExpressionNode::Unary(unary) => {
+                expression = unary.operand;
+            }
             ExpressionNode::Binary(binary) => {
                 pending.push(binary.right);
-                pending.push(binary.left);
+                expression = binary.left;
             }
             _ => return false,
         }
     }
-    true
 }

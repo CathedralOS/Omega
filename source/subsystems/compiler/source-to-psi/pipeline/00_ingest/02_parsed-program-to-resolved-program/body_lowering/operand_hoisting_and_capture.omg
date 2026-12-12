@@ -1,0 +1,213 @@
+// Stage 02 operand hoisting and place-operand capture: runtime-indexed read
+// hoisting decisions, short-circuit binary right-operand gating, cast-call
+// hoisting, subject address capture, and zero-alloc numeric-literal selector checks.
+
+public const HOIST_MODE_VALUE: u8 = 0u8;
+public const HOIST_MODE_GUARD: u8 = 1u8;
+public const HOIST_MODE_COMPUTATION: u8 = 2u8;
+
+public const HOIST_ACTION_RECURSE_ONLY: u8 = 0u8;
+public const HOIST_ACTION_REF_STRUCT_MEMBER: u8 = 1u8;
+public const HOIST_ACTION_RUNTIME_INDEXED: u8 = 2u8;
+public const HOIST_ACTION_SELF_INDEXED_MEMBER: u8 = 3u8;
+
+public const CAST_HOIST_CHILD: u8 = 0u8;
+public const CAST_KEEP_RECAST_INDEXED: u8 = 1u8;
+public const CAST_HOIST_VALUE_CALL: u8 = 2u8;
+
+public const CAPTURE_ACTION_KEEP: u8 = 0u8;
+public const CAPTURE_ACTION_RECURSE: u8 = 1u8;
+public const CAPTURE_ACTION_HOIST: u8 = 2u8;
+
+public const EXPR_NODE_NAME_OR_SAVED: u8 = 0u8;
+public const EXPR_NODE_DEREF: u8 = 1u8;
+public const EXPR_NODE_MEMBER: u8 = 2u8;
+public const EXPR_NODE_INDEXED: u8 = 3u8;
+public const EXPR_NODE_BORROW: u8 = 4u8;
+public const EXPR_NODE_RECAST: u8 = 5u8;
+public const EXPR_NODE_OTHER: u8 = 6u8;
+
+public const LIT_NODE_NUMBER: u8 = 0u8;
+public const LIT_NODE_UNARY: u8 = 1u8;
+public const LIT_NODE_BINARY: u8 = 2u8;
+public const LIT_NODE_NON_LITERAL: u8 = 3u8;
+
+public data NumericExprNode [copy] {
+    kind: u8;
+    left: u32;
+    right: u32;
+}
+
+public machine classify_child_hoist_action(
+    mode: u8,
+    is_ref_struct_param_member: bool,
+    is_runtime_indexed_read: bool,
+    is_member_of_self_runtime_indexed: bool
+) -> u8 {
+    match is_ref_struct_param_member {
+        true -> HOIST_ACTION_REF_STRUCT_MEMBER,
+        false ->
+            match is_runtime_indexed_read {
+                true -> HOIST_ACTION_RUNTIME_INDEXED,
+                false ->
+                    match mode != HOIST_MODE_GUARD && is_member_of_self_runtime_indexed {
+                        true -> HOIST_ACTION_SELF_INDEXED_MEMBER,
+                        false -> HOIST_ACTION_RECURSE_ONLY
+                    }
+            }
+    }
+}
+
+public machine classify_cast_operand_hoisting(
+    mode: u8,
+    is_recast: bool,
+    operand_is_indexed: bool,
+    operand_is_direct_call: bool,
+    is_integer_embedding_call: bool
+) -> u8 {
+    match is_recast && operand_is_indexed {
+        true -> CAST_KEEP_RECAST_INDEXED,
+        false ->
+            match mode == HOIST_MODE_VALUE && !is_recast && operand_is_direct_call && !is_integer_embedding_call {
+                true -> CAST_HOIST_VALUE_CALL,
+                false -> CAST_HOIST_CHILD
+            }
+    }
+}
+
+public machine binary_hoists_right_operand(
+    is_short_circuit_and_or: bool
+) -> bool {
+    !is_short_circuit_and_or
+}
+
+public machine subject_captures_address_operands(
+    node_kind: u8
+) -> bool {
+    node_kind == EXPR_NODE_MEMBER || node_kind == EXPR_NODE_INDEXED || node_kind == EXPR_NODE_BORROW || node_kind == EXPR_NODE_RECAST
+}
+
+public machine classify_operand_capture_action(
+    node_kind: u8,
+    capture: bool,
+    operand_may_write: bool
+) -> u8 {
+    match node_kind == EXPR_NODE_NAME_OR_SAVED {
+        true -> CAPTURE_ACTION_KEEP,
+        false ->
+            match node_kind == EXPR_NODE_DEREF || node_kind == EXPR_NODE_MEMBER || node_kind == EXPR_NODE_INDEXED || node_kind == EXPR_NODE_BORROW
+                    || node_kind == EXPR_NODE_RECAST {
+                true -> CAPTURE_ACTION_RECURSE,
+                false ->
+                    match capture || operand_may_write {
+                        true -> CAPTURE_ACTION_HOIST,
+                        false -> CAPTURE_ACTION_KEEP
+                    }
+            }
+    }
+}
+
+public machine selector_capture_decision(
+    is_numeric_literal: bool,
+    is_range: bool,
+    capture: bool,
+    selector_may_write: bool
+) -> u8 {
+    match is_numeric_literal {
+        true -> CAPTURE_ACTION_KEEP,
+        false ->
+            match is_range {
+                true -> CAPTURE_ACTION_RECURSE,
+                false ->
+                    match capture || selector_may_write {
+                        true -> CAPTURE_ACTION_HOIST,
+                        false -> CAPTURE_ACTION_KEEP
+                    }
+            }
+    }
+}
+
+machine push_expr(
+    stack: @mutable [u32],
+    len: u32,
+    node: u32
+) -> u32 {
+    let slot: u64 = len as u64;
+    match slot < stack.length {
+        true -> {
+            stack[slot] = node;
+            len +% 1u32
+        },
+        false -> len
+    }
+}
+
+machine check_numeric_literal_loop(
+    nodes: @[NumericExprNode],
+    stack: @mutable [u32],
+    stack_len: u32,
+    budget: u64
+) -> bool
+    terminates by budget
+{
+    match stack_len == 0u32 {
+        true -> true,
+        false ->
+            match budget == 0u64 {
+                true -> false,
+                false -> {
+                    let top_len: u32 = stack_len - 1u32;
+                    let top_idx: u64 = top_len as u64;
+                    match top_idx < stack.length {
+                        false -> false,
+                        true -> {
+                            let handle: u32 = stack[top_idx];
+                            let idx: u64 = handle as u64;
+                            match idx < nodes.length {
+                                false -> false,
+                                true -> {
+                                    let node: NumericExprNode = nodes[idx];
+                                    match node.kind {
+                                        0u8 -> check_numeric_literal_loop(nodes, stack, top_len, budget - 1u64),
+                                        1u8 -> {
+                                            let w1: u32 = push_expr(stack, top_len, node.left);
+                                            check_numeric_literal_loop(nodes, stack, w1, budget - 1u64)
+                                        },
+                                        2u8 -> {
+                                            let w1: u32 = push_expr(stack, top_len, node.right);
+                                            let w2: u32 = push_expr(stack, w1, node.left);
+                                            check_numeric_literal_loop(nodes, stack, w2, budget - 1u64)
+                                        },
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine is_numeric_literal_expr_tree(
+    nodes: @[NumericExprNode],
+    root: u32,
+    stack: @mutable [u32]
+) -> bool {
+    let idx: u64 = root as u64;
+    match idx < nodes.length {
+        false -> false,
+        true -> {
+            let first: NumericExprNode = nodes[idx];
+            match first.kind {
+                0u8 -> true,
+                3u8 -> false,
+                _ -> {
+                    let w0: u32 = push_expr(stack, 0u32, root);
+                    let budget: u64 = stack.length;
+                    check_numeric_literal_loop(nodes, stack, w0, budget)
+                }
+            }
+        }
+    }
+}
