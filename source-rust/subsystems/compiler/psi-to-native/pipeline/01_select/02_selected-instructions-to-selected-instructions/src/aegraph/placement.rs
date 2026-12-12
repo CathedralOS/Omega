@@ -1100,29 +1100,37 @@ mod tests {
             let roots = [first, sum, low];
             let roots = &roots[..if shared { 3 } else { 2 }];
             let outputs = [0, 1, 2].map(|index| (VirtualRegisterId(2 + index), index as usize));
-            let extraction =
-                DpExtraction::solve_legal_roots(&graph, &model, roots, |_| true, prices).unwrap();
-            let order = extraction.schedule_roots(&graph, roots);
+            // Exercise placement even when byte pricing can fold the sum earlier.
+            let latency = DpExtraction::solve_roots(&graph, &model, roots);
             assert!(matches!(
-                graph.node(extraction.class_cost(&graph, sum).unwrap().best_node),
+                graph.node(latency.class_cost(&graph, sum).unwrap().best_node),
                 ENode::Add(..)
             ));
-            let plan = schedule(
-                &graph,
-                &extraction,
-                &order,
-                &outputs[..roots.len()],
-                roots,
-                model.arch,
-                prices,
-                |_, _| Some((0, None)),
-            )
-            .unwrap();
-            assert_eq!(plan.order.contains(&low), shared);
-            assert_eq!(
-                plan.literals[sum.0 as usize],
-                (!shared).then_some(4294983680)
-            );
+            let priced =
+                DpExtraction::solve_legal_roots(&graph, &model, roots, |_| true, prices).unwrap();
+            for extraction in [&latency, &priced] {
+                let order = extraction.schedule_roots(&graph, roots);
+                let plan = schedule(
+                    &graph,
+                    extraction,
+                    &order,
+                    &outputs[..roots.len()],
+                    roots,
+                    model.arch,
+                    prices,
+                    |_, _| Some((0, None)),
+                )
+                .unwrap();
+                assert_eq!(plan.order.contains(&low), shared);
+                let selected = graph.node(extraction.class_cost(&graph, sum).unwrap().best_node);
+                let result = if let ENode::Const(value) = selected {
+                    Some(value)
+                } else {
+                    assert!(matches!(selected, ENode::Add(..)));
+                    plan.literals[sum.0 as usize]
+                };
+                assert_eq!(result, (!shared).then_some(4294983680));
+            }
         }
     }
 }

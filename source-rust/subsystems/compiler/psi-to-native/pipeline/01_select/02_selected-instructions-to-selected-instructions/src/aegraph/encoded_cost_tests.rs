@@ -82,6 +82,53 @@ fn optimize_with_range<const REGISTERS: usize>(
 }
 
 #[test]
+fn an_escaping_product_can_supply_a_scaled_sum_without_a_second_scale() {
+    // The compiler's three-output region exposed a second LEA computing
+    // the odd part of 24 although the full product was already an output.
+    for factor in [6, 10, 12, 18, 20, 24, 36, 40, 72] {
+        for (left, right) in [(3, 1), (1, 3)] {
+            let nodes = [
+                (ENode::Const(factor), 2),
+                (ENode::Mul(EClassId(0), EClassId(2)), 3),
+                (ENode::Add(EClassId(left), EClassId(right)), 4),
+                (ENode::Const(131072), 5),
+            ];
+            let (_, bytes, _) = optimize_with_range(
+                NativeTarget::linux_x64(),
+                &nodes,
+                [1, 1, 1, 2, 1, 1],
+                [None; 6],
+                None,
+            );
+            // IMUL imm8, the ordinary add and the independent constant.
+            assert_eq!(bytes, 13, "factor {factor}, sum {left} + {right}");
+        }
+    }
+}
+
+#[test]
+fn an_immediate_can_release_a_threatened_input_before_an_output_copy() {
+    // A copied input and a difference both have to be read before any
+    // destination can reuse their homes. The add's last operand is known.
+    for (left, right) in [(4, 5), (5, 4)] {
+        let nodes = [
+            (ENode::Sub(EClassId(1), EClassId(2)), 4),
+            (ENode::Or(EClassId(3), EClassId(3)), 5),
+            (ENode::Or(EClassId(0), EClassId(0)), 6),
+            (ENode::Add(EClassId(left), EClassId(right)), 7),
+        ];
+        let (_, bytes, _) = optimize_with_range(
+            NativeTarget::linux_x64(),
+            &nodes,
+            [2, 1, 1, 2, 1, 1, 1, 1],
+            [None, None, None, Some(1), None, None, None, None],
+            None,
+        );
+        assert_eq!(bytes, 13, "sum {left} + {right}");
+    }
+}
+
+#[test]
 fn a_late_fusion_must_not_force_saves_of_earlier_product_inputs() {
     // The product either escapes directly, or contributes to both
     // escaping arms. A final multiply-add would read its inputs again

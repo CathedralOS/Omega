@@ -434,25 +434,48 @@ impl DpExtraction {
         let proposal = Self::solve_ordered(eg, model, &order, &shared, &can_emit, &prices);
         let tree_score = tree.forest_score(eg, model, roots, &prices);
         let proposal_score = proposal.forest_score(eg, model, roots, &prices);
-        let (winner, score) = if proposal_score < tree_score {
+        let (mut winner, mut score) = if proposal_score < tree_score {
             (proposal, proposal_score)
         } else {
             (tree, tree_score)
         };
 
-        // Potential sharing is optimistic. A fused operation can read an
-        // input after an earlier output already consumed it, forcing a save.
-        // Reprice against just the values materialized in the winning DAG.
-        // Substituting an available product for its operands can avoid both
-        // a repeated multiply and the copies protecting those inputs.
+        // A new consumer can reuse any selected value. The old consumer
+        // can also remove its private producer by changing its encoding.
+        // Price both opportunities, then compare complete schedules.
         if !prices.is_empty() {
+            reachable.fill(false);
             shared.fill(false);
-            for class in winner.schedule_roots(eg, roots) {
-                shared[class.0 as usize] = true;
+            last_parent.fill(None);
+            for &root in roots {
+                shared[eg.find_const(root).0 as usize] = true;
             }
-            let reuse = Self::solve_ordered(eg, model, &order, &shared, &can_emit, &prices);
-            if reuse.forest_score(eg, model, roots, &prices) < score {
-                return Some(reuse);
+            let schedule = winner.schedule_roots(eg, roots);
+            for &parent in &schedule {
+                reachable[parent.0 as usize] = true;
+                let cost = winner.class_cost(eg, parent)?;
+                let (children, count) = eg.node(cost.best_node).children();
+                for &child in &children[..count] {
+                    let index = eg.find_const(child).0 as usize;
+                    shared[index] |= last_parent[index]
+                        .replace(parent)
+                        .is_some_and(|previous| previous != parent);
+                }
+            }
+            let has_private_work = schedule.iter().any(|class| {
+                let index = class.0 as usize;
+                !shared[index] && winner.costs[index].is_some_and(|cost| cost.cycle_cost != 0)
+            });
+            for available in [&reachable, &shared]
+                .into_iter()
+                .take(1 + usize::from(has_private_work))
+            {
+                let reuse = Self::solve_ordered(eg, model, &order, available, &can_emit, &prices);
+                let reuse_score = reuse.forest_score(eg, model, roots, &prices);
+                if reuse_score < score {
+                    winner = reuse;
+                    score = reuse_score;
+                }
             }
         }
         Some(winner)
@@ -494,7 +517,7 @@ impl DpExtraction {
     ) -> Self {
         let mut costs: Vec<Option<ClassCost>> = vec![None; eg.class_count()];
         for &class in order {
-            type Rank = (u64, u32, u32, u32, u16, u8);
+            type Rank = (u64, u8, u32, u32, u32, u16, u8);
             let mut best: Option<(Rank, ClassCost)> = None;
             for &nid in eg.class_nodes(class) {
                 let node = eg.node(nid);
@@ -529,6 +552,7 @@ impl DpExtraction {
                 };
                 let op_cost = model.node_cost(node);
                 let mut cycle_cost = op_cost.latency;
+                let mut literal_reads = 0u8;
                 let mut throughput_q4 = u32::from(op_cost.recip_throughput_q4);
                 let mut child_gpr_regs = [0u16; 3];
                 let mut child_vec_regs = [0u16; 3];
@@ -536,6 +560,12 @@ impl DpExtraction {
                 let mut max_child_vec = 0u16;
                 for i in 0..uniq_len {
                     let cc = costs[uniq_children[i].0 as usize].expect("checked ready");
+                    if !prices.is_empty()
+                        && matches!(eg.node(cc.best_node), ENode::External(_))
+                        && eg.const_val(uniq_children[i]).is_some()
+                    {
+                        literal_reads += 1;
+                    }
                     if !shared
                         .get(uniq_children[i].0 as usize)
                         .copied()
@@ -584,8 +614,11 @@ impl DpExtraction {
                     total_cost,
                     best_node: nid,
                 };
+                // An equally short immediate need not keep a constant's
+                // external home live across an overlapping output copy.
                 let key = (
                     subtree_bytes,
+                    literal_reads,
                     total_cost,
                     cycle_cost,
                     throughput_q4,
