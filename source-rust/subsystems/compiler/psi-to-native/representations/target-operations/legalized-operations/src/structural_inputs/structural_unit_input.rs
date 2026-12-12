@@ -27,7 +27,7 @@ pub fn accepts_graph(
     let Some(scalar_count) = call_plan.parameters.len().checked_sub(parameters.len()) else {
         return false;
     };
-    let private = call_plan.uses_extended_aarch64_inputs();
+    let private = call_plan.uses_direct_only_inputs();
     let mut shapes = Vec::with_capacity(call_plan.parameters.len());
     shapes.extend(
         call_plan.parameters[..scalar_count]
@@ -66,7 +66,7 @@ pub fn accepts_graph(
         shapes.push(shape);
     }
     // Lowering has selected the convention for this entry. Replay the entire
-    // plan, including spills and results, against the selected input bank.
+    // plan, including spills and results, against the selected convention.
     let evaluate = if private {
         calling_conventions::evaluate_direct_only_call_plan
     } else {

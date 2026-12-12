@@ -1321,6 +1321,8 @@ mod stack_placement_tests {
         let policy = CallingPolicy::SystemVAMD64;
         let direct = evaluate_direct_only_call_plan(policy, &signature).unwrap();
         let external = evaluate_call_plan(policy, &signature).unwrap();
+        assert!(direct.uses_direct_only_inputs());
+        assert!(!external.uses_direct_only_inputs());
         assert_eq!(direct.result, external.result);
         assert!(direct.parameters[0].locations.is_empty());
         // The hidden result occupies RDI. The owned copy and the borrowed

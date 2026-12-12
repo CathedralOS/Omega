@@ -597,7 +597,7 @@ fn stored_argument_placement<'call>(
             return None;
         }
     }
-    if call.call_plan.uses_extended_aarch64_inputs()
+    if call.call_plan.uses_direct_only_inputs()
         && !matches!(call.target, target_vocabulary::NativeCallTarget::Machine(_))
     {
         return None;
