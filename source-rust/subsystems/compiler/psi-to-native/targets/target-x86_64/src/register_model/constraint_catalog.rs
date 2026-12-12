@@ -1514,7 +1514,9 @@ pub fn x86_64_register_constraint_catalog(
             allocatable(1, Access::Use, GPR64),
         ],
     ));
-    constraints.sort_by_key(|constraint| constraint.key);
+    if !constraints.is_sorted_by_key(|constraint| constraint.key) {
+        constraints.sort_by_key(|constraint| constraint.key);
+    }
     for (id, constraint) in constraints.iter_mut().enumerate() {
         constraint.id =
             RegisterConstraintId(u16::try_from(id).expect("constraint roster fits u16"));
