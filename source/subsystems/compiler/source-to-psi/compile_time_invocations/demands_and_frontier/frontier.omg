@@ -1,0 +1,2084 @@
+/*
+source-to-psi/compile_time_invocations/demands_and_frontier/frontier.omg:
+1:1 Omega port of `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/frontier.rs`:
+- 7-step `require_no_recorded_work` (allowing unencoded wire schemas, excluding `constant_owned` in `require_no_unevaluated_constant_use`),
+- `is_callable_description_call` & `is_callable_description_const_expression` (vacuous `true` on empty array literals),
+- `collect_declared_jobs` (layout precedence + continue, 5-part `ConstExpression` filter, open `FixedArray` binder-scope exemption, orphan-dropped vs all-invalid-owner refused),
+- `defer_declared_requests`, `refresh_evaluated_requests` (preserving unrelated obligations, updating written/layout rows), `require_recorded_requests`,
+- `PreCheckEvaluationState` authority rejoining (`needs_scope_check` fail-closed latch, toolchain/unowned filtering, `same_pending_work`, `require_rejoined_authorities`).
+*/
+
+use demands.omg as demand_types;
+
+public const DEFERRED_REFUSAL_MAX_ROWS: u64 = 128u64;
+public const AUTHORITY_SCOPE_MAX_PACKAGES: u64 = 64u64;
+
+public const DEFERRED_REQUEST_NONE: u8 = 0u8;
+public const DEFERRED_REQUEST_UNDECLARED_CALL_NAME: u8 = 1u8;
+public const DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE: u8 = 6u8;
+public const DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION: u8 = 7u8;
+public const DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION: u8 = 8u8;
+public const DEFERRED_REQUEST_MATERIALIZED_EXPRESSION: u8 = 9u8;
+public const DEFERRED_REQUEST_STATIC_APPLICATION: u8 = 10u8;
+
+public const FRONTIER_STATUS_OK: u8 = 0u8;
+public const FRONTIER_STATUS_UNEVALUATED_CONSTANT_USE: u8 = 1u8;
+public const FRONTIER_STATUS_CONSTANT_EVALUATION: u8 = 2u8;
+public const FRONTIER_STATUS_CONST_RANGE_ENDPOINT: u8 = 3u8;
+public const FRONTIER_STATUS_WIRE_SCHEMA: u8 = 4u8;
+public const FRONTIER_STATUS_ACCESS_POLICY: u8 = 5u8;
+public const FRONTIER_STATUS_LAYOUT_POLICY: u8 = 6u8;
+public const FRONTIER_STATUS_DESIGNATED_TYPE_ARGUMENT_CUSTODY: u8 = 7u8;
+public const FRONTIER_STATUS_OUTSIDE_EVERY_DECLARATION: u8 = 8u8;
+public const FRONTIER_STATUS_UNRECORDED_REQUEST: u8 = 9u8;
+public const FRONTIER_STATUS_AUTHORITY_NOT_REJOINED: u8 = 10u8;
+public const FRONTIER_STATUS_CAPACITY_EXCEEDED: u8 = 11u8;
+
+public const DRIVER_REFUSAL_NONE: u8 = 0u8;
+public const DRIVER_REFUSAL_DEFERRED_EVALUATION_UNSUPPORTED: u8 = 1u8;
+public const DRIVER_REFUSAL_SOURCE_AUTHORITY_NOT_REJOINED: u8 = 2u8;
+public const DRIVER_REFUSAL_COMPILE_TIME_EVALUATION_CYCLE: u8 = 3u8;
+
+public const AUTHORITY_REJOIN_OK: u8 = 0u8;
+public const AUTHORITY_REJOIN_LOST_AUTHORITY: u8 = 1u8;
+public const AUTHORITY_REJOIN_UNCOVERED_CURRENT: u8 = 2u8;
+public const AUTHORITY_REJOIN_UNCOVERED_PREVIOUS: u8 = 3u8;
+public const AUTHORITY_REJOIN_LOST_GRANT: u8 = 4u8;
+
+public data DeferredRefusalRow [copy] {
+    declaration: |demand_types|::SymbolKey;
+    request: u8;
+    span: |demand_types|::SourceSpan;
+}
+
+public data DeferredRefusalTable {
+    row_count: u64;
+    rows: [DeferredRefusalRow; 128];
+}
+
+public data SourceJobRow [copy] {
+    declaration: |demand_types|::SymbolKey;
+    request: u8;
+}
+
+public data FrontierError [copy] {
+    status: u8;
+    refusal_kind: u8;
+    request_kind: u8;
+    offending_symbol: |demand_types|::SymbolKey;
+    has_span: bool;
+    span: |demand_types|::SourceSpan;
+}
+
+public data RecordedWorkSummary [copy] {
+    constant_recipe_count: u64;
+    constant_expression_context_count: u64;
+    constant_closure_value_count: u64;
+    constant_closure_receipt_count: u64;
+    pending_const_range_endpoint_count: u64;
+    encoded_wire_schema_count: u64;
+    unencoded_wire_schema_count: u64;
+    access_policy_invocation_count: u64;
+    access_view_plan_count: u64;
+    access_lifecycle_plan_count: u64;
+    plan_laid_layout_count: u64;
+    plan_laid_target_layout_count: u64;
+}
+
+public data DesignatedTypeArgumentRow [copy] {
+    type_reference_valid: bool;
+    owner_symbol_valid: bool;
+}
+
+public data ConstDeclarationRow [copy] {
+    symbol: |demand_types|::SymbolKey;
+    has_evaluated_value: bool;
+    has_valid_evaluation_entry: bool;
+    evaluation_entry_symbol: |demand_types|::SymbolKey;
+}
+
+public data ConstantUseSite [copy] {
+    enclosing_declaration: |demand_types|::SymbolKey;
+    constant_symbol: |demand_types|::SymbolKey;
+    has_valid_expression_span: bool;
+    expression_span: |demand_types|::SourceSpan;
+}
+
+public data ExpressionCandidateRow [copy] {
+    expression_id: u32;
+    has_materialization_source: bool;
+    is_integer_or_boolean_literal: bool;
+    is_call: bool;
+    call_target_symbol: |demand_types|::SymbolKey;
+    is_array_literal: bool;
+    element_start: u64;
+    element_count: u64;
+    owner_start: u64;
+    owner_count: u64;
+}
+
+public data TypeReferenceCandidateRow [copy] {
+    type_reference_index: u64;
+    has_layout_storage_arguments: bool;
+    has_installed_layout_plan: bool;
+    const_expression_index: u64;
+    has_constant_recipe: bool;
+    index_argument_closed: bool;
+    has_declared_array_extent: bool;
+    array_length_is_expression: bool;
+    array_length_is_const_call: bool;
+    array_length_argument_closed: bool;
+    open_extent_in_binder_scope: bool;
+    owner_start: u64;
+    owner_count: u64;
+}
+
+public data SymbolSpanRow [copy] {
+    symbol: |demand_types|::SymbolKey;
+    span: |demand_types|::SourceSpan;
+}
+
+public data DeclaredJobsOutcome [copy] {
+    error: FrontierError;
+    job_count: u64;
+}
+
+public data DeclarationAuthorityScope [copy] {
+    package_count: u64;
+    packages: [u64; 64];
+    allow_mask: [u64; 64];
+}
+
+public data RetainedSourceFile [copy] {
+    is_toolchain: bool;
+    has_package_identity: bool;
+    package_identity: u64;
+}
+
+public data PreCheckEvaluationState [copy] {
+    has_declaration_scope: bool;
+    declaration_scope: DeclarationAuthorityScope;
+    needs_scope_check: bool;
+}
+
+public machine frontier_ok(
+) -> FrontierError
+    reaches none
+{
+    FrontierError {
+        status: FRONTIER_STATUS_OK,
+        refusal_kind: DRIVER_REFUSAL_NONE,
+        request_kind: DEFERRED_REQUEST_NONE,
+        offending_symbol: |demand_types|::NO_SYMBOL_KEY,
+        has_span: false,
+        span: |demand_types|::EMPTY_SOURCE_SPAN
+    }
+}
+
+machine frontier_unsupported(
+    status: u8,
+    request_kind: u8,
+    offending_symbol: |demand_types|::SymbolKey,
+    has_span: bool,
+    span: |demand_types|::SourceSpan
+) -> FrontierError
+    reaches none
+{
+    FrontierError {
+        status: status,
+        refusal_kind: DRIVER_REFUSAL_DEFERRED_EVALUATION_UNSUPPORTED,
+        request_kind: request_kind,
+        offending_symbol: offending_symbol,
+        has_span: has_span,
+        span: span
+    }
+}
+
+public machine deferred_refusal_table_empty(
+) -> DeferredRefusalTable
+    reaches none
+{
+    DeferredRefusalTable { row_count: 0u64, .. }
+}
+
+public machine recorded_work_summary_empty(
+) -> RecordedWorkSummary
+    reaches none
+{
+    RecordedWorkSummary { constant_recipe_count: 0u64, .. }
+}
+
+public machine declaration_authority_scope_empty(
+) -> DeclarationAuthorityScope
+    reaches none
+{
+    DeclarationAuthorityScope { package_count: 0u64, .. }
+}
+
+machine deferred_row_key_less(
+    left_declaration: |demand_types|::SymbolKey,
+    left_request: u8,
+    right_declaration: |demand_types|::SymbolKey,
+    right_request: u8
+) -> bool
+    reaches none
+{
+    match |demand_types|::symbol_key_equals(left_declaration, right_declaration) {
+        true -> left_request < right_request,
+        false -> |demand_types|::symbol_key_less(left_declaration, right_declaration)
+    }
+}
+
+machine deferred_row_key_equals(
+    left_declaration: |demand_types|::SymbolKey,
+    left_request: u8,
+    right_declaration: |demand_types|::SymbolKey,
+    right_request: u8
+) -> bool
+    reaches none
+{
+    |demand_types|::symbol_key_equals(left_declaration, right_declaration) && left_request == right_request
+}
+
+machine find_deferred_refusal_position(
+    table: @DeferredRefusalTable,
+    declaration: |demand_types|::SymbolKey,
+    request: u8
+) -> u64
+    reaches none
+    requires table.row_count <= DEFERRED_REFUSAL_MAX_ROWS
+    ensures result <= table.row_count
+{
+    search_range(table, 0u64, table.row_count, declaration, request, table.row_count)
+
+    machine search_range(
+        table: @DeferredRefusalTable,
+        low_index: u64,
+        high_index: u64,
+        declaration: |demand_types|::SymbolKey,
+        request: u8,
+        remaining_steps: u64
+    ) -> u64
+        reaches none
+        requires high_index <= DEFERRED_REFUSAL_MAX_ROWS
+        requires low_index <= high_index
+        ensures result <= high_index
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> low_index,
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let row: DeferredRefusalRow = table.rows[midpoint];
+                match deferred_row_key_less(row.declaration, row.request, declaration, request) {
+                    true -> search_range(table, midpoint + 1u64, high_index, declaration, request, remaining_steps - 1u64),
+                    false -> search_range(table, low_index, midpoint, declaration, request, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine deferred_refusal_table_contains(
+    table: @DeferredRefusalTable,
+    declaration: |demand_types|::SymbolKey,
+    request: u8
+) -> bool
+    reaches none
+{
+    match table.row_count <= DEFERRED_REFUSAL_MAX_ROWS {
+        false -> false,
+        true -> {
+            let candidate_position: u64 = find_deferred_refusal_position(table, declaration, request);
+            match candidate_position < table.row_count {
+                false -> false,
+                true -> {
+                    let row: DeferredRefusalRow = table.rows[candidate_position];
+                    deferred_row_key_equals(row.declaration, row.request, declaration, request)
+                }
+            }
+        }
+    }
+}
+
+machine shift_deferred_rows_right(
+    table: @mutable DeferredRefusalTable,
+    insert_position: u64,
+    write_index: u64
+)
+    reaches none
+    requires insert_position <= write_index
+    requires write_index < DEFERRED_REFUSAL_MAX_ROWS
+    terminates by write_index - insert_position
+{
+    transition write_index > insert_position {
+        false -> {
+        },
+        true -> {
+            table.rows[write_index] = table.rows[write_index - 1u64];
+            shift_deferred_rows_right(table, insert_position, write_index - 1u64)
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::record_deferred_refusal`: normalizes via `refusal_declaration`,
+// keeps sorted order by `(declaration, request)`, and retains the FIRST recorded row per pair.
+public machine record_deferred_refusal_row(
+    table: @mutable DeferredRefusalTable,
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    declaration: |demand_types|::SymbolKey,
+    request: u8,
+    span: |demand_types|::SourceSpan
+) -> FrontierError
+    reaches none
+{
+    match table.row_count <= DEFERRED_REFUSAL_MAX_ROWS {
+        false -> frontier_unsupported(FRONTIER_STATUS_CAPACITY_EXCEEDED, request, declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
+        true -> {
+            let normalized_declaration: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, declaration);
+            let insert_position: u64 = find_deferred_refusal_position(table, normalized_declaration, request);
+            match insert_position < table.row_count && deferred_row_key_equals(
+                    table.rows[insert_position].declaration,
+                    table.rows[insert_position].request,
+                    normalized_declaration,
+                    request
+                ) {
+                true -> frontier_ok(),
+                false ->
+                    match table.row_count < DEFERRED_REFUSAL_MAX_ROWS {
+                        false ->
+                            frontier_unsupported(FRONTIER_STATUS_CAPACITY_EXCEEDED, request, normalized_declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
+                        true -> {
+                            let current_row_count: u64 = table.row_count;
+                            shift_deferred_rows_right(table, insert_position, current_row_count);
+                            table.rows[insert_position] = DeferredRefusalRow {
+                                declaration: normalized_declaration,
+                                request: request,
+                                span: span
+                            };
+                            table.row_count = current_row_count + 1u64;
+                            frontier_ok()
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_symbol_source_span(
+    symbol_spans: @[SymbolSpanRow],
+    declaration: |demand_types|::SymbolKey
+) -> |demand_types|::SourceSpan
+    reaches none
+{
+    scan(symbol_spans, 0u64, declaration)
+
+    machine scan(
+        symbol_spans: @[SymbolSpanRow],
+        entry_index: u64,
+        declaration: |demand_types|::SymbolKey
+    ) -> |demand_types|::SourceSpan
+        reaches none
+        requires entry_index <= symbol_spans.length
+        terminates by symbol_spans.length - entry_index
+    {
+        transition entry_index < symbol_spans.length {
+            false -> |demand_types|::EMPTY_SOURCE_SPAN,
+            true ->
+                match |demand_types|::symbol_key_equals(symbol_spans[entry_index].symbol, declaration) {
+                    true -> symbol_spans[entry_index].span,
+                    false -> scan(symbol_spans, entry_index + 1u64, declaration)
+                }
+        }
+    }
+}
+
+data UnevaluatedConstantScratch {
+    unevaluated_symbols: [|demand_types|::SymbolKey; 128];
+    constant_owned: [|demand_types|::SymbolKey; 256];
+}
+
+// 1:1 port of `require_no_unevaluated_constant_use`.
+public machine require_no_unevaluated_constant_use(
+    constants: @[ConstDeclarationRow],
+    use_sites: @[ConstantUseSite]
+) -> FrontierError
+    reaches none
+{
+    mutable scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
+    let unevaluated_count: u64 = collect_unevaluated(constants, 0u64, @mutable scratch.unevaluated_symbols[..], 0u64);
+    match unevaluated_count == 0u64 {
+        true -> frontier_ok(),
+        false -> {
+            let owned_raw_count: u64 = collect_constant_owned(constants, 0u64, @mutable scratch.constant_owned[..], 0u64);
+            let owned_count: u64 = |demand_types|::sort_and_deduplicate_symbols(@mutable scratch.constant_owned[..], owned_raw_count);
+            scan_use_sites(use_sites, 0u64, @scratch.unevaluated_symbols[..], unevaluated_count, @scratch.constant_owned[..], owned_count)
+        }
+    }
+
+    machine collect_unevaluated(
+        constants: @[ConstDeclarationRow],
+        constant_index: u64,
+        unevaluated_symbols: @mutable [|demand_types|::SymbolKey],
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires constant_index <= constants.length
+        requires written_count <= unevaluated_symbols.length
+        ensures result <= unevaluated_symbols.length
+        terminates by constants.length - constant_index
+    {
+        transition constant_index < constants.length {
+            false -> written_count,
+            true -> {
+                let row: ConstDeclarationRow = constants[constant_index];
+                let is_unevaluated: bool = !row.has_evaluated_value && !row.has_valid_evaluation_entry;
+                match is_unevaluated && written_count < unevaluated_symbols.length {
+                    false -> collect_unevaluated(constants, constant_index + 1u64, unevaluated_symbols, written_count),
+                    true -> {
+                        unevaluated_symbols[written_count] = row.symbol;
+                        collect_unevaluated(constants, constant_index + 1u64, unevaluated_symbols, written_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_constant_owned(
+        constants: @[ConstDeclarationRow],
+        constant_index: u64,
+        constant_owned: @mutable [|demand_types|::SymbolKey],
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires constant_index <= constants.length
+        requires written_count <= constant_owned.length
+        ensures result <= constant_owned.length
+        terminates by constants.length - constant_index
+    {
+        transition constant_index < constants.length {
+            false -> written_count,
+            true -> {
+                let row: ConstDeclarationRow = constants[constant_index];
+                let after_symbol: u64 = match written_count < constant_owned.length {
+                    false -> written_count,
+                    true -> {
+                        constant_owned[written_count] = row.symbol;
+                        written_count + 1u64
+                    }
+                };
+                let after_entry: u64 = match row.has_valid_evaluation_entry && after_symbol < constant_owned.length {
+                    false -> after_symbol,
+                    true -> {
+                        constant_owned[after_symbol] = row.evaluation_entry_symbol;
+                        after_symbol + 1u64
+                    }
+                };
+                collect_constant_owned(constants, constant_index + 1u64, constant_owned, after_entry)
+            }
+        }
+    }
+
+    machine scan_use_sites(
+        use_sites: @[ConstantUseSite],
+        site_index: u64,
+        unevaluated_symbols: @[|demand_types|::SymbolKey],
+        unevaluated_count: u64,
+        constant_owned: @[|demand_types|::SymbolKey],
+        owned_count: u64
+    ) -> FrontierError
+        reaches none
+        requires site_index <= use_sites.length
+        requires unevaluated_count <= unevaluated_symbols.length
+        requires owned_count <= constant_owned.length
+        terminates by use_sites.length - site_index
+    {
+        transition site_index < use_sites.length {
+            false -> frontier_ok(),
+            true -> {
+                let site: ConstantUseSite = use_sites[site_index];
+                let from_constant_body: bool = |demand_types|::sorted_symbol_contains(constant_owned, owned_count, site.enclosing_declaration);
+                let targets_unevaluated: bool = |demand_types|::linear_symbol_contains(unevaluated_symbols, unevaluated_count, site.constant_symbol);
+                match !from_constant_body && targets_unevaluated {
+                    true ->
+                        frontier_unsupported(
+                            FRONTIER_STATUS_UNEVALUATED_CONSTANT_USE,
+                            DEFERRED_REQUEST_NONE,
+                            site.constant_symbol,
+                            site.has_valid_expression_span,
+                            site.expression_span
+                        ),
+                    false -> scan_use_sites(use_sites, site_index + 1u64, unevaluated_symbols, unevaluated_count, constant_owned, owned_count)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `require_no_recorded_work` (exact 7-step refusal priority).
+public machine require_no_recorded_work(
+    summary: RecordedWorkSummary,
+    constants: @[ConstDeclarationRow],
+    use_sites: @[ConstantUseSite],
+    designated_arguments: @[DesignatedTypeArgumentRow]
+) -> FrontierError
+    reaches none
+{
+    let constant_use_check: FrontierError = require_no_unevaluated_constant_use(constants, use_sites);
+    match constant_use_check.status != FRONTIER_STATUS_OK {
+        true -> constant_use_check,
+        false ->
+            match summary.constant_recipe_count > 0u64 || summary.constant_expression_context_count > 0u64 || summary.constant_closure_value_count > 0u64
+                    || summary.constant_closure_receipt_count > 0u64 {
+                true ->
+                    frontier_unsupported(
+                        FRONTIER_STATUS_CONSTANT_EVALUATION,
+                        DEFERRED_REQUEST_NONE,
+                        |demand_types|::NO_SYMBOL_KEY,
+                        false,
+                        |demand_types|::EMPTY_SOURCE_SPAN
+                    ),
+                false ->
+                    match summary.pending_const_range_endpoint_count > 0u64 {
+                        true ->
+                            frontier_unsupported(
+                                FRONTIER_STATUS_CONST_RANGE_ENDPOINT,
+                                DEFERRED_REQUEST_NONE,
+                                |demand_types|::NO_SYMBOL_KEY,
+                                false,
+                                |demand_types|::EMPTY_SOURCE_SPAN
+                            ),
+                        false ->
+                            match summary.encoded_wire_schema_count > 0u64 {
+                                true ->
+                                    frontier_unsupported(
+                                        FRONTIER_STATUS_WIRE_SCHEMA,
+                                        DEFERRED_REQUEST_NONE,
+                                        |demand_types|::NO_SYMBOL_KEY,
+                                        false,
+                                        |demand_types|::EMPTY_SOURCE_SPAN
+                                    ),
+                                false ->
+                                    match summary.access_policy_invocation_count > 0u64 || summary.access_view_plan_count > 0u64 || summary.access_lifecycle_plan_count > 0u64 {
+                                        true ->
+                                            frontier_unsupported(
+                                                FRONTIER_STATUS_ACCESS_POLICY,
+                                                DEFERRED_REQUEST_NONE,
+                                                |demand_types|::NO_SYMBOL_KEY,
+                                                false,
+                                                |demand_types|::EMPTY_SOURCE_SPAN
+                                            ),
+                                        false ->
+                                            match summary.plan_laid_layout_count > 0u64 || summary.plan_laid_target_layout_count > 0u64 {
+                                                true ->
+                                                    frontier_unsupported(
+                                                        FRONTIER_STATUS_LAYOUT_POLICY,
+                                                        DEFERRED_REQUEST_NONE,
+                                                        |demand_types|::NO_SYMBOL_KEY,
+                                                        false,
+                                                        |demand_types|::EMPTY_SOURCE_SPAN
+                                                    ),
+                                                false -> check_designated_arguments(designated_arguments, 0u64)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine check_designated_arguments(
+        designated_arguments: @[DesignatedTypeArgumentRow],
+        argument_index: u64
+    ) -> FrontierError
+        reaches none
+        requires argument_index <= designated_arguments.length
+        terminates by designated_arguments.length - argument_index
+    {
+        transition argument_index < designated_arguments.length {
+            false -> frontier_ok(),
+            true -> {
+                let row: DesignatedTypeArgumentRow = designated_arguments[argument_index];
+                match !row.type_reference_valid || !row.owner_symbol_valid {
+                    true ->
+                        frontier_unsupported(
+                            FRONTIER_STATUS_DESIGNATED_TYPE_ARGUMENT_CUSTODY,
+                            DEFERRED_REQUEST_NONE,
+                            |demand_types|::NO_SYMBOL_KEY,
+                            false,
+                            |demand_types|::EMPTY_SOURCE_SPAN
+                        ),
+                    false -> check_designated_arguments(designated_arguments, argument_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `is_callable_description_call`.
+public machine is_callable_description_call(
+    expressions: @[ExpressionCandidateRow],
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_index: u64
+) -> bool
+    reaches none
+    requires callable_target_count <= callable_targets.length
+{
+    match callable_target_count == 0u64 || expression_index >= expressions.length {
+        true -> false,
+        false -> {
+            let expression: ExpressionCandidateRow = expressions[expression_index];
+            expression.is_call && |demand_types|::linear_symbol_contains(callable_targets, callable_target_count, expression.call_target_symbol)
+        }
+    }
+}
+
+// 1:1 port of `is_callable_description_const_expression` (empty array literal vacuously returns true).
+public machine is_callable_description_const_expression(
+    expressions: @[ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_index: u64
+) -> bool
+    reaches none
+    requires callable_target_count <= callable_targets.length
+{
+    match is_callable_description_call(expressions, callable_targets, callable_target_count, expression_index) {
+        true -> true,
+        false ->
+            match expression_index < expressions.length {
+                false -> false,
+                true -> {
+                    let expression: ExpressionCandidateRow = expressions[expression_index];
+                    match expression.is_array_literal {
+                        false -> false,
+                        true ->
+                            all_elements_are_callable_calls(
+                                expressions,
+                                array_element_indices,
+                                expression.element_start,
+                                expression.element_count,
+                                0u64,
+                                callable_targets,
+                                callable_target_count
+                            )
+                    }
+                }
+            }
+    }
+
+    machine all_elements_are_callable_calls(
+        expressions: @[ExpressionCandidateRow],
+        array_element_indices: @[u64],
+        element_start: u64,
+        element_count: u64,
+        element_offset: u64,
+        callable_targets: @[|demand_types|::SymbolKey],
+        callable_target_count: u64
+    ) -> bool
+        reaches none
+        requires callable_target_count <= callable_targets.length
+        requires element_offset <= element_count
+        terminates by element_count - element_offset
+    {
+        transition element_offset < element_count {
+            false -> true,
+            true ->
+                match element_start <= array_element_indices.length && element_offset < array_element_indices.length - element_start {
+                    false -> false,
+                    true -> {
+                        let slot_index: u64 = element_start + element_offset;
+                        match is_callable_description_call(expressions, callable_targets, callable_target_count, array_element_indices[slot_index]) {
+                            false -> false,
+                            true ->
+                                all_elements_are_callable_calls(
+                                    expressions,
+                                    array_element_indices,
+                                    element_start,
+                                    element_count,
+                                    element_offset + 1u64,
+                                    callable_targets,
+                                    callable_target_count
+                                )
+                        }
+                    }
+                }
+        }
+    }
+}
+
+data CandidateJobTag [copy] {
+    row_index: u64;
+    request: u8;
+}
+
+data CandidateCountOutcome [copy] {
+    overflowed: bool;
+    count: u64;
+}
+
+data OwnerEmitOutcome [copy] {
+    error: FrontierError;
+    next_job_count: u64;
+    valid_owner_count: u64;
+}
+
+data DeclaredJobsScratch {
+    expression_candidates: [CandidateJobTag; 128];
+    type_job_candidates: [CandidateJobTag; 128];
+}
+
+data SourceJobBuffer {
+    jobs: [SourceJobRow; 128];
+}
+
+data RefreshScratch {
+    discovered_jobs: [SourceJobRow; 128];
+    current_written: [SourceJobRow; 128];
+}
+
+// 1:1 port of `declared_jobs`.
+public machine collect_declared_jobs(
+    expressions: @[ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|demand_types|::TypeReferenceIndexRow],
+    type_candidates: @[TypeReferenceCandidateRow],
+    layout_data_symbols: @[|demand_types|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|demand_types|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|demand_types|::SymbolKey],
+    type_owners: @[|demand_types|::SymbolKey],
+    output_jobs: @mutable [SourceJobRow]
+) -> DeclaredJobsOutcome
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+    ensures result.job_count <= output_jobs.length
+{
+    mutable scratch: DeclaredJobsScratch = DeclaredJobsScratch { .. };
+    let expression_scan: CandidateCountOutcome = scan_expressions(expressions, 0u64, @mutable scratch.expression_candidates[..], 0u64);
+    match expression_scan.overflowed {
+        true ->
+            DeclaredJobsOutcome {
+                error: frontier_unsupported(
+                    FRONTIER_STATUS_CAPACITY_EXCEEDED,
+                    DEFERRED_REQUEST_MATERIALIZED_EXPRESSION,
+                    |demand_types|::NO_SYMBOL_KEY,
+                    false,
+                    |demand_types|::EMPTY_SOURCE_SPAN
+                ),
+                job_count: 0u64
+            },
+        false -> {
+            let type_scan: CandidateCountOutcome = scan_types(
+                expressions,
+                array_element_indices,
+                type_references,
+                type_candidates,
+                0u64,
+                layout_data_symbols,
+                layout_data_count,
+                instance_symbols,
+                instance_count,
+                callable_targets,
+                callable_target_count,
+                @mutable scratch.type_job_candidates[..],
+                0u64
+            );
+            match type_scan.overflowed {
+                true ->
+                    DeclaredJobsOutcome {
+                        error: frontier_unsupported(
+                            FRONTIER_STATUS_CAPACITY_EXCEEDED,
+                            DEFERRED_REQUEST_NONE,
+                            |demand_types|::NO_SYMBOL_KEY,
+                            false,
+                            |demand_types|::EMPTY_SOURCE_SPAN
+                        ),
+                        job_count: 0u64
+                    },
+                false ->
+                    match expression_scan.count == 0u64 && type_scan.count == 0u64 {
+                        true -> DeclaredJobsOutcome { error: frontier_ok(), job_count: 0u64 },
+                        false -> {
+                            let after_expressions: DeclaredJobsOutcome = emit_expression_jobs(
+                                expressions,
+                                @scratch.expression_candidates[..],
+                                expression_scan.count,
+                                0u64,
+                                expression_owners,
+                                output_jobs,
+                                0u64
+                            );
+                            match after_expressions.error.status != FRONTIER_STATUS_OK {
+                                true -> after_expressions,
+                                false ->
+                                    emit_type_jobs(
+                                        type_references,
+                                        type_candidates,
+                                        @scratch.type_job_candidates[..],
+                                        type_scan.count,
+                                        0u64,
+                                        type_owners,
+                                        output_jobs,
+                                        after_expressions.job_count
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine scan_expressions(
+        expressions: @[ExpressionCandidateRow],
+        expression_index: u64,
+        candidates: @mutable [CandidateJobTag],
+        candidate_count: u64
+    ) -> CandidateCountOutcome
+        reaches none
+        requires expression_index <= expressions.length
+        requires candidate_count <= candidates.length
+        ensures result.count <= candidates.length
+        terminates by expressions.length - expression_index
+    {
+        transition expression_index < expressions.length {
+            false -> CandidateCountOutcome { overflowed: false, count: candidate_count },
+            true ->
+                match expressions[expression_index].has_materialization_source {
+                    false -> scan_expressions(expressions, expression_index + 1u64, candidates, candidate_count),
+                    true ->
+                        match candidate_count < candidates.length {
+                            false -> CandidateCountOutcome { overflowed: true, count: candidate_count },
+                            true -> {
+                                candidates[candidate_count] = CandidateJobTag {
+                                    row_index: expression_index,
+                                    request: DEFERRED_REQUEST_MATERIALIZED_EXPRESSION
+                                };
+                                scan_expressions(expressions, expression_index + 1u64, candidates, candidate_count + 1u64)
+                            }
+                        }
+                }
+        }
+    }
+
+    machine type_reference_is_const_expression(
+        kind: |demand_types|::TypeReferenceKind
+    ) -> bool
+        reaches none
+    {
+        match kind {
+            |demand_types|::TypeReferenceKind::ConstExpression -> true,
+            _ -> false
+        }
+    }
+
+    machine type_reference_is_fixed_array(
+        kind: |demand_types|::TypeReferenceKind
+    ) -> bool
+        reaches none
+    {
+        match kind {
+            |demand_types|::TypeReferenceKind::FixedArray -> true,
+            _ -> false
+        }
+    }
+
+    machine classify_type_candidate(
+        expressions: @[ExpressionCandidateRow],
+        array_element_indices: @[u64],
+        type_references: @[|demand_types|::TypeReferenceIndexRow],
+        row: TypeReferenceCandidateRow,
+        layout_data_symbols: @[|demand_types|::SymbolKey],
+        layout_data_count: u64,
+        instance_symbols: @[|demand_types|::SymbolKey],
+        instance_count: u64,
+        callable_targets: @[|demand_types|::SymbolKey],
+        callable_target_count: u64
+    ) -> u8
+        reaches none
+        requires layout_data_count <= layout_data_symbols.length
+        requires instance_count <= instance_symbols.length
+        requires callable_target_count <= callable_targets.length
+    {
+        let matches_layout: bool = |demand_types|::layout_candidate_may_match(
+            layout_data_symbols,
+            layout_data_count,
+            instance_symbols,
+            instance_count,
+            type_references,
+            row.type_reference_index
+        ) && row.has_layout_storage_arguments;
+        match matches_layout {
+            true ->
+                // Layout precedence + continue: never fall through to ConstExpression/FixedArray.
+                match row.has_installed_layout_plan {
+                    true -> DEFERRED_REQUEST_NONE,
+                    false -> DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE
+                },
+            false ->
+                match row.type_reference_index < type_references.length {
+                    false -> DEFERRED_REQUEST_NONE,
+                    true -> {
+                        let reference_row: |demand_types|::TypeReferenceIndexRow = type_references[row.type_reference_index];
+                        match type_reference_is_const_expression(reference_row.kind) {
+                            true -> {
+                                let expression_valid: bool = row.const_expression_index < expressions.length;
+                                let passes_const_filter: bool = expression_valid && !expressions[row.const_expression_index].is_integer_or_boolean_literal
+                                    && !expressions[row.const_expression_index].has_materialization_source && !is_callable_description_const_expression(
+                                    expressions,
+                                    array_element_indices,
+                                    callable_targets,
+                                    callable_target_count,
+                                    row.const_expression_index
+                                ) && !row.has_constant_recipe && row.index_argument_closed;
+                                match passes_const_filter {
+                                    true -> DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION,
+                                    false -> DEFERRED_REQUEST_NONE
+                                }
+                            },
+                            false ->
+                                match type_reference_is_fixed_array(reference_row.kind) && (row.array_length_is_expression || row.array_length_is_const_call)
+                                        && !row.has_declared_array_extent {
+                                    true -> DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION,
+                                    false -> DEFERRED_REQUEST_NONE
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine scan_types(
+        expressions: @[ExpressionCandidateRow],
+        array_element_indices: @[u64],
+        type_references: @[|demand_types|::TypeReferenceIndexRow],
+        type_candidates: @[TypeReferenceCandidateRow],
+        candidate_row_index: u64,
+        layout_data_symbols: @[|demand_types|::SymbolKey],
+        layout_data_count: u64,
+        instance_symbols: @[|demand_types|::SymbolKey],
+        instance_count: u64,
+        callable_targets: @[|demand_types|::SymbolKey],
+        callable_target_count: u64,
+        candidates: @mutable [CandidateJobTag],
+        candidate_count: u64
+    ) -> CandidateCountOutcome
+        reaches none
+        requires candidate_row_index <= type_candidates.length
+        requires layout_data_count <= layout_data_symbols.length
+        requires instance_count <= instance_symbols.length
+        requires callable_target_count <= callable_targets.length
+        requires candidate_count <= candidates.length
+        ensures result.count <= candidates.length
+        terminates by type_candidates.length - candidate_row_index
+    {
+        transition candidate_row_index < type_candidates.length {
+            false -> CandidateCountOutcome { overflowed: false, count: candidate_count },
+            true -> {
+                let matched_request: u8 = classify_type_candidate(
+                    expressions,
+                    array_element_indices,
+                    type_references,
+                    type_candidates[candidate_row_index],
+                    layout_data_symbols,
+                    layout_data_count,
+                    instance_symbols,
+                    instance_count,
+                    callable_targets,
+                    callable_target_count
+                );
+                let overflows: bool = matched_request != DEFERRED_REQUEST_NONE && candidate_count >= candidates.length;
+                match overflows {
+                    true -> CandidateCountOutcome { overflowed: true, count: candidate_count },
+                    false -> {
+                        let next_count: u64 = match matched_request == DEFERRED_REQUEST_NONE {
+                            true -> candidate_count,
+                            false -> {
+                                candidates[candidate_count] = CandidateJobTag { row_index: candidate_row_index, request: matched_request };
+                                candidate_count + 1u64
+                            }
+                        };
+                        scan_types(
+                            expressions,
+                            array_element_indices,
+                            type_references,
+                            type_candidates,
+                            candidate_row_index + 1u64,
+                            layout_data_symbols,
+                            layout_data_count,
+                            instance_symbols,
+                            instance_count,
+                            callable_targets,
+                            callable_target_count,
+                            candidates,
+                            next_count
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_valid_owners(
+        owners: @[|demand_types|::SymbolKey],
+        owner_start: u64,
+        owner_count: u64,
+        owner_offset: u64,
+        request: u8,
+        output_jobs: @mutable [SourceJobRow],
+        job_count: u64,
+        valid_owner_count: u64
+    ) -> OwnerEmitOutcome
+        reaches none
+        requires owner_offset <= owner_count
+        requires job_count <= output_jobs.length
+        requires valid_owner_count <= job_count
+        ensures result.next_job_count <= output_jobs.length
+        terminates by owner_count - owner_offset
+    {
+        transition owner_offset < owner_count {
+            false -> OwnerEmitOutcome {
+                    error: frontier_ok(),
+                    next_job_count: job_count,
+                    valid_owner_count: valid_owner_count
+                },
+            true ->
+                match owner_start <= owners.length && owner_offset < owners.length - owner_start {
+                    false ->
+                        OwnerEmitOutcome {
+                            error: frontier_unsupported(
+                                FRONTIER_STATUS_CAPACITY_EXCEEDED,
+                                request,
+                                |demand_types|::NO_SYMBOL_KEY,
+                                false,
+                                |demand_types|::EMPTY_SOURCE_SPAN
+                            ),
+                            next_job_count: job_count,
+                            valid_owner_count: valid_owner_count
+                        },
+                    true -> {
+                        let owner_index: u64 = owner_start + owner_offset;
+                        let owner_symbol: |demand_types|::SymbolKey = owners[owner_index];
+                        match |demand_types|::symbol_key_is_valid(owner_symbol) {
+                            false ->
+                                emit_valid_owners(owners, owner_start, owner_count, owner_offset + 1u64, request, output_jobs, job_count, valid_owner_count),
+                            true ->
+                                match job_count < output_jobs.length {
+                                    false ->
+                                        OwnerEmitOutcome {
+                                            error: frontier_unsupported(
+                                                FRONTIER_STATUS_CAPACITY_EXCEEDED,
+                                                request,
+                                                owner_symbol,
+                                                false,
+                                                |demand_types|::EMPTY_SOURCE_SPAN
+                                            ),
+                                            next_job_count: job_count,
+                                            valid_owner_count: valid_owner_count
+                                        },
+                                    true -> {
+                                        output_jobs[job_count] = SourceJobRow { declaration: owner_symbol, request: request };
+                                        emit_valid_owners(
+                                            owners,
+                                            owner_start,
+                                            owner_count,
+                                            owner_offset + 1u64,
+                                            request,
+                                            output_jobs,
+                                            job_count + 1u64,
+                                            valid_owner_count + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine has_any_valid_owner(
+        owners: @[|demand_types|::SymbolKey],
+        owner_start: u64,
+        owner_count: u64,
+        owner_offset: u64
+    ) -> bool
+        reaches none
+        requires owner_offset <= owner_count
+        terminates by owner_count - owner_offset
+    {
+        transition owner_offset < owner_count {
+            false -> false,
+            true ->
+                match owner_start <= owners.length && owner_offset < owners.length - owner_start {
+                    false -> false,
+                    true -> {
+                        let owner_index: u64 = owner_start + owner_offset;
+                        match |demand_types|::symbol_key_is_valid(owners[owner_index]) {
+                            true -> true,
+                            false -> has_any_valid_owner(owners, owner_start, owner_count, owner_offset + 1u64)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine emit_expression_jobs(
+        expressions: @[ExpressionCandidateRow],
+        candidates: @[CandidateJobTag],
+        candidate_count: u64,
+        candidate_index: u64,
+        expression_owners: @[|demand_types|::SymbolKey],
+        output_jobs: @mutable [SourceJobRow],
+        job_count: u64
+    ) -> DeclaredJobsOutcome
+        reaches none
+        requires candidate_count <= candidates.length
+        requires candidate_index <= candidate_count
+        requires job_count <= output_jobs.length
+        ensures result.job_count <= output_jobs.length
+        terminates by candidate_count - candidate_index
+    {
+        transition candidate_index < candidate_count {
+            false -> DeclaredJobsOutcome { error: frontier_ok(), job_count: job_count },
+            true -> {
+                let tag: CandidateJobTag = candidates[candidate_index];
+                match tag.row_index < expressions.length {
+                    false -> emit_expression_jobs(expressions, candidates, candidate_count, candidate_index + 1u64, expression_owners, output_jobs, job_count),
+                    true -> {
+                        let expression_row: ExpressionCandidateRow = expressions[tag.row_index];
+                        // Orphan expression (0 owner slots) is silently dropped.
+                        match expression_row.owner_count == 0u64 {
+                            true ->
+                                emit_expression_jobs(
+                                    expressions,
+                                    candidates,
+                                    candidate_count,
+                                    candidate_index + 1u64,
+                                    expression_owners,
+                                    output_jobs,
+                                    job_count
+                                ),
+                            false -> {
+                                let emitted: OwnerEmitOutcome = emit_valid_owners(
+                                    expression_owners,
+                                    expression_row.owner_start,
+                                    expression_row.owner_count,
+                                    0u64,
+                                    tag.request,
+                                    output_jobs,
+                                    job_count,
+                                    0u64
+                                );
+                                match emitted.error.status != FRONTIER_STATUS_OK {
+                                    true -> DeclaredJobsOutcome { error: emitted.error, job_count: emitted.next_job_count },
+                                    false ->
+                                        match emitted.valid_owner_count == 0u64 {
+                                            true ->
+                                                DeclaredJobsOutcome {
+                                                    error: frontier_unsupported(
+                                                        FRONTIER_STATUS_OUTSIDE_EVERY_DECLARATION,
+                                                        tag.request,
+                                                        |demand_types|::NO_SYMBOL_KEY,
+                                                        false,
+                                                        |demand_types|::EMPTY_SOURCE_SPAN
+                                                    ),
+                                                    job_count: emitted.next_job_count
+                                                },
+                                            false ->
+                                                emit_expression_jobs(
+                                                    expressions,
+                                                    candidates,
+                                                    candidate_count,
+                                                    candidate_index + 1u64,
+                                                    expression_owners,
+                                                    output_jobs,
+                                                    emitted.next_job_count
+                                                )
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_type_jobs(
+        type_references: @[|demand_types|::TypeReferenceIndexRow],
+        type_candidates: @[TypeReferenceCandidateRow],
+        candidates: @[CandidateJobTag],
+        candidate_count: u64,
+        candidate_index: u64,
+        type_owners: @[|demand_types|::SymbolKey],
+        output_jobs: @mutable [SourceJobRow],
+        job_count: u64
+    ) -> DeclaredJobsOutcome
+        reaches none
+        requires candidate_count <= candidates.length
+        requires candidate_index <= candidate_count
+        requires job_count <= output_jobs.length
+        ensures result.job_count <= output_jobs.length
+        terminates by candidate_count - candidate_index
+    {
+        transition candidate_index < candidate_count {
+            false -> DeclaredJobsOutcome { error: frontier_ok(), job_count: job_count },
+            true -> {
+                let tag: CandidateJobTag = candidates[candidate_index];
+                match tag.row_index < type_candidates.length {
+                    false ->
+                        emit_type_jobs(
+                            type_references,
+                            type_candidates,
+                            candidates,
+                            candidate_count,
+                            candidate_index + 1u64,
+                            type_owners,
+                            output_jobs,
+                            job_count
+                        ),
+                    true -> {
+                        let type_row: TypeReferenceCandidateRow = type_candidates[tag.row_index];
+                        // Orphan type reference (0 owner slots) is silently dropped.
+                        match type_row.owner_count == 0u64 {
+                            true ->
+                                emit_type_jobs(
+                                    type_references,
+                                    type_candidates,
+                                    candidates,
+                                    candidate_count,
+                                    candidate_index + 1u64,
+                                    type_owners,
+                                    output_jobs,
+                                    job_count
+                                ),
+                            false -> {
+                                // Check valid owner existence BEFORE open-extent exemption (matching frontier.rs:271-322).
+                                match has_any_valid_owner(type_owners, type_row.owner_start, type_row.owner_count, 0u64) {
+                                    false ->
+                                        DeclaredJobsOutcome {
+                                            error: frontier_unsupported(
+                                                FRONTIER_STATUS_OUTSIDE_EVERY_DECLARATION,
+                                                tag.request,
+                                                |demand_types|::NO_SYMBOL_KEY,
+                                                false,
+                                                |demand_types|::EMPTY_SOURCE_SPAN
+                                            ),
+                                            job_count: job_count
+                                        },
+                                    true -> {
+                                        let is_fixed_array: bool = match type_row.type_reference_index < type_references.length {
+                                            false -> false,
+                                            true -> {
+                                                let reference_row: |demand_types|::TypeReferenceIndexRow = type_references[type_row.type_reference_index];
+                                                type_reference_is_fixed_array(reference_row.kind)
+                                            }
+                                        };
+                                        let exempt_open_extent: bool = is_fixed_array && tag.request == DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION
+                                            && type_row.array_length_is_expression && !type_row.array_length_argument_closed && type_row.open_extent_in_binder_scope;
+                                        match exempt_open_extent {
+                                            true ->
+                                                emit_type_jobs(
+                                                    type_references,
+                                                    type_candidates,
+                                                    candidates,
+                                                    candidate_count,
+                                                    candidate_index + 1u64,
+                                                    type_owners,
+                                                    output_jobs,
+                                                    job_count
+                                                ),
+                                            false -> {
+                                                let emitted: OwnerEmitOutcome = emit_valid_owners(
+                                                    type_owners,
+                                                    type_row.owner_start,
+                                                    type_row.owner_count,
+                                                    0u64,
+                                                    tag.request,
+                                                    output_jobs,
+                                                    job_count,
+                                                    0u64
+                                                );
+                                                match emitted.error.status != FRONTIER_STATUS_OK {
+                                                    true -> DeclaredJobsOutcome { error: emitted.error, job_count: emitted.next_job_count },
+                                                    false ->
+                                                        emit_type_jobs(
+                                                            type_references,
+                                                            type_candidates,
+                                                            candidates,
+                                                            candidate_count,
+                                                            candidate_index + 1u64,
+                                                            type_owners,
+                                                            output_jobs,
+                                                            emitted.next_job_count
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_job_list(
+    table: @mutable DeferredRefusalTable,
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    symbol_spans: @[SymbolSpanRow],
+    jobs: @[SourceJobRow],
+    job_count: u64,
+    only_layout_jobs: bool
+) -> FrontierError
+    reaches none
+    requires job_count <= jobs.length
+{
+    walk(table, refusal_owners, symbol_spans, jobs, job_count, 0u64, only_layout_jobs)
+
+    machine walk(
+        table: @mutable DeferredRefusalTable,
+        refusal_owners: @[|demand_types|::RefusalOwnerRow],
+        symbol_spans: @[SymbolSpanRow],
+        jobs: @[SourceJobRow],
+        job_count: u64,
+        job_index: u64,
+        only_layout_jobs: bool
+    ) -> FrontierError
+        reaches none
+        requires job_count <= jobs.length
+        requires job_index <= job_count
+        terminates by job_count - job_index
+    {
+        transition job_index < job_count {
+            false -> frontier_ok(),
+            true -> {
+                let job: SourceJobRow = jobs[job_index];
+                match only_layout_jobs && job.request != DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE {
+                    true -> walk(table, refusal_owners, symbol_spans, jobs, job_count, job_index + 1u64, only_layout_jobs),
+                    false -> {
+                        let span: |demand_types|::SourceSpan = lookup_symbol_source_span(symbol_spans, job.declaration);
+                        let recorded: FrontierError = record_deferred_refusal_row(table, refusal_owners, job.declaration, job.request, span);
+                        match recorded.status != FRONTIER_STATUS_OK {
+                            true -> recorded,
+                            false -> walk(table, refusal_owners, symbol_spans, jobs, job_count, job_index + 1u64, only_layout_jobs)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `PreCheckEvaluation::defer_declared_requests` / `defer_source_jobs`.
+public machine defer_declared_requests(
+    table: @mutable DeferredRefusalTable,
+    summary: RecordedWorkSummary,
+    constants: @[ConstDeclarationRow],
+    use_sites: @[ConstantUseSite],
+    designated_arguments: @[DesignatedTypeArgumentRow],
+    expressions: @[ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|demand_types|::TypeReferenceIndexRow],
+    type_candidates: @[TypeReferenceCandidateRow],
+    layout_data_symbols: @[|demand_types|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|demand_types|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|demand_types|::SymbolKey],
+    type_owners: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    symbol_spans: @[SymbolSpanRow]
+) -> FrontierError
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+{
+    let work_check: FrontierError = require_no_recorded_work(summary, constants, use_sites, designated_arguments);
+    match work_check.status != FRONTIER_STATUS_OK {
+        true -> work_check,
+        false -> {
+            mutable job_buffer: SourceJobBuffer = SourceJobBuffer { .. };
+            let declared: DeclaredJobsOutcome = collect_declared_jobs(
+                expressions,
+                array_element_indices,
+                type_references,
+                type_candidates,
+                layout_data_symbols,
+                layout_data_count,
+                instance_symbols,
+                instance_count,
+                callable_targets,
+                callable_target_count,
+                expression_owners,
+                type_owners,
+                @mutable job_buffer.jobs[..]
+            );
+            match declared.error.status != FRONTIER_STATUS_OK {
+                true -> declared.error,
+                false -> record_job_list(table, refusal_owners, symbol_spans, @job_buffer.jobs[..], declared.job_count, false)
+            }
+        }
+    }
+}
+
+machine is_written_request(
+    request: u8
+) -> bool
+    reaches none
+{
+    request == DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION || request == DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION
+}
+
+// 1:1 port of `frontier::refresh_evaluated_requests`.
+// Calls `collect_declared_jobs` ONLY (never `require_no_recorded_work`), preserves unrelated obligations,
+// updates written requests, drops old layout rows, and re-records still-unplanned layout rows.
+public machine refresh_evaluated_requests(
+    table: @mutable DeferredRefusalTable,
+    expressions: @[ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|demand_types|::TypeReferenceIndexRow],
+    type_candidates: @[TypeReferenceCandidateRow],
+    layout_data_symbols: @[|demand_types|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|demand_types|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|demand_types|::SymbolKey],
+    type_owners: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    symbol_spans: @[SymbolSpanRow]
+) -> FrontierError
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+{
+    mutable scratch: RefreshScratch = RefreshScratch { .. };
+    let declared: DeclaredJobsOutcome = collect_declared_jobs(
+        expressions,
+        array_element_indices,
+        type_references,
+        type_candidates,
+        layout_data_symbols,
+        layout_data_count,
+        instance_symbols,
+        instance_count,
+        callable_targets,
+        callable_target_count,
+        expression_owners,
+        type_owners,
+        @mutable scratch.discovered_jobs[..]
+    );
+    match declared.error.status != FRONTIER_STATUS_OK {
+        true -> declared.error,
+        false -> {
+            let current_written_count: u64 = collect_current_written(
+                @scratch.discovered_jobs[..],
+                declared.job_count,
+                0u64,
+                refusal_owners,
+                @mutable scratch.current_written[..],
+                0u64
+            );
+            let old_row_count: u64 = match table.row_count <= DEFERRED_REFUSAL_MAX_ROWS {
+                true -> table.row_count,
+                false -> DEFERRED_REFUSAL_MAX_ROWS
+            };
+            let retained_count: u64 = retain_rows(table, old_row_count, 0u64, 0u64, @scratch.current_written[..], current_written_count);
+            table.row_count = retained_count;
+            record_job_list(table, refusal_owners, symbol_spans, @scratch.discovered_jobs[..], declared.job_count, true)
+        }
+    }
+
+    machine collect_current_written(
+        jobs: @[SourceJobRow],
+        job_count: u64,
+        job_index: u64,
+        refusal_owners: @[|demand_types|::RefusalOwnerRow],
+        current_written: @mutable [SourceJobRow],
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires job_count <= jobs.length
+        requires job_index <= job_count
+        requires written_count <= current_written.length
+        ensures result <= current_written.length
+        terminates by job_count - job_index
+    {
+        transition job_index < job_count {
+            false -> written_count,
+            true -> {
+                let job: SourceJobRow = jobs[job_index];
+                match is_written_request(job.request) && written_count < current_written.length {
+                    false -> collect_current_written(jobs, job_count, job_index + 1u64, refusal_owners, current_written, written_count),
+                    true -> {
+                        let normalized: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, job.declaration);
+                        current_written[written_count] = SourceJobRow { declaration: normalized, request: job.request };
+                        collect_current_written(jobs, job_count, job_index + 1u64, refusal_owners, current_written, written_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine written_list_contains(
+        current_written: @[SourceJobRow],
+        written_count: u64,
+        entry_index: u64,
+        declaration: |demand_types|::SymbolKey,
+        request: u8
+    ) -> bool
+        reaches none
+        requires written_count <= current_written.length
+        requires entry_index <= written_count
+        terminates by written_count - entry_index
+    {
+        transition entry_index < written_count {
+            false -> false,
+            true -> {
+                let row: SourceJobRow = current_written[entry_index];
+                match deferred_row_key_equals(row.declaration, row.request, declaration, request) {
+                    true -> true,
+                    false -> written_list_contains(current_written, written_count, entry_index + 1u64, declaration, request)
+                }
+            }
+        }
+    }
+
+    machine retain_rows(
+        table: @mutable DeferredRefusalTable,
+        old_row_count: u64,
+        read_index: u64,
+        write_count: u64,
+        current_written: @[SourceJobRow],
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires old_row_count <= DEFERRED_REFUSAL_MAX_ROWS
+        requires write_count <= read_index
+        requires read_index <= old_row_count
+        requires written_count <= current_written.length
+        ensures result <= old_row_count
+        terminates by old_row_count - read_index
+    {
+        transition read_index < old_row_count {
+            false -> write_count,
+            true -> {
+                let row: DeferredRefusalRow = table.rows[read_index];
+                let keep_row: bool = row.request != DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE && (!is_written_request(row.request) || written_list_contains(
+                    current_written,
+                    written_count,
+                    0u64,
+                    row.declaration,
+                    row.request
+                ));
+                match keep_row {
+                    false -> retain_rows(table, old_row_count, read_index + 1u64, write_count, current_written, written_count),
+                    true -> {
+                        table.rows[write_count] = row;
+                        retain_rows(table, old_row_count, read_index + 1u64, write_count + 1u64, current_written, written_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `PreCheckEvaluation::require_recorded_requests`.
+public machine require_recorded_requests(
+    table: @DeferredRefusalTable,
+    summary: RecordedWorkSummary,
+    constants: @[ConstDeclarationRow],
+    use_sites: @[ConstantUseSite],
+    designated_arguments: @[DesignatedTypeArgumentRow],
+    expressions: @[ExpressionCandidateRow],
+    array_element_indices: @[u64],
+    type_references: @[|demand_types|::TypeReferenceIndexRow],
+    type_candidates: @[TypeReferenceCandidateRow],
+    layout_data_symbols: @[|demand_types|::SymbolKey],
+    layout_data_count: u64,
+    instance_symbols: @[|demand_types|::SymbolKey],
+    instance_count: u64,
+    callable_targets: @[|demand_types|::SymbolKey],
+    callable_target_count: u64,
+    expression_owners: @[|demand_types|::SymbolKey],
+    type_owners: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow]
+) -> FrontierError
+    reaches none
+    requires layout_data_count <= layout_data_symbols.length
+    requires instance_count <= instance_symbols.length
+    requires callable_target_count <= callable_targets.length
+{
+    let work_check: FrontierError = require_no_recorded_work(summary, constants, use_sites, designated_arguments);
+    match work_check.status != FRONTIER_STATUS_OK {
+        true -> work_check,
+        false -> {
+            mutable job_buffer: SourceJobBuffer = SourceJobBuffer { .. };
+            let declared: DeclaredJobsOutcome = collect_declared_jobs(
+                expressions,
+                array_element_indices,
+                type_references,
+                type_candidates,
+                layout_data_symbols,
+                layout_data_count,
+                instance_symbols,
+                instance_count,
+                callable_targets,
+                callable_target_count,
+                expression_owners,
+                type_owners,
+                @mutable job_buffer.jobs[..]
+            );
+            match declared.error.status != FRONTIER_STATUS_OK {
+                true -> declared.error,
+                false -> verify_all_recorded(table, refusal_owners, @job_buffer.jobs[..], declared.job_count, 0u64)
+            }
+        }
+    }
+
+    machine verify_all_recorded(
+        table: @DeferredRefusalTable,
+        refusal_owners: @[|demand_types|::RefusalOwnerRow],
+        jobs: @[SourceJobRow],
+        job_count: u64,
+        job_index: u64
+    ) -> FrontierError
+        reaches none
+        requires job_count <= jobs.length
+        requires job_index <= job_count
+        terminates by job_count - job_index
+    {
+        transition job_index < job_count {
+            false -> frontier_ok(),
+            true -> {
+                let job: SourceJobRow = jobs[job_index];
+                let normalized: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, job.declaration);
+                match deferred_refusal_table_contains(table, normalized, job.request) {
+                    false -> frontier_unsupported(FRONTIER_STATUS_UNRECORDED_REQUEST, job.request, job.declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
+                    true -> verify_all_recorded(table, refusal_owners, jobs, job_count, job_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// --- `PreCheckEvaluation` & `PackageDeclarationScope::require_current` ---
+
+data PackageSlotLookup [copy] {
+    found: bool;
+    slot_index: u64;
+}
+
+machine find_package_slot(
+    scope: @DeclarationAuthorityScope,
+    package_identity: u64
+) -> PackageSlotLookup
+    reaches none
+{
+    let count: u64 = match scope.package_count <= AUTHORITY_SCOPE_MAX_PACKAGES {
+        true -> scope.package_count,
+        false -> AUTHORITY_SCOPE_MAX_PACKAGES
+    };
+    scan(scope, count, 0u64, package_identity)
+
+    machine scan(
+        scope: @DeclarationAuthorityScope,
+        package_count: u64,
+        slot_index: u64,
+        package_identity: u64
+    ) -> PackageSlotLookup
+        reaches none
+        requires package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
+        requires slot_index <= package_count
+        terminates by package_count - slot_index
+    {
+        transition slot_index < package_count {
+            false -> PackageSlotLookup { found: false, slot_index: 0u64 },
+            true ->
+                match scope.packages[slot_index] == package_identity {
+                    true -> PackageSlotLookup { found: true, slot_index: slot_index },
+                    false -> scan(scope, package_count, slot_index + 1u64, package_identity)
+                }
+        }
+    }
+}
+
+machine scope_allows_grant(
+    scope: @DeclarationAuthorityScope,
+    requester_slot: u64,
+    owner_identity: u64
+) -> bool
+    reaches none
+    requires requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
+{
+    let owner_lookup: PackageSlotLookup = find_package_slot(scope, owner_identity);
+    match owner_lookup.found && owner_lookup.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES {
+        false -> false,
+        true -> {
+            let bit_mask: u64 = 1u64 << (owner_lookup.slot_index as u8);
+            (scope.allow_mask[requester_slot] & bit_mask) != 0u64
+        }
+    }
+}
+
+public machine declaration_authority_scope_add_package(
+    scope: @mutable DeclarationAuthorityScope,
+    package_identity: u64
+) -> bool
+    reaches none
+{
+    let existing: PackageSlotLookup = find_package_slot(scope, package_identity);
+    match existing.found {
+        true -> true,
+        false ->
+            match scope.package_count < AUTHORITY_SCOPE_MAX_PACKAGES {
+                false -> false,
+                true -> {
+                    let slot_index: u64 = scope.package_count;
+                    scope.packages[slot_index] = package_identity;
+                    // Every package grants itself by default (matching PackageDeclarationScope::from_direct_dependencies).
+                    scope.allow_mask[slot_index] = 1u64 << (slot_index as u8);
+                    scope.package_count = slot_index + 1u64;
+                    true
+                }
+            }
+    }
+}
+
+public machine declaration_authority_scope_grant_edge(
+    scope: @mutable DeclarationAuthorityScope,
+    requester_identity: u64,
+    owner_identity: u64
+) -> bool
+    reaches none
+{
+    let requester_lookup: PackageSlotLookup = find_package_slot(scope, requester_identity);
+    let owner_lookup: PackageSlotLookup = find_package_slot(scope, owner_identity);
+    match requester_lookup.found && owner_lookup.found && requester_lookup.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES && owner_lookup.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES {
+        false -> false,
+        true -> {
+            let bit_mask: u64 = 1u64 << (owner_lookup.slot_index as u8);
+            scope.allow_mask[requester_lookup.slot_index] = scope.allow_mask[requester_lookup.slot_index] | bit_mask;
+            true
+        }
+    }
+}
+
+public machine declaration_authority_scope_equals(
+    left: @DeclarationAuthorityScope,
+    right: @DeclarationAuthorityScope
+) -> bool
+    reaches none
+{
+    match left.package_count != right.package_count || left.package_count > AUTHORITY_SCOPE_MAX_PACKAGES {
+        true -> false,
+        false -> check_packages(left, right, left.package_count, 0u64)
+    }
+
+    machine check_grants_for_requester(
+        left: @DeclarationAuthorityScope,
+        right: @DeclarationAuthorityScope,
+        package_count: u64,
+        left_requester_slot: u64,
+        right_requester_slot: u64,
+        owner_slot: u64
+    ) -> bool
+        reaches none
+        requires package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
+        requires left_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
+        requires right_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
+        requires owner_slot <= package_count
+        terminates by package_count - owner_slot
+    {
+        transition owner_slot < package_count {
+            false -> true,
+            true -> {
+                let owner_identity: u64 = left.packages[owner_slot];
+                let left_bit: u64 = 1u64 << (owner_slot as u8);
+                let left_allows: bool = (left.allow_mask[left_requester_slot] & left_bit) != 0u64;
+                let right_allows: bool = scope_allows_grant(right, right_requester_slot, owner_identity);
+                match left_allows == right_allows {
+                    false -> false,
+                    true -> check_grants_for_requester(left, right, package_count, left_requester_slot, right_requester_slot, owner_slot + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_packages(
+        left: @DeclarationAuthorityScope,
+        right: @DeclarationAuthorityScope,
+        package_count: u64,
+        slot_index: u64
+    ) -> bool
+        reaches none
+        requires package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
+        requires slot_index <= package_count
+        terminates by package_count - slot_index
+    {
+        transition slot_index < package_count {
+            false -> true,
+            true -> {
+                let package_identity: u64 = left.packages[slot_index];
+                let right_slot: PackageSlotLookup = find_package_slot(right, package_identity);
+                match right_slot.found && right_slot.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES {
+                    false -> false,
+                    true ->
+                        match check_grants_for_requester(left, right, package_count, slot_index, right_slot.slot_index, 0u64) {
+                            false -> false,
+                            true -> check_packages(left, right, package_count, slot_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine verify_previous_grants_preserved(
+    previous_scope: @DeclarationAuthorityScope,
+    current_scope: @DeclarationAuthorityScope,
+    previous_requester_slot: u64,
+    current_requester_slot: u64,
+    owner_slot: u64,
+    previous_package_count: u64
+) -> bool
+    reaches none
+    requires previous_package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
+    requires previous_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
+    requires current_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
+    requires owner_slot <= previous_package_count
+    terminates by previous_package_count - owner_slot
+{
+    transition owner_slot < previous_package_count {
+        false -> true,
+        true -> {
+            let owner_bit: u64 = 1u64 << (owner_slot as u8);
+            let previously_granted: bool = (previous_scope.allow_mask[previous_requester_slot] & owner_bit) != 0u64;
+            match previously_granted {
+                false ->
+                    verify_previous_grants_preserved(
+                        previous_scope,
+                        current_scope,
+                        previous_requester_slot,
+                        current_requester_slot,
+                        owner_slot + 1u64,
+                        previous_package_count
+                    ),
+                true ->
+                    match scope_allows_grant(current_scope, current_requester_slot, previous_scope.packages[owner_slot]) {
+                        false -> false,
+                        true ->
+                            verify_previous_grants_preserved(
+                                previous_scope,
+                                current_scope,
+                                previous_requester_slot,
+                                current_requester_slot,
+                                owner_slot + 1u64,
+                                previous_package_count
+                            )
+                    }
+            }
+        }
+    }
+}
+
+public machine pre_check_new(
+    has_declaration_scope: bool,
+    declaration_scope: DeclarationAuthorityScope
+) -> PreCheckEvaluationState
+    reaches none
+{
+    PreCheckEvaluationState {
+        has_declaration_scope: has_declaration_scope,
+        declaration_scope: declaration_scope,
+        needs_scope_check: false
+    }
+}
+
+public machine pre_check_from_parts(
+    has_declaration_scope: bool,
+    declaration_scope: DeclarationAuthorityScope,
+    needs_scope_check: bool
+) -> PreCheckEvaluationState
+    reaches none
+{
+    PreCheckEvaluationState {
+        has_declaration_scope: has_declaration_scope,
+        declaration_scope: declaration_scope,
+        needs_scope_check: needs_scope_check
+    }
+}
+
+// 1:1 port of `PreCheckEvaluation::rejoin_source_authority` + `PackageDeclarationScope::require_current`.
+public machine pre_check_rejoin_source_authority(
+    state: @mutable PreCheckEvaluationState,
+    retained_files: @[RetainedSourceFile],
+    has_current_scope: bool,
+    current_scope: DeclarationAuthorityScope
+) -> u8
+    reaches none
+{
+    // Fail-closed latch: mark needs_scope_check BEFORE verifying authority.
+    state.needs_scope_check = true;
+    match has_current_scope {
+        false ->
+            match state.has_declaration_scope {
+                true -> AUTHORITY_REJOIN_LOST_AUTHORITY,
+                false -> {
+                    state.has_declaration_scope = false;
+                    state.declaration_scope = declaration_authority_scope_empty();
+                    state.needs_scope_check = false;
+                    AUTHORITY_REJOIN_OK
+                }
+            },
+        true -> {
+            let check_status: u8 = check_retained_files(state.has_declaration_scope, @state.declaration_scope, @current_scope, retained_files, 0u64);
+            match check_status != AUTHORITY_REJOIN_OK {
+                true -> check_status,
+                false -> {
+                    state.has_declaration_scope = true;
+                    state.declaration_scope = current_scope;
+                    state.needs_scope_check = false;
+                    AUTHORITY_REJOIN_OK
+                }
+            }
+        }
+    }
+
+    machine check_retained_files(
+        has_previous_scope: bool,
+        previous_scope: @DeclarationAuthorityScope,
+        current_scope: @DeclarationAuthorityScope,
+        retained_files: @[RetainedSourceFile],
+        file_index: u64
+    ) -> u8
+        reaches none
+        requires file_index <= retained_files.length
+        terminates by retained_files.length - file_index
+    {
+        transition file_index < retained_files.length {
+            false -> AUTHORITY_REJOIN_OK,
+            true -> {
+                let retained_file: RetainedSourceFile = retained_files[file_index];
+                // Ignore toolchain files and files without a package identity.
+                match retained_file.is_toolchain || !retained_file.has_package_identity {
+                    true -> check_retained_files(has_previous_scope, previous_scope, current_scope, retained_files, file_index + 1u64),
+                    false -> {
+                        let requester_identity: u64 = retained_file.package_identity;
+                        let current_slot: PackageSlotLookup = find_package_slot(current_scope, requester_identity);
+                        match !current_slot.found || current_slot.slot_index >= AUTHORITY_SCOPE_MAX_PACKAGES {
+                            true -> AUTHORITY_REJOIN_UNCOVERED_CURRENT,
+                            false ->
+                                match has_previous_scope {
+                                    false ->
+                                        match scope_allows_grant(current_scope, current_slot.slot_index, requester_identity) {
+                                            false -> AUTHORITY_REJOIN_LOST_GRANT,
+                                            true -> check_retained_files(has_previous_scope, previous_scope, current_scope, retained_files, file_index + 1u64)
+                                        },
+                                    true -> {
+                                        let previous_slot: PackageSlotLookup = find_package_slot(previous_scope, requester_identity);
+                                        match !previous_slot.found || previous_slot.slot_index >= AUTHORITY_SCOPE_MAX_PACKAGES {
+                                            true -> AUTHORITY_REJOIN_UNCOVERED_PREVIOUS,
+                                            false -> {
+                                                let previous_count: u64 = match previous_scope.package_count <= AUTHORITY_SCOPE_MAX_PACKAGES {
+                                                    true -> previous_scope.package_count,
+                                                    false -> AUTHORITY_SCOPE_MAX_PACKAGES
+                                                };
+                                                match verify_previous_grants_preserved(
+                                                        previous_scope,
+                                                        current_scope,
+                                                        previous_slot.slot_index,
+                                                        current_slot.slot_index,
+                                                        0u64,
+                                                        previous_count
+                                                    ) {
+                                                    false -> AUTHORITY_REJOIN_LOST_GRANT,
+                                                    true ->
+                                                        check_retained_files(
+                                                            has_previous_scope,
+                                                            previous_scope,
+                                                            current_scope,
+                                                            retained_files,
+                                                            file_index + 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pre_check_same_pending_work(
+    left: @PreCheckEvaluationState,
+    right: @PreCheckEvaluationState
+) -> bool
+    reaches none
+{
+    match left.needs_scope_check || right.needs_scope_check {
+        true -> false,
+        false ->
+            match left.has_declaration_scope != right.has_declaration_scope {
+                true -> false,
+                false ->
+                    match left.has_declaration_scope {
+                        false -> true,
+                        true -> declaration_authority_scope_equals(@left.declaration_scope, @right.declaration_scope)
+                    }
+            }
+    }
+}
+
+public machine pre_check_require_rejoined_authorities(
+    continuations: @[PreCheckEvaluationState]
+) -> FrontierError
+    reaches none
+{
+    scan(continuations, 0u64)
+
+    machine scan(
+        continuations: @[PreCheckEvaluationState],
+        continuation_index: u64
+    ) -> FrontierError
+        reaches none
+        requires continuation_index <= continuations.length
+        terminates by continuations.length - continuation_index
+    {
+        transition continuation_index < continuations.length {
+            false -> frontier_ok(),
+            true ->
+                match continuations[continuation_index].needs_scope_check {
+                    true ->
+                        FrontierError {
+                            status: FRONTIER_STATUS_AUTHORITY_NOT_REJOINED,
+                            refusal_kind: DRIVER_REFUSAL_SOURCE_AUTHORITY_NOT_REJOINED,
+                            request_kind: DEFERRED_REQUEST_NONE,
+                            offending_symbol: |demand_types|::NO_SYMBOL_KEY,
+                            has_span: false,
+                            span: |demand_types|::EMPTY_SOURCE_SPAN
+                        },
+                    false -> scan(continuations, continuation_index + 1u64)
+                }
+        }
+    }
+}

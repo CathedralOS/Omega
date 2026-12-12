@@ -63,7 +63,12 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
         package_name: "compiler_source_to_psi",
         stages: SOURCE_TO_PSI_STAGES,
         source_free_phase: Some("03_check"),
-        allowed_subdirs: &["driver", "pipeline", "representations"],
+        allowed_subdirs: &[
+            "compile_time_invocations",
+            "driver",
+            "pipeline",
+            "representations",
+        ],
     },
     CompilerHalfSpec {
         root: PSI_TO_NATIVE_ROOT,
@@ -491,6 +496,26 @@ mod tests {
         let errs = violations(&root);
         let _ = fs::remove_dir_all(&root);
         assert!(errs.is_empty(), "unexpected violations: {errs:?}");
+    }
+
+    #[test]
+    fn compile_time_invocations_belong_only_to_source_to_psi() {
+        let root = temp_root("invocation-owner");
+        let package = "compile_time_invocations/demands_and_frontier";
+        let source = root.join(SOURCE_TO_PSI_ROOT).join(package);
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("build.omg"), "").unwrap();
+        let valid = violations(&root);
+
+        fs::create_dir_all(root.join(PSI_TO_NATIVE_ROOT).join(package)).unwrap();
+        let invalid = violations(&root);
+        let _ = fs::remove_dir_all(&root);
+        assert!(valid.is_empty(), "unexpected violations: {valid:?}");
+        assert!(
+            invalid.iter().any(|message| message
+                .contains("psi-to-native/compile_time_invocations: unexpected directory")),
+            "expected native half to reject compile-time invocations: {invalid:?}"
+        );
     }
 
     #[test]

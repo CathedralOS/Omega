@@ -1,0 +1,1363 @@
+/*
+source-to-psi/compile_time_invocations/demands_and_frontier/demand_order.omg:
+1:1 Omega port of `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/demand_order.rs`:
+- Flat CSR `needs` and reverse CSR `readers` dependency graph,
+- Generation-sensitive `SymbolKey` holder lookup,
+- Deduplicated edges, `waits_for_itself`, and `waits_on_holder` suppression policy,
+- Ascending-position `demand_order_next_round`,
+- Fail-closed `demand_order_settle`,
+- Deterministic `demand_order_extract_cycle` with non-self unsettled preference,
+  stem stripping, and canonical minimum-position rotation.
+*/
+
+use demands.omg as demand_types;
+
+public const DEMAND_ORDER_MAX_VALUES: u64 = 64u64;
+public const DEMAND_ORDER_MAX_EDGES: u64 = 512u64;
+public const DEMAND_ORDER_MAX_HOLDERS: u64 = 256u64;
+
+public const ROUND_KIND_EVALUATE: u8 = 0u8;
+public const ROUND_KIND_FINISHED: u8 = 1u8;
+public const ROUND_KIND_NO_FIRST_STEP: u8 = 2u8;
+
+public const ORDER_STATUS_OK: u8 = 0u8;
+public const ORDER_STATUS_LENGTH_MISMATCH: u8 = 1u8;
+public const ORDER_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
+public const ORDER_STATUS_ALREADY_SETTLED: u8 = 3u8;
+public const ORDER_STATUS_STILL_WAITING: u8 = 4u8;
+public const ORDER_STATUS_OUT_OF_RANGE: u8 = 5u8;
+
+public const UNVISITED_STEP: u32 = 4294967295u32;
+
+public data HolderBinding [copy] {
+    symbol: |demand_types|::SymbolKey;
+    value_index: u32;
+}
+
+public data EdgePolicyPair [copy] {
+    reader_index: u32;
+    target_index: u32;
+    holder_symbol: |demand_types|::SymbolKey;
+}
+
+public data DemandOrderState {
+    value_count: u64;
+    need_edge_count: u64;
+    reader_edge_count: u64;
+    unsettled_count: u64;
+    ready_count: u64;
+    waiting_for: [u32; 64];
+    need_starts: [u32; 65];
+    needs: [u32; 512];
+    reader_starts: [u32; 65];
+    readers: [u32; 512];
+    settled: [bool; 64];
+    ready: [u32; 64];
+}
+
+public data RoundOutcome [copy] {
+    kind: u8;
+    item_count: u64;
+}
+
+public data NeedSliceBounds [copy] {
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public machine demand_order_empty(
+) -> DemandOrderState
+    reaches none
+{
+    DemandOrderState { value_count: 0u64, .. }
+}
+
+machine holder_binding_less(
+    left: HolderBinding,
+    right: HolderBinding
+) -> bool
+    reaches none
+{
+    match |demand_types|::symbol_key_equals(left.symbol, right.symbol) {
+        true -> left.value_index < right.value_index,
+        false -> |demand_types|::symbol_key_less(left.symbol, right.symbol)
+    }
+}
+
+machine holder_binding_equals(
+    left: HolderBinding,
+    right: HolderBinding
+) -> bool
+    reaches none
+{
+    |demand_types|::symbol_key_equals(left.symbol, right.symbol) && left.value_index == right.value_index
+}
+
+machine insert_holder_binding_into_prefix(
+    bindings: @mutable [HolderBinding],
+    candidate: HolderBinding,
+    cursor_index: u64
+)
+    reaches none
+    requires cursor_index < bindings.length
+    terminates by cursor_index
+{
+    transition cursor_index > 0u64 {
+        false -> {
+            bindings[0u64] = candidate;
+        },
+        true ->
+            match holder_binding_less(candidate, bindings[cursor_index - 1u64]) {
+                false -> {
+                    bindings[cursor_index] = candidate;
+                },
+                true -> {
+                    bindings[cursor_index] = bindings[cursor_index - 1u64];
+                    insert_holder_binding_into_prefix(bindings, candidate, cursor_index - 1u64)
+                }
+            }
+    }
+}
+
+machine sort_and_deduplicate_holder_bindings(
+    bindings: @mutable [HolderBinding],
+    binding_count: u64
+) -> u64
+    reaches none
+    requires binding_count <= bindings.length
+    ensures result <= binding_count
+{
+    match binding_count <= 1u64 {
+        true -> binding_count,
+        false -> {
+            sort_step(bindings, binding_count, 1u64);
+            compact_step(bindings, binding_count, 1u64, 1u64)
+        }
+    }
+
+    machine sort_step(
+        bindings: @mutable [HolderBinding],
+        binding_count: u64,
+        sorted_prefix_count: u64
+    )
+        reaches none
+        requires binding_count <= bindings.length
+        requires sorted_prefix_count <= binding_count
+        terminates by binding_count - sorted_prefix_count
+    {
+        transition sorted_prefix_count < binding_count {
+            false -> {
+            },
+            true -> {
+                let candidate: HolderBinding = bindings[sorted_prefix_count];
+                insert_holder_binding_into_prefix(bindings, candidate, sorted_prefix_count);
+                sort_step(bindings, binding_count, sorted_prefix_count + 1u64)
+            }
+        }
+    }
+
+    machine compact_step(
+        bindings: @mutable [HolderBinding],
+        binding_count: u64,
+        read_index: u64,
+        write_count: u64
+    ) -> u64
+        reaches none
+        requires binding_count <= bindings.length
+        requires write_count >= 1u64
+        requires write_count <= read_index
+        requires read_index <= binding_count
+        ensures result <= binding_count
+        terminates by binding_count - read_index
+    {
+        transition read_index < binding_count {
+            false -> write_count,
+            true -> {
+                let current_binding: HolderBinding = bindings[read_index];
+                let previous_binding: HolderBinding = bindings[write_count - 1u64];
+                match holder_binding_equals(current_binding, previous_binding) {
+                    true -> compact_step(bindings, binding_count, read_index + 1u64, write_count),
+                    false -> {
+                        bindings[write_count] = current_binding;
+                        compact_step(bindings, binding_count, read_index + 1u64, write_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_holder_partition_point(
+    bindings: @[HolderBinding],
+    binding_count: u64,
+    target_symbol: |demand_types|::SymbolKey
+) -> u64
+    reaches none
+    requires binding_count <= bindings.length
+    ensures result <= binding_count
+{
+    search_range(bindings, 0u64, binding_count, target_symbol, binding_count)
+
+    machine search_range(
+        bindings: @[HolderBinding],
+        low_index: u64,
+        high_index: u64,
+        target_symbol: |demand_types|::SymbolKey,
+        remaining_steps: u64
+    ) -> u64
+        reaches none
+        requires high_index <= bindings.length
+        requires low_index <= high_index
+        ensures result <= high_index
+        terminates by remaining_steps
+    {
+        transition low_index < high_index && remaining_steps > 0u64 {
+            false -> low_index,
+            true -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                match |demand_types|::symbol_key_less(bindings[midpoint].symbol, target_symbol) {
+                    true -> search_range(bindings, midpoint + 1u64, high_index, target_symbol, remaining_steps - 1u64),
+                    false -> search_range(bindings, low_index, midpoint, target_symbol, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine insert_u32_into_range_prefix(
+    values: @mutable [u32],
+    range_start: u64,
+    candidate: u32,
+    cursor_index: u64
+)
+    reaches none
+    requires range_start <= cursor_index
+    requires cursor_index < values.length
+    terminates by cursor_index - range_start
+{
+    transition cursor_index > range_start {
+        false -> {
+            values[range_start] = candidate;
+        },
+        true ->
+            match candidate < values[cursor_index - 1u64] {
+                false -> {
+                    values[cursor_index] = candidate;
+                },
+                true -> {
+                    values[cursor_index] = values[cursor_index - 1u64];
+                    insert_u32_into_range_prefix(values, range_start, candidate, cursor_index - 1u64)
+                }
+            }
+    }
+}
+
+machine sort_u32_range(
+    values: @mutable [u32],
+    range_start: u64,
+    range_end: u64
+)
+    reaches none
+    requires range_start <= range_end
+    requires range_end <= values.length
+{
+    match range_end - range_start <= 1u64 {
+        true -> {
+        },
+        false -> sort_step(values, range_start, range_end, range_start + 1u64)
+    }
+
+    machine sort_step(
+        values: @mutable [u32],
+        range_start: u64,
+        range_end: u64,
+        current_index: u64
+    )
+        reaches none
+        requires range_start <= current_index
+        requires current_index <= range_end
+        requires range_end <= values.length
+        terminates by range_end - current_index
+    {
+        transition current_index < range_end {
+            false -> {
+            },
+            true -> {
+                let candidate: u32 = values[current_index];
+                insert_u32_into_range_prefix(values, range_start, candidate, current_index);
+                sort_step(values, range_start, range_end, current_index + 1u64)
+            }
+        }
+    }
+}
+
+machine sort_and_deduplicate_u32_range(
+    values: @mutable [u32],
+    range_start: u64,
+    range_end: u64
+) -> u64
+    reaches none
+    requires range_start <= range_end
+    requires range_end <= values.length
+    ensures result >= range_start
+    ensures result <= range_end
+{
+    match range_end - range_start <= 1u64 {
+        true -> range_end,
+        false -> {
+            sort_u32_range(values, range_start, range_end);
+            compact_step(values, range_end, range_start + 1u64, range_start + 1u64)
+        }
+    }
+
+    machine compact_step(
+        values: @mutable [u32],
+        range_end: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        reaches none
+        requires range_end <= values.length
+        requires write_index >= 1u64
+        requires write_index <= read_index
+        requires read_index <= range_end
+        ensures result >= write_index
+        ensures result <= range_end
+        terminates by range_end - read_index
+    {
+        transition read_index < range_end {
+            false -> write_index,
+            true -> {
+                let current_value: u32 = values[read_index];
+                let previous_value: u32 = values[write_index - 1u64];
+                match current_value == previous_value {
+                    true -> compact_step(values, range_end, read_index + 1u64, write_index),
+                    false -> {
+                        values[write_index] = current_value;
+                        compact_step(values, range_end, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine edge_is_suppressed(
+    suppressed_edges: @[EdgePolicyPair],
+    reader_index: u32,
+    target_index: u32,
+    holder_symbol: |demand_types|::SymbolKey
+) -> bool
+    reaches none
+{
+    scan(suppressed_edges, 0u64, reader_index, target_index, holder_symbol)
+
+    machine scan(
+        suppressed_edges: @[EdgePolicyPair],
+        entry_index: u64,
+        reader_index: u32,
+        target_index: u32,
+        holder_symbol: |demand_types|::SymbolKey
+    ) -> bool
+        reaches none
+        requires entry_index <= suppressed_edges.length
+        terminates by suppressed_edges.length - entry_index
+    {
+        transition entry_index < suppressed_edges.length {
+            false -> false,
+            true -> {
+                let entry: EdgePolicyPair = suppressed_edges[entry_index];
+                match entry.reader_index == reader_index && entry.target_index == target_index && |demand_types|::symbol_key_equals(
+                        entry.holder_symbol,
+                        holder_symbol
+                    ) {
+                    true -> true,
+                    false -> scan(suppressed_edges, entry_index + 1u64, reader_index, target_index, holder_symbol)
+                }
+            }
+        }
+    }
+}
+
+data HolderCollectionOutcome [copy] {
+    status: u8;
+    binding_count: u64;
+}
+
+data NeedBuildOutcome [copy] {
+    status: u8;
+    edge_count: u64;
+}
+
+data OrderBuildScratch {
+    held_bindings: [HolderBinding; 256];
+    reader_counts: [u32; 64];
+    next_reader_cursors: [u32; 64];
+}
+
+data CycleWalkScratch {
+    visit_steps_plus_one: [u32; 64];
+    walk_path: [u32; 64];
+}
+
+// 1:1 port of `DemandOrder::with_dependencies`.
+public machine demand_order_build(
+    order: @mutable DemandOrderState,
+    holder_starts: @[u32],
+    holder_symbols: @[|demand_types|::SymbolKey],
+    read_starts: @[u32],
+    read_symbols: @[|demand_types|::SymbolKey],
+    waits_for_itself: @[bool],
+    suppressed_edges: @[EdgePolicyPair]
+) -> u8
+    reaches none
+{
+    let value_count: u64 = waits_for_itself.length;
+    match value_count > DEMAND_ORDER_MAX_VALUES {
+        true -> ORDER_STATUS_CAPACITY_EXCEEDED,
+        false ->
+            match holder_starts.length != value_count + 1u64 || read_starts.length != value_count + 1u64 {
+                true -> ORDER_STATUS_LENGTH_MISMATCH,
+                false -> {
+                    order.value_count = value_count;
+                    order.need_edge_count = 0u64;
+                    order.reader_edge_count = 0u64;
+                    order.unsettled_count = value_count;
+                    order.ready_count = 0u64;
+                    mutable scratch: OrderBuildScratch = OrderBuildScratch { .. };
+                    let collected: HolderCollectionOutcome = collect_all_holders(
+                        value_count,
+                        0u64,
+                        holder_starts,
+                        holder_symbols,
+                        @mutable scratch.held_bindings[..],
+                        0u64
+                    );
+                    match collected.status != ORDER_STATUS_OK {
+                        true -> collected.status,
+                        false -> {
+                            let held_count: u64 = sort_and_deduplicate_holder_bindings(@mutable scratch.held_bindings[..], collected.binding_count);
+                            let built_needs: NeedBuildOutcome = build_needs_rows(
+                                order,
+                                value_count,
+                                0u64,
+                                read_starts,
+                                read_symbols,
+                                waits_for_itself,
+                                suppressed_edges,
+                                @scratch.held_bindings[..],
+                                held_count,
+                                @mutable scratch.reader_counts[..],
+                                0u64
+                            );
+                            match built_needs.status != ORDER_STATUS_OK {
+                                true -> built_needs.status,
+                                false -> {
+                                    order.need_starts[value_count] = built_needs.edge_count as u32;
+                                    order.need_edge_count = built_needs.edge_count;
+                                    let total_readers: u64 = build_reader_starts(order, value_count, 0u64, @scratch.reader_counts[..], 0u64);
+                                    match total_readers > DEMAND_ORDER_MAX_EDGES {
+                                        true -> ORDER_STATUS_CAPACITY_EXCEEDED,
+                                        false -> {
+                                            order.reader_starts[value_count] = total_readers as u32;
+                                            order.reader_edge_count = total_readers;
+                                            copy_reader_cursors(order, value_count, 0u64, @mutable scratch.next_reader_cursors[..]);
+                                            populate_readers_and_waiting(order, value_count, 0u64, @mutable scratch.next_reader_cursors[..]);
+                                            let initial_ready_count: u64 = populate_initial_ready(order, value_count, 0u64, 0u64);
+                                            order.ready_count = initial_ready_count;
+                                            ORDER_STATUS_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine collect_value_holders(
+        value_index: u64,
+        holder_symbols: @[|demand_types|::SymbolKey],
+        holder_offset: u64,
+        holder_end: u64,
+        held_bindings: @mutable [HolderBinding],
+        binding_count: u64
+    ) -> HolderCollectionOutcome
+        reaches none
+        requires value_index < DEMAND_ORDER_MAX_VALUES
+        requires holder_offset <= holder_end
+        requires holder_end <= holder_symbols.length
+        requires binding_count <= held_bindings.length
+        ensures result.binding_count <= held_bindings.length
+        terminates by holder_end - holder_offset
+    {
+        transition holder_offset < holder_end {
+            false -> HolderCollectionOutcome { status: ORDER_STATUS_OK, binding_count: binding_count },
+            true ->
+                match binding_count < held_bindings.length {
+                    false -> HolderCollectionOutcome {
+                            status: ORDER_STATUS_CAPACITY_EXCEEDED,
+                            binding_count: binding_count
+                        },
+                    true -> {
+                        held_bindings[binding_count] = HolderBinding {
+                            symbol: holder_symbols[holder_offset],
+                            value_index: value_index as u32
+                        };
+                        collect_value_holders(value_index, holder_symbols, holder_offset + 1u64, holder_end, held_bindings, binding_count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine collect_all_holders(
+        value_count: u64,
+        value_index: u64,
+        holder_starts: @[u32],
+        holder_symbols: @[|demand_types|::SymbolKey],
+        held_bindings: @mutable [HolderBinding],
+        binding_count: u64
+    ) -> HolderCollectionOutcome
+        reaches none
+        requires value_count <= DEMAND_ORDER_MAX_VALUES
+        requires holder_starts.length == value_count + 1u64
+        requires value_index <= value_count
+        requires binding_count <= held_bindings.length
+        ensures result.binding_count <= held_bindings.length
+        terminates by value_count - value_index
+    {
+        transition value_index < value_count {
+            false -> HolderCollectionOutcome { status: ORDER_STATUS_OK, binding_count: binding_count },
+            true -> {
+                let range_start: u64 = holder_starts[value_index] as u64;
+                let range_end: u64 = holder_starts[value_index + 1u64] as u64;
+                match range_start <= range_end && range_end <= holder_symbols.length {
+                    false -> HolderCollectionOutcome {
+                            status: ORDER_STATUS_LENGTH_MISMATCH,
+                            binding_count: binding_count
+                        },
+                    true -> {
+                        let step: HolderCollectionOutcome = collect_value_holders(
+                            value_index,
+                            holder_symbols,
+                            range_start,
+                            range_end,
+                            held_bindings,
+                            binding_count
+                        );
+                        match step.status != ORDER_STATUS_OK {
+                            true -> step,
+                            false -> collect_all_holders(value_count, value_index + 1u64, holder_starts, holder_symbols, held_bindings, step.binding_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_matching_holders(
+        order: @mutable DemandOrderState,
+        reader_index: u64,
+        waits_on_self: bool,
+        declaration_symbol: |demand_types|::SymbolKey,
+        suppressed_edges: @[EdgePolicyPair],
+        held_bindings: @[HolderBinding],
+        held_count: u64,
+        scan_index: u64,
+        edge_count: u64
+    ) -> NeedBuildOutcome
+        reaches none
+        requires reader_index < DEMAND_ORDER_MAX_VALUES
+        requires held_count <= held_bindings.length
+        requires scan_index <= held_count
+        requires edge_count <= DEMAND_ORDER_MAX_EDGES
+        ensures result.edge_count <= DEMAND_ORDER_MAX_EDGES
+        terminates by held_count - scan_index
+    {
+        transition scan_index < held_count {
+            false -> NeedBuildOutcome { status: ORDER_STATUS_OK, edge_count: edge_count },
+            true -> {
+                let binding: HolderBinding = held_bindings[scan_index];
+                match |demand_types|::symbol_key_equals(binding.symbol, declaration_symbol) {
+                    false -> NeedBuildOutcome { status: ORDER_STATUS_OK, edge_count: edge_count },
+                    true -> {
+                        let target_index: u64 = binding.value_index as u64;
+                        let include_edge: bool = (target_index != reader_index || waits_on_self) && !edge_is_suppressed(
+                            suppressed_edges,
+                            reader_index as u32,
+                            binding.value_index,
+                            declaration_symbol
+                        );
+                        match include_edge {
+                            false ->
+                                append_matching_holders(
+                                    order,
+                                    reader_index,
+                                    waits_on_self,
+                                    declaration_symbol,
+                                    suppressed_edges,
+                                    held_bindings,
+                                    held_count,
+                                    scan_index + 1u64,
+                                    edge_count
+                                ),
+                            true ->
+                                match edge_count < DEMAND_ORDER_MAX_EDGES {
+                                    false -> NeedBuildOutcome {
+                                            status: ORDER_STATUS_CAPACITY_EXCEEDED,
+                                            edge_count: edge_count
+                                        },
+                                    true -> {
+                                        order.needs[edge_count] = binding.value_index;
+                                        append_matching_holders(
+                                            order,
+                                            reader_index,
+                                            waits_on_self,
+                                            declaration_symbol,
+                                            suppressed_edges,
+                                            held_bindings,
+                                            held_count,
+                                            scan_index + 1u64,
+                                            edge_count + 1u64
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_read_symbols(
+        order: @mutable DemandOrderState,
+        reader_index: u64,
+        waits_on_self: bool,
+        read_symbols: @[|demand_types|::SymbolKey],
+        read_offset: u64,
+        read_end: u64,
+        has_previous: bool,
+        previous_symbol: |demand_types|::SymbolKey,
+        suppressed_edges: @[EdgePolicyPair],
+        held_bindings: @[HolderBinding],
+        held_count: u64,
+        edge_count: u64
+    ) -> NeedBuildOutcome
+        reaches none
+        requires reader_index < DEMAND_ORDER_MAX_VALUES
+        requires read_offset <= read_end
+        requires read_end <= read_symbols.length
+        requires held_count <= held_bindings.length
+        requires edge_count <= DEMAND_ORDER_MAX_EDGES
+        ensures result.edge_count <= DEMAND_ORDER_MAX_EDGES
+        terminates by read_end - read_offset
+    {
+        transition read_offset < read_end {
+            false -> NeedBuildOutcome { status: ORDER_STATUS_OK, edge_count: edge_count },
+            true -> {
+                let declaration_symbol: |demand_types|::SymbolKey = read_symbols[read_offset];
+                match has_previous && |demand_types|::symbol_key_equals(declaration_symbol, previous_symbol) {
+                    true ->
+                        walk_read_symbols(
+                            order,
+                            reader_index,
+                            waits_on_self,
+                            read_symbols,
+                            read_offset + 1u64,
+                            read_end,
+                            true,
+                            previous_symbol,
+                            suppressed_edges,
+                            held_bindings,
+                            held_count,
+                            edge_count
+                        ),
+                    false -> {
+                        let start_index: u64 = find_holder_partition_point(held_bindings, held_count, declaration_symbol);
+                        let appended: NeedBuildOutcome = append_matching_holders(
+                            order,
+                            reader_index,
+                            waits_on_self,
+                            declaration_symbol,
+                            suppressed_edges,
+                            held_bindings,
+                            held_count,
+                            start_index,
+                            edge_count
+                        );
+                        match appended.status != ORDER_STATUS_OK {
+                            true -> appended,
+                            false ->
+                                walk_read_symbols(
+                                    order,
+                                    reader_index,
+                                    waits_on_self,
+                                    read_symbols,
+                                    read_offset + 1u64,
+                                    read_end,
+                                    true,
+                                    declaration_symbol,
+                                    suppressed_edges,
+                                    held_bindings,
+                                    held_count,
+                                    appended.edge_count
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine increment_reader_counts(
+        needs: @[u32],
+        edge_offset: u64,
+        edge_end: u64,
+        reader_counts: @mutable [u32]
+    )
+        reaches none
+        requires edge_offset <= edge_end
+        requires edge_end <= needs.length
+        terminates by edge_end - edge_offset
+    {
+        transition edge_offset < edge_end {
+            false -> {
+            },
+            true -> {
+                let needed_index: u64 = needs[edge_offset] as u64;
+                match needed_index < reader_counts.length && reader_counts[needed_index] < 4294967295u32 {
+                    true -> {
+                        reader_counts[needed_index] = reader_counts[needed_index] + 1u32;
+                    },
+                    false -> {
+                    }
+                };
+                increment_reader_counts(needs, edge_offset + 1u64, edge_end, reader_counts)
+            }
+        }
+    }
+
+    machine build_needs_rows(
+        order: @mutable DemandOrderState,
+        value_count: u64,
+        reader_index: u64,
+        read_starts: @[u32],
+        read_symbols: @[|demand_types|::SymbolKey],
+        waits_for_itself: @[bool],
+        suppressed_edges: @[EdgePolicyPair],
+        held_bindings: @[HolderBinding],
+        held_count: u64,
+        reader_counts: @mutable [u32],
+        edge_count: u64
+    ) -> NeedBuildOutcome
+        reaches none
+        requires value_count <= DEMAND_ORDER_MAX_VALUES
+        requires value_count == waits_for_itself.length
+        requires read_starts.length == value_count + 1u64
+        requires reader_index <= value_count
+        requires held_count <= held_bindings.length
+        requires edge_count <= DEMAND_ORDER_MAX_EDGES
+        ensures result.edge_count <= DEMAND_ORDER_MAX_EDGES
+        terminates by value_count - reader_index
+    {
+        transition reader_index < value_count {
+            false -> NeedBuildOutcome { status: ORDER_STATUS_OK, edge_count: edge_count },
+            true -> {
+                order.need_starts[reader_index] = edge_count as u32;
+                let row_start: u64 = edge_count;
+                let read_start: u64 = read_starts[reader_index] as u64;
+                let read_end: u64 = read_starts[reader_index + 1u64] as u64;
+                match read_start <= read_end && read_end <= read_symbols.length {
+                    false -> NeedBuildOutcome { status: ORDER_STATUS_LENGTH_MISMATCH, edge_count: edge_count },
+                    true -> {
+                        let scanned: NeedBuildOutcome = walk_read_symbols(
+                            order,
+                            reader_index,
+                            waits_for_itself[reader_index],
+                            read_symbols,
+                            read_start,
+                            read_end,
+                            false,
+                            |demand_types|::NO_SYMBOL_KEY,
+                            suppressed_edges,
+                            held_bindings,
+                            held_count,
+                            row_start
+                        );
+                        match scanned.status != ORDER_STATUS_OK {
+                            true -> scanned,
+                            false -> {
+                                let row_end: u64 = match row_start <= scanned.edge_count {
+                                    true -> sort_and_deduplicate_u32_range(@mutable order.needs[..], row_start, scanned.edge_count),
+                                    false -> row_start
+                                };
+                                increment_reader_counts(@order.needs[..], row_start, row_end, reader_counts);
+                                build_needs_rows(
+                                    order,
+                                    value_count,
+                                    reader_index + 1u64,
+                                    read_starts,
+                                    read_symbols,
+                                    waits_for_itself,
+                                    suppressed_edges,
+                                    held_bindings,
+                                    held_count,
+                                    reader_counts,
+                                    row_end
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_reader_starts(
+        order: @mutable DemandOrderState,
+        value_count: u64,
+        value_index: u64,
+        reader_counts: @[u32],
+        running_total: u64
+    ) -> u64
+        reaches none
+        requires value_count <= DEMAND_ORDER_MAX_VALUES
+        requires value_count <= reader_counts.length
+        requires value_index <= value_count
+        requires running_total <= DEMAND_ORDER_MAX_EDGES
+        terminates by value_count - value_index
+    {
+        transition value_index < value_count {
+            false -> running_total,
+            true -> {
+                order.reader_starts[value_index] = running_total as u32;
+                let count_for_value: u64 = reader_counts[value_index] as u64;
+                match count_for_value <= DEMAND_ORDER_MAX_EDGES - running_total {
+                    false -> DEMAND_ORDER_MAX_EDGES + 1u64,
+                    true -> build_reader_starts(order, value_count, value_index + 1u64, reader_counts, running_total + count_for_value)
+                }
+            }
+        }
+    }
+
+    machine copy_reader_cursors(
+        order: @DemandOrderState,
+        value_count: u64,
+        value_index: u64,
+        next_reader_cursors: @mutable [u32]
+    )
+        reaches none
+        requires value_count <= DEMAND_ORDER_MAX_VALUES
+        requires value_count <= next_reader_cursors.length
+        requires value_index <= value_count
+        terminates by value_count - value_index
+    {
+        transition value_index < value_count {
+            false -> {
+            },
+            true -> {
+                next_reader_cursors[value_index] = order.reader_starts[value_index];
+                copy_reader_cursors(order, value_count, value_index + 1u64, next_reader_cursors)
+            }
+        }
+    }
+
+    machine record_reverse_edges(
+        order: @mutable DemandOrderState,
+        value_index: u64,
+        edge_offset: u64,
+        edge_end: u64,
+        next_reader_cursors: @mutable [u32]
+    )
+        reaches none
+        requires value_index < DEMAND_ORDER_MAX_VALUES
+        requires edge_offset <= edge_end
+        requires edge_end <= DEMAND_ORDER_MAX_EDGES
+        terminates by edge_end - edge_offset
+    {
+        transition edge_offset < edge_end {
+            false -> {
+            },
+            true -> {
+                let needed_index: u64 = order.needs[edge_offset] as u64;
+                match needed_index < next_reader_cursors.length {
+                    true -> {
+                        let write_slot: u64 = next_reader_cursors[needed_index] as u64;
+                        match write_slot < DEMAND_ORDER_MAX_EDGES {
+                            true -> {
+                                order.readers[write_slot] = value_index as u32;
+                                next_reader_cursors[needed_index] = next_reader_cursors[needed_index] + 1u32;
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                record_reverse_edges(order, value_index, edge_offset + 1u64, edge_end, next_reader_cursors)
+            }
+        }
+    }
+
+    machine populate_readers_and_waiting(
+        order: @mutable DemandOrderState,
+        value_count: u64,
+        value_index: u64,
+        next_reader_cursors: @mutable [u32]
+    )
+        reaches none
+        requires value_count <= DEMAND_ORDER_MAX_VALUES
+        requires value_index <= value_count
+        terminates by value_count - value_index
+    {
+        transition value_index < value_count {
+            false -> {
+            },
+            true -> {
+                let row_start: u64 = order.need_starts[value_index] as u64;
+                let row_end: u64 = order.need_starts[value_index + 1u64] as u64;
+                order.settled[value_index] = false;
+                match row_start <= row_end && row_end <= DEMAND_ORDER_MAX_EDGES {
+                    true -> {
+                        order.waiting_for[value_index] = (row_end - row_start) as u32;
+                        record_reverse_edges(order, value_index, row_start, row_end, next_reader_cursors);
+                    },
+                    false -> {
+                        order.waiting_for[value_index] = 0u32;
+                    }
+                };
+                populate_readers_and_waiting(order, value_count, value_index + 1u64, next_reader_cursors)
+            }
+        }
+    }
+
+    machine populate_initial_ready(
+        order: @mutable DemandOrderState,
+        value_count: u64,
+        value_index: u64,
+        ready_count: u64
+    ) -> u64
+        reaches none
+        requires value_count <= DEMAND_ORDER_MAX_VALUES
+        requires value_index <= value_count
+        requires ready_count <= value_index
+        ensures result <= value_count
+        terminates by value_count - value_index
+    {
+        transition value_index < value_count {
+            false -> ready_count,
+            true ->
+                match order.waiting_for[value_index] == 0u32 {
+                    false -> populate_initial_ready(order, value_count, value_index + 1u64, ready_count),
+                    true -> {
+                        order.ready[ready_count] = value_index as u32;
+                        populate_initial_ready(order, value_count, value_index + 1u64, ready_count + 1u64)
+                    }
+                }
+        }
+    }
+}
+
+public machine demand_order_needs_bounds(
+    order: @DemandOrderState,
+    value_index: u64
+) -> NeedSliceBounds
+    reaches none
+{
+    match value_index < order.value_count && value_index < DEMAND_ORDER_MAX_VALUES {
+        false -> NeedSliceBounds { start_offset: 0u64, end_offset: 0u64 },
+        true -> NeedSliceBounds {
+                start_offset: order.need_starts[value_index] as u64,
+                end_offset: order.need_starts[value_index + 1u64] as u64
+            }
+    }
+}
+
+data OptionalValueIndex [copy] {
+    found: bool;
+    value_index: u64;
+}
+
+machine find_first_unsettled_value(
+    order: @DemandOrderState,
+    value_index: u64
+) -> OptionalValueIndex
+    reaches none
+    requires order.value_count <= DEMAND_ORDER_MAX_VALUES
+    requires value_index <= order.value_count
+    terminates by order.value_count - value_index
+{
+    transition value_index < order.value_count {
+        false -> OptionalValueIndex { found: false, value_index: 0u64 },
+        true ->
+            match order.settled[value_index] {
+                false -> OptionalValueIndex { found: true, value_index: value_index },
+                true -> find_first_unsettled_value(order, value_index + 1u64)
+            }
+    }
+}
+
+// Non-self unsettled preference: if the first unsettled need equals `current_value`,
+// prefer the next unsettled need when one exists.
+machine select_unsettled_need(
+    order: @DemandOrderState,
+    current_value: u64
+) -> OptionalValueIndex
+    reaches none
+    requires current_value < DEMAND_ORDER_MAX_VALUES
+{
+    let row_start: u64 = order.need_starts[current_value] as u64;
+    let row_end: u64 = order.need_starts[current_value + 1u64] as u64;
+    match row_start <= row_end && row_end <= DEMAND_ORDER_MAX_EDGES {
+        false -> OptionalValueIndex { found: false, value_index: 0u64 },
+        true -> scan_needs(order, current_value, row_start, row_end, false, 0u64)
+    }
+
+    machine scan_needs(
+        order: @DemandOrderState,
+        current_value: u64,
+        edge_offset: u64,
+        edge_end: u64,
+        found_first: bool,
+        first_unsettled: u64
+    ) -> OptionalValueIndex
+        reaches none
+        requires edge_offset <= edge_end
+        requires edge_end <= DEMAND_ORDER_MAX_EDGES
+        terminates by edge_end - edge_offset
+    {
+        transition edge_offset < edge_end {
+            false -> OptionalValueIndex { found: found_first, value_index: first_unsettled },
+            true -> {
+                let candidate: u64 = order.needs[edge_offset] as u64;
+                let is_unsettled: bool = candidate < DEMAND_ORDER_MAX_VALUES && !order.settled[candidate];
+                match is_unsettled {
+                    false -> scan_needs(order, current_value, edge_offset + 1u64, edge_end, found_first, first_unsettled),
+                    true ->
+                        match found_first {
+                            false ->
+                                match candidate != current_value {
+                                    true -> OptionalValueIndex { found: true, value_index: candidate },
+                                    false -> scan_needs(order, current_value, edge_offset + 1u64, edge_end, true, candidate)
+                                },
+                            true -> OptionalValueIndex { found: true, value_index: candidate }
+                        }
+                }
+            }
+        }
+    }
+}
+
+data CycleWalkResult [copy] {
+    repeated_found: bool;
+    cycle_start: u64;
+    path_length: u64;
+}
+
+// 1:1 port of `DemandOrder::circle`: non-self preference + stem stripping + canonical min rotation.
+public machine demand_order_extract_cycle(
+    order: @DemandOrderState,
+    output_cycle: @mutable [u32]
+) -> RoundOutcome
+    reaches none
+{
+    match order.value_count > DEMAND_ORDER_MAX_VALUES {
+        true -> RoundOutcome { kind: ROUND_KIND_NO_FIRST_STEP, item_count: 0u64 },
+        false -> {
+            let first_unsettled: OptionalValueIndex = find_first_unsettled_value(order, 0u64);
+            match first_unsettled.found {
+                false -> RoundOutcome { kind: ROUND_KIND_NO_FIRST_STEP, item_count: 0u64 },
+                true -> {
+                    mutable cycle_scratch: CycleWalkScratch = CycleWalkScratch { .. };
+                    let walked: CycleWalkResult = walk_cycle(
+                        order,
+                        first_unsettled.value_index,
+                        @mutable cycle_scratch.visit_steps_plus_one[..],
+                        @mutable cycle_scratch.walk_path[..],
+                        0u64,
+                        order.value_count
+                    );
+                    let cycle_start: u64 = match walked.repeated_found {
+                        true -> walked.cycle_start,
+                        false -> 0u64
+                    };
+                    match cycle_start <= walked.path_length && walked.path_length <= DEMAND_ORDER_MAX_VALUES {
+                        false -> RoundOutcome { kind: ROUND_KIND_NO_FIRST_STEP, item_count: 0u64 },
+                        true -> {
+                            let cycle_length: u64 = walked.path_length - cycle_start;
+                            match cycle_length == 0u64 {
+                                true -> RoundOutcome { kind: ROUND_KIND_NO_FIRST_STEP, item_count: 0u64 },
+                                false -> {
+                                    let minimum_offset: u64 = find_minimum_offset(@cycle_scratch.walk_path[..], cycle_start, cycle_length, 1u64, 0u64);
+                                    let written_count: u64 = copy_rotated_cycle(
+                                        @cycle_scratch.walk_path[..],
+                                        cycle_start,
+                                        cycle_length,
+                                        minimum_offset,
+                                        0u64,
+                                        output_cycle
+                                    );
+                                    RoundOutcome { kind: ROUND_KIND_NO_FIRST_STEP, item_count: written_count }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_cycle(
+        order: @DemandOrderState,
+        current_value: u64,
+        visit_steps_plus_one: @mutable [u32],
+        walk_path: @mutable [u32],
+        path_length: u64,
+        value_count: u64
+    ) -> CycleWalkResult
+        reaches none
+        requires value_count <= DEMAND_ORDER_MAX_VALUES
+        requires value_count <= visit_steps_plus_one.length
+        requires value_count <= walk_path.length
+        requires path_length <= value_count
+        ensures result.path_length <= value_count
+        terminates by value_count - path_length
+    {
+        match current_value < value_count {
+            false -> CycleWalkResult {
+                    repeated_found: false,
+                    cycle_start: 0u64,
+                    path_length: path_length
+                },
+            true ->
+                match visit_steps_plus_one[current_value] != 0u32 {
+                    true -> CycleWalkResult {
+                            repeated_found: true,
+                            cycle_start: (visit_steps_plus_one[current_value] - 1u32) as u64,
+                            path_length: path_length
+                        },
+                    false -> {
+                        transition path_length < value_count {
+                            false -> CycleWalkResult {
+                                    repeated_found: false,
+                                    cycle_start: 0u64,
+                                    path_length: path_length
+                                },
+                            true -> {
+                                visit_steps_plus_one[current_value] = (path_length as u32) + 1u32;
+                                walk_path[path_length] = current_value as u32;
+                                let next_need: OptionalValueIndex = select_unsettled_need(order, current_value);
+                                match next_need.found {
+                                    false -> CycleWalkResult {
+                                            repeated_found: false,
+                                            cycle_start: 0u64,
+                                            path_length: path_length + 1u64
+                                        },
+                                    true -> walk_cycle(order, next_need.value_index, visit_steps_plus_one, walk_path, path_length + 1u64, value_count)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine find_minimum_offset(
+        walk_path: @[u32],
+        cycle_start: u64,
+        cycle_length: u64,
+        candidate_offset: u64,
+        best_offset: u64
+    ) -> u64
+        reaches none
+        requires cycle_length >= 1u64
+        requires cycle_start <= walk_path.length
+        requires cycle_length <= walk_path.length - cycle_start
+        requires best_offset < cycle_length
+        requires candidate_offset <= cycle_length
+        ensures result < cycle_length
+        terminates by cycle_length - candidate_offset
+    {
+        transition candidate_offset < cycle_length {
+            false -> best_offset,
+            true -> {
+                let candidate_value: u32 = walk_path[cycle_start + candidate_offset];
+                let best_value: u32 = walk_path[cycle_start + best_offset];
+                let next_best: u64 = match candidate_value < best_value {
+                    true -> candidate_offset,
+                    false -> best_offset
+                };
+                find_minimum_offset(walk_path, cycle_start, cycle_length, candidate_offset + 1u64, next_best)
+            }
+        }
+    }
+
+    machine copy_rotated_cycle(
+        walk_path: @[u32],
+        cycle_start: u64,
+        cycle_length: u64,
+        rotation_offset: u64,
+        output_index: u64,
+        output_cycle: @mutable [u32]
+    ) -> u64
+        reaches none
+        requires cycle_length >= 1u64
+        requires cycle_start <= walk_path.length
+        requires cycle_length <= walk_path.length - cycle_start
+        requires rotation_offset < cycle_length
+        requires output_index <= cycle_length
+        terminates by cycle_length - output_index
+    {
+        transition output_index < cycle_length {
+            false -> output_index,
+            true ->
+                match output_index < output_cycle.length {
+                    false -> output_index,
+                    true -> {
+                        let tail_span: u64 = cycle_length - rotation_offset;
+                        let shifted: u64 = match output_index < tail_span {
+                            true -> rotation_offset + output_index,
+                            false -> output_index - tail_span
+                        };
+                        output_cycle[output_index] = walk_path[cycle_start + shifted];
+                        copy_rotated_cycle(walk_path, cycle_start, cycle_length, rotation_offset, output_index + 1u64, output_cycle)
+                    }
+                }
+        }
+    }
+}
+
+// 1:1 port of `DemandOrder::next_round`.
+public machine demand_order_next_round(
+    order: @mutable DemandOrderState,
+    output_positions: @mutable [u32]
+) -> RoundOutcome
+    reaches none
+{
+    match order.unsettled_count == 0u64 {
+        true -> RoundOutcome { kind: ROUND_KIND_FINISHED, item_count: 0u64 },
+        false ->
+            match order.ready_count == 0u64 {
+                true -> demand_order_extract_cycle(order, output_positions),
+                false -> {
+                    let count_to_take: u64 = match order.ready_count <= DEMAND_ORDER_MAX_VALUES {
+                        true -> order.ready_count,
+                        false -> DEMAND_ORDER_MAX_VALUES
+                    };
+                    let copied: u64 = copy_ready_positions(order, count_to_take, 0u64, output_positions);
+                    order.ready_count = 0u64;
+                    sort_u32_range(output_positions, 0u64, copied);
+                    RoundOutcome { kind: ROUND_KIND_EVALUATE, item_count: copied }
+                }
+            }
+    }
+
+    machine copy_ready_positions(
+        order: @DemandOrderState,
+        ready_count: u64,
+        entry_index: u64,
+        output_positions: @mutable [u32]
+    ) -> u64
+        reaches none
+        requires ready_count <= DEMAND_ORDER_MAX_VALUES
+        requires entry_index <= ready_count
+        ensures result <= output_positions.length
+        terminates by ready_count - entry_index
+    {
+        transition entry_index < ready_count {
+            false ->
+                match entry_index <= output_positions.length {
+                    true -> entry_index,
+                    false -> output_positions.length
+                },
+            true ->
+                match entry_index < output_positions.length {
+                    false -> output_positions.length,
+                    true -> {
+                        output_positions[entry_index] = order.ready[entry_index];
+                        copy_ready_positions(order, ready_count, entry_index + 1u64, output_positions)
+                    }
+                }
+        }
+    }
+}
+
+// 1:1 port of `DemandOrder::settle` (fail closed instead of panicking).
+public machine demand_order_settle(
+    order: @mutable DemandOrderState,
+    value_index: u64
+) -> u8
+    reaches none
+{
+    match value_index >= order.value_count || value_index >= DEMAND_ORDER_MAX_VALUES {
+        true -> ORDER_STATUS_OUT_OF_RANGE,
+        false ->
+            match order.settled[value_index] {
+                true -> ORDER_STATUS_ALREADY_SETTLED,
+                false ->
+                    match order.waiting_for[value_index] != 0u32 {
+                        true -> ORDER_STATUS_STILL_WAITING,
+                        false -> {
+                            order.settled[value_index] = true;
+                            match order.unsettled_count > 0u64 {
+                                true -> {
+                                    order.unsettled_count = order.unsettled_count - 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            let reader_start: u64 = order.reader_starts[value_index] as u64;
+                            let reader_end: u64 = order.reader_starts[value_index + 1u64] as u64;
+                            match reader_start <= reader_end && reader_end <= DEMAND_ORDER_MAX_EDGES {
+                                true -> notify_readers(order, reader_start, reader_end),
+                                false -> {
+                                }
+                            };
+                            ORDER_STATUS_OK
+                        }
+                    }
+            }
+    }
+
+    machine notify_readers(
+        order: @mutable DemandOrderState,
+        edge_offset: u64,
+        edge_end: u64
+    )
+        reaches none
+        requires edge_offset <= edge_end
+        requires edge_end <= DEMAND_ORDER_MAX_EDGES
+        terminates by edge_end - edge_offset
+    {
+        transition edge_offset < edge_end {
+            false -> {
+            },
+            true -> {
+                let reader_value: u64 = order.readers[edge_offset] as u64;
+                match reader_value < DEMAND_ORDER_MAX_VALUES {
+                    true ->
+                        match order.waiting_for[reader_value] > 0u32 {
+                            true -> {
+                                order.waiting_for[reader_value] = order.waiting_for[reader_value] - 1u32;
+                                match order.waiting_for[reader_value] == 0u32 && order.ready_count < DEMAND_ORDER_MAX_VALUES {
+                                    true -> {
+                                        order.ready[order.ready_count] = reader_value as u32;
+                                        order.ready_count = order.ready_count + 1u64;
+                                    },
+                                    false -> {
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        },
+                    false -> {
+                    }
+                };
+                notify_readers(order, edge_offset + 1u64, edge_end)
+            }
+        }
+    }
+}

@@ -1,0 +1,1679 @@
+/*
+source-to-psi/compile_time_invocations/demands_and_frontier/compile_time_invocations.omg:
+1:1 Omega port of `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/compile_time_invocations.rs`:
+- `extend_specialized_scopes` (source-identity + valid-handle check -> `FixedLayoutScopeInvalid`,
+  applied-provider 3-way `CapturedMachineApplication` matching),
+- `evaluate_specialized_const_arguments` (demand closure refusal -> `CompileTimeInvocationFailed`,
+  fast-exit when 0 arguments),
+- `evaluate_specialized_layouts` (`has_missing_closed_storage` fast exit, demand closure refusal ->
+  `FixedLayoutScopeInvalid`, `retain_missing_targets` fast exit),
+- `evaluate_demanded_values_with_timings` (exact 4-kind order `[0=Layouts, 1=AccessPlans,
+  2=ConstArguments, 3=Initializers]`, `layout_roots`, `non_layout_holders`, bootstrap layout
+  precompilation trigger skipping policies reaching `non_layout_holders`, arguments-before-constants
+  input assembly and constant-reaches accounting).
+*/
+
+use demands.omg as demand_types;
+use demanded_values.omg as value_engine;
+
+public const SPECIALIZED_MAX_SCOPES: u64 = 16u64;
+public const SPECIALIZED_MAX_ENTRIES_PER_SCOPE: u64 = 32u64;
+public const SPECIALIZED_MAX_TOTAL_ENTRIES: u64 = 512u64;
+
+public data DriverRefusalTag [copy] {
+    case None;
+    case FixedLayoutScopeInvalid;
+    case CompileTimeInvocationFailed;
+    case DomainAccessPlanInvalid;
+    case CompileTimeEvaluationCycle;
+    case DeferredEvaluationUnsupported;
+    case SourceAuthorityNotRejoined;
+}
+
+public data EntryApplicationRecord [copy] {
+    source_identity: u64;
+    application_index: u64;
+    application_valid: bool;
+    registration_operation: |demand_types|::SymbolKey;
+    closed_symbol: |demand_types|::SymbolKey;
+}
+
+public data ProductOperandRecord [copy] {
+    application: |demand_types|::SymbolKey;
+    is_valid: bool;
+    has_implementation: bool;
+    declaration: |demand_types|::SymbolKey;
+    identity_encoding: u64;
+    owner: |demand_types|::SymbolKey;
+}
+
+public data CapturedMachineApplicationRecord [copy] {
+    declaration: |demand_types|::SymbolKey;
+    identity_encoding: u64;
+    binding_lexical_owner: |demand_types|::SymbolKey;
+    member_start: u64;
+    member_count: u64;
+}
+
+public data SpecializedScopeTable {
+    scope_count: u64;
+    scopes: [|demand_types|::TargetLayoutScopeRecord; 16];
+    entry_counts: [u64; 16];
+    entries: [|demand_types|::SymbolKey; 512];
+}
+
+public data SpecializedScopeOutcome [copy] {
+    refusal: DriverRefusalTag;
+    total_entry_count: u64;
+}
+
+public data SpecializedLayoutDispatch [copy] {
+    case SkipNoMissingClosedStorage;
+    case SkipNoMissingTargets;
+    case EvaluateMissingTargets;
+    case Refused;
+}
+
+public data SpecializedConstArgumentsOutcome [copy] {
+    refusal: DriverRefusalTag;
+    evaluated: bool;
+    settled_argument_count: u64;
+    rounds_executed: u64;
+}
+
+public data SpecializedLayoutsOutcome [copy] {
+    dispatch: SpecializedLayoutDispatch;
+    refusal: DriverRefusalTag;
+    settled_layout_count: u64;
+    rounds_executed: u64;
+}
+
+public data EvaluatedInputEntry [copy] {
+    kind: u8;
+    local_index: u32;
+    value_id: u64;
+}
+
+public data EvaluationOrchestrationSummary [copy] {
+    refusal: DriverRefusalTag;
+    used_layout_bootstrap: bool;
+    precompiled_layout_policy_count: u64;
+    layout_root_count: u64;
+    non_layout_holder_count: u64;
+    layout_count: u64;
+    access_plan_count: u64;
+    argument_count: u64;
+    initializer_count: u64;
+    total_input_count: u64;
+    rounds_executed: u64;
+    recorded_constant_reach_count: u64;
+}
+
+public machine driver_refusal_is_none(
+    refusal: DriverRefusalTag
+) -> bool
+    reaches none
+{
+    match refusal {
+        DriverRefusalTag::None -> true,
+        _ -> false
+    }
+}
+
+public machine specialized_scope_table_empty(
+) -> SpecializedScopeTable
+    reaches none
+{
+    SpecializedScopeTable { scope_count: 0u64, .. }
+}
+
+public machine specialized_scope_entry_at(
+    table: @SpecializedScopeTable,
+    scope_index: u64,
+    entry_offset: u64
+) -> |demand_types|::SymbolKey
+    reaches none
+{
+    match scope_index < table.scope_count && scope_index < SPECIALIZED_MAX_SCOPES && entry_offset < table.entry_counts[scope_index] && entry_offset < SPECIALIZED_MAX_ENTRIES_PER_SCOPE {
+        false -> |demand_types|::NO_SYMBOL_KEY,
+        true -> table.entries[(scope_index * SPECIALIZED_MAX_ENTRIES_PER_SCOPE) + entry_offset]
+    }
+}
+
+public machine specialized_scope_contains_entry(
+    table: @SpecializedScopeTable,
+    scope_index: u64,
+    target_symbol: |demand_types|::SymbolKey
+) -> bool
+    reaches none
+{
+    match scope_index < table.scope_count && scope_index < SPECIALIZED_MAX_SCOPES {
+        false -> false,
+        true ->
+            match table.entry_counts[scope_index] <= SPECIALIZED_MAX_ENTRIES_PER_SCOPE {
+                true -> scan(table, scope_index, table.entry_counts[scope_index], 0u64, target_symbol),
+                false -> scan(table, scope_index, SPECIALIZED_MAX_ENTRIES_PER_SCOPE, 0u64, target_symbol)
+            }
+    }
+
+    machine scan(
+        table: @SpecializedScopeTable,
+        scope_index: u64,
+        entry_count: u64,
+        entry_offset: u64,
+        target_symbol: |demand_types|::SymbolKey
+    ) -> bool
+        reaches none
+        requires scope_index < SPECIALIZED_MAX_SCOPES
+        requires entry_count <= SPECIALIZED_MAX_ENTRIES_PER_SCOPE
+        requires entry_offset <= entry_count
+        terminates by entry_count - entry_offset
+    {
+        transition entry_offset < entry_count {
+            false -> false,
+            true -> {
+                let flat_index: u64 = (scope_index * SPECIALIZED_MAX_ENTRIES_PER_SCOPE) + entry_offset;
+                match |demand_types|::symbol_key_equals(table.entries[flat_index], target_symbol) {
+                    true -> true,
+                    false -> scan(table, scope_index, entry_count, entry_offset + 1u64, target_symbol)
+                }
+            }
+        }
+    }
+}
+
+machine append_unique_scope_entry(
+    table: @mutable SpecializedScopeTable,
+    scope_index: u64,
+    symbol: |demand_types|::SymbolKey
+) -> bool
+    reaches none
+    requires scope_index < SPECIALIZED_MAX_SCOPES
+{
+    match specialized_scope_contains_entry(table, scope_index, symbol) {
+        true -> true,
+        false -> {
+            let current_count: u64 = table.entry_counts[scope_index];
+            match current_count < SPECIALIZED_MAX_ENTRIES_PER_SCOPE {
+                false -> false,
+                true -> {
+                    let flat_index: u64 = (scope_index * SPECIALIZED_MAX_ENTRIES_PER_SCOPE) + current_count;
+                    table.entries[flat_index] = symbol;
+                    table.entry_counts[scope_index] = current_count + 1u64;
+                    table.scopes[scope_index].entry_count = current_count + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+data OperandLookup [copy] {
+    found: bool;
+    operand_index: u64;
+}
+
+machine find_product_operand(
+    product_operands: @[ProductOperandRecord],
+    application: |demand_types|::SymbolKey
+) -> OperandLookup
+    reaches none
+{
+    scan(product_operands, 0u64, application)
+
+    machine scan(
+        product_operands: @[ProductOperandRecord],
+        operand_index: u64,
+        application: |demand_types|::SymbolKey
+    ) -> OperandLookup
+        reaches none
+        requires operand_index <= product_operands.length
+        terminates by product_operands.length - operand_index
+    {
+        transition operand_index < product_operands.length {
+            false -> OperandLookup { found: false, operand_index: 0u64 },
+            true ->
+                match |demand_types|::symbol_key_equals(product_operands[operand_index].application, application) {
+                    true -> OperandLookup { found: true, operand_index: operand_index },
+                    false -> scan(product_operands, operand_index + 1u64, application)
+                }
+        }
+    }
+}
+
+// 1:1 port of `compile_time_invocations::specialized_scopes`.
+public machine extend_specialized_scopes(
+    program_identity: u64,
+    base_scopes: @[|demand_types|::TargetLayoutScopeRecord],
+    base_scope_entries: @[|demand_types|::SymbolKey],
+    provider_selections: @[|demand_types|::ProviderSelectionRecord],
+    entries: @[EntryApplicationRecord],
+    product_operands: @[ProductOperandRecord],
+    captured_applications: @[CapturedMachineApplicationRecord],
+    captured_member_instances: @[|demand_types|::SymbolKey],
+    output_table: @mutable SpecializedScopeTable
+) -> SpecializedScopeOutcome
+    reaches none
+{
+    match base_scopes.length > SPECIALIZED_MAX_SCOPES {
+        true -> SpecializedScopeOutcome {
+                refusal: DriverRefusalTag::FixedLayoutScopeInvalid,
+                total_entry_count: 0u64
+            },
+        false -> {
+            output_table.scope_count = base_scopes.length;
+            let seeded_ok: bool = seed_base_scopes(base_scopes, base_scope_entries, 0u64, output_table);
+            match seeded_ok {
+                false -> SpecializedScopeOutcome {
+                        refusal: DriverRefusalTag::FixedLayoutScopeInvalid,
+                        total_entry_count: 0u64
+                    },
+                true -> {
+                    let pass_one_refusal: DriverRefusalTag = apply_entry_applications(program_identity, entries, 0u64, output_table);
+                    match driver_refusal_is_none(pass_one_refusal) {
+                        false -> SpecializedScopeOutcome { refusal: pass_one_refusal, total_entry_count: 0u64 },
+                        true -> {
+                            let pass_two_ok: bool = apply_provider_captures(
+                                output_table,
+                                0u64,
+                                provider_selections,
+                                product_operands,
+                                captured_applications,
+                                captured_member_instances
+                            );
+                            match pass_two_ok {
+                                false -> SpecializedScopeOutcome {
+                                        refusal: DriverRefusalTag::FixedLayoutScopeInvalid,
+                                        total_entry_count: 0u64
+                                    },
+                                true -> {
+                                    let total_entries: u64 = sum_scope_entries(output_table, 0u64, 0u64);
+                                    SpecializedScopeOutcome {
+                                        refusal: DriverRefusalTag::None,
+                                        total_entry_count: total_entries
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_base_entries(
+        base_scope_entries: @[|demand_types|::SymbolKey],
+        source_start: u64,
+        source_count: u64,
+        entry_offset: u64,
+        scope_index: u64,
+        output_table: @mutable SpecializedScopeTable
+    ) -> bool
+        reaches none
+        requires scope_index < SPECIALIZED_MAX_SCOPES
+        requires entry_offset <= source_count
+        terminates by source_count - entry_offset
+    {
+        transition entry_offset < source_count {
+            false -> true,
+            true ->
+                match source_start <= base_scope_entries.length && entry_offset < base_scope_entries.length - source_start && entry_offset < SPECIALIZED_MAX_ENTRIES_PER_SCOPE {
+                    false -> false,
+                    true -> {
+                        let source_index: u64 = source_start + entry_offset;
+                        let flat_index: u64 = (scope_index * SPECIALIZED_MAX_ENTRIES_PER_SCOPE) + entry_offset;
+                        output_table.entries[flat_index] = base_scope_entries[source_index];
+                        copy_base_entries(base_scope_entries, source_start, source_count, entry_offset + 1u64, scope_index, output_table)
+                    }
+                }
+        }
+    }
+
+    machine seed_base_scopes(
+        base_scopes: @[|demand_types|::TargetLayoutScopeRecord],
+        base_scope_entries: @[|demand_types|::SymbolKey],
+        scope_index: u64,
+        output_table: @mutable SpecializedScopeTable
+    ) -> bool
+        reaches none
+        requires base_scopes.length <= SPECIALIZED_MAX_SCOPES
+        requires scope_index <= base_scopes.length
+        terminates by base_scopes.length - scope_index
+    {
+        transition scope_index < base_scopes.length {
+            false -> true,
+            true -> {
+                let base_scope: |demand_types|::TargetLayoutScopeRecord = base_scopes[scope_index];
+                match base_scope.entry_count <= SPECIALIZED_MAX_ENTRIES_PER_SCOPE {
+                    false -> false,
+                    true -> {
+                        output_table.scopes[scope_index] = |demand_types|::TargetLayoutScopeRecord {
+                            target_id: base_scope.target_id,
+                            checks_subject: base_scope.checks_subject,
+                            entry_start: scope_index * SPECIALIZED_MAX_ENTRIES_PER_SCOPE,
+                            entry_count: base_scope.entry_count,
+                            provider_start: base_scope.provider_start,
+                            provider_count: base_scope.provider_count
+                        };
+                        output_table.entry_counts[scope_index] = base_scope.entry_count;
+                        match copy_base_entries(base_scope_entries, base_scope.entry_start, base_scope.entry_count, 0u64, scope_index, output_table) {
+                            false -> false,
+                            true -> seed_base_scopes(base_scopes, base_scope_entries, scope_index + 1u64, output_table)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine propagate_entry_to_scopes(
+        registration_operation: |demand_types|::SymbolKey,
+        closed_symbol: |demand_types|::SymbolKey,
+        scope_index: u64,
+        output_table: @mutable SpecializedScopeTable
+    ) -> bool
+        reaches none
+        requires output_table.scope_count <= SPECIALIZED_MAX_SCOPES
+        requires scope_index <= output_table.scope_count
+        terminates by output_table.scope_count - scope_index
+    {
+        transition scope_index < output_table.scope_count {
+            false -> true,
+            true ->
+                match specialized_scope_contains_entry(output_table, scope_index, registration_operation) {
+                    false -> propagate_entry_to_scopes(registration_operation, closed_symbol, scope_index + 1u64, output_table),
+                    true ->
+                        match append_unique_scope_entry(output_table, scope_index, closed_symbol) {
+                            false -> false,
+                            true -> propagate_entry_to_scopes(registration_operation, closed_symbol, scope_index + 1u64, output_table)
+                        }
+                }
+        }
+    }
+
+    machine apply_entry_applications(
+        program_identity: u64,
+        entries: @[EntryApplicationRecord],
+        entry_index: u64,
+        output_table: @mutable SpecializedScopeTable
+    ) -> DriverRefusalTag
+        reaches none
+        requires output_table.scope_count <= SPECIALIZED_MAX_SCOPES
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+    {
+        transition entry_index < entries.length {
+            false -> DriverRefusalTag::None,
+            true -> {
+                let entry: EntryApplicationRecord = entries[entry_index];
+                // Fail closed when source identity mismatches OR static application handle is invalid.
+                match entry.source_identity == program_identity && entry.application_valid {
+                    false -> DriverRefusalTag::FixedLayoutScopeInvalid,
+                    true ->
+                        match propagate_entry_to_scopes(entry.registration_operation, entry.closed_symbol, 0u64, output_table) {
+                            false -> DriverRefusalTag::FixedLayoutScopeInvalid,
+                            true -> apply_entry_applications(program_identity, entries, entry_index + 1u64, output_table)
+                        }
+                }
+            }
+        }
+    }
+
+    machine append_captured_members(
+        output_table: @mutable SpecializedScopeTable,
+        scope_index: u64,
+        captured_member_instances: @[|demand_types|::SymbolKey],
+        member_start: u64,
+        member_count: u64,
+        member_offset: u64
+    ) -> bool
+        reaches none
+        requires scope_index < SPECIALIZED_MAX_SCOPES
+        requires member_offset <= member_count
+        terminates by member_count - member_offset
+    {
+        transition member_offset < member_count {
+            false -> true,
+            true ->
+                match member_start <= captured_member_instances.length && member_offset < captured_member_instances.length - member_start {
+                    false -> false,
+                    true -> {
+                        let member_index: u64 = member_start + member_offset;
+                        match append_unique_scope_entry(output_table, scope_index, captured_member_instances[member_index]) {
+                            false -> false,
+                            true ->
+                                append_captured_members(output_table, scope_index, captured_member_instances, member_start, member_count, member_offset + 1u64)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine match_captured_applications(
+        output_table: @mutable SpecializedScopeTable,
+        scope_index: u64,
+        operand: ProductOperandRecord,
+        captured_applications: @[CapturedMachineApplicationRecord],
+        capture_index: u64,
+        captured_member_instances: @[|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires scope_index < SPECIALIZED_MAX_SCOPES
+        requires capture_index <= captured_applications.length
+        terminates by captured_applications.length - capture_index
+    {
+        transition capture_index < captured_applications.length {
+            false -> true,
+            true -> {
+                let capture: CapturedMachineApplicationRecord = captured_applications[capture_index];
+                // Exact 3-way match: declaration, identity_encoding, and binding lexical owner == operand.owner.
+                let matches_all_three: bool = |demand_types|::symbol_key_equals(capture.declaration, operand.declaration) && capture.identity_encoding == operand.identity_encoding
+                    && |demand_types|::symbol_key_equals(capture.binding_lexical_owner, operand.owner);
+                match matches_all_three {
+                    false ->
+                        match_captured_applications(output_table, scope_index, operand, captured_applications, capture_index + 1u64, captured_member_instances),
+                    true ->
+                        match append_captured_members(output_table, scope_index, captured_member_instances, capture.member_start, capture.member_count, 0u64) {
+                            false -> false,
+                            true ->
+                                match_captured_applications(
+                                    output_table,
+                                    scope_index,
+                                    operand,
+                                    captured_applications,
+                                    capture_index + 1u64,
+                                    captured_member_instances
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk_scope_providers(
+        output_table: @mutable SpecializedScopeTable,
+        scope_index: u64,
+        provider_selections: @[|demand_types|::ProviderSelectionRecord],
+        provider_start: u64,
+        provider_count: u64,
+        provider_offset: u64,
+        product_operands: @[ProductOperandRecord],
+        captured_applications: @[CapturedMachineApplicationRecord],
+        captured_member_instances: @[|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires scope_index < SPECIALIZED_MAX_SCOPES
+        requires provider_offset <= provider_count
+        terminates by provider_count - provider_offset
+    {
+        transition provider_offset < provider_count {
+            false -> true,
+            true ->
+                match provider_start <= provider_selections.length && provider_offset < provider_selections.length - provider_start {
+                    false ->
+                        walk_scope_providers(
+                            output_table,
+                            scope_index,
+                            provider_selections,
+                            provider_start,
+                            provider_count,
+                            provider_offset + 1u64,
+                            product_operands,
+                            captured_applications,
+                            captured_member_instances
+                        ),
+                    true -> {
+                        let selection_index: u64 = provider_start + provider_offset;
+                        let selection: |demand_types|::ProviderSelectionRecord = provider_selections[selection_index];
+                        match selection.provider_applied {
+                            false ->
+                                walk_scope_providers(
+                                    output_table,
+                                    scope_index,
+                                    provider_selections,
+                                    provider_start,
+                                    provider_count,
+                                    provider_offset + 1u64,
+                                    product_operands,
+                                    captured_applications,
+                                    captured_member_instances
+                                ),
+                            true -> {
+                                let found_operand: OperandLookup = find_product_operand(product_operands, selection.provider_application);
+                                match found_operand.found && found_operand.operand_index < product_operands.length {
+                                    false ->
+                                        walk_scope_providers(
+                                            output_table,
+                                            scope_index,
+                                            provider_selections,
+                                            provider_start,
+                                            provider_count,
+                                            provider_offset + 1u64,
+                                            product_operands,
+                                            captured_applications,
+                                            captured_member_instances
+                                        ),
+                                    true -> {
+                                        let operand: ProductOperandRecord = product_operands[found_operand.operand_index];
+                                        match operand.is_valid && operand.has_implementation {
+                                            false ->
+                                                walk_scope_providers(
+                                                    output_table,
+                                                    scope_index,
+                                                    provider_selections,
+                                                    provider_start,
+                                                    provider_count,
+                                                    provider_offset + 1u64,
+                                                    product_operands,
+                                                    captured_applications,
+                                                    captured_member_instances
+                                                ),
+                                            true ->
+                                                match match_captured_applications(
+                                                        output_table,
+                                                        scope_index,
+                                                        operand,
+                                                        captured_applications,
+                                                        0u64,
+                                                        captured_member_instances
+                                                    ) {
+                                                    false -> false,
+                                                    true ->
+                                                        walk_scope_providers(
+                                                            output_table,
+                                                            scope_index,
+                                                            provider_selections,
+                                                            provider_start,
+                                                            provider_count,
+                                                            provider_offset + 1u64,
+                                                            product_operands,
+                                                            captured_applications,
+                                                            captured_member_instances
+                                                        )
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine apply_provider_captures(
+        output_table: @mutable SpecializedScopeTable,
+        scope_index: u64,
+        provider_selections: @[|demand_types|::ProviderSelectionRecord],
+        product_operands: @[ProductOperandRecord],
+        captured_applications: @[CapturedMachineApplicationRecord],
+        captured_member_instances: @[|demand_types|::SymbolKey]
+    ) -> bool
+        reaches none
+        requires output_table.scope_count <= SPECIALIZED_MAX_SCOPES
+        requires scope_index <= output_table.scope_count
+        terminates by output_table.scope_count - scope_index
+    {
+        transition scope_index < output_table.scope_count {
+            false -> true,
+            true -> {
+                let scope: |demand_types|::TargetLayoutScopeRecord = output_table.scopes[scope_index];
+                match walk_scope_providers(
+                        output_table,
+                        scope_index,
+                        provider_selections,
+                        scope.provider_start,
+                        scope.provider_count,
+                        0u64,
+                        product_operands,
+                        captured_applications,
+                        captured_member_instances
+                    ) {
+                    false -> false,
+                    true ->
+                        apply_provider_captures(
+                            output_table,
+                            scope_index + 1u64,
+                            provider_selections,
+                            product_operands,
+                            captured_applications,
+                            captured_member_instances
+                        )
+                }
+            }
+        }
+    }
+
+    machine sum_scope_entries(
+        output_table: @SpecializedScopeTable,
+        scope_index: u64,
+        running_total: u64
+    ) -> u64
+        reaches none
+        requires output_table.scope_count <= SPECIALIZED_MAX_SCOPES
+        requires scope_index <= output_table.scope_count
+        terminates by output_table.scope_count - scope_index
+    {
+        transition scope_index < output_table.scope_count {
+            false -> running_total,
+            true -> sum_scope_entries(output_table, scope_index + 1u64, |demand_types|::bounded_add_u64(running_total, output_table.entry_counts[scope_index]))
+        }
+    }
+}
+
+machine map_settlement_status_to_refusal(
+    settle_status: u8
+) -> DriverRefusalTag
+    reaches none
+{
+    match settle_status == |value_engine|::SETTLE_STATUS_OK {
+        true -> DriverRefusalTag::None,
+        false ->
+            match settle_status == |value_engine|::SETTLE_STATUS_CYCLE {
+                true -> DriverRefusalTag::CompileTimeEvaluationCycle,
+                false -> DriverRefusalTag::CompileTimeInvocationFailed
+            }
+    }
+}
+
+data DemandClosureScratch {
+    root_scratch: [|demand_types|::SymbolKey; 128];
+    supply_scratch: [|demand_types|::SupplyRecord; 64];
+    worklist_scratch: [|demand_types|::SymbolKey; 256];
+    header_scratch: [|demand_types|::SymbolKey; 64];
+    supplied_method_scratch: [|demand_types|::SuppliedMethodPair; 64];
+    visited_slot_scratch: [bool; 128];
+    visited_specialization_scratch: [bool; 128];
+    selected_output: [|demand_types|::SymbolKey; 128];
+}
+
+data RetainedLayoutsScratch {
+    missing_descriptors: [|value_engine|::DemandedValueDescriptor; 64];
+    missing_behaviors: [|value_engine|::ValueEvaluationBehavior; 64];
+}
+
+data CollectedSymbols [copy] {
+    count: u64;
+    complete: bool;
+}
+
+data CombinedValuesScratch {
+    descriptors: [|value_engine|::DemandedValueDescriptor; 64];
+    behaviors: [|value_engine|::ValueEvaluationBehavior; 64];
+}
+
+data PrecompileReachScratch {
+    source_symbols: [|demand_types|::SymbolKey; 128];
+    executed_symbols: [|demand_types|::SymbolKey; 128];
+}
+
+// 1:1 port of `compile_time_invocations::evaluate_specialized_const_arguments`.
+// Maps demand closure failure to `DriverRefusalTag::CompileTimeInvocationFailed` and skips
+// settlement when `argument_descriptors` is empty.
+public machine evaluate_specialized_const_arguments(
+    program_identity: u64,
+    base_scopes: @[|demand_types|::TargetLayoutScopeRecord],
+    base_scope_entries: @[|demand_types|::SymbolKey],
+    provider_selections: @[|demand_types|::ProviderSelectionRecord],
+    operator_coordinates: @[|demand_types|::SymbolKey],
+    entries: @[EntryApplicationRecord],
+    product_operands: @[ProductOperandRecord],
+    captured_applications: @[CapturedMachineApplicationRecord],
+    captured_member_instances: @[|demand_types|::SymbolKey],
+    request_entries: @[|demand_types|::SymbolKey],
+    request_selected: @[|demand_types|::SymbolKey],
+    request_bindings: @[|demand_types|::BoundCallableShapeRecord],
+    request_supplies: @[|demand_types|::SupplyRecord],
+    conformance_headers: @[|demand_types|::ConformanceHeaderRow],
+    conformance_header_dependencies: @[|demand_types|::SymbolKey],
+    trait_requirements: @[|demand_types|::TraitRequirementRow],
+    trait_requirement_symbols: @[|demand_types|::SymbolKey],
+    supply_realizations: @[|demand_types|::SupplyRealizationRow],
+    machine_specializations: @[|demand_types|::MachineSpecializationReceipt],
+    dependency_slots: @[|demand_types|::DependencySlotRow],
+    dependency_edges: @[|demand_types|::SymbolKey],
+    only_described_edges: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    argument_descriptors: @[|value_engine|::DemandedValueDescriptor],
+    holder_symbols: @[|demand_types|::SymbolKey],
+    root_symbols: @[|demand_types|::SymbolKey],
+    const_symbols: @[|demand_types|::SymbolKey],
+    behaviors: @[|value_engine|::ValueEvaluationBehavior],
+    worker_count: u64,
+    settlement_log: @mutable |value_engine|::SettlementExecutionLog
+) -> SpecializedConstArgumentsOutcome
+    reaches none
+{
+    mutable expanded_scopes: SpecializedScopeTable = specialized_scope_table_empty();
+    let scope_outcome: SpecializedScopeOutcome = extend_specialized_scopes(
+        program_identity,
+        base_scopes,
+        base_scope_entries,
+        provider_selections,
+        entries,
+        product_operands,
+        captured_applications,
+        captured_member_instances,
+        @mutable expanded_scopes
+    );
+    match driver_refusal_is_none(scope_outcome.refusal) {
+        false -> SpecializedConstArgumentsOutcome {
+                refusal: scope_outcome.refusal,
+                evaluated: false,
+                settled_argument_count: 0u64,
+                rounds_executed: 0u64
+            },
+        true -> {
+            let empty_packages: [u64; 0] = [];
+            let empty_subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
+            let empty_deferred: [|demand_types|::SymbolKey; 0] = [];
+            mutable scratch: DemandClosureScratch = DemandClosureScratch { .. };
+            match dependency_slots.length <= 128u64 && machine_specializations.length <= 128u64 && expanded_scopes.scope_count <= SPECIALIZED_MAX_SCOPES {
+                false ->
+                    SpecializedConstArgumentsOutcome {
+                        refusal: DriverRefusalTag::CompileTimeInvocationFailed,
+                        evaluated: false,
+                        settled_argument_count: 0u64,
+                        rounds_executed: 0u64
+                    },
+                true -> {
+                    let demanded: |demand_types|::DeclarationSelectionOutcome = |demand_types|::demanded_declarations(
+                        request_entries,
+                        request_selected,
+                        request_bindings,
+                        request_supplies,
+                        false,
+                        false,
+                        @empty_packages[..],
+                        |demand_types|::DependencyScopeKind::Product,
+                        false,
+                        0u64,
+                        @empty_subjects[..],
+                        false,
+                        @empty_deferred[..],
+                        @expanded_scopes.scopes[0u64..expanded_scopes.scope_count],
+                        @expanded_scopes.entries[..],
+                        provider_selections,
+                        operator_coordinates,
+                        conformance_headers,
+                        conformance_header_dependencies,
+                        trait_requirements,
+                        trait_requirement_symbols,
+                        supply_realizations,
+                        machine_specializations,
+                        dependency_slots,
+                        dependency_edges,
+                        only_described_edges,
+                        refusal_owners,
+                        @mutable scratch.root_scratch[..],
+                        @mutable scratch.supply_scratch[..],
+                        @mutable scratch.worklist_scratch[..],
+                        @mutable scratch.header_scratch[..],
+                        @mutable scratch.supplied_method_scratch[..],
+                        @mutable scratch.visited_slot_scratch[..],
+                        @mutable scratch.visited_specialization_scratch[..],
+                        @mutable scratch.selected_output[..]
+                    );
+                    match |demand_types|::demand_refusal_is_none(demanded.refusal) {
+                        false ->
+                            SpecializedConstArgumentsOutcome {
+                                refusal: DriverRefusalTag::CompileTimeInvocationFailed,
+                                evaluated: false,
+                                settled_argument_count: 0u64,
+                                rounds_executed: 0u64
+                            },
+                        true ->
+                            match argument_descriptors.length == 0u64 {
+                                true ->
+                                    SpecializedConstArgumentsOutcome {
+                                        refusal: DriverRefusalTag::None,
+                                        evaluated: false,
+                                        settled_argument_count: 0u64,
+                                        rounds_executed: 0u64
+                                    },
+                                false -> {
+                                    let settle_status: u8 = |value_engine|::settle_in_demand_order(
+                                        argument_descriptors,
+                                        holder_symbols,
+                                        root_symbols,
+                                        const_symbols,
+                                        dependency_slots,
+                                        dependency_edges,
+                                        only_described_edges,
+                                        refusal_owners,
+                                        behaviors,
+                                        false,
+                                        0u64,
+                                        false,
+                                        worker_count,
+                                        false,
+                                        0u64,
+                                        settlement_log
+                                    );
+                                    SpecializedConstArgumentsOutcome {
+                                        refusal: map_settlement_status_to_refusal(settle_status),
+                                        evaluated: true,
+                                        settled_argument_count: settlement_log.evaluated_count,
+                                        rounds_executed: settlement_log.rounds_executed
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `compile_time_invocations::evaluate_specialized_layouts`.
+// Fast-exits before demand closure when `has_missing_closed_storage == false`; maps demand closure
+// failure to `DriverRefusalTag::FixedLayoutScopeInvalid` (distinct from const arguments); filters
+// to missing targets and fast-exits when 0 remain.
+public machine evaluate_specialized_layouts(
+    program_identity: u64,
+    has_missing_closed_storage: bool,
+    base_scopes: @[|demand_types|::TargetLayoutScopeRecord],
+    base_scope_entries: @[|demand_types|::SymbolKey],
+    provider_selections: @[|demand_types|::ProviderSelectionRecord],
+    operator_coordinates: @[|demand_types|::SymbolKey],
+    entries: @[EntryApplicationRecord],
+    product_operands: @[ProductOperandRecord],
+    captured_applications: @[CapturedMachineApplicationRecord],
+    captured_member_instances: @[|demand_types|::SymbolKey],
+    request_entries: @[|demand_types|::SymbolKey],
+    request_selected: @[|demand_types|::SymbolKey],
+    request_bindings: @[|demand_types|::BoundCallableShapeRecord],
+    request_supplies: @[|demand_types|::SupplyRecord],
+    conformance_headers: @[|demand_types|::ConformanceHeaderRow],
+    conformance_header_dependencies: @[|demand_types|::SymbolKey],
+    trait_requirements: @[|demand_types|::TraitRequirementRow],
+    trait_requirement_symbols: @[|demand_types|::SymbolKey],
+    supply_realizations: @[|demand_types|::SupplyRealizationRow],
+    machine_specializations: @[|demand_types|::MachineSpecializationReceipt],
+    dependency_slots: @[|demand_types|::DependencySlotRow],
+    dependency_edges: @[|demand_types|::SymbolKey],
+    only_described_edges: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    inventory_layouts: @[|value_engine|::DemandedValueDescriptor],
+    layout_target_is_missing: @[bool],
+    holder_symbols: @[|demand_types|::SymbolKey],
+    root_symbols: @[|demand_types|::SymbolKey],
+    const_symbols: @[|demand_types|::SymbolKey],
+    inventory_behaviors: @[|value_engine|::ValueEvaluationBehavior],
+    worker_count: u64,
+    settlement_log: @mutable |value_engine|::SettlementExecutionLog
+) -> SpecializedLayoutsOutcome
+    reaches none
+{
+    mutable expanded_scopes: SpecializedScopeTable = specialized_scope_table_empty();
+    let scope_outcome: SpecializedScopeOutcome = extend_specialized_scopes(
+        program_identity,
+        base_scopes,
+        base_scope_entries,
+        provider_selections,
+        entries,
+        product_operands,
+        captured_applications,
+        captured_member_instances,
+        @mutable expanded_scopes
+    );
+    match driver_refusal_is_none(scope_outcome.refusal) {
+        false ->
+            SpecializedLayoutsOutcome {
+                dispatch: SpecializedLayoutDispatch::Refused,
+                refusal: scope_outcome.refusal,
+                settled_layout_count: 0u64,
+                rounds_executed: 0u64
+            },
+        true ->
+            match has_missing_closed_storage {
+                false ->
+                    SpecializedLayoutsOutcome {
+                        dispatch: SpecializedLayoutDispatch::SkipNoMissingClosedStorage,
+                        refusal: DriverRefusalTag::None,
+                        settled_layout_count: 0u64,
+                        rounds_executed: 0u64
+                    },
+                true -> {
+                    let empty_packages: [u64; 0] = [];
+                    let empty_subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
+                    let empty_deferred: [|demand_types|::SymbolKey; 0] = [];
+                    mutable scratch: DemandClosureScratch = DemandClosureScratch { .. };
+                    match dependency_slots.length <= 128u64 && machine_specializations.length <= 128u64 && expanded_scopes.scope_count <= SPECIALIZED_MAX_SCOPES {
+                        false ->
+                            SpecializedLayoutsOutcome {
+                                dispatch: SpecializedLayoutDispatch::Refused,
+                                refusal: DriverRefusalTag::FixedLayoutScopeInvalid,
+                                settled_layout_count: 0u64,
+                                rounds_executed: 0u64
+                            },
+                        true -> {
+                            let checked: |demand_types|::DeclarationSelectionOutcome = |demand_types|::demanded_declarations(
+                                request_entries,
+                                request_selected,
+                                request_bindings,
+                                request_supplies,
+                                false,
+                                false,
+                                @empty_packages[..],
+                                |demand_types|::DependencyScopeKind::Product,
+                                false,
+                                0u64,
+                                @empty_subjects[..],
+                                false,
+                                @empty_deferred[..],
+                                @expanded_scopes.scopes[0u64..expanded_scopes.scope_count],
+                                @expanded_scopes.entries[..],
+                                provider_selections,
+                                operator_coordinates,
+                                conformance_headers,
+                                conformance_header_dependencies,
+                                trait_requirements,
+                                trait_requirement_symbols,
+                                supply_realizations,
+                                machine_specializations,
+                                dependency_slots,
+                                dependency_edges,
+                                only_described_edges,
+                                refusal_owners,
+                                @mutable scratch.root_scratch[..],
+                                @mutable scratch.supply_scratch[..],
+                                @mutable scratch.worklist_scratch[..],
+                                @mutable scratch.header_scratch[..],
+                                @mutable scratch.supplied_method_scratch[..],
+                                @mutable scratch.visited_slot_scratch[..],
+                                @mutable scratch.visited_specialization_scratch[..],
+                                @mutable scratch.selected_output[..]
+                            );
+                            match |demand_types|::demand_refusal_is_none(checked.refusal) {
+                                false ->
+                                    SpecializedLayoutsOutcome {
+                                        dispatch: SpecializedLayoutDispatch::Refused,
+                                        refusal: DriverRefusalTag::FixedLayoutScopeInvalid,
+                                        settled_layout_count: 0u64,
+                                        rounds_executed: 0u64
+                                    },
+                                true -> {
+                                    mutable retained_scratch: RetainedLayoutsScratch = RetainedLayoutsScratch { .. };
+                                    let missing_count: u64 = retain_missing_targets(
+                                        inventory_layouts,
+                                        layout_target_is_missing,
+                                        inventory_behaviors,
+                                        0u64,
+                                        @mutable retained_scratch.missing_descriptors[..],
+                                        @mutable retained_scratch.missing_behaviors[..],
+                                        0u64
+                                    );
+                                    match missing_count == 0u64 {
+                                        true ->
+                                            SpecializedLayoutsOutcome {
+                                                dispatch: SpecializedLayoutDispatch::SkipNoMissingTargets,
+                                                refusal: DriverRefusalTag::None,
+                                                settled_layout_count: 0u64,
+                                                rounds_executed: 0u64
+                                            },
+                                        false -> {
+                                            let settle_status: u8 = |value_engine|::settle_in_demand_order(
+                                                @retained_scratch.missing_descriptors[0u64..missing_count],
+                                                holder_symbols,
+                                                root_symbols,
+                                                const_symbols,
+                                                dependency_slots,
+                                                dependency_edges,
+                                                only_described_edges,
+                                                refusal_owners,
+                                                @retained_scratch.missing_behaviors[0u64..missing_count],
+                                                false,
+                                                0u64,
+                                                false,
+                                                worker_count,
+                                                false,
+                                                0u64,
+                                                settlement_log
+                                            );
+                                            let mapped_refusal: DriverRefusalTag = map_settlement_status_to_refusal(settle_status);
+                                            SpecializedLayoutsOutcome {
+                                                dispatch: match driver_refusal_is_none(mapped_refusal) {
+                                                    true -> SpecializedLayoutDispatch::EvaluateMissingTargets,
+                                                    false -> SpecializedLayoutDispatch::Refused
+                                                },
+                                                refusal: mapped_refusal,
+                                                settled_layout_count: settlement_log.evaluated_count,
+                                                rounds_executed: settlement_log.rounds_executed
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine retain_missing_targets(
+        inventory_layouts: @[|value_engine|::DemandedValueDescriptor],
+        layout_target_is_missing: @[bool],
+        inventory_behaviors: @[|value_engine|::ValueEvaluationBehavior],
+        layout_index: u64,
+        missing_descriptors: @mutable [|value_engine|::DemandedValueDescriptor],
+        missing_behaviors: @mutable [|value_engine|::ValueEvaluationBehavior],
+        kept_count: u64
+    ) -> u64
+        reaches none
+        requires layout_index <= inventory_layouts.length
+        requires kept_count <= missing_descriptors.length
+        requires kept_count <= missing_behaviors.length
+        ensures result <= missing_descriptors.length
+        ensures result <= missing_behaviors.length
+        terminates by inventory_layouts.length - layout_index
+    {
+        transition layout_index < inventory_layouts.length {
+            false -> kept_count,
+            true -> {
+                let is_missing: bool = layout_index < layout_target_is_missing.length && layout_index < inventory_behaviors.length && layout_target_is_missing[layout_index];
+                match is_missing && kept_count < missing_descriptors.length && kept_count < missing_behaviors.length {
+                    false ->
+                        retain_missing_targets(
+                            inventory_layouts,
+                            layout_target_is_missing,
+                            inventory_behaviors,
+                            layout_index + 1u64,
+                            missing_descriptors,
+                            missing_behaviors,
+                            kept_count
+                        ),
+                    true -> {
+                        missing_descriptors[kept_count] = inventory_layouts[layout_index];
+                        missing_behaviors[kept_count] = inventory_behaviors[layout_index];
+                        retain_missing_targets(
+                            inventory_layouts,
+                            layout_target_is_missing,
+                            inventory_behaviors,
+                            layout_index + 1u64,
+                            missing_descriptors,
+                            missing_behaviors,
+                            kept_count + 1u64
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slices_intersect(
+    left_symbols: @[|demand_types|::SymbolKey],
+    left_count: u64,
+    right_symbols: @[|demand_types|::SymbolKey],
+    right_count: u64
+) -> bool
+    reaches none
+    requires left_count <= left_symbols.length
+    requires right_count <= right_symbols.length
+{
+    scan(left_symbols, left_count, 0u64, right_symbols, right_count)
+
+    machine scan(
+        left_symbols: @[|demand_types|::SymbolKey],
+        left_count: u64,
+        left_index: u64,
+        right_symbols: @[|demand_types|::SymbolKey],
+        right_count: u64
+    ) -> bool
+        reaches none
+        requires left_count <= left_symbols.length
+        requires right_count <= right_symbols.length
+        requires left_index <= left_count
+        terminates by left_count - left_index
+    {
+        transition left_index < left_count {
+            false -> false,
+            true ->
+                match |demand_types|::linear_symbol_contains(right_symbols, right_count, left_symbols[left_index]) {
+                    true -> true,
+                    false -> scan(left_symbols, left_count, left_index + 1u64, right_symbols, right_count)
+                }
+        }
+    }
+}
+
+// 1:1 port of `compile_time_invocations::evaluate_demanded_values_with_timings`.
+// Enforces exact 4-kind order [0=Layouts, 1=AccessPlans, 2=ConstArguments, 3=Initializers],
+// gathers `layout_roots` and `non_layout_holders`, precompiles eligible layout policies when
+// `layout_count > 0`, settles in demand order, and assembles outputs with arguments before constants.
+public machine evaluate_demanded_values_with_timings(
+    request_entries: @[|demand_types|::SymbolKey],
+    request_selected: @[|demand_types|::SymbolKey],
+    request_bindings: @[|demand_types|::BoundCallableShapeRecord],
+    request_supplies: @[|demand_types|::SupplyRecord],
+    scopes: @[|demand_types|::TargetLayoutScopeRecord],
+    scope_entry_declarations: @[|demand_types|::SymbolKey],
+    scope_provider_selections: @[|demand_types|::ProviderSelectionRecord],
+    operator_coordinates: @[|demand_types|::SymbolKey],
+    conformance_headers: @[|demand_types|::ConformanceHeaderRow],
+    conformance_header_dependencies: @[|demand_types|::SymbolKey],
+    trait_requirements: @[|demand_types|::TraitRequirementRow],
+    trait_requirement_symbols: @[|demand_types|::SymbolKey],
+    supply_realizations: @[|demand_types|::SupplyRealizationRow],
+    machine_specializations: @[|demand_types|::MachineSpecializationReceipt],
+    dependency_slots: @[|demand_types|::DependencySlotRow],
+    dependency_edges: @[|demand_types|::SymbolKey],
+    only_described_edges: @[|demand_types|::SymbolKey],
+    refusal_owners: @[|demand_types|::RefusalOwnerRow],
+    access_plan_discovery_ok: bool,
+    layout_descriptors: @[|value_engine|::DemandedValueDescriptor],
+    access_plan_descriptors: @[|value_engine|::DemandedValueDescriptor],
+    argument_descriptors: @[|value_engine|::DemandedValueDescriptor],
+    initializer_descriptors: @[|value_engine|::DemandedValueDescriptor],
+    holder_symbols: @[|demand_types|::SymbolKey],
+    root_symbols: @[|demand_types|::SymbolKey],
+    const_symbols: @[|demand_types|::SymbolKey],
+    layout_behaviors: @[|value_engine|::ValueEvaluationBehavior],
+    access_plan_behaviors: @[|value_engine|::ValueEvaluationBehavior],
+    argument_behaviors: @[|value_engine|::ValueEvaluationBehavior],
+    initializer_behaviors: @[|value_engine|::ValueEvaluationBehavior],
+    worker_count: u64,
+    layout_roots_output: @mutable [|demand_types|::SymbolKey],
+    non_layout_holders_output: @mutable [|demand_types|::SymbolKey],
+    evaluated_inputs_output: @mutable [EvaluatedInputEntry],
+    settlement_log: @mutable |value_engine|::SettlementExecutionLog
+) -> EvaluationOrchestrationSummary
+    reaches none
+{
+    let empty_packages: [u64; 0] = [];
+    let empty_subjects: [|demand_types|::SubjectDeclarationMetadata; 0] = [];
+    let empty_deferred: [|demand_types|::SymbolKey; 0] = [];
+    mutable scratch: DemandClosureScratch = DemandClosureScratch { .. };
+    match dependency_slots.length <= 128u64 && machine_specializations.length <= 128u64 {
+        false -> EvaluationOrchestrationSummary { refusal: DriverRefusalTag::CompileTimeInvocationFailed, .. },
+        true -> {
+            let demanded: |demand_types|::DeclarationSelectionOutcome = |demand_types|::demanded_declarations(
+                request_entries,
+                request_selected,
+                request_bindings,
+                request_supplies,
+                false,
+                false,
+                @empty_packages[..],
+                |demand_types|::DependencyScopeKind::Product,
+                false,
+                0u64,
+                @empty_subjects[..],
+                false,
+                @empty_deferred[..],
+                scopes,
+                scope_entry_declarations,
+                scope_provider_selections,
+                operator_coordinates,
+                conformance_headers,
+                conformance_header_dependencies,
+                trait_requirements,
+                trait_requirement_symbols,
+                supply_realizations,
+                machine_specializations,
+                dependency_slots,
+                dependency_edges,
+                only_described_edges,
+                refusal_owners,
+                @mutable scratch.root_scratch[..],
+                @mutable scratch.supply_scratch[..],
+                @mutable scratch.worklist_scratch[..],
+                @mutable scratch.header_scratch[..],
+                @mutable scratch.supplied_method_scratch[..],
+                @mutable scratch.visited_slot_scratch[..],
+                @mutable scratch.visited_specialization_scratch[..],
+                @mutable scratch.selected_output[..]
+            );
+            match |demand_types|::demand_refusal_is_none(demanded.refusal) {
+                false -> EvaluationOrchestrationSummary { refusal: DriverRefusalTag::CompileTimeInvocationFailed, .. },
+                true -> {
+                    let empty: CollectedSymbols = CollectedSymbols { count: 0u64, complete: true };
+                    let roots: CollectedSymbols = collect_descriptor_symbols(layout_descriptors, 0u64, true, root_symbols, layout_roots_output, empty);
+                    let layout_root_count: u64 = roots.count;
+                    match access_plan_discovery_ok {
+                        false ->
+                            EvaluationOrchestrationSummary {
+                                refusal: DriverRefusalTag::DomainAccessPlanInvalid,
+                                layout_root_count: layout_root_count,
+                                layout_count: layout_descriptors.length,
+                                ..
+                            },
+                        true -> {
+                            // Collect non_layout_holders in exact order: [AccessPlans, ConstArguments, Initializers].
+                            let plans: CollectedSymbols = collect_descriptor_symbols(
+                                access_plan_descriptors,
+                                0u64,
+                                false,
+                                holder_symbols,
+                                non_layout_holders_output,
+                                empty
+                            );
+                            let arguments: CollectedSymbols = collect_descriptor_symbols(
+                                argument_descriptors,
+                                0u64,
+                                false,
+                                holder_symbols,
+                                non_layout_holders_output,
+                                plans
+                            );
+                            let holders: CollectedSymbols = collect_descriptor_symbols(
+                                initializer_descriptors,
+                                0u64,
+                                false,
+                                holder_symbols,
+                                non_layout_holders_output,
+                                arguments
+                            );
+                            let non_layout_holder_count: u64 = holders.count;
+                            // Missing a holder would make a dependent layout look independent.
+                            let outputs_fit: bool = roots.complete && holders.complete && argument_descriptors.length <= evaluated_inputs_output.length
+                                && initializer_descriptors.length <= evaluated_inputs_output.length - argument_descriptors.length;
+                            let use_bootstrap: bool = outputs_fit && layout_descriptors.length > 0u64;
+                            let precompiled_count: u64 = match use_bootstrap {
+                                false -> 0u64,
+                                true ->
+                                    count_precompilable_layout_policies(
+                                        layout_descriptors,
+                                        0u64,
+                                        root_symbols,
+                                        dependency_slots,
+                                        dependency_edges,
+                                        only_described_edges,
+                                        refusal_owners,
+                                        non_layout_holders_output,
+                                        non_layout_holder_count,
+                                        0u64
+                                    )
+                            };
+                            let total_values: u64 = |demand_types|::bounded_add_u64(
+                                |demand_types|::bounded_add_u64(layout_descriptors.length, access_plan_descriptors.length),
+                                |demand_types|::bounded_add_u64(argument_descriptors.length, initializer_descriptors.length)
+                            );
+                            match !outputs_fit || total_values > |value_engine|::SETTLE_MAX_VALUES || layout_behaviors.length < layout_descriptors.length
+                                    || access_plan_behaviors.length < access_plan_descriptors.length || argument_behaviors.length < argument_descriptors.length
+                                    || initializer_behaviors.length < initializer_descriptors.length {
+                                true ->
+                                    EvaluationOrchestrationSummary {
+                                        refusal: DriverRefusalTag::CompileTimeInvocationFailed,
+                                        used_layout_bootstrap: use_bootstrap,
+                                        precompiled_layout_policy_count: precompiled_count,
+                                        layout_root_count: layout_root_count,
+                                        non_layout_holder_count: non_layout_holder_count,
+                                        layout_count: layout_descriptors.length,
+                                        access_plan_count: access_plan_descriptors.length,
+                                        argument_count: argument_descriptors.length,
+                                        initializer_count: initializer_descriptors.length,
+                                        total_input_count: 0u64,
+                                        rounds_executed: 0u64,
+                                        recorded_constant_reach_count: 0u64
+                                    },
+                                false -> {
+                                    mutable combined: CombinedValuesScratch = CombinedValuesScratch { .. };
+                                    let count_after_layouts: u64 = append_kind_slice(
+                                        layout_descriptors,
+                                        layout_behaviors,
+                                        |value_engine|::VALUE_KIND_LAYOUT,
+                                        0u64,
+                                        @mutable combined.descriptors[..],
+                                        @mutable combined.behaviors[..],
+                                        0u64
+                                    );
+                                    let count_after_plans: u64 = append_kind_slice(
+                                        access_plan_descriptors,
+                                        access_plan_behaviors,
+                                        |value_engine|::VALUE_KIND_ACCESS_PLAN,
+                                        0u64,
+                                        @mutable combined.descriptors[..],
+                                        @mutable combined.behaviors[..],
+                                        count_after_layouts
+                                    );
+                                    let count_after_arguments: u64 = append_kind_slice(
+                                        argument_descriptors,
+                                        argument_behaviors,
+                                        |value_engine|::VALUE_KIND_CONST_ARGUMENT,
+                                        0u64,
+                                        @mutable combined.descriptors[..],
+                                        @mutable combined.behaviors[..],
+                                        count_after_plans
+                                    );
+                                    let combined_count: u64 = append_kind_slice(
+                                        initializer_descriptors,
+                                        initializer_behaviors,
+                                        |value_engine|::VALUE_KIND_INITIALIZER,
+                                        0u64,
+                                        @mutable combined.descriptors[..],
+                                        @mutable combined.behaviors[..],
+                                        count_after_arguments
+                                    );
+                                    let settle_status: u8 = |value_engine|::settle_in_demand_order(
+                                        @combined.descriptors[0u64..combined_count],
+                                        holder_symbols,
+                                        root_symbols,
+                                        const_symbols,
+                                        dependency_slots,
+                                        dependency_edges,
+                                        only_described_edges,
+                                        refusal_owners,
+                                        @combined.behaviors[0u64..combined_count],
+                                        use_bootstrap,
+                                        50u64,
+                                        use_bootstrap,
+                                        worker_count,
+                                        false,
+                                        0u64,
+                                        settlement_log
+                                    );
+                                    let mapped_refusal: DriverRefusalTag = map_settlement_status_to_refusal(settle_status);
+                                    match driver_refusal_is_none(mapped_refusal) {
+                                        false ->
+                                            EvaluationOrchestrationSummary {
+                                                refusal: mapped_refusal,
+                                                used_layout_bootstrap: use_bootstrap,
+                                                precompiled_layout_policy_count: precompiled_count,
+                                                layout_root_count: layout_root_count,
+                                                non_layout_holder_count: non_layout_holder_count,
+                                                layout_count: layout_descriptors.length,
+                                                access_plan_count: access_plan_descriptors.length,
+                                                argument_count: argument_descriptors.length,
+                                                initializer_count: initializer_descriptors.length,
+                                                total_input_count: 0u64,
+                                                rounds_executed: settlement_log.rounds_executed,
+                                                recorded_constant_reach_count: settlement_log.recorded_reach_count
+                                            },
+                                        true -> {
+                                            // Exact output order: ConstArguments FIRST, then Initializers.
+                                            let after_argument_inputs: u64 = append_evaluated_inputs(
+                                                argument_descriptors,
+                                                argument_behaviors,
+                                                |value_engine|::VALUE_KIND_CONST_ARGUMENT,
+                                                0u64,
+                                                evaluated_inputs_output,
+                                                0u64
+                                            );
+                                            let total_input_count: u64 = append_evaluated_inputs(
+                                                initializer_descriptors,
+                                                initializer_behaviors,
+                                                |value_engine|::VALUE_KIND_INITIALIZER,
+                                                0u64,
+                                                evaluated_inputs_output,
+                                                after_argument_inputs
+                                            );
+                                            let constant_reach_count: u64 = match settlement_log.recorded_reach_count <= |value_engine|::SETTLE_MAX_REACH_RECORDS {
+                                                true -> count_initializer_reaches(settlement_log, 0u64, 0u64),
+                                                false -> 0u64
+                                            };
+                                            EvaluationOrchestrationSummary {
+                                                refusal: DriverRefusalTag::None,
+                                                used_layout_bootstrap: use_bootstrap,
+                                                precompiled_layout_policy_count: precompiled_count,
+                                                layout_root_count: layout_root_count,
+                                                non_layout_holder_count: non_layout_holder_count,
+                                                layout_count: layout_descriptors.length,
+                                                access_plan_count: access_plan_descriptors.length,
+                                                argument_count: argument_descriptors.length,
+                                                initializer_count: initializer_descriptors.length,
+                                                total_input_count: total_input_count,
+                                                rounds_executed: settlement_log.rounds_executed,
+                                                recorded_constant_reach_count: constant_reach_count
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_symbol_subslice(
+        source_symbols: @[|demand_types|::SymbolKey],
+        range_offset: u64,
+        range_end: u64,
+        output_symbols: @mutable [|demand_types|::SymbolKey],
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires range_offset <= range_end
+        requires range_end <= source_symbols.length
+        requires written_count <= output_symbols.length
+        ensures result <= output_symbols.length
+        terminates by range_end - range_offset
+    {
+        transition range_offset < range_end {
+            false -> written_count,
+            true ->
+                match written_count < output_symbols.length {
+                    false -> written_count,
+                    true -> {
+                        output_symbols[written_count] = source_symbols[range_offset];
+                        append_symbol_subslice(source_symbols, range_offset + 1u64, range_end, output_symbols, written_count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine collect_descriptor_symbols(
+        descriptors: @[|value_engine|::DemandedValueDescriptor],
+        descriptor_index: u64,
+        collect_roots: bool,
+        source_symbols: @[|demand_types|::SymbolKey],
+        output_symbols: @mutable [|demand_types|::SymbolKey],
+        collected: CollectedSymbols
+    ) -> CollectedSymbols
+        reaches none
+        requires descriptor_index <= descriptors.length
+        requires collected.count <= output_symbols.length
+        ensures result.count <= output_symbols.length
+        terminates by descriptors.length - descriptor_index
+    {
+        transition descriptor_index < descriptors.length && collected.complete {
+            false -> collected,
+            true -> {
+                let descriptor: |value_engine|::DemandedValueDescriptor = descriptors[descriptor_index];
+                let start: u64 = match collect_roots {
+                    true -> descriptor.root_start as u64,
+                    false -> descriptor.holder_start as u64
+                };
+                let end: u64 = match collect_roots {
+                    true -> descriptor.root_end as u64,
+                    false -> descriptor.holder_end as u64
+                };
+                match start <= end && end <= source_symbols.length && end - start <= output_symbols.length - collected.count {
+                    false -> CollectedSymbols { count: collected.count, complete: false },
+                    true -> {
+                        let written: u64 = append_symbol_subslice(source_symbols, start, end, output_symbols, collected.count);
+                        collect_descriptor_symbols(
+                            descriptors,
+                            descriptor_index + 1u64,
+                            collect_roots,
+                            source_symbols,
+                            output_symbols,
+                            CollectedSymbols { count: written, complete: true }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Exact model of `Layouts::precompile_plans`: skip layout policies that transitively read
+    // any symbol in `non_layout_holders`.
+    machine count_precompilable_layout_policies(
+        layout_descriptors: @[|value_engine|::DemandedValueDescriptor],
+        layout_index: u64,
+        root_symbols: @[|demand_types|::SymbolKey],
+        dependency_slots: @[|demand_types|::DependencySlotRow],
+        dependency_edges: @[|demand_types|::SymbolKey],
+        only_described_edges: @[|demand_types|::SymbolKey],
+        refusal_owners: @[|demand_types|::RefusalOwnerRow],
+        non_layout_holders: @[|demand_types|::SymbolKey],
+        non_layout_holder_count: u64,
+        precompiled_count: u64
+    ) -> u64
+        reaches none
+        requires layout_index <= layout_descriptors.length
+        requires non_layout_holder_count <= non_layout_holders.length
+        requires precompiled_count <= layout_index
+        terminates by layout_descriptors.length - layout_index
+    {
+        transition layout_index < layout_descriptors.length {
+            false -> precompiled_count,
+            true -> {
+                let descriptor: |value_engine|::DemandedValueDescriptor = layout_descriptors[layout_index];
+                let root_start: u64 = descriptor.root_start as u64;
+                let root_end: u64 = descriptor.root_end as u64;
+                let can_precompile: bool = match root_start <= root_end && root_end <= root_symbols.length {
+                    false -> false,
+                    true -> {
+                        mutable reach_scratch: PrecompileReachScratch = PrecompileReachScratch { .. };
+                        let reach: |value_engine|::ComputationReachResult = |value_engine|::compute_computation_reach(
+                            dependency_slots,
+                            dependency_edges,
+                            only_described_edges,
+                            refusal_owners,
+                            root_symbols,
+                            root_start,
+                            root_end - root_start,
+                            @mutable reach_scratch.source_symbols[..],
+                            @mutable reach_scratch.executed_symbols[..]
+                        );
+                        !reach.overflowed && !slices_intersect(
+                            @reach_scratch.executed_symbols[..],
+                            reach.executed_count,
+                            non_layout_holders,
+                            non_layout_holder_count
+                        )
+                    }
+                };
+                count_precompilable_layout_policies(
+                    layout_descriptors,
+                    layout_index + 1u64,
+                    root_symbols,
+                    dependency_slots,
+                    dependency_edges,
+                    only_described_edges,
+                    refusal_owners,
+                    non_layout_holders,
+                    non_layout_holder_count,
+                    match can_precompile {
+                        true -> precompiled_count + 1u64,
+                        false -> precompiled_count
+                    }
+                )
+            }
+        }
+    }
+
+    machine append_kind_slice(
+        source_descriptors: @[|value_engine|::DemandedValueDescriptor],
+        source_behaviors: @[|value_engine|::ValueEvaluationBehavior],
+        forced_kind: u8,
+        source_index: u64,
+        destination_descriptors: @mutable [|value_engine|::DemandedValueDescriptor],
+        destination_behaviors: @mutable [|value_engine|::ValueEvaluationBehavior],
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires source_index <= source_descriptors.length
+        requires source_descriptors.length <= source_behaviors.length
+        requires written_count <= destination_descriptors.length
+        requires written_count <= destination_behaviors.length
+        ensures result <= destination_descriptors.length
+        ensures result <= destination_behaviors.length
+        terminates by source_descriptors.length - source_index
+    {
+        transition source_index < source_descriptors.length {
+            false -> written_count,
+            true ->
+                match written_count < destination_descriptors.length && written_count < destination_behaviors.length {
+                    false -> written_count,
+                    true -> {
+                        let source_descriptor: |value_engine|::DemandedValueDescriptor = source_descriptors[source_index];
+                        destination_descriptors[written_count] = |value_engine|::DemandedValueDescriptor {
+                            kind: forced_kind,
+                            local_index: source_descriptor.local_index,
+                            holder_start: source_descriptor.holder_start,
+                            holder_end: source_descriptor.holder_end,
+                            root_start: source_descriptor.root_start,
+                            root_end: source_descriptor.root_end,
+                            has_span: source_descriptor.has_span,
+                            span: source_descriptor.span,
+                            description_id: source_descriptor.description_id
+                        };
+                        destination_behaviors[written_count] = source_behaviors[source_index];
+                        append_kind_slice(
+                            source_descriptors,
+                            source_behaviors,
+                            forced_kind,
+                            source_index + 1u64,
+                            destination_descriptors,
+                            destination_behaviors,
+                            written_count + 1u64
+                        )
+                    }
+                }
+        }
+    }
+
+    machine append_evaluated_inputs(
+        source_descriptors: @[|value_engine|::DemandedValueDescriptor],
+        source_behaviors: @[|value_engine|::ValueEvaluationBehavior],
+        kind: u8,
+        source_index: u64,
+        output_inputs: @mutable [EvaluatedInputEntry],
+        written_count: u64
+    ) -> u64
+        reaches none
+        requires source_index <= source_descriptors.length
+        requires source_descriptors.length <= source_behaviors.length
+        requires written_count <= output_inputs.length
+        ensures result <= output_inputs.length
+        terminates by source_descriptors.length - source_index
+    {
+        transition source_index < source_descriptors.length {
+            false -> written_count,
+            true ->
+                match written_count < output_inputs.length {
+                    false -> written_count,
+                    true -> {
+                        output_inputs[written_count] = EvaluatedInputEntry {
+                            kind: kind,
+                            local_index: source_descriptors[source_index].local_index,
+                            value_id: source_behaviors[source_index].entry_id
+                        };
+                        append_evaluated_inputs(source_descriptors, source_behaviors, kind, source_index + 1u64, output_inputs, written_count + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine count_initializer_reaches(
+        settlement_log: @|value_engine|::SettlementExecutionLog,
+        record_index: u64,
+        matching_count: u64
+    ) -> u64
+        reaches none
+        requires settlement_log.recorded_reach_count <= |value_engine|::SETTLE_MAX_REACH_RECORDS
+        requires record_index <= settlement_log.recorded_reach_count
+        requires matching_count <= record_index
+        terminates by settlement_log.recorded_reach_count - record_index
+    {
+        transition record_index < settlement_log.recorded_reach_count {
+            false -> matching_count,
+            true -> {
+                let is_initializer: bool = settlement_log.recorded_reaches[record_index].kind == |value_engine|::VALUE_KIND_INITIALIZER;
+                count_initializer_reaches(
+                    settlement_log,
+                    record_index + 1u64,
+                    match is_initializer {
+                        true -> matching_count + 1u64,
+                        false -> matching_count
+                    }
+                )
+            }
+        }
+    }
+}
