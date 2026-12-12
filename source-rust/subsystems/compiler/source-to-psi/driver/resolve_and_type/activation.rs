@@ -115,13 +115,19 @@ pub(super) fn remove_syntax_for_sources(
                 .map(|handle| (handle.arena_index(), handle.generation()))
         })
         .collect::<Vec<_>>();
-    retained.sort_unstable();
-    retained.dedup();
-    syntax.roots.items.retain(|item| {
-        retained
-            .binary_search(&(item.arena_index(), item.generation()))
-            .is_err()
-    });
+    if retained.len() > 1 {
+        if !retained.is_sorted() {
+            retained.sort_unstable();
+        }
+        retained.dedup();
+    }
+    if !retained.is_empty() {
+        syntax.roots.items.retain(|item| {
+            retained
+                .binary_search(&(item.arena_index(), item.generation()))
+                .is_err()
+        });
+    }
     let items = &syntax.tables.items;
     syntax.roots.mathematical_definitions.retain(|handle| {
         let span = items.mathematical_definition(*handle).name.source_span();
@@ -194,7 +200,10 @@ pub(super) fn select_retained_source(
         }
         candidates.push((count, source, Arc::new(activation), pre_checks));
     }
-    candidates.sort_by_key(|(count, ..)| std::cmp::Reverse(*count));
+    if candidates.len() > 1 && !candidates.is_sorted_by_key(|(count, ..)| std::cmp::Reverse(*count))
+    {
+        candidates.sort_by_key(|(count, ..)| std::cmp::Reverse(*count));
+    }
     for (_, source, sources, pre_checks) in candidates {
         let typing = super::SourceTypingCheckpoint::complete_selected(
             source,

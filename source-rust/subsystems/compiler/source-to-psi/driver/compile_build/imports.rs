@@ -26,8 +26,12 @@ impl DeferredBuildImports {
             }
         }
         if errors.is_empty() {
-            by_declaration.sort_unstable();
-            by_declaration.dedup();
+            if by_declaration.len() > 1 {
+                if !by_declaration.is_sorted() {
+                    by_declaration.sort_unstable();
+                }
+                by_declaration.dedup();
+            }
             Ok(Self {
                 by_declaration,
                 imports,
@@ -41,7 +45,7 @@ impl DeferredBuildImports {
         &self,
         declarations: impl Iterator<Item = SourceSpan>,
     ) -> Result<(), Vec<Diagnostic>> {
-        if self.imports.is_empty() {
+        if self.imports.is_empty() || self.by_declaration.is_empty() {
             return Ok(());
         }
         let mut missing = Vec::new();
@@ -58,8 +62,12 @@ impl DeferredBuildImports {
         if missing.is_empty() {
             Ok(())
         } else {
-            missing.sort_unstable();
-            missing.dedup();
+            if missing.len() > 1 {
+                if !missing.is_sorted() {
+                    missing.sort_unstable();
+                }
+                missing.dedup();
+            }
             Err(missing
                 .into_iter()
                 .map(|index| self.imports[index].refusal())

@@ -51,8 +51,12 @@ impl InterpretedProviderSelections {
             .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
             .map(|file| file.path.as_path())
             .collect::<Vec<_>>();
-        build_files.sort_unstable();
-        build_files.dedup();
+        if build_files.len() > 1 {
+            if !build_files.is_sorted() {
+                build_files.sort_unstable();
+            }
+            build_files.dedup();
+        }
         let defaults = self.defaults.iter().filter(|choice| {
             choice.subject.declarations().any(|subject| {
                 build_files
@@ -96,8 +100,12 @@ impl InterpretedProviderSelections {
                 }
             }
         }
-        missing.sort_unstable();
-        missing.dedup();
+        if missing.len() > 1 {
+            if !missing.is_sorted() {
+                missing.sort_unstable();
+            }
+            missing.dedup();
+        }
         Ok(missing)
     }
 

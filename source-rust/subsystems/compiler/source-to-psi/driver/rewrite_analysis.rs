@@ -163,19 +163,21 @@ pub fn recheck_staged_source_rewrites(
         .map(|o| (o.source_id.0, o.edit_deltas.as_slice()))
         .collect();
     if deltas_by_source.len() > 1 {
-        deltas_by_source.sort_by_key(|&(id, _)| id);
-        let mut deduped: Vec<(usize, &[(usize, usize, usize)])> =
-            Vec::with_capacity(deltas_by_source.len());
-        for entry in deltas_by_source {
-            if let Some(last) = deduped.last_mut()
-                && last.0 == entry.0
-            {
-                *last = entry;
-            } else {
-                deduped.push(entry);
-            }
+        if !deltas_by_source.is_sorted_by_key(|&(id, _)| id) {
+            deltas_by_source.sort_by_key(|&(id, _)| id);
         }
-        deltas_by_source = deduped;
+        if deltas_by_source.windows(2).any(|w| w[0].0 == w[1].0) {
+            let mut write = 0;
+            for read in 1..deltas_by_source.len() {
+                if deltas_by_source[write].0 == deltas_by_source[read].0 {
+                    deltas_by_source[write] = deltas_by_source[read];
+                } else {
+                    write += 1;
+                    deltas_by_source[write] = deltas_by_source[read];
+                }
+            }
+            deltas_by_source.truncate(write + 1);
+        }
     }
     let updated_by_identity: Vec<(&SourceFile, &[(usize, usize, usize)])> = overrides
         .iter()
@@ -407,15 +409,31 @@ fn analyze_checked_product(
             canonical_file.starts_with(&canonical_root)
         };
         if inside_root {
+            let source_id = file.source_id.0;
             let entry = (
-                file.source_id.0,
+                source_id,
                 file.source_id,
                 file.path.clone(),
                 Arc::clone(&file.source),
             );
-            match writable_sources.binary_search_by_key(&file.source_id.0, |&(id, _, _, _)| id) {
-                Ok(pos) => writable_sources[pos] = entry,
-                Err(pos) => writable_sources.insert(pos, entry),
+            if let Some(&(last_id, _, _, _)) = writable_sources.last() {
+                match last_id.cmp(&source_id) {
+                    std::cmp::Ordering::Less => writable_sources.push(entry),
+                    std::cmp::Ordering::Equal => {
+                        let last_pos = writable_sources.len() - 1;
+                        writable_sources[last_pos] = entry;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        match writable_sources[..writable_sources.len() - 1]
+                            .binary_search_by_key(&source_id, |&(id, _, _, _)| id)
+                        {
+                            Ok(pos) => writable_sources[pos] = entry,
+                            Err(pos) => writable_sources.insert(pos, entry),
+                        }
+                    }
+                }
+            } else {
+                writable_sources.push(entry);
             }
         }
     }
@@ -490,7 +508,9 @@ fn machine_calls(elaboration: &Elaboration, machine: &TerminalMachine) -> Vec<Ch
             }
         }
     }
-    selected_contracts.sort_unstable_by_key(|(id, _)| *id);
+    if selected_contracts.len() > 1 && !selected_contracts.is_sorted_by_key(|(id, _)| *id) {
+        selected_contracts.sort_unstable_by_key(|(id, _)| *id);
+    }
 
     for (_, row) in tables.invocations.iter() {
         let (site, contract) = match row.site {
@@ -527,7 +547,9 @@ fn machine_calls(elaboration: &Elaboration, machine: &TerminalMachine) -> Vec<Ch
         }
     }
 
-    out.sort_unstable_by_key(|c| c.site);
+    if out.len() > 1 && !out.is_sorted_by_key(|c| c.site) {
+        out.sort_unstable_by_key(|c| c.site);
+    }
     out
 }
 
@@ -569,7 +591,14 @@ fn machine_has_cfg_cycle(machine: &TerminalMachine) -> bool {
     if n == 0 {
         return false;
     }
-    let idx_of = |id: BlockId| machine.blocks.iter().position(|b| b.id == id);
+    let blocks_sorted = machine.blocks.windows(2).all(|w| w[0].id < w[1].id);
+    let idx_of = |id: BlockId| {
+        if blocks_sorted {
+            machine.blocks.binary_search_by_key(&id, |b| b.id).ok()
+        } else {
+            machine.blocks.iter().position(|b| b.id == id)
+        }
+    };
     let Some(entry_idx) = idx_of(machine.entry) else {
         return true;
     };
@@ -729,16 +758,28 @@ struct StrippedEffects {
 }
 
 impl StrippedEffects {
-    fn insert_suspend(&mut self, key: (u32, u32)) {
-        if let Err(pos) = self.suspends.binary_search(&key) {
-            self.suspends.insert(pos, key);
+    fn insert_sorted_unique(vec: &mut Vec<(u32, u32)>, key: (u32, u32)) {
+        if let Some(&last) = vec.last() {
+            match last.cmp(&key) {
+                std::cmp::Ordering::Less => vec.push(key),
+                std::cmp::Ordering::Equal => {}
+                std::cmp::Ordering::Greater => {
+                    if let Err(pos) = vec[..vec.len() - 1].binary_search(&key) {
+                        vec.insert(pos, key);
+                    }
+                }
+            }
+        } else {
+            vec.push(key);
         }
     }
 
+    fn insert_suspend(&mut self, key: (u32, u32)) {
+        Self::insert_sorted_unique(&mut self.suspends, key);
+    }
+
     fn insert_block(&mut self, key: (u32, u32)) {
-        if let Err(pos) = self.blocks.binary_search(&key) {
-            self.blocks.insert(pos, key);
-        }
+        Self::insert_sorted_unique(&mut self.blocks, key);
     }
 
     fn has_suspend(&self, key: (u32, u32)) -> bool {
@@ -789,7 +830,9 @@ fn analyze_call_markers(
             .iter()
             .map(|m| (m, machine_calls(elaboration, m)))
             .collect();
-        machines.sort_unstable_by_key(|(m, _)| m.id);
+        if machines.len() > 1 && !machines.is_sorted_by_key(|(m, _)| m.id) {
+            machines.sort_unstable_by_key(|(m, _)| m.id);
+        }
         let index = |id: MachineId| machines.binary_search_by_key(&id, |(m, _)| m.id).ok();
 
         let has_selected = machines.iter().any(|(_, calls)| {
@@ -862,13 +905,28 @@ fn analyze_call_markers(
                     });
 
                 let key = (source_id.0, span.start, span.end);
-                let entry = match sites.binary_search_by_key(&key, |&(k, _)| k) {
-                    Ok(pos) => &mut sites[pos].1,
-                    Err(pos) => {
-                        sites.insert(pos, (key, CallSiteAccum::default()));
-                        &mut sites[pos].1
+                let pos = if let Some(&(last_key, _)) = sites.last() {
+                    match last_key.cmp(&key) {
+                        std::cmp::Ordering::Less => {
+                            sites.push((key, CallSiteAccum::default()));
+                            sites.len() - 1
+                        }
+                        std::cmp::Ordering::Equal => sites.len() - 1,
+                        std::cmp::Ordering::Greater => {
+                            match sites[..sites.len() - 1].binary_search_by_key(&key, |&(k, _)| k) {
+                                Ok(pos) => pos,
+                                Err(pos) => {
+                                    sites.insert(pos, (key, CallSiteAccum::default()));
+                                    pos
+                                }
+                            }
+                        }
                     }
+                } else {
+                    sites.push((key, CallSiteAccum::default()));
+                    0
                 };
+                let entry = &mut sites[pos].1;
                 entry.has_suspend |= formation.acknowledgement.acknowledges_suspend;
                 entry.has_block |= formation.acknowledgement.acknowledges_block;
                 entry.needs_suspend |= flags[0];
@@ -1015,12 +1073,24 @@ struct MachineRewriteAccum {
 }
 
 fn insert_crash_cause(causes: &mut Vec<CrashCause>, cause: CrashCause) -> bool {
-    match causes.binary_search(&cause) {
-        Ok(_) => false,
-        Err(pos) => {
-            causes.insert(pos, cause);
-            true
+    if let Some(&last) = causes.last() {
+        match last.cmp(&cause) {
+            std::cmp::Ordering::Less => {
+                causes.push(cause);
+                true
+            }
+            std::cmp::Ordering::Equal => false,
+            std::cmp::Ordering::Greater => match causes[..causes.len() - 1].binary_search(&cause) {
+                Ok(_) => false,
+                Err(pos) => {
+                    causes.insert(pos, cause);
+                    true
+                }
+            },
         }
+    } else {
+        causes.push(cause);
+        true
     }
 }
 
@@ -1096,14 +1166,20 @@ fn analyze_machine_clauses(
             .iter()
             .map(|m| (m, machine_calls(elaboration, m)))
             .collect();
-        machines.sort_unstable_by_key(|(m, _)| m.id);
+        if machines.len() > 1 && !machines.is_sorted_by_key(|(m, _)| m.id) {
+            machines.sort_unstable_by_key(|(m, _)| m.id);
+        }
         let n = machines.len();
         let index = |id: MachineId| machines.binary_search_by_key(&id, |(m, _)| m.id).ok();
 
         let mut private_helpers: Vec<MachineId> = elaboration.private_helpers.clone();
-        private_helpers.sort_unstable();
+        if private_helpers.len() > 1 && !private_helpers.is_sorted() {
+            private_helpers.sort_unstable();
+        }
         let mut requirements: Vec<MachineId> = elaboration.requirements.clone();
-        requirements.sort_unstable();
+        if requirements.len() > 1 && !requirements.is_sorted() {
+            requirements.sort_unstable();
+        }
 
         // Determine which lowered machines in this form are rewritable private
         // checked bodies within the writable root package.
@@ -1187,7 +1263,9 @@ fn analyze_machine_clauses(
                     let mut local: Vec<CrashCause> =
                         m.contract.crash_routes.iter().map(|b| b.cause).collect();
                     if local.len() > 1 {
-                        local.sort_unstable();
+                        if !local.is_sorted() {
+                            local.sort_unstable();
+                        }
                         local.dedup();
                     }
                     local
@@ -1585,13 +1663,28 @@ fn analyze_machine_clauses(
                 continue;
             };
             let key = symbol_key(sym);
-            let entry = match accum.binary_search_by_key(&key, |&(k, _)| k) {
-                Ok(pos) => &mut accum[pos].1,
-                Err(pos) => {
-                    accum.insert(pos, (key, MachineRewriteAccum::default()));
-                    &mut accum[pos].1
+            let pos = if let Some(&(last_key, _)) = accum.last() {
+                match last_key.cmp(&key) {
+                    std::cmp::Ordering::Less => {
+                        accum.push((key, MachineRewriteAccum::default()));
+                        accum.len() - 1
+                    }
+                    std::cmp::Ordering::Equal => accum.len() - 1,
+                    std::cmp::Ordering::Greater => {
+                        match accum[..accum.len() - 1].binary_search_by_key(&key, |&(k, _)| k) {
+                            Ok(pos) => pos,
+                            Err(pos) => {
+                                accum.insert(pos, (key, MachineRewriteAccum::default()));
+                                pos
+                            }
+                        }
+                    }
                 }
+            } else {
+                accum.push((key, MachineRewriteAccum::default()));
+                0
             };
+            let entry = &mut accum[pos].1;
             entry.symbol = Some(sym);
             entry.seen_forms += 1;
             entry.checked_in_generic_form |= is_generic_form;

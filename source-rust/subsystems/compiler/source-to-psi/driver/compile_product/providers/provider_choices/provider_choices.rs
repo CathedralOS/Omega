@@ -485,8 +485,12 @@ pub(crate) fn prepare_in_scope(
         .filter(|row| matches!(row.kind, SourceSubjectKind::Trait))
         .map(|row| row.slot)
         .collect::<Vec<_>>();
-    subjects.sort_unstable();
-    subjects.dedup();
+    if subjects.len() > 1 {
+        if !subjects.is_sorted() {
+            subjects.sort_unstable();
+        }
+        subjects.dedup();
+    }
     let mut providers = Vec::new();
     for provider in typed.conformances() {
         if !context.contains(provider.symbol)
@@ -610,12 +614,16 @@ pub(crate) fn prepare_in_scope(
         .iter()
         .map(|row| row.slot.clone())
         .collect::<Vec<_>>();
-    available.sort_unstable();
-    available.dedup();
+    if available.len() > 1 {
+        if !available.is_sorted() {
+            available.sort_unstable();
+        }
+        available.dedup();
+    }
     let mut selections = Vec::new();
     let mut roots = Vec::new();
     let mut applications = Vec::new();
-    let mut seen_targets = Vec::new();
+    let mut seen_targets: Vec<&str> = Vec::new();
     // A deployment runs only its requested targets. The source checker still
     // needs each provider application that the Build names for another target.
     let declared_targets = defaults
@@ -623,9 +631,19 @@ pub(crate) fn prepare_in_scope(
         .chain(&overrides)
         .filter_map(|row| row.target.as_deref());
     for target in targets.iter().copied().chain(declared_targets) {
-        match seen_targets.binary_search(&target) {
-            Ok(_) => continue,
-            Err(index) => seen_targets.insert(index, target),
+        if let Some(&last) = seen_targets.last() {
+            match last.cmp(target) {
+                std::cmp::Ordering::Less => seen_targets.push(target),
+                std::cmp::Ordering::Equal => continue,
+                std::cmp::Ordering::Greater => {
+                    match seen_targets[..seen_targets.len() - 1].binary_search(&target) {
+                        Ok(_) => continue,
+                        Err(index) => seen_targets.insert(index, target),
+                    }
+                }
+            }
+        } else {
+            seen_targets.push(target);
         }
         let applies = |row: &&SourceDeclaration<'_>| {
             row.target
@@ -638,8 +656,12 @@ pub(crate) fn prepare_in_scope(
             .filter(applies)
             .flat_map(|row| row.slots(&available))
             .collect::<Vec<_>>();
-        slots.sort_unstable();
-        slots.dedup();
+        if slots.len() > 1 {
+            if !slots.is_sorted() {
+                slots.sort_unstable();
+            }
+            slots.dedup();
+        }
         let mut selected_candidates = Vec::<usize>::new();
         for slot in slots {
             let declarations = defaults
@@ -739,7 +761,7 @@ pub(crate) fn prepare_in_scope(
                 }
                 SourceSubjectKind::Trait => {}
             }
-            if !available.contains(&slot) {
+            if available.binary_search(&slot).is_err() {
                 return Err(diagnostic(
                     DriverRefusalKind::ProviderSelectionInvalid,
                     format!("source provider selection for {target}: UnknownSlot"),
@@ -803,8 +825,12 @@ pub(crate) fn prepare_in_scope(
             include_calling_application(source, &candidate.scope, &mut applications)?;
         }
     }
-    roots.sort_unstable_by_key(|symbol| key(*symbol));
-    roots.dedup();
+    if roots.len() > 1 {
+        if !roots.is_sorted_by_key(|symbol| key(*symbol)) {
+            roots.sort_unstable_by_key(|symbol| key(*symbol));
+        }
+        roots.dedup();
+    }
     Ok(PreparedProviderChoices {
         selections,
         declaration_roots: roots,
