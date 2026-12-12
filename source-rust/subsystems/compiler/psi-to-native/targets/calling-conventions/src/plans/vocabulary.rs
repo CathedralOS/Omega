@@ -697,6 +697,22 @@ pub struct CallPlan {
 }
 
 impl CallPlan {
+    /// A private plan is distinguishable only when it actually uses a
+    /// placement outside the target ABI. Borrowed pointers have no copy.
+    pub fn uses_direct_only_inputs(&self) -> bool {
+        self.uses_extended_aarch64_inputs()
+            || (self.policy == CallingPolicy::SystemVAMD64
+                && self.parameters.iter().any(|parameter| {
+                    matches!(
+                        parameter.locations.as_slice(),
+                        [ValueLocation::Indirect {
+                            copy_stack_byte_offset: Some(_),
+                            ..
+                        }]
+                    )
+                }))
+    }
+
     pub fn uses_extended_aarch64_inputs(&self) -> bool {
         self.policy.is_aapcs64()
             && self
