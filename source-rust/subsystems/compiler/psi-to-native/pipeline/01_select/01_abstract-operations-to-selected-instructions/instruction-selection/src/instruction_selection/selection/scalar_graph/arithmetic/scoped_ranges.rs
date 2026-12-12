@@ -411,25 +411,20 @@ impl ScopedValueRanges {
         }
         .decisions(&analysis, cond_defs);
 
-        let mut edge_refinements: Vec<Vec<(ValueId, ValueRange)>> = if any_edge_guard {
-            vec![Vec::new(); total_edges]
+        let mut edge_refinements: Vec<InlineRefinements> = if any_edge_guard {
+            vec![InlineRefinements::Empty; total_edges]
         } else {
             Vec::new()
         };
-        let mut edge_param_ranges: Vec<Vec<(ValueId, ValueRange)>> = if edge_bindings.is_empty() {
-            Vec::new()
-        } else {
-            vec![Vec::new(); total_edges]
-        };
+        let mut edge_binding_ranges: Vec<Option<ValueRange>> = vec![None; edge_bindings.len()];
 
-        let mut block_refinements: Vec<Vec<(ValueId, ValueRange)>> = if any_edge_guard {
-            vec![Vec::new(); num_blocks]
+        let mut block_refinements: Vec<InlineRefinements> = if any_edge_guard {
+            vec![InlineRefinements::Empty; num_blocks]
         } else {
             Vec::new()
         };
         let mut visited_block = vec![false; num_blocks];
         let mut refined_scratch: Vec<(ValueId, ValueRange)> = Vec::new();
-        let mut param_vals_scratch: Vec<(ValueId, ValueRange)> = Vec::new();
         let mut next_refinements_scratch: Vec<(ValueId, ValueRange)> = Vec::new();
 
         // Phase 1: Forward fixpoint with widening on loop headers.
@@ -455,9 +450,11 @@ impl ScopedValueRanges {
                         b_idx,
                         block,
                         incoming_slice,
+                        &outgoing_edges,
+                        &edge_bindings,
                         &visited_block,
                         &edge_refinements,
-                        &edge_param_ranges,
+                        &edge_binding_ranges,
                         &value_slots,
                         &mut def_slots,
                         current_refinements,
@@ -470,7 +467,7 @@ impl ScopedValueRanges {
                 }
 
                 let block_ref_slice: &[(ValueId, ValueRange)] = if any_edge_guard {
-                    &block_refinements[b_idx]
+                    block_refinements[b_idx].as_slice()
                 } else {
                     &[]
                 };
@@ -505,13 +502,8 @@ impl ScopedValueRanges {
                         } else {
                             &mut []
                         },
-                        if !edge_bindings.is_empty() {
-                            &mut edge_param_ranges[edge_start..edge_end]
-                        } else {
-                            &mut []
-                        },
+                        &mut edge_binding_ranges,
                         &mut refined_scratch,
-                        &mut param_vals_scratch,
                     )
                 {
                     changed = true;
@@ -558,9 +550,11 @@ impl ScopedValueRanges {
                         b_idx,
                         block,
                         incoming_slice,
+                        &outgoing_edges,
+                        &edge_bindings,
                         &visited_block,
                         &edge_refinements,
-                        &edge_param_ranges,
+                        &edge_binding_ranges,
                         &value_slots,
                         &mut def_slots,
                         current_refinements,
@@ -570,7 +564,7 @@ impl ScopedValueRanges {
                     );
                 }
                 let block_ref_slice: &[(ValueId, ValueRange)] = if any_edge_guard {
-                    &block_refinements[b_idx]
+                    block_refinements[b_idx].as_slice()
                 } else {
                     &[]
                 };
@@ -602,13 +596,8 @@ impl ScopedValueRanges {
                         } else {
                             &mut []
                         },
-                        if !edge_bindings.is_empty() {
-                            &mut edge_param_ranges[edge_start..edge_end]
-                        } else {
-                            &mut []
-                        },
+                        &mut edge_binding_ranges,
                         &mut refined_scratch,
-                        &mut param_vals_scratch,
                     );
                 }
             }
@@ -632,9 +621,11 @@ impl ScopedValueRanges {
                             b_idx,
                             block,
                             incoming_slice,
+                            &outgoing_edges,
+                            &edge_bindings,
                             &visited_block,
                             &edge_refinements,
-                            &edge_param_ranges,
+                            &edge_binding_ranges,
                             &value_slots,
                             &mut def_slots,
                             current_refinements,
@@ -646,7 +637,7 @@ impl ScopedValueRanges {
                         }
                     }
                     let block_ref_slice: &[(ValueId, ValueRange)] = if any_edge_guard {
-                        &block_refinements[b_idx]
+                        block_refinements[b_idx].as_slice()
                     } else {
                         &[]
                     };
@@ -678,13 +669,8 @@ impl ScopedValueRanges {
                             } else {
                                 &mut []
                             },
-                            if !edge_bindings.is_empty() {
-                                &mut edge_param_ranges[edge_start..edge_end]
-                            } else {
-                                &mut []
-                            },
+                            &mut edge_binding_ranges,
                             &mut refined_scratch,
-                            &mut param_vals_scratch,
                         )
                     {
                         changed = true;
@@ -717,7 +703,7 @@ impl ScopedValueRanges {
                 let mut op_blocks = Vec::with_capacity(refined_op_count);
                 refinement_offsets.push(0);
                 for (block_idx, block) in source.blocks.iter().enumerate() {
-                    let entries = &block_refinements[block_idx];
+                    let entries = block_refinements[block_idx].as_slice();
                     if !entries.is_empty() {
                         refinement_entries.extend_from_slice(entries);
                         for inst in &block.instructions {
@@ -867,6 +853,77 @@ fn lookup_effective(
     lookup_def(value_slots, def_slots, value)
 }
 
+#[derive(Clone, Default)]
+enum InlineRefinements {
+    #[default]
+    Empty,
+    One((ValueId, ValueRange)),
+    Two([(ValueId, ValueRange); 2]),
+    // Boxing the rarely-spilled Vec keeps the inline enum compact for 0/1/2-entry edges.
+    #[allow(clippy::box_collection)]
+    Spill(Box<Vec<(ValueId, ValueRange)>>),
+}
+
+impl InlineRefinements {
+    fn as_slice(&self) -> &[(ValueId, ValueRange)] {
+        match self {
+            Self::Empty => &[],
+            Self::One(entry) => std::slice::from_ref(entry),
+            Self::Two(entries) => entries.as_slice(),
+            Self::Spill(entries) => entries.as_slice(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn clear(&mut self) {
+        if let Self::Spill(entries) = self {
+            entries.clear();
+        } else {
+            *self = Self::Empty;
+        }
+    }
+
+    fn replace_from_slice(&mut self, next: &[(ValueId, ValueRange)]) -> bool {
+        if self.as_slice() == next {
+            return false;
+        }
+        match next {
+            [] => self.clear(),
+            &[first] => {
+                if let Self::Spill(entries) = self {
+                    entries.clear();
+                    entries.push(first);
+                } else {
+                    *self = Self::One(first);
+                }
+            }
+            &[first, second] => {
+                if let Self::Spill(entries) = self {
+                    entries.clear();
+                    entries.extend_from_slice(&[first, second]);
+                } else {
+                    *self = Self::Two([first, second]);
+                }
+            }
+            _ => match self {
+                Self::Spill(entries) => {
+                    entries.clear();
+                    entries.extend_from_slice(next);
+                }
+                _ => *self = Self::Spill(Box::new(next.to_vec())),
+            },
+        }
+        true
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_outgoing_edges(
     outgoing: &[OutgoingEdge],
@@ -875,14 +932,13 @@ fn update_outgoing_edges(
     guards: &GuardComparisons,
     value_slots: &ValueSlotTable,
     def_slots: &[Option<ValueRange>],
-    edge_refinements: &mut [Vec<(ValueId, ValueRange)>],
-    edge_param_ranges: &mut [Vec<(ValueId, ValueRange)>],
+    edge_refinements: &mut [InlineRefinements],
+    edge_binding_ranges: &mut [Option<ValueRange>],
     refined_scratch: &mut Vec<(ValueId, ValueRange)>,
-    param_vals_scratch: &mut Vec<(ValueId, ValueRange)>,
 ) -> bool {
     let mut changed = false;
     let track_refinements = !edge_refinements.is_empty();
-    let track_params = !edge_param_ranges.is_empty();
+    let track_params = !edge_binding_ranges.is_empty();
     for (edge_idx, edge) in outgoing.iter().enumerate() {
         let active_refinements: &[(ValueId, ValueRange)] = if track_refinements {
             refined_scratch.clear();
@@ -895,29 +951,21 @@ fn update_outgoing_edges(
                         .is_none_or(|base| r.min > base.min || r.max < base.max)
                 });
             }
-            if edge_refinements[edge_idx] != *refined_scratch {
-                edge_refinements[edge_idx].clear();
-                edge_refinements[edge_idx].extend_from_slice(refined_scratch);
+            if edge_refinements[edge_idx].replace_from_slice(refined_scratch) {
                 changed = true;
             }
-            &edge_refinements[edge_idx]
+            edge_refinements[edge_idx].as_slice()
         } else {
             &[]
         };
         if track_params {
-            let bindings = &edge_bindings[edge.binding_start..edge.binding_end];
-            param_vals_scratch.clear();
-            for &(param, arg) in bindings {
-                if let Some(arg_range) =
-                    lookup_effective(arg, active_refinements, value_slots, def_slots)
-                {
-                    param_vals_scratch.push((param, arg_range));
+            for binding_slot in edge.binding_start..edge.binding_end {
+                let (_, arg) = edge_bindings[binding_slot];
+                let next_range = lookup_effective(arg, active_refinements, value_slots, def_slots);
+                if edge_binding_ranges[binding_slot] != next_range {
+                    edge_binding_ranges[binding_slot] = next_range;
+                    changed = true;
                 }
-            }
-            if edge_param_ranges[edge_idx] != *param_vals_scratch {
-                edge_param_ranges[edge_idx].clear();
-                edge_param_ranges[edge_idx].extend_from_slice(param_vals_scratch);
-                changed = true;
             }
         }
     }
@@ -1023,12 +1071,14 @@ fn join_block_entry(
     _b_idx: usize,
     block: &legalized_operations::LegalizedScalarBlock,
     incoming: &[(usize, usize)],
+    outgoing_edges: &[OutgoingEdge],
+    edge_bindings: &[(ValueId, ValueId)],
     visited_block: &[bool],
-    edge_refinements: &[Vec<(ValueId, ValueRange)>],
-    edge_param_ranges: &[Vec<(ValueId, ValueRange)>],
+    edge_refinements: &[InlineRefinements],
+    edge_binding_ranges: &[Option<ValueRange>],
     value_slots: &ValueSlotTable,
     def_slots: &mut [Option<ValueRange>],
-    current_refinements: Option<&mut Vec<(ValueId, ValueRange)>>,
+    current_refinements: Option<&mut InlineRefinements>,
     next_refinements: &mut Vec<(ValueId, ValueRange)>,
     widen_here: bool,
     narrow_only: bool,
@@ -1037,7 +1087,7 @@ fn join_block_entry(
 
     // 1. Join block parameters (SSA phis) across all visited incoming edges
     //    using sound convex hull (`ValueRange::union`).
-    for param in &block.parameters {
+    for (param_index, param) in block.parameters.iter().enumerate() {
         let Some(slot) = value_slots.slot_of(param.value) else {
             continue;
         };
@@ -1050,9 +1100,20 @@ fn join_block_entry(
                 continue;
             }
             saw_visited_edge = true;
-            if let Some(&(_, arg_range)) = edge_param_ranges
-                .get(flat_edge)
-                .and_then(|ranges| ranges.iter().find(|(p, _)| *p == param.value))
+            let edge = &outgoing_edges[flat_edge];
+            let bindings = &edge_bindings[edge.binding_start..edge.binding_end];
+            let binding_pos = if bindings
+                .get(param_index)
+                .is_some_and(|&(bound_param, _)| bound_param == param.value)
+            {
+                Some(param_index)
+            } else {
+                bindings
+                    .iter()
+                    .position(|&(bound_param, _)| bound_param == param.value)
+            };
+            if let Some(pos) = binding_pos
+                && let Some(arg_range) = edge_binding_ranges[edge.binding_start + pos]
             {
                 joined = Some(match joined {
                     Some(acc) => acc.union(arg_range),
@@ -1143,10 +1204,11 @@ fn join_block_entry(
             {
                 continue;
             }
+            let current_slice = current_refinements.as_slice();
             if widen_here
-                && let Ok(prev_idx) = current_refinements.binary_search_by_key(&val, |(id, _)| *id)
+                && let Ok(prev_idx) = current_slice.binary_search_by_key(&val, |(id, _)| *id)
             {
-                let prev = current_refinements[prev_idx].1;
+                let prev = current_slice[prev_idx].1;
                 if joined.min < prev.min || joined.max > prev.max {
                     // Growing refinement on a loop header: widen immediately
                     // to `def_slots` (drop the refinement).
@@ -1157,9 +1219,7 @@ fn join_block_entry(
         }
     }
 
-    if *current_refinements != *next_refinements {
-        current_refinements.clear();
-        current_refinements.extend_from_slice(next_refinements);
+    if current_refinements.replace_from_slice(next_refinements) {
         changed = true;
     }
 
