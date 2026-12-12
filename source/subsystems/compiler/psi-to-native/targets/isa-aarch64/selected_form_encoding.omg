@@ -586,6 +586,28 @@ public machine encode_frame_ldst_bytes(
 
 // Single-pass normalized foreign-call callback encoding + fixup derivation
 // mirroring `calls/normalized_foreign_call/normalized_foreign_call.rs`.
+machine push_extra_stores_word_loop(
+    out: @mutable [u8],
+    pos: u64,
+    store_w: u32,
+    rem: u8
+) -> |io|::AppendBytesResult
+    requires pos <= out.length
+    ensures result.next_len <= out.length
+    terminates by rem
+{
+    transition rem > 0u8 {
+        true -> {
+            let r: |io|::AppendBytesResult = push_word_le(out, pos, store_w);
+            match r.ok {
+                true -> push_extra_stores_word_loop(out, r.next_len, store_w, rem - 1u8),
+                _ -> r
+            }
+        },
+        _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
+    }
+}
+
 machine push_extra_stores_loop(
     out: @mutable [u8],
     pos: u64,
@@ -594,18 +616,13 @@ machine push_extra_stores_loop(
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && root_reg < 32u8
     ensures result.next_len <= out.length
-    terminates by rem
 {
-    transition rem > 0u8 {
-        true -> {
+    match rem == 0u8 {
+        true -> |io|::AppendBytesResult { ok: true, next_len: pos },
+        _ -> {
             let store_w: u32 = word_ldst_imm(4177526784u32, 16u8, root_reg, 0u32); // str x16, [xroot]
-            let r: |io|::AppendBytesResult = push_word_le(out, pos, store_w);
-            match r.ok {
-                true -> push_extra_stores_loop(out, r.next_len, root_reg, rem - 1u8),
-                _ -> r
-            }
-        },
-        _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
+            push_extra_stores_word_loop(out, pos, store_w, rem)
+        }
     }
 }
 

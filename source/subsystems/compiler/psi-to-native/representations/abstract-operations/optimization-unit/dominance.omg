@@ -36,33 +36,39 @@ public data DomLookup [copy] {
     position: u64;
 }
 
-machine find_block_pos_loop(
+machine find_block_pos_span(
     blocks: @[u64],
     count: u64,
     target: u64,
     lo: u64,
-    hi: u64,
-    rem: u64
+    span: u64
 ) -> DomLookup
-    requires lo <= hi && hi <= count && count <=
-    blocks.length
+    requires count <=
+    blocks.length && lo <= count && span <= count - lo
     ensures !result.found || result.position < count
-    terminates by rem
+    terminates by span
 {
-    transition lo < hi && rem > 0u64 {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let val: u64 = blocks[mid];
-            match val == target {
-                true -> DomLookup { found: true, position: mid },
-                _ ->
-                    match val < target {
-                        true -> find_block_pos_loop(blocks, count, target, mid + 1u64, hi, rem - 1u64),
-                        _ -> find_block_pos_loop(blocks, count, target, lo, mid, rem - 1u64)
+    transition span == 0u64 {
+        true -> DomLookup { found: false, position: 0u64 },
+        _ -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < count - lo {
+                false -> DomLookup { found: false, position: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let val: u64 = blocks[mid];
+                    match val == target {
+                        true -> DomLookup { found: true, position: mid },
+                        _ ->
+                            match val < target {
+                                true -> find_block_pos_span(blocks, count, target, mid + 1u64, span_m1 - half),
+                                _ -> find_block_pos_span(blocks, count, target, lo, half)
+                            }
                     }
+                }
             }
-        },
-        _ -> DomLookup { found: false, position: 0u64 }
+        }
     }
 }
 
@@ -75,7 +81,14 @@ machine find_block_pos(
     blocks.length
     ensures !result.found || result.position < count
 {
-    find_block_pos_loop(blocks, count, target, 0u64, count, count)
+    match count == 0u64 {
+        true -> DomLookup { found: false, position: 0u64 },
+        _ ->
+            match target < count && blocks[target] == target {
+                true -> DomLookup { found: true, position: target },
+                _ -> find_block_pos_span(blocks, count, target, 0u64, count)
+            }
+    }
 }
 
 machine check_blocks_sorted_loop(
@@ -450,19 +463,18 @@ machine dfs_all_roots(
 machine reverse_order_loop(
     scratch: @mutable DomScratch,
     left: u64,
-    right: u64,
-    steps: u64
+    right: u64
 )
     requires left <= right && right < MAX_DOM_BLOCKS
-    terminates by steps
+    terminates by right - left
 {
-    transition left < right && steps > 0u64 {
+    transition left < right {
         true -> {
             let tmp: u64 = scratch.order[left];
             scratch.order[left] = scratch.order[right];
             scratch.order[right] = tmp;
             match left + 1u64 < right {
-                true -> reverse_order_loop(scratch, left + 1u64, right - 1u64, steps - 1u64),
+                true -> reverse_order_loop(scratch, left + 1u64, right - 1u64),
                 _ -> {
                 }
             }
@@ -871,7 +883,7 @@ public machine dom_solve(
                     let finished: u64 = dfs_all_roots(n, 0u64, fin0, scratch);
                     match finished > 1u64 && finished <= MAX_DOM_BLOCKS {
                         true -> {
-                            reverse_order_loop(scratch, 0u64, finished - 1u64, finished);
+                            reverse_order_loop(scratch, 0u64, finished - 1u64);
                         },
                         _ -> {
                         }
@@ -920,20 +932,27 @@ public machine dom_contains(
     let wc: u64 = sets.word_count;
     match n > 0u64 && n <= MAX_DOM_BLOCKS && wc > 0u64 && wc <= MAX_DOM_WORDS {
         true -> {
-            let blocks_copy: [u64; 128] = sets.blocks;
-            let t_res: DomLookup = find_block_pos(@blocks_copy[..], n, target_block);
-            let c_res: DomLookup = find_block_pos(@blocks_copy[..], n, candidate_dom);
-            match t_res.found && c_res.found {
+            let t_res: DomLookup = find_block_pos(@sets.blocks[..], n, target_block);
+            match t_res.found {
+                false -> false,
                 true -> {
-                    let word_idx: u64 = c_res.position / 64u64;
-                    let bit_idx: u64 = c_res.position % 64u64;
-                    let flat_idx: u64 = t_res.position * wc + word_idx;
-                    match word_idx < wc && flat_idx < MAX_DOM_MATRIX_WORDS {
-                        true -> (sets.rows[flat_idx] & word_bit(bit_idx)) != 0u64,
+                    let c_res: DomLookup = match candidate_dom == target_block {
+                        true -> t_res,
+                        _ -> find_block_pos(@sets.blocks[..], n, candidate_dom)
+                    };
+                    match c_res.found {
+                        true -> {
+                            let word_idx: u64 = c_res.position / 64u64;
+                            let bit_idx: u64 = c_res.position % 64u64;
+                            let flat_idx: u64 = t_res.position * wc + word_idx;
+                            match word_idx < wc && flat_idx < MAX_DOM_MATRIX_WORDS {
+                                true -> (sets.rows[flat_idx] & word_bit(bit_idx)) != 0u64,
+                                _ -> false
+                            }
+                        },
                         _ -> false
                     }
-                },
-                _ -> false
+                }
             }
         },
         _ -> false
