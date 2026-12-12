@@ -186,15 +186,15 @@ machine capture_bfs_loop(
     queue: @mutable [u64],
     q_head: u64,
     q_tail: u64,
-    fuel: u64
+    max_steps: u64
 ) -> u8
     requires versions.length == steps.length
     requires queued.length == steps.length
     requires q_head <= q_tail
     requires q_tail <= queue.length
-    terminates by fuel
+    terminates by queue.length - q_head
 {
-    transition (q_head == q_tail || fuel == 0u64) {
+    transition (q_head == q_tail || q_head >= max_steps) {
         true -> VER_OK_TRUE,
         false -> {
             let cur: u64 = queue[q_head];
@@ -240,7 +240,7 @@ machine capture_bfs_loop(
                                                 queue,
                                                 q_head + 1u64,
                                                 next_tail,
-                                                fuel - 1u64
+                                                max_steps
                                             ),
                                         false -> VER_ERR_INVALID_FLOW
                                     }
@@ -348,15 +348,15 @@ machine version_bfs_loop(
     queue: @mutable [u64],
     q_head: u64,
     q_tail: u64,
-    fuel: u64
+    max_steps: u64
 ) -> u8
     requires versions.length == steps.length
     requires queued.length == steps.length
     requires q_head <= q_tail
     requires q_tail <= queue.length
-    terminates by fuel
+    terminates by queue.length - q_head
 {
-    transition (q_head == q_tail || fuel == 0u64) {
+    transition (q_head == q_tail || q_head >= max_steps) {
         true -> VER_OK_TRUE,
         false -> {
             let cur: u64 = queue[q_head];
@@ -379,18 +379,7 @@ machine version_bfs_loop(
                                     let next_tail: u64 = propagate_version_edges_loop(edges, e_start, e_start + e_len, after, versions, queued, queue, q_tail);
                                     transition (q_head + 1u64 <= next_tail) {
                                         true ->
-                                            version_bfs_loop(
-                                                steps,
-                                                edges,
-                                                start_kind,
-                                                start_step,
-                                                versions,
-                                                queued,
-                                                queue,
-                                                q_head + 1u64,
-                                                next_tail,
-                                                fuel - 1u64
-                                            ),
+                                            version_bfs_loop(steps, edges, start_kind, start_step, versions, queued, queue, q_head + 1u64, next_tail, max_steps),
                                         false -> VER_ERR_INVALID_FLOW
                                     }
                                 }

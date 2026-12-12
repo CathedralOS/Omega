@@ -141,7 +141,18 @@ public machine check_owned_shape(
                     state [ridx] = 1u8;
                     stack_idx[0u64] = ridx;
                     stack_cur[0u64] = 0u64;
-                    owned_shape_dfs(types, fields_pool, shared_byte_slots, @mutable state [..], @mutable stack_idx[..], @mutable stack_cur[..], 1u64, 128u64)
+                    let total_edges: u64 = count_shape_edges(types, 0u64, 0u64);
+                    owned_shape_dfs(
+                        types,
+                        fields_pool,
+                        shared_byte_slots,
+                        @mutable state [..],
+                        @mutable stack_idx[..],
+                        @mutable stack_cur[..],
+                        1u64,
+                        types.length - 1u64,
+                        total_edges
+                    )
                 }
             }
         }
@@ -219,7 +230,17 @@ public machine check_owned_plain_referent_shape(
                     state [ridx] = 1u8;
                     stack_idx[0u64] = ridx;
                     stack_cur[0u64] = 0u64;
-                    plain_referent_dfs(types, fields_pool, @mutable state [..], @mutable stack_idx[..], @mutable stack_cur[..], 1u64, 128u64)
+                    let total_edges: u64 = count_shape_edges(types, 0u64, 0u64);
+                    plain_referent_dfs(
+                        types,
+                        fields_pool,
+                        @mutable state [..],
+                        @mutable stack_idx[..],
+                        @mutable stack_cur[..],
+                        1u64,
+                        types.length - 1u64,
+                        total_edges
+                    )
                 }
             }
         }
@@ -240,6 +261,32 @@ public machine classify_transfer_membership_gap(
     claim_loop(domains, req_edges, claimed_domains, supplied_domains, out_routed, 0u64, 0u64)
 }
 
+machine count_shape_edges(
+    types: @[ShapeType],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires types.length <= MAX_TYPES && idx <= types.length && acc <= idx * 1024u64
+    ensures result <= 16384u64
+    terminates by types.length - idx
+{
+    match idx == types.length {
+        true -> acc,
+        _ -> {
+            let t: ShapeType = types[idx];
+            let edges: u64 = match t.shape == SHAPE_FIXED_ARRAY || t.shape == SHAPE_REFERENCE || t.shape == SHAPE_ELEMENT_VIEW {
+                true -> 1u64,
+                _ ->
+                    match t.fields_len <= 1024u64 {
+                        true -> t.fields_len,
+                        _ -> 1024u64
+                    }
+            };
+            count_shape_edges(types, idx + 1u64, acc + edges)
+        }
+    }
+}
+
 machine owned_shape_dfs(
     types: @[ShapeType],
     fields_pool: @[ShapeField],
@@ -248,12 +295,13 @@ machine owned_shape_dfs(
     stack_idx: @mutable [u64],
     stack_cur: @mutable [u64],
     sp: u64,
-    fuel: u64
+    rem_white: u64,
+    rem_edges: u64
 ) -> bool
-    terminates by fuel
+    requires sp <= MAX_TYPES && rem_white <= MAX_TYPES && rem_edges <= 16384u64
+    terminates by 2u64 * rem_white + rem_edges + sp
 {
-    match fuel == 0u64 || sp == 0u64 || types.length > MAX_TYPES || state.length < MAX_TYPES || stack_idx.length < MAX_TYPES || stack_cur.length < MAX_TYPES
-            || sp > MAX_TYPES {
+    match sp == 0u64 || types.length > MAX_TYPES || state.length < MAX_TYPES || stack_idx.length < MAX_TYPES || stack_cur.length < MAX_TYPES {
         true -> sp == 0u64,
         _ -> {
             let tidx: u64 = stack_idx[sp - 1u64];
@@ -275,14 +323,34 @@ machine owned_shape_dfs(
                                                 false -> false,
                                                 _ -> {
                                                     state [tidx] = 2u8;
-                                                    owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                    owned_shape_dfs(
+                                                        types,
+                                                        fields_pool,
+                                                        shared_byte_slots,
+                                                        state,
+                                                        stack_idx,
+                                                        stack_cur,
+                                                        sp - 1u64,
+                                                        rem_white,
+                                                        rem_edges
+                                                    )
                                                 }
                                             },
                                         _ ->
                                             match t.shape == SHAPE_OWNED_LEAF || t.shape == SHAPE_OPAQUE || t.shape == SHAPE_BYTES_OWNED {
                                                 true -> {
                                                     state [tidx] = 2u8;
-                                                    owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                    owned_shape_dfs(
+                                                        types,
+                                                        fields_pool,
+                                                        shared_byte_slots,
+                                                        state,
+                                                        stack_idx,
+                                                        stack_cur,
+                                                        sp - 1u64,
+                                                        rem_white,
+                                                        rem_edges
+                                                    )
                                                 },
                                                 _ ->
                                                     match t.shape == SHAPE_FIXED_ARRAY {
@@ -298,33 +366,21 @@ machine owned_shape_dfs(
                                                                         stack_idx,
                                                                         stack_cur,
                                                                         sp - 1u64,
-                                                                        fuel - 1u64
+                                                                        rem_white,
+                                                                        rem_edges
                                                                     )
                                                                 },
-                                                                _ -> {
-                                                                    stack_cur[sp - 1u64] = 1u64;
-                                                                    let cidx: u64 = find_shape_type(types, t.child_type, 0u64);
-                                                                    match cidx >= types.length || state [cidx] == 1u8 {
-                                                                        true -> false,
-                                                                        _ ->
-                                                                            match state [cidx] == 2u8 {
-                                                                                true ->
-                                                                                    owned_shape_dfs(
-                                                                                        types,
-                                                                                        fields_pool,
-                                                                                        shared_byte_slots,
-                                                                                        state,
-                                                                                        stack_idx,
-                                                                                        stack_cur,
-                                                                                        sp,
-                                                                                        fuel - 1u64
-                                                                                    ),
+                                                                _ ->
+                                                                    match rem_edges > 0u64 {
+                                                                        false -> false,
+                                                                        _ -> {
+                                                                            stack_cur[sp - 1u64] = 1u64;
+                                                                            let cidx: u64 = find_shape_type(types, t.child_type, 0u64);
+                                                                            match cidx >= types.length || state [cidx] == 1u8 {
+                                                                                true -> false,
                                                                                 _ ->
-                                                                                    match sp < MAX_TYPES {
-                                                                                        true -> {
-                                                                                            state [cidx] = 1u8;
-                                                                                            stack_idx[sp] = cidx;
-                                                                                            stack_cur[sp] = 0u64;
+                                                                                    match state [cidx] == 2u8 {
+                                                                                        true ->
                                                                                             owned_shape_dfs(
                                                                                                 types,
                                                                                                 fields_pool,
@@ -332,15 +388,34 @@ machine owned_shape_dfs(
                                                                                                 state,
                                                                                                 stack_idx,
                                                                                                 stack_cur,
-                                                                                                sp + 1u64,
-                                                                                                fuel - 1u64
-                                                                                            )
-                                                                                        },
-                                                                                        _ -> false
+                                                                                                sp,
+                                                                                                rem_white,
+                                                                                                rem_edges - 1u64
+                                                                                            ),
+                                                                                        _ ->
+                                                                                            match sp < MAX_TYPES && rem_white > 0u64 {
+                                                                                                true -> {
+                                                                                                    state [cidx] = 1u8;
+                                                                                                    stack_idx[sp] = cidx;
+                                                                                                    stack_cur[sp] = 0u64;
+                                                                                                    owned_shape_dfs(
+                                                                                                        types,
+                                                                                                        fields_pool,
+                                                                                                        shared_byte_slots,
+                                                                                                        state,
+                                                                                                        stack_idx,
+                                                                                                        stack_cur,
+                                                                                                        sp + 1u64,
+                                                                                                        rem_white - 1u64,
+                                                                                                        rem_edges - 1u64
+                                                                                                    )
+                                                                                                },
+                                                                                                _ -> false
+                                                                                            }
                                                                                     }
                                                                             }
+                                                                        }
                                                                     }
-                                                                }
                                                             },
                                                         _ ->
                                                             // SHAPE_RECORD_OR_SUM
@@ -355,71 +430,65 @@ machine owned_shape_dfs(
                                                                         stack_idx,
                                                                         stack_cur,
                                                                         sp - 1u64,
-                                                                        fuel - 1u64
+                                                                        rem_white,
+                                                                        rem_edges
                                                                     )
                                                                 },
-                                                                _ -> {
-                                                                    stack_cur[sp - 1u64] = cur + 1u64;
-                                                                    match t.fields_start <= fields_pool.length && cur < fields_pool.length - t.fields_start {
+                                                                _ ->
+                                                                    match rem_edges > 0u64 {
                                                                         false -> false,
                                                                         _ -> {
-                                                                            let f: ShapeField = fields_pool[t.fields_start + cur];
-                                                                            match f.is_erased_relevance {
-                                                                                true ->
-                                                                                    match f.kind == FIELD_ERASED {
+                                                                            stack_cur[sp - 1u64] = cur + 1u64;
+                                                                            match t.fields_start <= fields_pool.length && cur < fields_pool.length - t.fields_start {
+                                                                                false -> false,
+                                                                                _ -> {
+                                                                                    let f: ShapeField = fields_pool[t.fields_start + cur];
+                                                                                    match f.is_erased_relevance {
                                                                                         true ->
-                                                                                            owned_shape_dfs(
-                                                                                                types,
-                                                                                                fields_pool,
-                                                                                                shared_byte_slots,
-                                                                                                state,
-                                                                                                stack_idx,
-                                                                                                stack_cur,
-                                                                                                sp,
-                                                                                                fuel - 1u64
-                                                                                            ),
-                                                                                        _ -> false
-                                                                                    },
-                                                                                _ ->
-                                                                                    match f.kind == FIELD_SCALAR || f.kind == FIELD_BYTES_OWNED
-                                                                                            || (f.kind == FIELD_BYTES_SHARED_VIEW && shared_byte_slots) {
-                                                                                        true ->
-                                                                                            owned_shape_dfs(
-                                                                                                types,
-                                                                                                fields_pool,
-                                                                                                shared_byte_slots,
-                                                                                                state,
-                                                                                                stack_idx,
-                                                                                                stack_cur,
-                                                                                                sp,
-                                                                                                fuel - 1u64
-                                                                                            ),
+                                                                                            match f.kind == FIELD_ERASED {
+                                                                                                true ->
+                                                                                                    owned_shape_dfs(
+                                                                                                        types,
+                                                                                                        fields_pool,
+                                                                                                        shared_byte_slots,
+                                                                                                        state,
+                                                                                                        stack_idx,
+                                                                                                        stack_cur,
+                                                                                                        sp,
+                                                                                                        rem_white,
+                                                                                                        rem_edges - 1u64
+                                                                                                    ),
+                                                                                                _ -> false
+                                                                                            },
                                                                                         _ ->
-                                                                                            match f.kind == FIELD_STRUCTURAL {
-                                                                                                false -> false,
-                                                                                                _ -> {
-                                                                                                    let cidx: u64 = find_shape_type(types, f.target_type, 0u64);
-                                                                                                    match cidx >= types.length || state [cidx] == 1u8 {
-                                                                                                        true -> false,
-                                                                                                        _ ->
-                                                                                                            match state [cidx] == 2u8 {
-                                                                                                                true ->
-                                                                                                                    owned_shape_dfs(
-                                                                                                                        types,
-                                                                                                                        fields_pool,
-                                                                                                                        shared_byte_slots,
-                                                                                                                        state,
-                                                                                                                        stack_idx,
-                                                                                                                        stack_cur,
-                                                                                                                        sp,
-                                                                                                                        fuel - 1u64
-                                                                                                                    ),
+                                                                                            match f.kind == FIELD_SCALAR || f.kind == FIELD_BYTES_OWNED
+                                                                                                    || (f.kind == FIELD_BYTES_SHARED_VIEW && shared_byte_slots) {
+                                                                                                true ->
+                                                                                                    owned_shape_dfs(
+                                                                                                        types,
+                                                                                                        fields_pool,
+                                                                                                        shared_byte_slots,
+                                                                                                        state,
+                                                                                                        stack_idx,
+                                                                                                        stack_cur,
+                                                                                                        sp,
+                                                                                                        rem_white,
+                                                                                                        rem_edges - 1u64
+                                                                                                    ),
+                                                                                                _ ->
+                                                                                                    match f.kind == FIELD_STRUCTURAL {
+                                                                                                        false -> false,
+                                                                                                        _ -> {
+                                                                                                            let cidx: u64 = find_shape_type(
+                                                                                                                types,
+                                                                                                                f.target_type,
+                                                                                                                0u64
+                                                                                                            );
+                                                                                                            match cidx >= types.length || state [cidx] == 1u8 {
+                                                                                                                true -> false,
                                                                                                                 _ ->
-                                                                                                                    match sp < MAX_TYPES {
-                                                                                                                        true -> {
-                                                                                                                            state [cidx] = 1u8;
-                                                                                                                            stack_idx[sp] = cidx;
-                                                                                                                            stack_cur[sp] = 0u64;
+                                                                                                                    match state [cidx] == 2u8 {
+                                                                                                                        true ->
                                                                                                                             owned_shape_dfs(
                                                                                                                                 types,
                                                                                                                                 fields_pool,
@@ -427,21 +496,41 @@ machine owned_shape_dfs(
                                                                                                                                 state,
                                                                                                                                 stack_idx,
                                                                                                                                 stack_cur,
-                                                                                                                                sp + 1u64,
-                                                                                                                                fuel - 1u64
-                                                                                                                            )
-                                                                                                                        },
-                                                                                                                        _ -> false
+                                                                                                                                sp,
+                                                                                                                                rem_white,
+                                                                                                                                rem_edges - 1u64
+                                                                                                                            ),
+                                                                                                                        _ ->
+                                                                                                                            match sp < MAX_TYPES
+                                                                                                                                    && rem_white > 0u64 {
+                                                                                                                                true -> {
+                                                                                                                                    state [cidx] = 1u8;
+                                                                                                                                    stack_idx[sp] = cidx;
+                                                                                                                                    stack_cur[sp] = 0u64;
+                                                                                                                                    owned_shape_dfs(
+                                                                                                                                        types,
+                                                                                                                                        fields_pool,
+                                                                                                                                        shared_byte_slots,
+                                                                                                                                        state,
+                                                                                                                                        stack_idx,
+                                                                                                                                        stack_cur,
+                                                                                                                                        sp + 1u64,
+                                                                                                                                        rem_white - 1u64,
+                                                                                                                                        rem_edges - 1u64
+                                                                                                                                    )
+                                                                                                                                },
+                                                                                                                                _ -> false
+                                                                                                                            }
                                                                                                                     }
                                                                                                             }
+                                                                                                        }
                                                                                                     }
-                                                                                                }
                                                                                             }
                                                                                     }
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
-                                                                }
                                                             }
                                                     }
                                             }
@@ -461,12 +550,13 @@ machine plain_referent_dfs(
     stack_idx: @mutable [u64],
     stack_cur: @mutable [u64],
     sp: u64,
-    fuel: u64
+    rem_white: u64,
+    rem_edges: u64
 ) -> bool
-    terminates by fuel
+    requires sp <= MAX_TYPES && rem_white <= MAX_TYPES && rem_edges <= 16384u64
+    terminates by 2u64 * rem_white + rem_edges + sp
 {
-    match fuel == 0u64 || sp == 0u64 || types.length > MAX_TYPES || state.length < MAX_TYPES || stack_idx.length < MAX_TYPES || stack_cur.length < MAX_TYPES
-            || sp > MAX_TYPES {
+    match sp == 0u64 || types.length > MAX_TYPES || state.length < MAX_TYPES || stack_idx.length < MAX_TYPES || stack_cur.length < MAX_TYPES {
         true -> sp == 0u64,
         _ -> {
             let tidx: u64 = stack_idx[sp - 1u64];
@@ -482,7 +572,7 @@ machine plain_referent_dfs(
                                     || t.shape == SHAPE_BYTES_MUT_VIEW {
                                 true -> {
                                     state [tidx] = 2u8;
-                                    plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                    plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
                                 },
                                 _ ->
                                     match t.shape == SHAPE_REFERENCE || t.shape == SHAPE_ELEMENT_VIEW {
@@ -490,52 +580,75 @@ machine plain_referent_dfs(
                                             match cur > 0u64 {
                                                 true -> {
                                                     state [tidx] = 2u8;
-                                                    plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                    plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
                                                 },
-                                                _ -> {
-                                                    stack_cur[sp - 1u64] = 1u64;
-                                                    match t.access == ACCESS_SHARED {
-                                                        true -> {
-                                                            let cidx: u64 = find_shape_type(types, t.child_type, 0u64);
-                                                            match cidx >= types.length || state [cidx] == 1u8 {
-                                                                true -> false,
-                                                                _ ->
-                                                                    match state [cidx] == 2u8 {
-                                                                        true ->
-                                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp, fuel - 1u64),
+                                                _ ->
+                                                    match rem_edges > 0u64 {
+                                                        false -> false,
+                                                        _ -> {
+                                                            stack_cur[sp - 1u64] = 1u64;
+                                                            match t.access == ACCESS_SHARED {
+                                                                true -> {
+                                                                    let cidx: u64 = find_shape_type(types, t.child_type, 0u64);
+                                                                    match cidx >= types.length || state [cidx] == 1u8 {
+                                                                        true -> false,
                                                                         _ ->
-                                                                            match sp < MAX_TYPES {
-                                                                                true -> {
-                                                                                    state [cidx] = 1u8;
-                                                                                    stack_idx[sp] = cidx;
-                                                                                    stack_cur[sp] = 0u64;
+                                                                            match state [cidx] == 2u8 {
+                                                                                true ->
                                                                                     plain_referent_dfs(
                                                                                         types,
                                                                                         fields_pool,
                                                                                         state,
                                                                                         stack_idx,
                                                                                         stack_cur,
-                                                                                        sp + 1u64,
-                                                                                        fuel - 1u64
-                                                                                    )
-                                                                                },
-                                                                                _ -> false
+                                                                                        sp,
+                                                                                        rem_white,
+                                                                                        rem_edges - 1u64
+                                                                                    ),
+                                                                                _ ->
+                                                                                    match sp < MAX_TYPES && rem_white > 0u64 {
+                                                                                        true -> {
+                                                                                            state [cidx] = 1u8;
+                                                                                            stack_idx[sp] = cidx;
+                                                                                            stack_cur[sp] = 0u64;
+                                                                                            plain_referent_dfs(
+                                                                                                types,
+                                                                                                fields_pool,
+                                                                                                state,
+                                                                                                stack_idx,
+                                                                                                stack_cur,
+                                                                                                sp + 1u64,
+                                                                                                rem_white - 1u64,
+                                                                                                rem_edges - 1u64
+                                                                                            )
+                                                                                        },
+                                                                                        _ -> false
+                                                                                    }
                                                                             }
                                                                     }
-                                                            }
-                                                        },
-                                                        _ ->
-                                                            match t.access == ACCESS_MUTABLE || t.access == ACCESS_WRITE_ONLY {
-                                                                true ->
-                                                                    match check_owned_shape(types, fields_pool, t.child_type, false) {
+                                                                },
+                                                                _ ->
+                                                                    match t.access == ACCESS_MUTABLE || t.access == ACCESS_WRITE_ONLY {
                                                                         true ->
-                                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp, fuel - 1u64),
+                                                                            match check_owned_shape(types, fields_pool, t.child_type, false) {
+                                                                                true ->
+                                                                                    plain_referent_dfs(
+                                                                                        types,
+                                                                                        fields_pool,
+                                                                                        state,
+                                                                                        stack_idx,
+                                                                                        stack_cur,
+                                                                                        sp,
+                                                                                        rem_white,
+                                                                                        rem_edges - 1u64
+                                                                                    ),
+                                                                                _ -> false
+                                                                            },
                                                                         _ -> false
-                                                                    },
-                                                                _ -> false
+                                                                    }
                                                             }
+                                                        }
                                                     }
-                                                }
                                             },
                                         _ ->
                                             match t.shape == SHAPE_FIXED_ARRAY {
@@ -543,126 +656,148 @@ machine plain_referent_dfs(
                                                     match cur > 0u64 {
                                                         true -> {
                                                             state [tidx] = 2u8;
-                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
                                                         },
-                                                        _ -> {
-                                                            stack_cur[sp - 1u64] = 1u64;
-                                                            let cidx: u64 = find_shape_type(types, t.child_type, 0u64);
-                                                            match cidx >= types.length || state [cidx] == 1u8 {
-                                                                true -> false,
-                                                                _ ->
-                                                                    match state [cidx] == 2u8 {
-                                                                        true ->
-                                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp, fuel - 1u64),
+                                                        _ ->
+                                                            match rem_edges > 0u64 {
+                                                                false -> false,
+                                                                _ -> {
+                                                                    stack_cur[sp - 1u64] = 1u64;
+                                                                    let cidx: u64 = find_shape_type(types, t.child_type, 0u64);
+                                                                    match cidx >= types.length || state [cidx] == 1u8 {
+                                                                        true -> false,
                                                                         _ ->
-                                                                            match sp < MAX_TYPES {
-                                                                                true -> {
-                                                                                    state [cidx] = 1u8;
-                                                                                    stack_idx[sp] = cidx;
-                                                                                    stack_cur[sp] = 0u64;
+                                                                            match state [cidx] == 2u8 {
+                                                                                true ->
                                                                                     plain_referent_dfs(
                                                                                         types,
                                                                                         fields_pool,
                                                                                         state,
                                                                                         stack_idx,
                                                                                         stack_cur,
-                                                                                        sp + 1u64,
-                                                                                        fuel - 1u64
-                                                                                    )
-                                                                                },
-                                                                                _ -> false
+                                                                                        sp,
+                                                                                        rem_white,
+                                                                                        rem_edges - 1u64
+                                                                                    ),
+                                                                                _ ->
+                                                                                    match sp < MAX_TYPES && rem_white > 0u64 {
+                                                                                        true -> {
+                                                                                            state [cidx] = 1u8;
+                                                                                            stack_idx[sp] = cidx;
+                                                                                            stack_cur[sp] = 0u64;
+                                                                                            plain_referent_dfs(
+                                                                                                types,
+                                                                                                fields_pool,
+                                                                                                state,
+                                                                                                stack_idx,
+                                                                                                stack_cur,
+                                                                                                sp + 1u64,
+                                                                                                rem_white - 1u64,
+                                                                                                rem_edges - 1u64
+                                                                                            )
+                                                                                        },
+                                                                                        _ -> false
+                                                                                    }
                                                                             }
                                                                     }
+                                                                }
                                                             }
-                                                        }
                                                     },
                                                 _ ->
                                                     // SHAPE_RECORD_OR_SUM
                                                     match cur >= t.fields_len {
                                                         true -> {
                                                             state [tidx] = 2u8;
-                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, fuel - 1u64)
+                                                            plain_referent_dfs(types, fields_pool, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
                                                         },
-                                                        _ -> {
-                                                            stack_cur[sp - 1u64] = cur + 1u64;
-                                                            match t.fields_start <= fields_pool.length && cur < fields_pool.length - t.fields_start {
+                                                        _ ->
+                                                            match rem_edges > 0u64 {
                                                                 false -> false,
                                                                 _ -> {
-                                                                    let f: ShapeField = fields_pool[t.fields_start + cur];
-                                                                    match f.is_erased_relevance {
-                                                                        true ->
-                                                                            match f.kind == FIELD_ERASED {
+                                                                    stack_cur[sp - 1u64] = cur + 1u64;
+                                                                    match t.fields_start <= fields_pool.length && cur < fields_pool.length - t.fields_start {
+                                                                        false -> false,
+                                                                        _ -> {
+                                                                            let f: ShapeField = fields_pool[t.fields_start + cur];
+                                                                            match f.is_erased_relevance {
                                                                                 true ->
-                                                                                    plain_referent_dfs(
-                                                                                        types,
-                                                                                        fields_pool,
-                                                                                        state,
-                                                                                        stack_idx,
-                                                                                        stack_cur,
-                                                                                        sp,
-                                                                                        fuel - 1u64
-                                                                                    ),
-                                                                                _ -> false
-                                                                            },
-                                                                        _ ->
-                                                                            match f.kind == FIELD_SCALAR || f.kind == FIELD_BYTES_OWNED || f.kind == FIELD_BYTES_SHARED_VIEW
-                                                                                    || f.kind == FIELD_BYTES_MUT_VIEW {
-                                                                                true ->
-                                                                                    plain_referent_dfs(
-                                                                                        types,
-                                                                                        fields_pool,
-                                                                                        state,
-                                                                                        stack_idx,
-                                                                                        stack_cur,
-                                                                                        sp,
-                                                                                        fuel - 1u64
-                                                                                    ),
+                                                                                    match f.kind == FIELD_ERASED {
+                                                                                        true ->
+                                                                                            plain_referent_dfs(
+                                                                                                types,
+                                                                                                fields_pool,
+                                                                                                state,
+                                                                                                stack_idx,
+                                                                                                stack_cur,
+                                                                                                sp,
+                                                                                                rem_white,
+                                                                                                rem_edges - 1u64
+                                                                                            ),
+                                                                                        _ -> false
+                                                                                    },
                                                                                 _ ->
-                                                                                    match f.kind == FIELD_STRUCTURAL {
-                                                                                        false -> false,
-                                                                                        _ -> {
-                                                                                            let cidx: u64 = find_shape_type(types, f.target_type, 0u64);
-                                                                                            match cidx >= types.length || state [cidx] == 1u8 {
-                                                                                                true -> false,
-                                                                                                _ ->
-                                                                                                    match state [cidx] == 2u8 {
-                                                                                                        true ->
-                                                                                                            plain_referent_dfs(
-                                                                                                                types,
-                                                                                                                fields_pool,
-                                                                                                                state,
-                                                                                                                stack_idx,
-                                                                                                                stack_cur,
-                                                                                                                sp,
-                                                                                                                fuel - 1u64
-                                                                                                            ),
+                                                                                    match f.kind == FIELD_SCALAR || f.kind == FIELD_BYTES_OWNED
+                                                                                            || f.kind == FIELD_BYTES_SHARED_VIEW || f.kind == FIELD_BYTES_MUT_VIEW {
+                                                                                        true ->
+                                                                                            plain_referent_dfs(
+                                                                                                types,
+                                                                                                fields_pool,
+                                                                                                state,
+                                                                                                stack_idx,
+                                                                                                stack_cur,
+                                                                                                sp,
+                                                                                                rem_white,
+                                                                                                rem_edges - 1u64
+                                                                                            ),
+                                                                                        _ ->
+                                                                                            match f.kind == FIELD_STRUCTURAL {
+                                                                                                false -> false,
+                                                                                                _ -> {
+                                                                                                    let cidx: u64 = find_shape_type(types, f.target_type, 0u64);
+                                                                                                    match cidx >= types.length || state [cidx] == 1u8 {
+                                                                                                        true -> false,
                                                                                                         _ ->
-                                                                                                            match sp < MAX_TYPES {
-                                                                                                                true -> {
-                                                                                                                    state [cidx] = 1u8;
-                                                                                                                    stack_idx[sp] = cidx;
-                                                                                                                    stack_cur[sp] = 0u64;
+                                                                                                            match state [cidx] == 2u8 {
+                                                                                                                true ->
                                                                                                                     plain_referent_dfs(
                                                                                                                         types,
                                                                                                                         fields_pool,
                                                                                                                         state,
                                                                                                                         stack_idx,
                                                                                                                         stack_cur,
-                                                                                                                        sp + 1u64,
-                                                                                                                        fuel - 1u64
-                                                                                                                    )
-                                                                                                                },
-                                                                                                                _ -> false
+                                                                                                                        sp,
+                                                                                                                        rem_white,
+                                                                                                                        rem_edges - 1u64
+                                                                                                                    ),
+                                                                                                                _ ->
+                                                                                                                    match sp < MAX_TYPES && rem_white > 0u64 {
+                                                                                                                        true -> {
+                                                                                                                            state [cidx] = 1u8;
+                                                                                                                            stack_idx[sp] = cidx;
+                                                                                                                            stack_cur[sp] = 0u64;
+                                                                                                                            plain_referent_dfs(
+                                                                                                                                types,
+                                                                                                                                fields_pool,
+                                                                                                                                state,
+                                                                                                                                stack_idx,
+                                                                                                                                stack_cur,
+                                                                                                                                sp + 1u64,
+                                                                                                                                rem_white - 1u64,
+                                                                                                                                rem_edges - 1u64
+                                                                                                                            )
+                                                                                                                        },
+                                                                                                                        _ -> false
+                                                                                                                    }
                                                                                                             }
                                                                                                     }
+                                                                                                }
                                                                                             }
-                                                                                        }
                                                                                     }
                                                                             }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
-                                                        }
                                                     }
                                             }
                                     }

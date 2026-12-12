@@ -106,52 +106,58 @@ machine contains_claim_loop(
     active_mask: u64,
     done_mask: u64,
     found_claim: bool,
-    fuel: u64
+    rem_unentered: u64
 ) -> RosterOutcome
     requires count <= 8u64
     requires st.sp <= 8u64
-    terminates by fuel
+    requires rem_unentered <= 8u64
+    terminates by 9u64 * rem_unentered + st.sp
 {
     transition (st.sp == 0u64) {
         true -> RosterOutcome { ok: true, has_claim: found_claim },
         false -> {
-            transition (fuel == 0u64) {
-                true -> RosterOutcome { ok: false, has_claim: false },
-                false -> {
-                    let popped_sp: u64 = st.sp - 1u64;
-                    let top: u64 = st.items[popped_sp];
-                    let popped: WorkStack = WorkStack { items: st.items, sp: popped_sp };
-                    transition (top >= 16u64) {
+            let popped_sp: u64 = st.sp - 1u64;
+            let top: u64 = st.items[popped_sp];
+            let popped: WorkStack = WorkStack { items: st.items, sp: popped_sp };
+            transition (top >= 16u64) {
+                true -> {
+                    let exit_idx: u64 = top - 16u64;
+                    transition (exit_idx < 8u64) {
+                        false -> RosterOutcome { ok: false, has_claim: false },
                         true -> {
-                            let exit_idx: u64 = top - 16u64;
-                            transition (exit_idx < 8u64) {
-                                false -> RosterOutcome { ok: false, has_claim: false },
-                                true -> {
-                                    let bit: u64 = 1u64 << exit_idx;
-                                    let cleared_active: u64 = active_mask & (18446744073709551615u64 ^ bit);
-                                    contains_claim_loop(nodes, count, popped, cleared_active, done_mask | bit, found_claim, fuel - 1u64)
-                                }
-                            }
-                        },
-                        false -> {
-                            transition (top < count) {
-                                false -> RosterOutcome { ok: false, has_claim: false },
-                                true -> {
-                                    let bit: u64 = 1u64 << top;
-                                    let n: TypeNode = nodes[top];
-                                    transition (n.owns_linear_claim || n.unknown_owned) {
-                                        true -> contains_claim_loop(nodes, count, popped, active_mask, done_mask | bit, true, fuel - 1u64),
+                            let bit: u64 = 1u64 << exit_idx;
+                            let cleared_active: u64 = active_mask & (18446744073709551615u64 ^ bit);
+                            contains_claim_loop(nodes, count, popped, cleared_active, done_mask | bit, found_claim, rem_unentered)
+                        }
+                    }
+                },
+                false -> {
+                    transition (top < count) {
+                        false -> RosterOutcome { ok: false, has_claim: false },
+                        true -> {
+                            let bit: u64 = 1u64 << top;
+                            let n: TypeNode = nodes[top];
+                            transition (n.owns_linear_claim || n.unknown_owned) {
+                                true -> contains_claim_loop(nodes, count, popped, active_mask, done_mask | bit, true, rem_unentered),
+                                false -> {
+                                    transition ((active_mask & bit) != 0u64) {
+                                        true -> RosterOutcome { ok: false, has_claim: false },
                                         false -> {
-                                            transition ((active_mask & bit) != 0u64) {
-                                                true -> RosterOutcome { ok: false, has_claim: false },
+                                            transition ((done_mask & bit) != 0u64) {
+                                                true -> contains_claim_loop(nodes, count, popped, active_mask, done_mask, found_claim, rem_unentered),
                                                 false -> {
-                                                    transition ((done_mask & bit) != 0u64) {
-                                                        true -> contains_claim_loop(nodes, count, popped, active_mask, done_mask, found_claim, fuel - 1u64),
+                                                    transition (rem_unentered == 0u64) {
+                                                        true -> RosterOutcome { ok: false, has_claim: false },
                                                         false -> {
                                                             let st1: WorkStack = push_if(popped, true, top + 16u64);
                                                             let st2: WorkStack = push_if(st1, n.c0 < count, n.c0);
                                                             let st3: WorkStack = push_if(st2, n.c1 < count, n.c1);
-                                                            contains_claim_loop(nodes, count, st3, active_mask | bit, done_mask, found_claim, fuel - 1u64)
+                                                            let next_rem: u64 = rem_unentered - 1u64;
+                                                            transition (st3.sp <= 8u64 && 9u64 * next_rem + st3.sp < 9u64 * rem_unentered + st.sp) {
+                                                                true ->
+                                                                    contains_claim_loop(nodes, count, st3, active_mask | bit, done_mask, found_claim, next_rem),
+                                                                false -> RosterOutcome { ok: false, has_claim: false }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -180,7 +186,7 @@ public machine type_contains_claim(
         items: [root, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
         sp: 1u64
     };
-    contains_claim_loop(nodes, count, st, 0u64, 0u64, false, 32u64)
+    contains_claim_loop(nodes, count, st, 0u64, 0u64, false, count)
 }
 
 // Iterative worklist port of `zero_establishes_linear_claim`: for Sum nodes,
@@ -190,13 +196,14 @@ machine zero_linear_loop(
     count: u64,
     st: WorkStack,
     visited_mask: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> bool
     requires count <= 8u64
     requires st.sp <= 8u64
-    terminates by fuel
+    requires rem_unvisited <= 8u64
+    terminates by 9u64 * rem_unvisited + st.sp
 {
-    transition (st.sp == 0u64 || fuel == 0u64) {
+    transition (st.sp == 0u64) {
         true -> false,
         false -> {
             let popped_sp: u64 = st.sp - 1u64;
@@ -207,15 +214,24 @@ machine zero_linear_loop(
                 true -> {
                     let bit: u64 = 1u64 << cur;
                     transition ((visited_mask & bit) != 0u64) {
-                        true -> zero_linear_loop(nodes, count, popped, visited_mask, fuel - 1u64),
+                        true -> zero_linear_loop(nodes, count, popped, visited_mask, rem_unvisited),
                         false -> {
                             let n: TypeNode = nodes[cur];
                             transition (n.owns_linear_claim || n.unknown_owned) {
                                 true -> true,
                                 false -> {
-                                    let st1: WorkStack = push_if(popped, n.c0 < count, n.c0);
-                                    let st2: WorkStack = push_if(st1, (!n.is_sum) && (n.c1 < count), n.c1);
-                                    zero_linear_loop(nodes, count, st2, visited_mask | bit, fuel - 1u64)
+                                    transition (rem_unvisited == 0u64) {
+                                        true -> false,
+                                        false -> {
+                                            let st1: WorkStack = push_if(popped, n.c0 < count, n.c0);
+                                            let st2: WorkStack = push_if(st1, (!n.is_sum) && (n.c1 < count), n.c1);
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            transition (st2.sp <= 8u64 && 9u64 * next_rem + st2.sp < 9u64 * rem_unvisited + st.sp) {
+                                                true -> zero_linear_loop(nodes, count, st2, visited_mask | bit, next_rem),
+                                                false -> false
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -238,5 +254,5 @@ public machine zero_establishes_linear(
         items: [root, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
         sp: 1u64
     };
-    zero_linear_loop(nodes, count, st, 0u64, 16u64)
+    zero_linear_loop(nodes, count, st, 0u64, count)
 }
