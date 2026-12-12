@@ -1,0 +1,8 @@
+use lower_boundaries_and_suspension_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_lower_boundaries_and_suspension" };
+    _ = builder.tests.group::<|tests|::Stage05LowerBoundariesAndSuspensionTests::run>();
+}
