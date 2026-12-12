@@ -198,6 +198,31 @@ public machine test_roster_origins()
     assert_true(|trp|::is_valid_roster_origins(@origins[10u64..]));
 }
 
+public machine test_roster_element_selection()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let pair: |trp|::RosterExtent = |trp|::RosterExtent { element_type: 1u64, element_count: 2u64 };
+    let single: |trp|::RosterExtent = |trp|::RosterExtent { element_type: 1u64, element_count: 1u64 };
+    let shorter: [|trp|::RosterExtent; 10] = [pair, pair, pair, pair, pair, pair, pair, pair, pair, single];
+    assert_true(!|trp|::has_roster_element_at(@shorter[..0u64], 1u64, 0u64));
+    assert_true(|trp|::has_roster_element_at(@shorter[..9u64], 1u64, 1u64));
+    assert_true(!|trp|::has_roster_element_at(@shorter[..9u64], 1u64, 2u64));
+    assert_true(|trp|::has_roster_element_at(@shorter[..], 1u64, 0u64));
+    assert_true(!|trp|::has_roster_element_at(@shorter[..], 1u64, 1u64));
+    assert_true(!|trp|::has_roster_element_at(@shorter[..], 1u64, 18446744073709551615u64));
+
+    mutable alternatives: [|trp|::RosterExtent; 2];
+    alternatives[0u64] = pair;
+    assert_true(!|trp|::has_roster_element_at(@alternatives[..], 1u64, 0u64));
+    alternatives[1u64] = |trp|::RosterExtent { element_type: 1u64, element_count: 0u64 };
+    assert_true(!|trp|::has_roster_element_at(@alternatives[..], 1u64, 0u64));
+    alternatives[1u64] = |trp|::RosterExtent { element_type: 2u64, element_count: 2u64 };
+    assert_true(!|trp|::has_roster_element_at(@alternatives[..], 1u64, 0u64));
+    alternatives[1u64] = |trp|::RosterExtent { element_type: 0u64, element_count: 2u64 };
+    assert_true(!|trp|::has_roster_element_at(@alternatives[1u64..], 0u64, 0u64));
+}
+
 machine wrote_targets(
     result: |fptr|::TargetSetWrite,
     expected: u64

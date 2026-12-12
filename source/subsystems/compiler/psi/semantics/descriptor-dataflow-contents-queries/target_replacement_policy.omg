@@ -127,3 +127,35 @@ public machine is_valid_roster_origins(
         }
     }
 }
+
+// Each alternative occupies one row. An origin without carried elements
+// has a zero type handle and cannot establish an indexed selection.
+public data RosterExtent [copy] {
+    element_type: u64;
+    element_count: u64;
+}
+
+public machine has_roster_element_at(
+    alternatives: @[RosterExtent],
+    expected_type: u64,
+    ordinal: u64
+) -> bool {
+    expected_type != 0u64 && alternatives.length != 0u64 && contains_element(alternatives, expected_type, ordinal, 0u64)
+
+    machine contains_element(
+        alternatives: @[RosterExtent],
+        expected_type: u64,
+        ordinal: u64,
+        index: u64
+    ) -> bool
+        requires index <= alternatives.length
+        terminates by alternatives.length - index
+    {
+        transition {
+            index == alternatives.length -> true,
+            alternatives[index].element_type != expected_type -> false,
+            ordinal >= alternatives[index].element_count -> false,
+            _ -> contains_element(alternatives, expected_type, ordinal, index + 1u64)
+        }
+    }
+}
