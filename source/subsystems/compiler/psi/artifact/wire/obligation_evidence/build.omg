@@ -1,0 +1,8 @@
+use obligation_evidence_test.omg as oetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_obligation_evidence" };
+    _ = builder.tests.group::<|oetest|::ObligationEvidenceTests::run>();
+}

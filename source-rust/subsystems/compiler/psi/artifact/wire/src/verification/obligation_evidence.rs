@@ -484,20 +484,29 @@ impl EvidenceSeals {
             return Err(EvidenceSealValidationError::ModuleIdentityMismatch);
         }
         validate()?;
+        if selected.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut available = module
             .machines
             .iter()
             .map(|machine| machine.id)
             .collect::<Vec<_>>();
-        available.sort_unstable();
+        if available.len() > 1 && !available.is_sorted() {
+            available.sort_unstable();
+        }
         for &machine in selected {
             if available.binary_search(&machine).is_err() {
                 return Err(EvidenceSealValidationError::UnknownSelectedMachine(machine));
             }
         }
         let mut selected = selected.to_vec();
-        selected.sort_unstable();
-        selected.dedup();
+        if selected.len() > 1 {
+            if !selected.is_sorted() {
+                selected.sort_unstable();
+            }
+            selected.dedup();
+        }
         Ok(selected)
     }
 
@@ -601,7 +610,9 @@ fn structural_types_by_id<'types, 'index>(
 ) -> &'index [&'types terminal_psi::StructuralTypeDeclaration] {
     index.get_or_init(|| {
         let mut rows = types.iter().collect::<Vec<_>>();
-        rows.sort_unstable_by_key(|row| row.id);
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.id) {
+            rows.sort_unstable_by_key(|row| row.id);
+        }
         rows
     })
 }
@@ -637,7 +648,9 @@ fn machine_place_types(
             },
         ));
     }
-    parameters.sort_unstable_by_key(|(place, _, _)| *place);
+    if parameters.len() > 1 && !parameters.is_sorted_by_key(|(place, _, _)| *place) {
+        parameters.sort_unstable_by_key(|(place, _, _)| *place);
+    }
     let mut places = machine
         .structural_places
         .iter()
@@ -659,7 +672,9 @@ fn machine_place_types(
             (place.id, declaration)
         })
         .collect::<Vec<_>>();
-    places.sort_unstable_by_key(|(place, _)| *place);
+    if places.len() > 1 && !places.is_sorted_by_key(|(place, _)| *place) {
+        places.sort_unstable_by_key(|(place, _)| *place);
+    }
     places
 }
 
@@ -951,8 +966,12 @@ impl<'module> MachineEvidenceGoals<'module> {
                 }));
             }
         }
-        sites.sort_unstable();
-        goals.sort_unstable_by_key(|row| row.obligation);
+        if sites.len() > 1 && !sites.is_sorted() {
+            sites.sort_unstable();
+        }
+        if goals.len() > 1 && !goals.is_sorted_by_key(|row| row.obligation) {
+            goals.sort_unstable_by_key(|row| row.obligation);
+        }
         Self {
             machine,
             sites,
@@ -988,16 +1007,29 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         module: &'module terminal_psi::TerminalModule,
         seals: &'seals [ObligationEvidenceSeal],
     ) -> Self {
+        if seals.is_empty() {
+            return Self {
+                seals,
+                order: Vec::new(),
+                machines: Vec::new(),
+                prechecked_intact: None,
+            };
+        }
         let mut order = (0..seals.len()).collect::<Vec<_>>();
-        order.sort_unstable_by_key(|&position| {
+        let seal_order_key = |&position: &usize| {
             let seal = &seals[position];
             (seal.machine, seal.obligation, position)
-        });
+        };
+        if order.len() > 1 && !order.is_sorted_by_key(seal_order_key) {
+            order.sort_unstable_by_key(seal_order_key);
+        }
         let mut selected = order
             .iter()
             .map(|&position| seals[position].machine)
             .collect::<Vec<_>>();
-        selected.dedup();
+        if selected.len() > 1 {
+            selected.dedup();
+        }
         let indexed_types = std::sync::OnceLock::new();
         let selected_machines = module
             .machines
@@ -1014,7 +1046,9 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             } else {
                 selected_machines.into_iter().map(build).collect()
             };
-        machines.sort_unstable_by_key(|row| row.machine.id);
+        if machines.len() > 1 && !machines.is_sorted_by_key(|row| row.machine.id) {
+            machines.sort_unstable_by_key(|row| row.machine.id);
+        }
         Self {
             seals,
             order,
@@ -1067,10 +1101,13 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             return Ok(());
         }
         let mut order = (0..seals.len()).collect::<Vec<_>>();
-        order.sort_unstable_by_key(|&position| {
+        let seal_order_key = |&position: &usize| {
             let seal = &seals[position];
             (seal.machine, seal.obligation, position)
-        });
+        };
+        if order.len() > 1 && !order.is_sorted_by_key(seal_order_key) {
+            order.sort_unstable_by_key(seal_order_key);
+        }
         for pair in order.windows(2) {
             let first = &seals[pair[0]];
             let second = &seals[pair[1]];
@@ -1083,7 +1120,9 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         }
         let mut sorted_machines: Vec<&terminal_psi::TerminalMachine> =
             module.machines.iter().collect();
-        sorted_machines.sort_unstable_by_key(|machine| machine.id);
+        if sorted_machines.len() > 1 && !sorted_machines.is_sorted_by_key(|machine| machine.id) {
+            sorted_machines.sort_unstable_by_key(|machine| machine.id);
+        }
         let indexed_types = std::sync::OnceLock::new();
         let mut groups = Vec::new();
         let mut start = 0;

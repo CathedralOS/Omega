@@ -1,0 +1,1404 @@
+/*
+1:1 structurally total Omega port of `terminal-wire`'s obligation evidence
+validator, projection scope checker, and weighted chunk partitioner
+(`source-rust/subsystems/compiler/psi/artifact/wire/src/verification/obligation_evidence.rs`).
+
+Every table uses flat dense arrays with guarded sorting (`is_sorted` fast path),
+single `partition_point` uniqueness probes (`unique_*`), and explicit ranking
+measures without `terminates` escapes.
+*/
+
+public const MAX_SEALS: u64 = 128;
+public const MAX_MACHINES: u64 = 32;
+public const MAX_SITES_PER_MACHINE: u64 = 64;
+public const MAX_GOALS_PER_MACHINE: u64 = 64;
+public const MAX_SEALS_PER_CHUNK: u64 = 64;
+
+public const SITE_OPERATION: u8 = 1;
+public const SITE_BLOCK: u8 = 2;
+
+public const VALIDATE_OK: u8 = 0;
+public const VALIDATE_MODULE_IDENTITY_MISMATCH: u8 = 1;
+public const VALIDATE_UNKNOWN_SELECTED_MACHINE: u8 = 2;
+public const VALIDATE_DUPLICATE_SEAL: u8 = 3;
+public const VALIDATE_UNOWNED_SEAL: u8 = 4;
+public const VALIDATE_SEAL_MISMATCH: u8 = 5;
+
+public data ExecutionSite [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data ObligationEvidenceSeal [copy] {
+    machine_id: u64;
+    obligation_id: u64;
+    goal_digest: u64;
+    assumptions_count: u64;
+    axioms_count: u64;
+    fingerprint: u64;
+    expected_fingerprint: u64;
+}
+
+public data ExecutionEvidenceGoal [copy] {
+    site: ExecutionSite;
+    obligation_id: u64;
+    has_proposition: bool;
+    proposition_digest: u64;
+}
+
+public data MachineEvidenceGoals [copy] {
+    machine_id: u64;
+    sites: [ExecutionSite; 64];
+    site_count: u64;
+    goals: [ExecutionEvidenceGoal; 64];
+    goal_count: u64;
+}
+
+public data EvidenceBundle [copy] {
+    module_identity: u64;
+    seals: [ObligationEvidenceSeal; 128];
+    seal_count: u64;
+}
+
+public data ModuleEvidenceTable [copy] {
+    module_identity: u64;
+    machines: [MachineEvidenceGoals; 32];
+    machine_count: u64;
+}
+
+public data SealRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data WeightedSealRanges [copy] {
+    ranges: [SealRange; 128];
+    count: u64;
+}
+
+public data ValidationOutcome [copy] {
+    status: u8;
+    machine_id: u64;
+    obligation_id: u64;
+    site: ExecutionSite;
+}
+
+public data FingerprintLookup [copy] {
+    status: u8;
+    found: bool;
+    position: u64;
+    fingerprint: u64;
+}
+
+public data ProjectionOutcome [copy] {
+    validation: ValidationOutcome;
+    reused_all: bool;
+    projected_count: u64;
+    projected_indices: [u64; 128];
+}
+
+public machine site_eq(
+    left: ExecutionSite,
+    right: ExecutionSite
+) -> bool {
+    left.kind == right.kind && left.id == right.id
+}
+
+public machine site_lt(
+    left: ExecutionSite,
+    right: ExecutionSite
+) -> bool {
+    left.kind < right.kind || (left.kind == right.kind && left.id < right.id)
+}
+
+public machine seal_intact(
+    seal: ObligationEvidenceSeal
+) -> bool {
+    seal.fingerprint == seal.expected_fingerprint
+}
+
+machine seal_coord_lt(
+    a: ObligationEvidenceSeal,
+    a_pos: u64,
+    b: ObligationEvidenceSeal,
+    b_pos: u64
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.obligation_id < b.obligation_id || (a.obligation_id == b.obligation_id && a_pos < b_pos)))
+}
+
+machine is_u64_sorted(
+    items: @[u64],
+    count: u64
+) -> bool
+    requires count <= items.length
+{
+    match count <= 1 {
+        true -> true,
+        _ -> walk(items, count, 1)
+    }
+
+    machine walk(
+        items: @[u64],
+        count: u64,
+        i: u64
+    ) -> bool
+        requires count <= items.length, i >= 1, i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true ->
+                match items[i - 1] <= items[i] {
+                    true -> walk(items, count, i + 1),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+// Guarded insertion sort for small dense u64 slices (O(n) check when already sorted).
+public machine sort_u64_guarded(
+    items: @mutable [u64],
+    count: u64
+)
+    requires count <= items.length
+{
+    match count > 1 && !is_u64_sorted(@items[..], count) {
+        true -> outer(items, count, 1),
+        _ -> {
+        }
+    }
+
+    machine outer(
+        items: @mutable [u64],
+        count: u64,
+        i: u64
+    )
+        requires count <= items.length, i >= 1, i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let key: u64 = items[i];
+                shift(items, i, key);
+                outer(items, count, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift(
+        items: @mutable [u64],
+        j: u64,
+        key: u64
+    )
+        requires j < items.length
+        terminates by j
+    {
+        transition j > 0 {
+            true ->
+                match items[j - 1] > key {
+                    true -> {
+                        items[j] = items[j - 1];
+                        shift(items, j - 1, key)
+                    },
+                    _ -> {
+                        items[j] = key;
+                    }
+                },
+            _ -> {
+                items[0] = key;
+            }
+        }
+    }
+}
+
+public machine dedup_sorted_u64(
+    items: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= items.length
+    ensures result <= count
+{
+    match count <= 1 {
+        true -> count,
+        _ -> walk(items, count, 1, 1)
+    }
+
+    machine walk(
+        items: @mutable [u64],
+        count: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires count <= items.length, write >= 1, write <= read, read <= count
+        ensures result <= count
+        terminates by count - read
+    {
+        transition read < count {
+            true -> {
+                let value: u64 = items[read];
+                match value != items[write - 1] {
+                    true -> {
+                        items[write] = value;
+                        walk(items, count, read + 1, write + 1)
+                    },
+                    _ -> walk(items, count, read + 1, write)
+                }
+            },
+            _ -> write
+        }
+    }
+}
+
+public machine binary_search_u64(
+    items: @[u64],
+    count: u64,
+    target: u64
+) -> bool
+    requires count <= items.length
+{
+    let pos: u64 = partition_point_u64(items, count, target);
+    pos < count && items[pos] == target
+}
+
+public machine partition_point_u64(
+    items: @[u64],
+    count: u64,
+    target: u64
+) -> u64
+    requires count <= items.length
+    ensures result <= count
+{
+    step(items, 0, count, target)
+
+    machine step(
+        items: @[u64],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires hi <= items.length, lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                    true ->
+                        match items[mid] < target {
+                            true -> step(items, mid + 1, hi, target),
+                            _ -> step(items, lo, mid, target)
+                        },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// Partitions `seals[0..seal_count]` into contiguous, order-preserving ranges
+// balanced by approximate encoding work (`1 + assumptions_count + axioms_count`).
+public machine weighted_seal_ranges(
+    seals: @[ObligationEvidenceSeal; 128],
+    seal_count: u64,
+    workers: u64
+) -> WeightedSealRanges
+    requires seal_count <= MAX_SEALS
+{
+    mutable out: WeightedSealRanges;
+    transition seal_count == 0 {
+        true -> out,
+        _ -> {
+            let eff_workers: u64 = match workers == 0 {
+                true -> 1,
+                _ -> workers
+            };
+            let raw_chunks: u64 = match eff_workers > 32 {
+                true -> 128,
+                _ -> eff_workers * 4
+            };
+            let target_chunks: u64 = match raw_chunks > seal_count {
+                true -> seal_count,
+                _ -> raw_chunks
+            };
+            let total_weight: u64 = sum_weights(seals, seal_count, 0, 0);
+            let target_weight: u64 = match total_weight == 0 {
+                true -> 1,
+                _ -> (total_weight + target_chunks - 1) / target_chunks
+            };
+            build_ranges(seals, seal_count, target_weight, 0, @mutable out);
+            out
+        }
+    }
+
+    machine seal_weight(
+        seal: ObligationEvidenceSeal
+    ) -> u64
+        ensures result >= 1, result <= 2000001
+    {
+        let a: u64 = match seal.assumptions_count > 1000000 {
+            true -> 1000000,
+            _ -> seal.assumptions_count
+        };
+        let b: u64 = match seal.axioms_count > 1000000 {
+            true -> 1000000,
+            _ -> seal.axioms_count
+        };
+        1 + a + b
+    }
+
+    machine sum_weights(
+        seals: @[ObligationEvidenceSeal; 128],
+        seal_count: u64,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires seal_count <= MAX_SEALS, i <= seal_count, acc <= 1000000000
+        ensures result <= 1000000000
+        terminates by seal_count - i
+    {
+        transition i < seal_count {
+            true -> {
+                let sw: u64 = seal_weight(seals[i]);
+                let next_acc: u64 = match acc <= 1000000000 - sw {
+                    true -> acc + sw,
+                    _ -> 1000000000
+                };
+                sum_weights(seals, seal_count, i + 1, next_acc)
+            },
+            _ -> acc
+        }
+    }
+
+    machine advance_chunk(
+        seals: @[ObligationEvidenceSeal; 128],
+        seal_count: u64,
+        target_weight: u64,
+        start: u64,
+        end: u64,
+        weight: u64
+    ) -> u64
+        requires seal_count <= MAX_SEALS, start < seal_count, end > start, end <= seal_count, weight <= 1000000000
+        ensures result > start, result <= seal_count
+        terminates by seal_count - end
+    {
+        transition end < seal_count && end - start < MAX_SEALS_PER_CHUNK && weight < target_weight {
+            true -> {
+                let sw: u64 = seal_weight(seals[end]);
+                match weight <= 1000000000 - sw && weight + sw > target_weight {
+                    true -> end,
+                    _ -> {
+                        let next_w: u64 = match weight <= 1000000000 - sw {
+                            true -> weight + sw,
+                            _ -> 1000000000
+                        };
+                        let next_end: u64 = end + 1;
+                        match next_w >= target_weight {
+                            true -> next_end,
+                            _ -> advance_chunk(seals, seal_count, target_weight, start, next_end, next_w)
+                        }
+                    }
+                }
+            },
+            _ -> end
+        }
+    }
+
+    machine build_ranges(
+        seals: @[ObligationEvidenceSeal; 128],
+        seal_count: u64,
+        target_weight: u64,
+        start: u64,
+        out: @mutable WeightedSealRanges
+    )
+        requires seal_count <= MAX_SEALS, start <= seal_count, out.count <= start
+        terminates by seal_count - start
+    {
+        transition start < seal_count {
+            true -> {
+                let first_w: u64 = seal_weight(seals[start]);
+                let end: u64 = advance_chunk(seals, seal_count, target_weight, start, start + 1, first_w);
+                let idx: u64 = out.count;
+                out.ranges[idx] = SealRange { start: start, end: end };
+                out.count = idx + 1;
+                match end > start && end <= seal_count && seal_count - end < seal_count - start {
+                    true -> build_ranges(seals, seal_count, target_weight, end, out),
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine normalize_machine_goals(
+    machine_goals: @mutable MachineEvidenceGoals
+) {
+    let sc: u64 = match machine_goals.site_count > MAX_SITES_PER_MACHINE {
+        true -> MAX_SITES_PER_MACHINE,
+        _ -> machine_goals.site_count
+    };
+    machine_goals.site_count = sc;
+    match sc > 1 && !sites_sorted(@machine_goals.sites, sc) {
+        true -> sort_sites(@mutable machine_goals.sites, sc, 1),
+        _ -> {
+        }
+    };
+    let gc: u64 = match machine_goals.goal_count > MAX_GOALS_PER_MACHINE {
+        true -> MAX_GOALS_PER_MACHINE,
+        _ -> machine_goals.goal_count
+    };
+    machine_goals.goal_count = gc;
+    match gc > 1 && !goals_sorted(@machine_goals.goals, gc) {
+        true -> sort_goals(@mutable machine_goals.goals, gc, 1),
+        _ -> {
+        }
+    };
+
+    machine sites_sorted(
+        sites: @[ExecutionSite; 64],
+        count: u64
+    ) -> bool
+        requires count <= MAX_SITES_PER_MACHINE
+    {
+        match count <= 1 {
+            true -> true,
+            _ -> walk(sites, count, 1)
+        }
+
+        machine walk(
+            sites: @[ExecutionSite; 64],
+            count: u64,
+            i: u64
+        ) -> bool
+            requires count <= MAX_SITES_PER_MACHINE, i >= 1, i <= count
+            terminates by count - i
+        {
+            transition i < count {
+                true ->
+                    match !site_lt(sites[i], sites[i - 1]) {
+                        true -> walk(sites, count, i + 1),
+                        _ -> false
+                    },
+                _ -> true
+            }
+        }
+    }
+
+    machine sort_sites(
+        sites: @mutable [ExecutionSite; 64],
+        count: u64,
+        i: u64
+    )
+        requires count <= MAX_SITES_PER_MACHINE, i >= 1, i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let key: ExecutionSite = sites[i];
+                shift(sites, i, key);
+                sort_sites(sites, count, i + 1)
+            },
+            _ -> {
+            }
+        }
+        machine shift(
+            sites: @mutable [ExecutionSite; 64],
+            j: u64,
+            key: ExecutionSite
+        )
+            requires j < MAX_SITES_PER_MACHINE
+            terminates by j
+        {
+            transition j > 0 {
+                true ->
+                    match site_lt(key, sites[j - 1]) {
+                        true -> {
+                            sites[j] = sites[j - 1];
+                            shift(sites, j - 1, key)
+                        },
+                        _ -> {
+                            sites[j] = key;
+                        }
+                    },
+                _ -> {
+                    sites[0] = key;
+                }
+            }
+        }
+    }
+
+    machine goals_sorted(
+        goals: @[ExecutionEvidenceGoal; 64],
+        count: u64
+    ) -> bool
+        requires count <= MAX_GOALS_PER_MACHINE
+    {
+        match count <= 1 {
+            true -> true,
+            _ -> walk(goals, count, 1)
+        }
+
+        machine walk(
+            goals: @[ExecutionEvidenceGoal; 64],
+            count: u64,
+            i: u64
+        ) -> bool
+            requires count <= MAX_GOALS_PER_MACHINE, i >= 1, i <= count
+            terminates by count - i
+        {
+            transition i < count {
+                true ->
+                    match goals[i - 1].obligation_id <= goals[i].obligation_id {
+                        true -> walk(goals, count, i + 1),
+                        _ -> false
+                    },
+                _ -> true
+            }
+        }
+    }
+
+    machine sort_goals(
+        goals: @mutable [ExecutionEvidenceGoal; 64],
+        count: u64,
+        i: u64
+    )
+        requires count <= MAX_GOALS_PER_MACHINE, i >= 1, i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let key: ExecutionEvidenceGoal = goals[i];
+                shift(goals, i, key);
+                sort_goals(goals, count, i + 1)
+            },
+            _ -> {
+            }
+        }
+        machine shift(
+            goals: @mutable [ExecutionEvidenceGoal; 64],
+            j: u64,
+            key: ExecutionEvidenceGoal
+        )
+            requires j < MAX_GOALS_PER_MACHINE
+            terminates by j
+        {
+            transition j > 0 {
+                true ->
+                    match key.obligation_id < goals[j - 1].obligation_id {
+                        true -> {
+                            goals[j] = goals[j - 1];
+                            shift(goals, j - 1, key)
+                        },
+                        _ -> {
+                            goals[j] = key;
+                        }
+                    },
+                _ -> {
+                    goals[0] = key;
+                }
+            }
+        }
+    }
+}
+
+// Checks that `site` appears uniquely in `machine_goals.sites[0..site_count]` (sorted).
+public machine names_one_site(
+    machine_goals: @MachineEvidenceGoals,
+    site: ExecutionSite
+) -> bool {
+    let sc: u64 = match machine_goals.site_count > MAX_SITES_PER_MACHINE {
+        true -> MAX_SITES_PER_MACHINE,
+        _ -> machine_goals.site_count
+    };
+    let pos: u64 = pp(machine_goals, 0, sc, site);
+    match pos < sc && site_eq(machine_goals.sites[pos], site) {
+        true -> pos + 1 >= sc || !site_eq(machine_goals.sites[pos + 1], site),
+        _ -> false
+    }
+
+    machine pp(
+        mg: @MachineEvidenceGoals,
+        lo: u64,
+        hi: u64,
+        target: ExecutionSite
+    ) -> u64
+        requires hi <= MAX_SITES_PER_MACHINE, lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                    true ->
+                        match site_lt(mg.sites[mid], target) {
+                            true -> pp(mg, mid + 1, hi, target),
+                            _ -> pp(mg, lo, mid, target)
+                        },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// Returns the unique goal index in `machine_goals.goals[0..goal_count]` (sorted by `obligation_id`),
+// or `MAX_GOALS_PER_MACHINE` when absent or ambiguous.
+public machine unique_goal_index(
+    machine_goals: @MachineEvidenceGoals,
+    obligation_id: u64
+) -> u64
+    ensures result <= MAX_GOALS_PER_MACHINE
+{
+    let gc: u64 = match machine_goals.goal_count > MAX_GOALS_PER_MACHINE {
+        true -> MAX_GOALS_PER_MACHINE,
+        _ -> machine_goals.goal_count
+    };
+    let pos: u64 = pp(machine_goals, 0, gc, obligation_id);
+    match pos < gc && machine_goals.goals[pos].obligation_id == obligation_id {
+        true ->
+            match pos + 1 >= gc || machine_goals.goals[pos + 1].obligation_id != obligation_id {
+                true -> pos,
+                _ -> MAX_GOALS_PER_MACHINE
+            },
+        _ -> MAX_GOALS_PER_MACHINE
+    }
+
+    machine pp(
+        mg: @MachineEvidenceGoals,
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires hi <= MAX_GOALS_PER_MACHINE, lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                    true ->
+                        match mg.goals[mid].obligation_id < target {
+                            true -> pp(mg, mid + 1, hi, target),
+                            _ -> pp(mg, lo, mid, target)
+                        },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine build_sorted_machine_order(
+    table: @ModuleEvidenceTable,
+    order: @mutable [u64; 32]
+) -> u64
+    ensures result <= MAX_MACHINES
+{
+    let mc: u64 = match table.machine_count > MAX_MACHINES {
+        true -> MAX_MACHINES,
+        _ -> table.machine_count
+    };
+    init(order, mc, 0);
+    match mc > 1 && !order_sorted(table, @order[..], mc) {
+        true -> sort_order(table, order, mc, 1),
+        _ -> {
+        }
+    };
+    mc
+
+    machine init(
+        order: @mutable [u64; 32],
+        mc: u64,
+        i: u64
+    )
+        requires mc <= MAX_MACHINES, i <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true -> {
+                order[i] = i;
+                init(order, mc, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine order_sorted(
+        table: @ModuleEvidenceTable,
+        order: @[u64],
+        mc: u64
+    ) -> bool
+        requires mc <= MAX_MACHINES, mc <= order.length
+    {
+        match mc <= 1 {
+            true -> true,
+            _ -> walk(table, order, mc, 1)
+        }
+
+        machine walk(
+            table: @ModuleEvidenceTable,
+            order: @[u64],
+            mc: u64,
+            i: u64
+        ) -> bool
+            requires mc <= MAX_MACHINES, mc <= order.length, i >= 1, i <= mc
+            terminates by mc - i
+        {
+            transition i < mc {
+                true -> {
+                    let prev: u64 = order[i - 1];
+                    let curr: u64 = order[i];
+                    match prev < MAX_MACHINES && curr < MAX_MACHINES && table.machines[prev].machine_id <= table.machines[curr].machine_id {
+                        true -> walk(table, order, mc, i + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+
+    machine sort_order(
+        table: @ModuleEvidenceTable,
+        order: @mutable [u64; 32],
+        mc: u64,
+        i: u64
+    )
+        requires mc <= MAX_MACHINES, i >= 1, i <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true -> {
+                let key_idx: u64 = order[i];
+                shift(table, order, i, key_idx);
+                sort_order(table, order, mc, i + 1)
+            },
+            _ -> {
+            }
+        }
+        machine shift(
+            table: @ModuleEvidenceTable,
+            order: @mutable [u64; 32],
+            j: u64,
+            key_idx: u64
+        )
+            requires j < MAX_MACHINES
+            terminates by j
+        {
+            transition j > 0 {
+                true -> {
+                    let prev_idx: u64 = order[j - 1];
+                    match key_idx < MAX_MACHINES && prev_idx < MAX_MACHINES && table.machines[key_idx].machine_id < table.machines[prev_idx].machine_id {
+                        true -> {
+                            order[j] = prev_idx;
+                            shift(table, order, j - 1, key_idx)
+                        },
+                        _ -> {
+                            order[j] = key_idx;
+                        }
+                    }
+                },
+                _ -> {
+                    order[0] = key_idx;
+                }
+            }
+        }
+    }
+}
+
+machine unique_machine_slot(
+    table: @ModuleEvidenceTable,
+    order: @[u64; 32],
+    mc: u64,
+    machine_id: u64
+) -> u64
+    requires mc <= MAX_MACHINES
+    ensures result <= MAX_MACHINES
+{
+    let pos: u64 = pp(table, order, 0, mc, machine_id);
+    match pos < mc {
+        true -> {
+            let slot: u64 = order[pos];
+            match slot < MAX_MACHINES && table.machines[slot].machine_id == machine_id {
+                true -> {
+                    let next_diff: bool = match pos + 1 >= mc {
+                        true -> true,
+                        _ -> {
+                            let next_slot: u64 = order[pos + 1];
+                            next_slot < MAX_MACHINES && table.machines[next_slot].machine_id != machine_id
+                        }
+                    };
+                    match next_diff {
+                        true -> slot,
+                        _ -> MAX_MACHINES
+                    }
+                },
+                _ -> MAX_MACHINES
+            }
+        },
+        _ -> MAX_MACHINES
+    }
+
+    machine pp(
+        table: @ModuleEvidenceTable,
+        order: @[u64; 32],
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires hi <= MAX_MACHINES, lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                    true -> {
+                        let slot: u64 = order[mid];
+                        match slot < MAX_MACHINES && table.machines[slot].machine_id < target {
+                            true -> pp(table, order, mid + 1, hi, target),
+                            _ -> pp(table, order, lo, mid, target)
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine build_sorted_seal_order(
+    bundle: @EvidenceBundle,
+    order: @mutable [u64; 128]
+) -> u64
+    ensures result <= MAX_SEALS
+{
+    let sc: u64 = match bundle.seal_count > MAX_SEALS {
+        true -> MAX_SEALS,
+        _ -> bundle.seal_count
+    };
+    init(order, sc, 0);
+    match sc > 1 && !order_sorted(bundle, @order[..], sc) {
+        true -> sort_order(bundle, order, sc, 1),
+        _ -> {
+        }
+    };
+    sc
+
+    machine init(
+        order: @mutable [u64; 128],
+        sc: u64,
+        i: u64
+    )
+        requires sc <= MAX_SEALS, i <= sc
+        terminates by sc - i
+    {
+        transition i < sc {
+            true -> {
+                order[i] = i;
+                init(order, sc, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine order_sorted(
+        bundle: @EvidenceBundle,
+        order: @[u64],
+        sc: u64
+    ) -> bool
+        requires sc <= MAX_SEALS, sc <= order.length
+    {
+        match sc <= 1 {
+            true -> true,
+            _ -> walk(bundle, order, sc, 1)
+        }
+
+        machine walk(
+            bundle: @EvidenceBundle,
+            order: @[u64],
+            sc: u64,
+            i: u64
+        ) -> bool
+            requires sc <= MAX_SEALS, sc <= order.length, i >= 1, i <= sc
+            terminates by sc - i
+        {
+            transition i < sc {
+                true -> {
+                    let prev: u64 = order[i - 1];
+                    let curr: u64 = order[i];
+                    match prev < MAX_SEALS && curr < MAX_SEALS && !seal_coord_lt(bundle.seals[curr], curr, bundle.seals[prev], prev) {
+                        true -> walk(bundle, order, sc, i + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+
+    machine sort_order(
+        bundle: @EvidenceBundle,
+        order: @mutable [u64; 128],
+        sc: u64,
+        i: u64
+    )
+        requires sc <= MAX_SEALS, i >= 1, i <= sc
+        terminates by sc - i
+    {
+        transition i < sc {
+            true -> {
+                let key_idx: u64 = order[i];
+                shift(bundle, order, i, key_idx);
+                sort_order(bundle, order, sc, i + 1)
+            },
+            _ -> {
+            }
+        }
+        machine shift(
+            bundle: @EvidenceBundle,
+            order: @mutable [u64; 128],
+            j: u64,
+            key_idx: u64
+        )
+            requires j < MAX_SEALS
+            terminates by j
+        {
+            transition j > 0 {
+                true -> {
+                    let prev_idx: u64 = order[j - 1];
+                    match key_idx < MAX_SEALS && prev_idx < MAX_SEALS && seal_coord_lt(bundle.seals[key_idx], key_idx, bundle.seals[prev_idx], prev_idx) {
+                        true -> {
+                            order[j] = prev_idx;
+                            shift(bundle, order, j - 1, key_idx)
+                        },
+                        _ -> {
+                            order[j] = key_idx;
+                        }
+                    }
+                },
+                _ -> {
+                    order[0] = key_idx;
+                }
+            }
+        }
+    }
+}
+
+machine ok_outcome(
+) -> ValidationOutcome {
+    ValidationOutcome {
+        status: VALIDATE_OK,
+        machine_id: 0,
+        obligation_id: 0,
+        site: ExecutionSite { kind: 0, id: 0 }
+    }
+}
+
+// Validates every seal in `bundle` against `table` (mirroring
+// `EvidenceSealValidator::validate_all_seals`): rejects duplicate
+// `(machine, obligation)` pairs first, then verifies unique machine ownership,
+// unique obligation ownership, unique site ownership, goal digest match, and
+// fingerprint intactness (in original seal order on first failure).
+public machine validate_all_seals(
+    table: @ModuleEvidenceTable,
+    bundle: @EvidenceBundle,
+    already_intact: bool
+) -> ValidationOutcome {
+    transition bundle.seal_count == 0 {
+        true -> ok_outcome(),
+        _ -> {
+            mutable seal_order: [u64; 128];
+            let sc: u64 = build_sorted_seal_order(bundle, @mutable seal_order);
+            let dup: ValidationOutcome = match sc <= 1 {
+                true -> ok_outcome(),
+                _ -> check_duplicates(bundle, @seal_order, sc, 1)
+            };
+            match dup.status != VALIDATE_OK {
+                true -> dup,
+                _ -> {
+                    mutable machine_order: [u64; 32];
+                    let mc: u64 = build_sorted_machine_order(table, @mutable machine_order);
+                    check_seals(table, @machine_order, mc, bundle, sc, already_intact, 0)
+                }
+            }
+        }
+    }
+
+    machine check_duplicates(
+        bundle: @EvidenceBundle,
+        order: @[u64; 128],
+        sc: u64,
+        i: u64
+    ) -> ValidationOutcome
+        requires sc <= MAX_SEALS, i >= 1, i <= sc
+        terminates by sc - i
+    {
+        transition i < sc {
+            true -> {
+                let prev_pos: u64 = order[i - 1];
+                let curr_pos: u64 = order[i];
+                match prev_pos < MAX_SEALS && curr_pos < MAX_SEALS && bundle.seals[prev_pos].machine_id == bundle.seals[curr_pos].machine_id && bundle.seals[prev_pos].obligation_id == bundle.seals[curr_pos].obligation_id {
+                    true ->
+                        ValidationOutcome {
+                            status: VALIDATE_DUPLICATE_SEAL,
+                            machine_id: bundle.seals[prev_pos].machine_id,
+                            obligation_id: bundle.seals[prev_pos].obligation_id,
+                            site: ExecutionSite { kind: 0, id: 0 }
+                        },
+                    _ -> check_duplicates(bundle, order, sc, i + 1)
+                }
+            },
+            _ -> ok_outcome()
+        }
+    }
+
+    machine check_seals(
+        table: @ModuleEvidenceTable,
+        machine_order: @[u64; 32],
+        mc: u64,
+        bundle: @EvidenceBundle,
+        sc: u64,
+        already_intact: bool,
+        pos: u64
+    ) -> ValidationOutcome
+        requires mc <= MAX_MACHINES, sc <= MAX_SEALS, pos <= sc
+        terminates by sc - pos
+    {
+        transition pos < sc {
+            true -> {
+                let seal: ObligationEvidenceSeal = bundle.seals[pos];
+                let slot: u64 = unique_machine_slot(table, machine_order, mc, seal.machine_id);
+                match slot >= MAX_MACHINES {
+                    true ->
+                        ValidationOutcome {
+                            status: VALIDATE_UNOWNED_SEAL,
+                            machine_id: seal.machine_id,
+                            obligation_id: seal.obligation_id,
+                            site: ExecutionSite { kind: 0, id: 0 }
+                        },
+                    _ -> {
+                        let gidx: u64 = unique_goal_index(@table.machines[slot], seal.obligation_id);
+                        match gidx >= MAX_GOALS_PER_MACHINE {
+                            true ->
+                                ValidationOutcome {
+                                    status: VALIDATE_UNOWNED_SEAL,
+                                    machine_id: seal.machine_id,
+                                    obligation_id: seal.obligation_id,
+                                    site: ExecutionSite { kind: 0, id: 0 }
+                                },
+                            _ -> {
+                                let goal: ExecutionEvidenceGoal = table.machines[slot].goals[gidx];
+                                let intact: bool = already_intact || seal_intact(seal);
+                                let valid: bool = names_one_site(@table.machines[slot], goal.site) && goal.has_proposition && goal.proposition_digest == seal.goal_digest
+                                    && intact;
+                                match valid {
+                                    true -> check_seals(table, machine_order, mc, bundle, sc, already_intact, pos + 1),
+                                    _ ->
+                                        ValidationOutcome {
+                                            status: VALIDATE_SEAL_MISMATCH,
+                                            machine_id: seal.machine_id,
+                                            obligation_id: seal.obligation_id,
+                                            site: goal.site
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> ok_outcome()
+        }
+    }
+}
+
+// Looks up and validates the seal for `(machine_id, site, obligation_id)`.
+public machine lookup_fingerprint(
+    table: @ModuleEvidenceTable,
+    bundle: @EvidenceBundle,
+    machine_id: u64,
+    site: ExecutionSite,
+    obligation_id: u64
+) -> FingerprintLookup {
+    mutable seal_order: [u64; 128];
+    let sc: u64 = build_sorted_seal_order(bundle, @mutable seal_order);
+    let ordered: u64 = pp(bundle, @seal_order, 0, sc, machine_id, obligation_id);
+    transition ordered >= sc {
+        true -> FingerprintLookup {
+                status: VALIDATE_OK,
+                found: false,
+                position: 0,
+                fingerprint: 0
+            },
+        _ -> {
+            let pos: u64 = seal_order[ordered];
+            match pos < MAX_SEALS && bundle.seals[pos].machine_id == machine_id && bundle.seals[pos].obligation_id == obligation_id {
+                true -> {
+                    let seal: ObligationEvidenceSeal = bundle.seals[pos];
+                    mutable machine_order: [u64; 32];
+                    let mc: u64 = build_sorted_machine_order(table, @mutable machine_order);
+                    let slot: u64 = unique_machine_slot(table, @machine_order, mc, machine_id);
+                    match slot >= MAX_MACHINES {
+                        true -> FingerprintLookup {
+                                status: VALIDATE_SEAL_MISMATCH,
+                                found: true,
+                                position: pos,
+                                fingerprint: 0
+                            },
+                        _ -> {
+                            let gidx: u64 = unique_goal_index(@table.machines[slot], obligation_id);
+                            match gidx >= MAX_GOALS_PER_MACHINE {
+                                true -> FingerprintLookup {
+                                        status: VALIDATE_SEAL_MISMATCH,
+                                        found: true,
+                                        position: pos,
+                                        fingerprint: 0
+                                    },
+                                _ -> {
+                                    let goal: ExecutionEvidenceGoal = table.machines[slot].goals[gidx];
+                                    let ok: bool = site_eq(goal.site, site) && names_one_site(@table.machines[slot], site) && goal.has_proposition
+                                        && goal.proposition_digest == seal.goal_digest && seal_intact(seal);
+                                    match ok {
+                                        true -> FingerprintLookup {
+                                                status: VALIDATE_OK,
+                                                found: true,
+                                                position: pos,
+                                                fingerprint: seal.fingerprint
+                                            },
+                                        _ -> FingerprintLookup {
+                                                status: VALIDATE_SEAL_MISMATCH,
+                                                found: true,
+                                                position: pos,
+                                                fingerprint: 0
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> FingerprintLookup {
+                        status: VALIDATE_OK,
+                        found: false,
+                        position: 0,
+                        fingerprint: 0
+                    }
+            }
+        }
+    }
+
+    machine pp(
+        bundle: @EvidenceBundle,
+        order: @[u64; 128],
+        lo: u64,
+        hi: u64,
+        machine_id: u64,
+        obligation_id: u64
+    ) -> u64
+        requires hi <= MAX_SEALS, lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                    true -> {
+                        let pos: u64 = order[mid];
+                        let lt: bool = pos < MAX_SEALS && (bundle.seals[pos].machine_id < machine_id || (bundle.seals[pos].machine_id == machine_id
+                            && bundle.seals[pos].obligation_id < obligation_id));
+                        match lt {
+                            true -> pp(bundle, order, mid + 1, hi, machine_id, obligation_id),
+                            _ -> pp(bundle, order, lo, mid, machine_id, obligation_id)
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+// Validates the complete bundle against `table`, authenticates `selected[0..selected_count]`
+// against the module's machines, and projects retained seal indices (setting `reused_all`
+// when every seal belongs to `selected`).
+public machine project_for_machines(
+    table: @ModuleEvidenceTable,
+    bundle: @EvidenceBundle,
+    selected: @[u64],
+    selected_count: u64,
+    already_intact: bool
+) -> ProjectionOutcome
+    requires selected_count <= selected.length, selected_count <= MAX_MACHINES
+{
+    mutable out: ProjectionOutcome;
+    transition bundle.module_identity != table.module_identity {
+        true -> {
+            out.validation = ValidationOutcome {
+                status: VALIDATE_MODULE_IDENTITY_MISMATCH,
+                machine_id: 0,
+                obligation_id: 0,
+                site: ExecutionSite { kind: 0, id: 0 }
+            };
+            out
+        },
+        _ -> {
+            let val: ValidationOutcome = validate_all_seals(table, bundle, already_intact);
+            match val.status != VALIDATE_OK {
+                true -> {
+                    out.validation = val;
+                    out
+                },
+                _ ->
+                    match selected_count == 0 {
+                        true -> {
+                            out.validation = ok_outcome();
+                            out.reused_all = bundle.seal_count == 0;
+                            out.projected_count = 0;
+                            out
+                        },
+                        _ -> {
+                            mutable available: [u64; 32];
+                            let mc: u64 = match table.machine_count > MAX_MACHINES {
+                                true -> MAX_MACHINES,
+                                _ -> table.machine_count
+                            };
+                            fill_available(table, @mutable available, mc, 0);
+                            sort_u64_guarded(@mutable available[..], mc);
+                            let bad_machine: u64 = find_unknown(@available[..], mc, selected, selected_count, 0);
+                            match bad_machine != 0 {
+                                true -> {
+                                    out.validation = ValidationOutcome {
+                                        status: VALIDATE_UNKNOWN_SELECTED_MACHINE,
+                                        machine_id: bad_machine,
+                                        obligation_id: 0,
+                                        site: ExecutionSite { kind: 0, id: 0 }
+                                    };
+                                    out
+                                },
+                                _ -> {
+                                    mutable sel_sorted: [u64; 32];
+                                    copy_selected(selected, @mutable sel_sorted, selected_count, 0);
+                                    sort_u64_guarded(@mutable sel_sorted[..], selected_count);
+                                    let uniq_sel: u64 = dedup_sorted_u64(@mutable sel_sorted[..], selected_count);
+                                    let sc: u64 = match bundle.seal_count > MAX_SEALS {
+                                        true -> MAX_SEALS,
+                                        _ -> bundle.seal_count
+                                    };
+                                    let kept: u64 = collect_retained(bundle, sc, @sel_sorted[..], uniq_sel, 0, 0, @mutable out.projected_indices);
+                                    out.validation = ok_outcome();
+                                    out.reused_all = kept == sc;
+                                    out.projected_count = kept;
+                                    out
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine fill_available(
+        table: @ModuleEvidenceTable,
+        available: @mutable [u64; 32],
+        mc: u64,
+        i: u64
+    )
+        requires mc <= MAX_MACHINES, i <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true -> {
+                available[i] = table.machines[i].machine_id;
+                fill_available(table, available, mc, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine find_unknown(
+        available: @[u64],
+        mc: u64,
+        selected: @[u64],
+        selected_count: u64,
+        i: u64
+    ) -> u64
+        requires mc <= available.length, selected_count <= selected.length, i <= selected_count
+        terminates by selected_count - i
+    {
+        transition i < selected_count {
+            true -> {
+                let mid: u64 = selected[i];
+                match binary_search_u64(available, mc, mid) {
+                    true -> find_unknown(available, mc, selected, selected_count, i + 1),
+                    _ -> mid
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine copy_selected(
+        selected: @[u64],
+        dst: @mutable [u64; 32],
+        count: u64,
+        i: u64
+    )
+        requires count <= selected.length, count <= MAX_MACHINES, i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                dst[i] = selected[i];
+                copy_selected(selected, dst, count, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine collect_retained(
+        bundle: @EvidenceBundle,
+        sc: u64,
+        sel_sorted: @[u64],
+        sel_count: u64,
+        i: u64,
+        out_count: u64,
+        out_indices: @mutable [u64; 128]
+    ) -> u64
+        requires sc <= MAX_SEALS, sel_count <= sel_sorted.length, i <= sc, out_count <= i
+        ensures result <= sc
+        terminates by sc - i
+    {
+        transition i < sc {
+            true -> {
+                let mid: u64 = bundle.seals[i].machine_id;
+                match binary_search_u64(sel_sorted, sel_count, mid) {
+                    true -> {
+                        out_indices[out_count] = i;
+                        collect_retained(bundle, sc, sel_sorted, sel_count, i + 1, out_count + 1, out_indices)
+                    },
+                    _ -> collect_retained(bundle, sc, sel_sorted, sel_count, i + 1, out_count, out_indices)
+                }
+            },
+            _ -> out_count
+        }
+    }
+}
