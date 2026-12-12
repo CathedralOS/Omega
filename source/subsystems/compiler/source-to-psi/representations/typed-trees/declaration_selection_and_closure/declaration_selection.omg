@@ -20,26 +20,30 @@ machine binary_search_key_loop(
     keys: @[u64],
     low: u64,
     high: u64,
-    target: u64,
-    fuel: u64
+    target: u64
 ) -> bool
     requires low <= high
     requires high <= keys.length
-    terminates by fuel
+    terminates by high - low
 {
-    match fuel == 0u64 || low >= high {
+    match low >= high {
         true -> false,
         false -> {
             let diff: u64 = high - low;
             let mid: u64 = low + diff / 2u64;
-            let value: u64 = keys[mid];
-            match value == target {
-                true -> true,
-                false ->
-                    match value < target {
-                        true -> binary_search_key_loop(keys, mid + 1u64, high, target, fuel - 1u64),
-                        false -> binary_search_key_loop(keys, low, mid, target, fuel - 1u64)
+            match mid >= low && mid < high && high - (mid + 1u64) < high - low && mid - low < high - low {
+                false -> false,
+                true -> {
+                    let value: u64 = keys[mid];
+                    match value == target {
+                        true -> true,
+                        false ->
+                            match value < target {
+                                true -> binary_search_key_loop(keys, mid + 1u64, high, target),
+                                false -> binary_search_key_loop(keys, low, mid, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -54,7 +58,7 @@ public machine sorted_keys_contains(
 {
     match len == 0u64 {
         true -> false,
-        false -> binary_search_key_loop(keys, 0u64, len, target, len)
+        false -> binary_search_key_loop(keys, 0u64, len, target)
     }
 }
 
@@ -103,63 +107,50 @@ machine sorted_union_loop(
     right_idx: u64,
     right_len: u64,
     out: @mutable [u64],
-    out_idx: u64,
-    fuel: u64
+    out_idx: u64
 ) -> u64
     requires left_idx <= left_len
     requires left_len <= left.length
+    requires left_len <= 1000000u64
     requires right_idx <= right_len
     requires right_len <= right.length
+    requires right_len <= 1000000u64
     requires out_idx <= out.length
-    terminates by fuel
+    terminates by left_len - left_idx + right_len - right_idx
 {
-    match fuel == 0u64 {
-        true -> out_idx,
-        false ->
-            match left_idx < left_len && right_idx < right_len {
-                true ->
-                    match out_idx < out.length {
-                        false -> out_idx,
+    match left_idx < left_len && right_idx < right_len {
+        true ->
+            match out_idx < out.length {
+                false -> out_idx,
+                true -> {
+                    let l: u64 = left[left_idx];
+                    let r: u64 = right[right_idx];
+                    match l < r {
                         true -> {
-                            let l: u64 = left[left_idx];
-                            let r: u64 = right[right_idx];
-                            match l < r {
+                            out[out_idx] = l;
+                            sorted_union_loop(left, left_idx + 1u64, left_len, right, right_idx, right_len, out, out_idx + 1u64)
+                        },
+                        false ->
+                            match l > r {
                                 true -> {
-                                    out[out_idx] = l;
-                                    sorted_union_loop(left, left_idx + 1u64, left_len, right, right_idx, right_len, out, out_idx + 1u64, fuel - 1u64)
+                                    out[out_idx] = r;
+                                    sorted_union_loop(left, left_idx, left_len, right, right_idx + 1u64, right_len, out, out_idx + 1u64)
                                 },
-                                false ->
-                                    match l > r {
-                                        true -> {
-                                            out[out_idx] = r;
-                                            sorted_union_loop(left, left_idx, left_len, right, right_idx + 1u64, right_len, out, out_idx + 1u64, fuel - 1u64)
-                                        },
-                                        false -> {
-                                            out[out_idx] = l;
-                                            sorted_union_loop(
-                                                left,
-                                                left_idx + 1u64,
-                                                left_len,
-                                                right,
-                                                right_idx + 1u64,
-                                                right_len,
-                                                out,
-                                                out_idx + 1u64,
-                                                fuel - 1u64
-                                            )
-                                        }
-                                    }
+                                false -> {
+                                    out[out_idx] = l;
+                                    sorted_union_loop(left, left_idx + 1u64, left_len, right, right_idx + 1u64, right_len, out, out_idx + 1u64)
+                                }
                             }
-                        }
-                    },
-                false -> {
-                    let after_left: u64 = copy_tail_loop(left, left_idx, left_len, out, out_idx);
-                    match after_left <= out.length {
-                        true -> copy_tail_loop(right, right_idx, right_len, out, after_left),
-                        false -> after_left
                     }
                 }
+            },
+        false -> {
+            let after_left: u64 = copy_tail_loop(left, left_idx, left_len, out, out_idx);
+            match after_left <= out.length {
+                true -> copy_tail_loop(right, right_idx, right_len, out, after_left),
+                false -> after_left
             }
+        }
     }
 }
 
@@ -180,7 +171,7 @@ public machine sorted_symbol_union(
         false ->
             match right_len == 0u64 {
                 true -> copy_tail_loop(left, 0u64, left_len, out, 0u64),
-                false -> sorted_union_loop(left, 0u64, left_len, right, 0u64, right_len, out, 0u64, left_len + right_len + 1u64)
+                false -> sorted_union_loop(left, 0u64, left_len, right, 0u64, right_len, out, 0u64)
             }
     }
 }
@@ -193,51 +184,38 @@ machine sorted_intersection_loop(
     right_idx: u64,
     right_len: u64,
     out: @mutable [u64],
-    out_idx: u64,
-    fuel: u64
+    out_idx: u64
 ) -> u64
     requires left_idx <= left_len
     requires left_len <= left.length
+    requires left_len <= 1000000u64
     requires right_idx <= right_len
     requires right_len <= right.length
+    requires right_len <= 1000000u64
     requires out_idx <= out.length
-    terminates by fuel
+    terminates by left_len - left_idx + right_len - right_idx
 {
-    match fuel == 0u64 {
-        true -> out_idx,
-        false ->
-            match left_idx < left_len && right_idx < right_len {
-                true -> {
-                    let l: u64 = left[left_idx];
-                    let r: u64 = right[right_idx];
-                    match l < r {
-                        true -> sorted_intersection_loop(left, left_idx + 1u64, left_len, right, right_idx, right_len, out, out_idx, fuel - 1u64),
+    match left_idx < left_len && right_idx < right_len {
+        true -> {
+            let l: u64 = left[left_idx];
+            let r: u64 = right[right_idx];
+            match l < r {
+                true -> sorted_intersection_loop(left, left_idx + 1u64, left_len, right, right_idx, right_len, out, out_idx),
+                false ->
+                    match l > r {
+                        true -> sorted_intersection_loop(left, left_idx, left_len, right, right_idx + 1u64, right_len, out, out_idx),
                         false ->
-                            match l > r {
-                                true -> sorted_intersection_loop(left, left_idx, left_len, right, right_idx + 1u64, right_len, out, out_idx, fuel - 1u64),
-                                false ->
-                                    match out_idx < out.length {
-                                        true -> {
-                                            out[out_idx] = l;
-                                            sorted_intersection_loop(
-                                                left,
-                                                left_idx + 1u64,
-                                                left_len,
-                                                right,
-                                                right_idx + 1u64,
-                                                right_len,
-                                                out,
-                                                out_idx + 1u64,
-                                                fuel - 1u64
-                                            )
-                                        },
-                                        false -> out_idx
-                                    }
+                            match out_idx < out.length {
+                                true -> {
+                                    out[out_idx] = l;
+                                    sorted_intersection_loop(left, left_idx + 1u64, left_len, right, right_idx + 1u64, right_len, out, out_idx + 1u64)
+                                },
+                                false -> out_idx
                             }
                     }
-                },
-                false -> out_idx
             }
+        },
+        false -> out_idx
     }
 }
 
@@ -255,7 +233,7 @@ public machine sorted_symbol_intersection(
 {
     match left_len == 0u64 || right_len == 0u64 {
         true -> 0u64,
-        false -> sorted_intersection_loop(left, 0u64, left_len, right, 0u64, right_len, out, 0u64, left_len + right_len + 1u64)
+        false -> sorted_intersection_loop(left, 0u64, left_len, right, 0u64, right_len, out, 0u64)
     }
 }
 
@@ -267,41 +245,38 @@ machine sorted_difference_loop(
     right_idx: u64,
     right_len: u64,
     out: @mutable [u64],
-    out_idx: u64,
-    fuel: u64
+    out_idx: u64
 ) -> u64
     requires left_idx <= left_len
     requires left_len <= left.length
+    requires left_len <= 1000000u64
     requires right_idx <= right_len
     requires right_len <= right.length
+    requires right_len <= 1000000u64
     requires out_idx <= out.length
-    terminates by fuel
+    terminates by left_len - left_idx + right_len - right_idx
 {
-    match fuel == 0u64 {
-        true -> out_idx,
-        false ->
-            match left_idx < left_len && right_idx < right_len {
-                true -> {
-                    let l: u64 = left[left_idx];
-                    let r: u64 = right[right_idx];
-                    match l < r {
-                        true ->
-                            match out_idx < out.length {
-                                true -> {
-                                    out[out_idx] = l;
-                                    sorted_difference_loop(left, left_idx + 1u64, left_len, right, right_idx, right_len, out, out_idx + 1u64, fuel - 1u64)
-                                },
-                                false -> out_idx
-                            },
-                        false ->
-                            match l > r {
-                                true -> sorted_difference_loop(left, left_idx, left_len, right, right_idx + 1u64, right_len, out, out_idx, fuel - 1u64),
-                                false -> sorted_difference_loop(left, left_idx + 1u64, left_len, right, right_idx + 1u64, right_len, out, out_idx, fuel - 1u64)
-                            }
+    match left_idx < left_len && right_idx < right_len {
+        true -> {
+            let l: u64 = left[left_idx];
+            let r: u64 = right[right_idx];
+            match l < r {
+                true ->
+                    match out_idx < out.length {
+                        true -> {
+                            out[out_idx] = l;
+                            sorted_difference_loop(left, left_idx + 1u64, left_len, right, right_idx, right_len, out, out_idx + 1u64)
+                        },
+                        false -> out_idx
+                    },
+                false ->
+                    match l > r {
+                        true -> sorted_difference_loop(left, left_idx, left_len, right, right_idx + 1u64, right_len, out, out_idx),
+                        false -> sorted_difference_loop(left, left_idx + 1u64, left_len, right, right_idx + 1u64, right_len, out, out_idx)
                     }
-                },
-                false -> copy_tail_loop(left, left_idx, left_len, out, out_idx)
             }
+        },
+        false -> copy_tail_loop(left, left_idx, left_len, out, out_idx)
     }
 }
 
@@ -322,7 +297,7 @@ public machine sorted_symbol_difference(
         false ->
             match right_len == 0u64 {
                 true -> copy_tail_loop(left, 0u64, left_len, out, 0u64),
-                false -> sorted_difference_loop(left, 0u64, left_len, right, 0u64, right_len, out, 0u64, left_len + right_len + 1u64)
+                false -> sorted_difference_loop(left, 0u64, left_len, right, 0u64, right_len, out, 0u64)
             }
     }
 }

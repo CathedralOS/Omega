@@ -18,12 +18,13 @@ machine walk_chain_contains_loop(
     link: u64,
     arena_index: u64,
     generation: u64,
-    fuel: u64
+    rem_hops: u64
 ) -> bool
     requires visited_len <= visited.length
-    terminates by fuel
+    requires rem_hops <= visited_len
+    terminates by rem_hops
 {
-    match fuel == 0u64 || link == 0u64 {
+    match rem_hops == 0u64 || link == 0u64 {
         true -> false,
         false ->
             match link <= visited_len {
@@ -32,7 +33,7 @@ machine walk_chain_contains_loop(
                     let row: VisitedLink = visited[link - 1u64];
                     match row.arena_index == arena_index && row.generation == generation {
                         true -> true,
-                        false -> walk_chain_contains_loop(visited, visited_len, row.previous, arena_index, generation, fuel - 1u64)
+                        false -> walk_chain_contains_loop(visited, visited_len, row.previous, arena_index, generation, rem_hops - 1u64)
                     }
                 }
             }

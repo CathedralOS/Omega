@@ -146,15 +146,16 @@ machine mps_walk_scopes(
     graph: @MachineScopeGraph,
     scratch: @mutable MachineScopeScratch,
     cur_scope_sym: u32,
-    target_sym: u32,
-    fuel: u64
+    target_sym: u32
 ) -> MachineContractLookup
+    requires scratch.visited_len <= MPS_MAX_SCOPES
     reaches none
-    terminates by fuel
+    terminates by MPS_MAX_SCOPES - scratch.visited_len
 {
     let slen: u64 = graph.scopes_len;
     let plen: u64 = graph.params_len;
-    transition fuel > 0u64 && slen <= MPS_MAX_SCOPES && plen <= MPS_MAX_PARAMS {
+    let vlen0: u64 = scratch.visited_len;
+    transition slen <= MPS_MAX_SCOPES && plen <= MPS_MAX_PARAMS {
         true -> {
             let s_idx: u64 = mps_find_scope(graph, cur_scope_sym, 0u64, slen);
             transition s_idx == slen {
@@ -189,14 +190,14 @@ machine mps_walk_scopes(
                                     mps_extend_nearer(graph, scratch, p_start, p_end);
                                     let next_sym: u32 = row.parent_symbol;
                                     let vlen: u64 = scratch.visited_len;
-                                    transition next_sym != MPS_INVALID_SYM && vlen < MPS_MAX_SCOPES {
+                                    transition next_sym != MPS_INVALID_SYM && vlen >= vlen0 && vlen < MPS_MAX_SCOPES {
                                         true -> {
                                             transition mps_contains_u32(@scratch.visited[..], next_sym, 0u64, vlen) {
                                                 true -> MachineContractLookup { found: false, contract_id: 0u32 },
                                                 _ -> {
                                                     scratch.visited[vlen] = next_sym;
                                                     scratch.visited_len = vlen + 1u64;
-                                                    mps_walk_scopes(graph, scratch, next_sym, target_sym, fuel - 1u64)
+                                                    mps_walk_scopes(graph, scratch, next_sym, target_sym)
                                                 }
                                             }
                                         },
@@ -224,5 +225,5 @@ public machine mps_lookup_machine_parameter_contract(
 {
     scratch.nearer_len = 0u64;
     scratch.visited_len = 0u64;
-    mps_walk_scopes(graph, scratch, machine_scope_sym, target_sym, 64u64)
+    mps_walk_scopes(graph, scratch, machine_scope_sym, target_sym)
 }

@@ -367,52 +367,48 @@ machine sr_collect_parents(
 
 machine sr_drain_pending(
     tbl: @mutable ServiceReachTable,
-    parent_specs: @[ServiceParentSpec],
-    fuel: u64
+    parent_specs: @[ServiceParentSpec]
 ) -> u8
+    requires tbl.pending_head <= SR_MAX_PENDING
     reaches none
-    terminates by fuel
+    terminates by SR_MAX_PENDING - tbl.pending_head
 {
     let head: u64 = tbl.pending_head;
     let tail: u64 = tbl.pending_tail;
     transition head < tail && tail <= SR_MAX_PENDING {
         true -> {
-            transition fuel > 0u64 {
+            let id: u32 = tbl.pending[head];
+            tbl.pending_head = head + 1u64;
+            let idx: u64 = id as u64;
+            let n: u64 = tbl.len;
+            transition idx < n && n <= SR_MAX_ROWS {
                 true -> {
-                    let id: u32 = tbl.pending[head];
-                    tbl.pending_head = head + 1u64;
-                    let idx: u64 = id as u64;
-                    let n: u64 = tbl.len;
-                    transition idx < n && n <= SR_MAX_ROWS {
-                        true -> {
-                            transition tbl.completed[idx] {
-                                true -> sr_drain_pending(tbl, parent_specs, fuel - 1u64),
+                    transition tbl.completed[idx] {
+                        true -> sr_drain_pending(tbl, parent_specs),
+                        _ -> {
+                            tbl.completed[idx] = true;
+                            let row: ServiceReachRow = tbl.rows[idx];
+                            transition row.identity_id == SR_INVALID_ID {
+                                true -> SR_ERR_LOST_IDENTITY,
                                 _ -> {
-                                    tbl.completed[idx] = true;
-                                    let row: ServiceReachRow = tbl.rows[idx];
-                                    transition row.identity_id == SR_INVALID_ID {
-                                        true -> SR_ERR_LOST_IDENTITY,
+                                    let canon: CanonicalResult = sr_known_get_or_insert(tbl, row.symbol_index, row.symbol_gen, row.identity_id, id);
+                                    transition !canon.ok {
+                                        true -> SR_ERR_OVERFLOW,
                                         _ -> {
-                                            let canon: CanonicalResult = sr_known_get_or_insert(tbl, row.symbol_index, row.symbol_gen, row.identity_id, id);
-                                            transition !canon.ok {
-                                                true -> SR_ERR_OVERFLOW,
+                                            tbl.rows[idx].canonical_id = canon.canonical_id;
+                                            let pstart: u64 = tbl.parents_len;
+                                            let st: u8 = sr_collect_parents(tbl, parent_specs, row.symbol_index, row.identity_id, 0u64);
+                                            transition st != SR_OK {
+                                                true -> st,
                                                 _ -> {
-                                                    tbl.rows[idx].canonical_id = canon.canonical_id;
-                                                    let pstart: u64 = tbl.parents_len;
-                                                    let st: u8 = sr_collect_parents(tbl, parent_specs, row.symbol_index, row.identity_id, 0u64);
-                                                    transition st != SR_OK {
-                                                        true -> st,
-                                                        _ -> {
-                                                            let pend: u64 = tbl.parents_len;
-                                                            transition pend >= pstart && pend <= SR_MAX_PARENTS {
-                                                                true -> {
-                                                                    tbl.rows[idx].parents_start = pstart as u32;
-                                                                    tbl.rows[idx].parents_len = (pend - pstart) as u32;
-                                                                    sr_drain_pending(tbl, parent_specs, fuel - 1u64)
-                                                                },
-                                                                _ -> SR_ERR_OVERFLOW
-                                                            }
-                                                        }
+                                                    let pend: u64 = tbl.parents_len;
+                                                    transition pend >= pstart && pend <= SR_MAX_PARENTS && tbl.pending_head > head && tbl.pending_head <= SR_MAX_PENDING {
+                                                        true -> {
+                                                            tbl.rows[idx].parents_start = pstart as u32;
+                                                            tbl.rows[idx].parents_len = (pend - pstart) as u32;
+                                                            sr_drain_pending(tbl, parent_specs)
+                                                        },
+                                                        _ -> SR_ERR_OVERFLOW
                                                     }
                                                 }
                                             }
@@ -420,8 +416,7 @@ machine sr_drain_pending(
                                     }
                                 }
                             }
-                        },
-                        _ -> SR_ERR_OVERFLOW
+                        }
                     }
                 },
                 _ -> SR_ERR_OVERFLOW
@@ -446,9 +441,9 @@ public machine sr_settle_applied_lineage(
             tbl.pending_tail = 0u64;
             sr_clear_completed(tbl, 0u64);
             sr_seed_pending(tbl, 0u64, n);
-            transition tbl.pending_tail == 0u64 {
+            transition tbl.pending_tail == 0u64 || tbl.pending_head > SR_MAX_PENDING {
                 true -> SR_OK,
-                _ -> sr_drain_pending(tbl, parent_specs, 128u64)
+                _ -> sr_drain_pending(tbl, parent_specs)
             }
         },
         _ -> SR_ERR_OVERFLOW
