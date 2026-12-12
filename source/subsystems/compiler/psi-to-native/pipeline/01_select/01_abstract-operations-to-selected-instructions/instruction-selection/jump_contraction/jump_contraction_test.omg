@@ -1,0 +1,278 @@
+use jump_contraction.omg as jc;
+
+public trait JumpContractionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_reachability_and_fallthrough_ordering()
+    satisfies JumpContractionTests::run
+    crashes? Trap
+{
+    // 1. Reachability pruning: 0 -> {1, 2}, 1 -> {2}, 3 -> {4} (unreachable).
+    mutable spans: [|jc|::BlockSuccessorSpan; 5];
+    spans[0u64] = |jc|::BlockSuccessorSpan { successor_start: 0u32, successor_count: 2u32 };
+    spans[1u64] = |jc|::BlockSuccessorSpan { successor_start: 2u32, successor_count: 1u32 };
+    spans[2u64] = |jc|::BlockSuccessorSpan { successor_start: 3u32, successor_count: 0u32 };
+    spans[3u64] = |jc|::BlockSuccessorSpan { successor_start: 3u32, successor_count: 1u32 };
+    spans[4u64] = |jc|::BlockSuccessorSpan { successor_start: 4u32, successor_count: 0u32 };
+
+    mutable pool: [u32; 4];
+    pool[0u64] = 1u32;
+    pool[1u64] = 2u32;
+    pool[2u64] = 2u32;
+    pool[3u64] = 4u32;
+
+    mutable reachable: [bool; 5];
+    mutable worklist: [u32; 5];
+    let live_count: u64 = |jc|::mark_reachable_blocks(@spans[..], @pool[..], 0u64, @mutable reachable[..], @mutable worklist[..]);
+    require_true(live_count == 3u64);
+    require_true(reachable[0u64] && reachable[1u64] && reachable[2u64]);
+    require_true(!reachable[3u64] && !reachable[4u64]);
+
+    // 2. Fallthrough redirect cycle detection: chain 1 -> 2 -> 0 would close a cycle if 0 -> 1.
+    mutable ft_next_check: [u32; 3];
+    ft_next_check[0u64] = |jc|::NONE_BLOCK;
+    ft_next_check[1u64] = 2u32;
+    ft_next_check[2u64] = 0u32;
+    mutable ft_claimed_check: [bool; 3];
+    ft_claimed_check[0u64] = true;
+    ft_claimed_check[1u64] = false;
+    ft_claimed_check[2u64] = true;
+    require_true(|jc|::fallthrough_redirect_blocks_chain(@ft_next_check[..], @ft_claimed_check[..], 0u32, 0u32, 1u32));
+    // Acyclic redirect from 0 to 1 when 2 -> NONE_BLOCK succeeds.
+    ft_next_check[2u64] = |jc|::NONE_BLOCK;
+    ft_claimed_check[0u64] = false;
+    require_true(!|jc|::fallthrough_redirect_blocks_chain(@ft_next_check[..], @ft_claimed_check[..], 0u32, 0u32, 1u32));
+
+    // 3. `order_blocks_for_fallthrough`:
+    // Block 0 (entry) cond-falls through to block 2; block 2 jumps to root 3;
+    // block 1 is an independent root jumping to root 3.
+    // Expected chain order: entry chain [0, 2] -> jump target [3], then remaining [1].
+    mutable summaries: [|jc|::FallthroughBlockSummary; 4];
+    summaries[0u64] = |jc|::FallthroughBlockSummary {
+        has_conditional_fallthrough: true,
+        conditional_fallthrough_target: 2u32,
+        has_unconditional_jump: false,
+        unconditional_jump_target: |jc|::NONE_BLOCK
+    };
+    summaries[1u64] = |jc|::FallthroughBlockSummary {
+        has_conditional_fallthrough: false,
+        conditional_fallthrough_target: |jc|::NONE_BLOCK,
+        has_unconditional_jump: true,
+        unconditional_jump_target: 3u32
+    };
+    summaries[2u64] = |jc|::FallthroughBlockSummary {
+        has_conditional_fallthrough: false,
+        conditional_fallthrough_target: |jc|::NONE_BLOCK,
+        has_unconditional_jump: true,
+        unconditional_jump_target: 3u32
+    };
+    summaries[3u64] = |jc|::FallthroughBlockSummary {
+        has_conditional_fallthrough: false,
+        conditional_fallthrough_target: |jc|::NONE_BLOCK,
+        has_unconditional_jump: false,
+        unconditional_jump_target: |jc|::NONE_BLOCK
+    };
+
+    mutable ft_next: [u32; 4];
+    mutable ft_prev: [u32; 4];
+    mutable visited: [bool; 4];
+    mutable chain_tail: [u32; 4];
+    mutable jump_next_root: [u32; 4];
+    mutable remaining_preds: [u32; 4];
+    mutable root_placed: [bool; 4];
+    mutable order_out: [u32; 4];
+    let ordered: |jc|::FallthroughOrderResult = |jc|::order_blocks_for_fallthrough(
+        @summaries[..],
+        0u32,
+        @mutable ft_next[..],
+        @mutable ft_prev[..],
+        @mutable visited[..],
+        @mutable chain_tail[..],
+        @mutable jump_next_root[..],
+        @mutable remaining_preds[..],
+        @mutable root_placed[..],
+        @mutable order_out[..]
+    );
+    require_true(ordered.valid);
+    require_true(ordered.reordered);
+    require_true(ordered.ordered_count == 4u64);
+    require_true(order_out[0u64] == 0u32);
+    require_true(order_out[1u64] == 2u32);
+    require_true(order_out[2u64] == 3u32);
+    require_true(order_out[3u64] == 1u32);
+}
+
+public machine test_peephole_compare_madd_and_rotate_fusions()
+    satisfies JumpContractionTests::run
+    crashes? Trap
+{
+    // 1. Compare-zero branch fusion classification.
+    let cbnz: |jc|::CompareZeroFusionKind = |jc|::classify_compare_zero_branch_fusion(
+        |jc|::CompareZeroKind::CompareI64Zero,
+        |jc|::BranchTerminatorKind::ConditionalBranchNonZero,
+        false,
+        false,
+        true
+    );
+    let cbnz_ok: bool = match cbnz {
+        |jc|::CompareZeroFusionKind::BranchIfNonZeroI64 -> true,
+        _ -> false
+    };
+    require_true(cbnz_ok);
+
+    let blocked_settlement: |jc|::CompareZeroFusionKind = |jc|::classify_compare_zero_branch_fusion(
+        |jc|::CompareZeroKind::CompareI64ImmediateZero,
+        |jc|::BranchTerminatorKind::ConditionalBranchZero,
+        false,
+        true,
+        true
+    );
+    let blocked_ok: bool = match blocked_settlement {
+        |jc|::CompareZeroFusionKind::None -> true,
+        _ -> false
+    };
+    require_true(blocked_ok);
+
+    // 2. Multiply-add fusion with and without intervening call barrier.
+    mutable madd_insts: [|jc|::PeepholeInst; 3];
+    madd_insts[0u64] = |jc|::PeepholeInst {
+        kind: |jc|::PeepholeInstKind::MultiplyI64,
+        use_reg_a: 1u32,
+        use_reg_b: 2u32,
+        def_reg: 3u32,
+        has_def: true,
+        shift_amount: 0u8,
+        has_work_or_obligation: true,
+        reads_flags: false,
+        clobbers_flags: false
+    };
+    madd_insts[1u64] = |jc|::PeepholeInst {
+        kind: |jc|::PeepholeInstKind::CallOrBarrier,
+        use_reg_a: 0u32,
+        use_reg_b: 0u32,
+        def_reg: 9u32,
+        has_def: true,
+        shift_amount: 0u8,
+        has_work_or_obligation: false,
+        reads_flags: false,
+        clobbers_flags: false
+    };
+    madd_insts[2u64] = |jc|::PeepholeInst {
+        kind: |jc|::PeepholeInstKind::AddOrAddressI64,
+        use_reg_a: 4u32,
+        use_reg_b: 3u32,
+        def_reg: 5u32,
+        has_def: true,
+        shift_amount: 0u8,
+        has_work_or_obligation: false,
+        reads_flags: false,
+        clobbers_flags: false
+    };
+    let blocked_madd: |jc|::MultiplyAddMatch = |jc|::find_multiply_add_fusion_target(@madd_insts[..], 0u64, 1u32, 2u32, 3u32, true);
+    require_true(!blocked_madd.matched);
+    let clean_madd: |jc|::MultiplyAddMatch = |jc|::find_multiply_add_fusion_target(@madd_insts[..], 0u64, 1u32, 2u32, 3u32, false);
+    require_true(clean_madd.matched);
+    require_true(clean_madd.add_instruction_index == 2u64);
+    require_true(clean_madd.addend_register == 4u32);
+
+    // 3. Rotate-right 64-bit & 32-bit fusion + flag-clobber liveness check.
+    mutable rot_insts: [|jc|::PeepholeInst; 5];
+    rot_insts[0u64] = |jc|::PeepholeInst {
+        kind: |jc|::PeepholeInstKind::ShiftLeftImmediate,
+        use_reg_a: 10u32,
+        use_reg_b: 0u32,
+        def_reg: 11u32,
+        has_def: true,
+        shift_amount: 19u8,
+        has_work_or_obligation: false,
+        reads_flags: false,
+        clobbers_flags: false
+    };
+    rot_insts[1u64] = |jc|::PeepholeInst {
+        kind: |jc|::PeepholeInstKind::ShiftRightUnsignedImmediate,
+        use_reg_a: 10u32,
+        use_reg_b: 0u32,
+        def_reg: 12u32,
+        has_def: true,
+        shift_amount: 45u8,
+        has_work_or_obligation: false,
+        reads_flags: false,
+        clobbers_flags: false
+    };
+    rot_insts[2u64] = |jc|::PeepholeInst {
+        kind: |jc|::PeepholeInstKind::BitwiseOrXorOrWrapAdd,
+        use_reg_a: 11u32,
+        use_reg_b: 12u32,
+        def_reg: 13u32,
+        has_def: true,
+        shift_amount: 0u8,
+        has_work_or_obligation: false,
+        reads_flags: false,
+        clobbers_flags: false
+    };
+    rot_insts[3u64] = |jc|::PeepholeInst {
+        kind: |jc|::PeepholeInstKind::Other,
+        use_reg_a: 13u32,
+        use_reg_b: 0u32,
+        def_reg: 14u32,
+        has_def: true,
+        shift_amount: 0u8,
+        has_work_or_obligation: false,
+        reads_flags: false,
+        clobbers_flags: true
+    };
+    rot_insts[4u64] = |jc|::PeepholeInst {
+        kind: |jc|::PeepholeInstKind::MaskToU32,
+        use_reg_a: 13u32,
+        use_reg_b: 0u32,
+        def_reg: 15u32,
+        has_def: true,
+        shift_amount: 0u8,
+        has_work_or_obligation: false,
+        reads_flags: false,
+        clobbers_flags: false
+    };
+
+    let ror64: |jc|::RotateFusionResult = |jc|::check_rotate_right_fusion(@rot_insts[..], 0u64, 1u64, 2u64, 2u64, false, true, false);
+    require_true(ror64.matched);
+    require_true(!ror64.is_32bit);
+    require_true(ror64.rotate_right_shift == 45u8);
+
+    // If instruction 3 reads flags instead of clobbering them, a newly clobbering rotate must reject.
+    rot_insts[3u64].reads_flags = true;
+    rot_insts[3u64].clobbers_flags = false;
+    let ror64_flag_blocked: |jc|::RotateFusionResult = |jc|::check_rotate_right_fusion(@rot_insts[..], 0u64, 1u64, 2u64, 2u64, false, true, true);
+    require_true(!ror64_flag_blocked.matched);
+
+    // 32-bit rotate: shift 13 + 19 == 32 with clean u32 source and trailing mask at index 4.
+    rot_insts[0u64].shift_amount = 13u8;
+    rot_insts[1u64].shift_amount = 19u8;
+    rot_insts[3u64].reads_flags = false;
+    let ror32: |jc|::RotateFusionResult = |jc|::check_rotate_right_fusion(@rot_insts[..], 0u64, 1u64, 2u64, 4u64, true, true, true);
+    require_true(ror32.matched);
+    require_true(ror32.is_32bit);
+    require_true(ror32.rotate_right_shift == 19u8);
+    require_true(ror32.target_instruction_index == 4u64);
+}

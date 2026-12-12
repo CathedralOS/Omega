@@ -240,6 +240,18 @@ pub(crate) fn contract(
         }
     }
 
+    let mut has_boundary_settlement = vec![false; max_block_id + 1];
+    for settlement in &function.boundary_settlements {
+        let idx = settlement.block.0 as usize;
+        if idx < has_boundary_settlement.len() {
+            has_boundary_settlement[idx] = true;
+        }
+    }
+    let mut block_param_offsets = vec![0u32; max_block_id + 2];
+    let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
+    let mut block_params_dirty = true;
+    let mut bound_param_scratch: Vec<VirtualRegisterId> = Vec::new();
+
     loop {
         let mut round_changed = false;
 
@@ -249,9 +261,18 @@ pub(crate) fn contract(
             any_changed = true;
             any_pruned_vregs = true;
             round_changed = true;
+            block_params_dirty = true;
         }
 
         if function.blocks.len() > 1 {
+            if block_params_dirty {
+                rebuild_block_param_table(
+                    &function.virtual_registers,
+                    &mut block_param_offsets,
+                    &mut block_param_vregs,
+                );
+                block_params_dirty = false;
+            }
             loop {
                 id_to_pos.fill(usize::MAX);
                 for (pos, block) in function.blocks.iter().enumerate() {
@@ -355,10 +376,10 @@ pub(crate) fn contract(
                                     SelectedBlockOrigin::EdgeTransfer { .. }
                                 )
                                 || !e_block.instructions.is_empty()
-                                || function
-                                    .boundary_settlements
-                                    .iter()
-                                    .any(|s| s.block == e_block.id)
+                                || has_boundary_settlement
+                                    .get(e_block.id.0 as usize)
+                                    .copied()
+                                    .unwrap_or(false)
                             {
                                 continue;
                             }
@@ -463,6 +484,9 @@ pub(crate) fn contract(
                             None,
                             &copy_spec,
                             &block_access_owner,
+                            &block_param_offsets,
+                            &block_param_vregs,
+                            &mut bound_param_scratch,
                         ) {
                             action = Some(Action::FoldDirect {
                                 a_pos,
@@ -532,6 +556,9 @@ pub(crate) fn contract(
                             Some((next, a_jump, a_succ)),
                             &copy_spec,
                             &block_access_owner,
+                            &block_param_offsets,
+                            &block_param_vregs,
+                            &mut bound_param_scratch,
                         )
                     {
                         action = Some(Action::FoldThroughEdge {
@@ -671,7 +698,13 @@ pub(crate) fn contract(
                         a_block.instructions.extend(copies.instructions);
                         a_block.instructions.extend(b_instructions);
                         a_block.terminator = b_terminator;
-                        shift_settlements(function, b_id, a_id, a_prefix_len);
+                        shift_settlements(
+                            function,
+                            b_id,
+                            a_id,
+                            a_prefix_len,
+                            &mut has_boundary_settlement,
+                        );
                         removed[b_pos] = true;
                     }
                     Action::FoldThroughEdge {
@@ -753,7 +786,13 @@ pub(crate) fn contract(
                         a_block.instructions.extend(copies.instructions);
                         a_block.instructions.extend(b_instructions);
                         a_block.terminator = b_terminator;
-                        shift_settlements(function, b_id, a_id, a_prefix_len);
+                        shift_settlements(
+                            function,
+                            b_id,
+                            a_id,
+                            a_prefix_len,
+                            &mut has_boundary_settlement,
+                        );
                         removed[e_pos] = true;
                         removed[b_pos] = true;
                     }
@@ -849,6 +888,31 @@ fn tail_duplicate_empty_returns(
             )
     });
     if has_non_leaf_control {
+        return false;
+    }
+
+    // Fast pre-check: avoid allocating `id_to_pos` and scanning all instructions
+    // for virtual register uses unless at least one non-entry block is a
+    // candidate empty or single-copy `ReturnUnit`/`ReturnScalar` block.
+    let has_return_block_candidate = function.blocks.iter().enumerate().any(|(pos, block)| {
+        !removed[pos]
+            && block.id != function.entry_block
+            && block.instructions.len() <= 1
+            && matches!(
+                &block.terminator,
+                SelectedTerminator::Return { instruction, .. }
+                    if matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::ReturnUnit | SelectedInstructionKind::ReturnScalar
+                    )
+                    && instruction.clobbers.is_empty()
+                    && !has_mem_access
+                        .get(instruction.id.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+            )
+    });
+    if !has_return_block_candidate {
         return false;
     }
 
@@ -1285,6 +1349,11 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
 
     let mut order = Vec::with_capacity(count);
     let mut root_placed = vec![false; count];
+    // Whenever `emit_chain` decrements `remaining_jump_preds[next_root]`, it
+    // immediately places `next_root` if unplaced, so no unplaced root behind
+    // `min_ready_root_hint` can ever transition to `remaining_jump_preds == 0`.
+    let mut min_ready_root_hint = 0usize;
+    let mut min_unplaced_root_hint = 0usize;
     let emit_chain = |start_root: usize,
                       order: &mut Vec<usize>,
                       root_placed: &mut [bool],
@@ -1317,9 +1386,19 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
     while order.len() < count {
         // Prefer an unplaced root with no unplaced predecessor chain jumping
         // to it (so an `EdgeTransfer` block stays paired after its source).
-        let next_root = (0..count)
+        let next_root = if let Some(ready) = (min_ready_root_hint..count)
             .find(|&r| ft_prev[r].is_none() && !root_placed[r] && remaining_jump_preds[r] == 0)
-            .or_else(|| (0..count).find(|&r| ft_prev[r].is_none() && !root_placed[r]));
+        {
+            min_ready_root_hint = ready + 1;
+            Some(ready)
+        } else {
+            let fallback =
+                (min_unplaced_root_hint..count).find(|&r| ft_prev[r].is_none() && !root_placed[r]);
+            if let Some(r) = fallback {
+                min_unplaced_root_hint = r + 1;
+            }
+            fallback
+        };
         let Some(next_root) = next_root else {
             return false;
         };
@@ -1427,6 +1506,45 @@ fn terminator_accepts_merged_edges(terminator: &SelectedTerminator) -> bool {
     )
 }
 
+fn rebuild_block_param_table(
+    virtual_registers: &[selected_instructions::VirtualRegister],
+    offsets: &mut [u32],
+    vregs: &mut Vec<VirtualRegisterId>,
+) {
+    let block_slot_count = offsets.len().saturating_sub(1);
+    offsets.fill(0);
+    let mut total = 0usize;
+    for reg in virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+            let block_index = block.0 as usize;
+            if block_index < block_slot_count {
+                offsets[block_index + 1] = offsets[block_index + 1].saturating_add(1);
+                total += 1;
+            }
+        }
+    }
+    let mut running = 0u32;
+    for slot in offsets.iter_mut() {
+        running = running.saturating_add(*slot);
+        *slot = running;
+    }
+    vregs.resize(total, VirtualRegisterId(0));
+    if total == 0 {
+        return;
+    }
+    let mut cursors: Vec<u32> = offsets[..block_slot_count].to_vec();
+    for reg in virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
+            let block_index = block.0 as usize;
+            if block_index < block_slot_count {
+                let write_pos = cursors[block_index] as usize;
+                vregs[write_pos] = reg.id;
+                cursors[block_index] += 1;
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn can_fold_target(
     function: &SelectedFunction,
@@ -1441,6 +1559,9 @@ fn can_fold_target(
     )>,
     copy_spec: &CopySpec,
     block_access_owner: &[Option<BlockId>],
+    block_param_offsets: &[u32],
+    block_param_vregs: &[VirtualRegisterId],
+    bound_params: &mut Vec<VirtualRegisterId>,
 ) -> bool {
     if matches!(
         b.terminator,
@@ -1500,7 +1621,7 @@ fn can_fold_target(
     }
 
     let mut has_live_binding = false;
-    let mut bound_params: Vec<VirtualRegisterId> = Vec::new();
+    bound_params.clear();
     for binding in &edge_to_b.bindings {
         match binding.transport {
             SelectedValueTransport::Registers { parameter, .. } => {
@@ -1516,16 +1637,30 @@ fn can_fold_target(
             SelectedValueTransport::Unused => {}
         }
     }
-    bound_params.sort_unstable();
 
     // Every `BlockParameter` of `B` must be bound by this single incoming edge.
-    for reg in &function.virtual_registers {
-        if matches!(
-            reg.origin,
-            VirtualRegisterOrigin::BlockParameter { block, .. } if block == b.id
-        ) && bound_params.binary_search(&reg.id).is_err()
-        {
-            return false;
+    let b_idx = b.id.0 as usize;
+    let b_params = if b_idx + 1 < block_param_offsets.len() {
+        let start = block_param_offsets[b_idx] as usize;
+        let end = block_param_offsets[b_idx + 1] as usize;
+        &block_param_vregs[start..end]
+    } else {
+        &[]
+    };
+    if !b_params.is_empty() {
+        if bound_params.len() > 8 {
+            bound_params.sort_unstable();
+            for &param_id in b_params {
+                if bound_params.binary_search(&param_id).is_err() {
+                    return false;
+                }
+            }
+        } else {
+            for &param_id in b_params {
+                if !bound_params.contains(&param_id) {
+                    return false;
+                }
+            }
         }
     }
 
@@ -1641,8 +1776,15 @@ fn shift_settlements(
     from: SelectedBlockId,
     to: SelectedBlockId,
     offset: u32,
+    has_boundary_settlement: &mut [bool],
 ) {
-    if function.boundary_settlements.is_empty() {
+    let from_idx = from.0 as usize;
+    if function.boundary_settlements.is_empty()
+        || !has_boundary_settlement
+            .get(from_idx)
+            .copied()
+            .unwrap_or(false)
+    {
         return;
     }
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
@@ -1651,6 +1793,10 @@ fn shift_settlements(
             settlement.block = to;
             settlement.instruction_index += offset;
         }
+    }
+    has_boundary_settlement[from_idx] = false;
+    if let Some(slot) = has_boundary_settlement.get_mut(to.0 as usize) {
+        *slot = true;
     }
 }
 
@@ -1666,6 +1812,32 @@ pub(crate) fn fuse_compare_zero_branches(
     let Some(branch_if_zero_key) = constraints.keys.branch_if_zero else {
         return Ok(());
     };
+    let has_compare_branch_candidate = function.blocks.iter().any(|block| {
+        let Some(last) = block.instructions.last() else {
+            return false;
+        };
+        matches!(
+            last.kind,
+            SelectedInstructionKind::CompareI64Zero
+                | SelectedInstructionKind::CompareI64Immediate {
+                    immediate: semantic_vocabulary::IntegerValue::Unsigned(0)
+                        | semantic_vocabulary::IntegerValue::Signed(0),
+                }
+        ) && match &block.terminator {
+            SelectedTerminator::ConditionalBranch { instruction, .. } => {
+                instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero
+                    && instruction.operands.is_empty()
+            }
+            SelectedTerminator::ConditionalBranchZero { instruction, .. } => {
+                instruction.kind == SelectedInstructionKind::ConditionalBranchZero
+                    && instruction.operands.is_empty()
+            }
+            _ => false,
+        }
+    });
+    if !has_compare_branch_candidate {
+        return Ok(());
+    }
     let constraint_row = row(catalog, branch_if_zero_key)?;
     let implicit_uses = constraint_row.implicit_uses.clone();
     let implicit_defs = constraint_row.implicit_defs.clone();
@@ -1790,143 +1962,40 @@ pub(crate) fn fuse_multiply_add(
     let implicit_defs = constraint_row.implicit_defs.clone();
     let clobbers = constraint_row.clobbers.clone();
 
-    // Fast pre-check: require at least one multiply instruction in the function.
-    let has_mul = function.blocks.iter().any(|b| {
-        b.instructions.iter().any(|inst| {
-            matches!(
+    // Fast pre-check: require at least one block with both a multiply and a
+    // fusible add/address consumer before scanning function-wide vreg uses.
+    let has_mul_and_add = function.blocks.iter().any(|b| {
+        if b.instructions.len() < 2 {
+            return false;
+        }
+        let mut seen_mul = false;
+        for inst in &b.instructions {
+            if matches!(
                 inst.kind,
                 SelectedInstructionKind::WrappingMultiplyI64
                     | SelectedInstructionKind::ExactMultiplyI64 { .. }
-            )
-        })
+            ) {
+                seen_mul = true;
+            } else if seen_mul
+                && matches!(
+                    inst.kind,
+                    SelectedInstructionKind::WrappingAddI64
+                        | SelectedInstructionKind::ExactAddI64 { .. }
+                        | SelectedInstructionKind::ByteViewAddress
+                )
+            {
+                return true;
+            }
+        }
+        false
     });
-    if !has_mul {
+    if !has_mul_and_add {
         return Ok(());
     }
 
     let vreg_count = function.virtual_registers.len();
-    let mut defs = vec![0u32; vreg_count];
-    let mut uses = vec![0u32; vreg_count];
-    let mut pinned_or_tied: Vec<bool> = function
-        .virtual_registers
-        .iter()
-        .map(|reg| reg.entry_fixed_view.is_some())
-        .collect();
-    let is_expected_class: Vec<bool> = function
-        .virtual_registers
-        .iter()
-        .map(|reg| reg.class == expected_class)
-        .collect();
-
-    let record_ops = |ops: &[selected_instructions::SelectedOperand],
-                      defs: &mut [u32],
-                      uses: &mut [u32],
-                      pinned_or_tied: &mut [bool]| {
-        for op in ops {
-            let idx = op.virtual_register.0 as usize;
-            if idx >= defs.len() {
-                continue;
-            }
-            if op.fixed_view.is_some() || op.tied_to.is_some() {
-                pinned_or_tied[idx] = true;
-            }
-            match op.access {
-                register_model::RegisterOperandAccess::Use => {
-                    uses[idx] = uses[idx].saturating_add(1);
-                }
-                register_model::RegisterOperandAccess::Def => {
-                    defs[idx] = defs[idx].saturating_add(1);
-                }
-                register_model::RegisterOperandAccess::UseDef => {
-                    defs[idx] = defs[idx].saturating_add(1);
-                    uses[idx] = uses[idx].saturating_add(1);
-                    pinned_or_tied[idx] = true;
-                }
-            }
-        }
-    };
-
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            record_ops(&inst.operands, &mut defs, &mut uses, &mut pinned_or_tied);
-        }
-        record_ops(
-            &terminator_instruction(&block.terminator).operands,
-            &mut defs,
-            &mut uses,
-            &mut pinned_or_tied,
-        );
-        for succ in terminator_successors(&block.terminator) {
-            for binding in &succ.bindings {
-                if let selected_instructions::SelectedValueTransport::Registers {
-                    argument,
-                    parameter,
-                } = binding.transport
-                {
-                    if (argument.0 as usize) < vreg_count {
-                        uses[argument.0 as usize] = uses[argument.0 as usize].saturating_add(1);
-                    }
-                    if (parameter.0 as usize) < vreg_count {
-                        defs[parameter.0 as usize] = defs[parameter.0 as usize].saturating_add(1);
-                    }
-                }
-            }
-            for binding in &succ.structural_bindings {
-                match binding.transport {
-                    selected_instructions::SelectedStructuralTransport::WholeValue {
-                        argument,
-                        ..
-                    } if (argument.0 as usize) < vreg_count => {
-                        uses[argument.0 as usize] = uses[argument.0 as usize].saturating_add(1);
-                    }
-                    selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Register(reg),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Register(reg),
-                        ..
-                    } if (reg.0 as usize) < vreg_count => {
-                        uses[reg.0 as usize] = uses[reg.0 as usize].saturating_add(1);
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(case) = &succ.structural_case {
-                if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
-                    pointer, ..
-                } = case.source
-                    && (pointer.0 as usize) < vreg_count
-                {
-                    uses[pointer.0 as usize] = uses[pointer.0 as usize].saturating_add(1);
-                }
-                for payload in &case.payloads {
-                    match payload.transport {
-                        selected_instructions::SelectedCasePayloadTransport::Registers {
-                            argument,
-                            parameter,
-                        } => {
-                            if (argument.0 as usize) < vreg_count {
-                                uses[argument.0 as usize] =
-                                    uses[argument.0 as usize].saturating_add(1);
-                            }
-                            if (parameter.0 as usize) < vreg_count {
-                                defs[parameter.0 as usize] =
-                                    defs[parameter.0 as usize].saturating_add(1);
-                            }
-                        }
-                        selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
-                            parameter,
-                        } if (parameter.0 as usize) < vreg_count => {
-                            defs[parameter.0 as usize] =
-                                defs[parameter.0 as usize].saturating_add(1);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
+    let (defs, uses, pinned_or_tied, is_expected_class) =
+        collect_vreg_def_use_facts(function, expected_class);
 
     let mut mem_inst_ids: Vec<SelectedInstructionId> = function
         .memory_accesses
@@ -1936,6 +2005,7 @@ pub(crate) fn fuse_multiply_add(
     mem_inst_ids.sort_unstable();
     let has_settlements = !function.boundary_settlements.is_empty();
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
+    let mut deleted: Vec<bool> = Vec::new();
     let mut any_fused = false;
 
     for block in function.blocks.iter_mut() {
@@ -1943,7 +2013,8 @@ pub(crate) fn fuse_multiply_add(
         if len < 2 {
             continue;
         }
-        let mut deleted = vec![false; len];
+        deleted.clear();
+        deleted.resize(len, false);
         let mut block_changed = false;
 
         for i in 0..len {
@@ -2154,66 +2225,10 @@ pub(crate) fn fuse_multiply_add(
     Ok(())
 }
 
-/// Fuse complementary 64-bit immediate shifts of the same value combined by
-/// bitwise OR, bitwise XOR, or wrapping addition:
-///   `ShiftLeftI64Immediate { shift: l }(x)` + `ShiftRightU64Immediate { shift: r }(x)`
-///   with `l + r == 64` and `1 <= r <= 63`
-/// into a single `RotateRightI64Immediate { shift: r }(x)` (`ror`/`extr` on
-/// AArch64, `rorq` on x86-64).
-///
-/// Since the two shifted bit ranges are disjoint (`l + r == 64`), OR, XOR, and
-/// wrapping addition all compute `x.rotate_right(r)` identically for every 64-bit
-/// bit pattern. Fusion requires at least one of the two shifts to be single-use
-/// (so instruction count strictly decreases) and checks that `x` is not
-/// redefined between the earlier shift and the combining instruction.
-pub(crate) fn fuse_rotate_right(
-    function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
-    catalog: &PreparedRegisterConstraintCatalog,
-) -> Result<(), SelectedInstructionError> {
-    let ror_key = constraints.keys.extend_integer_word;
-    let ror_row = row(catalog, ror_key)?;
-    if ror_row.operands.len() != 2
-        || ror_row.operands[0].access != register_model::RegisterOperandAccess::Use
-        || ror_row.operands[1].access != register_model::RegisterOperandAccess::Def
-        || ror_row.operands[0].class != ror_row.operands[1].class
-        || ror_row
-            .operands
-            .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
-        || !ror_row.implicit_uses.is_empty()
-        || !ror_row.implicit_defs.is_empty()
-    {
-        return Ok(());
-    }
-    let expected_class = ror_row.operands[0].class;
-    let implicit_uses = ror_row.implicit_uses.clone();
-    let implicit_defs = ror_row.implicit_defs.clone();
-    let clobbers = ror_row.clobbers.clone();
-
-    // Fast pre-check: require at least one immediate left shift and one
-    // immediate unsigned right shift in the function before scanning vreg uses.
-    let mut has_shl = false;
-    let mut has_shr = false;
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            match inst.kind {
-                SelectedInstructionKind::ShiftLeftI64Immediate { .. } => has_shl = true,
-                SelectedInstructionKind::ShiftRightU64Immediate { .. } => has_shr = true,
-                _ => {}
-            }
-            if has_shl && has_shr {
-                break;
-            }
-        }
-        if has_shl && has_shr {
-            break;
-        }
-    }
-    if !(has_shl && has_shr) {
-        return Ok(());
-    }
-
+fn collect_vreg_def_use_facts(
+    function: &SelectedFunction,
+    expected_class: RegisterClassId,
+) -> (Vec<u32>, Vec<u32>, Vec<bool>, Vec<bool>) {
     let vreg_count = function.virtual_registers.len();
     let mut defs = vec![0u32; vreg_count];
     let mut uses = vec![0u32; vreg_count];
@@ -2225,7 +2240,7 @@ pub(crate) fn fuse_rotate_right(
     let is_expected_class: Vec<bool> = function
         .virtual_registers
         .iter()
-        .map(|vr| vr.class == expected_class)
+        .map(|reg| reg.class == expected_class)
         .collect();
 
     let record_ops = |ops: &[selected_instructions::SelectedOperand],
@@ -2338,8 +2353,82 @@ pub(crate) fn fuse_rotate_right(
         }
     }
 
+    (defs, uses, pinned_or_tied, is_expected_class)
+}
+
+/// Fuse complementary 64-bit immediate shifts of the same value combined by
+/// bitwise OR, bitwise XOR, or wrapping addition:
+///   `ShiftLeftI64Immediate { shift: l }(x)` + `ShiftRightU64Immediate { shift: r }(x)`
+///   with `l + r == 64` and `1 <= r <= 63`
+/// into a single `RotateRightI64Immediate { shift: r }(x)` (`ror`/`extr` on
+/// AArch64, `rorq` on x86-64).
+///
+/// Since the two shifted bit ranges are disjoint (`l + r == 64`), OR, XOR, and
+/// wrapping addition all compute `x.rotate_right(r)` identically for every 64-bit
+/// bit pattern. Fusion requires at least one of the two shifts to be single-use
+/// (so instruction count strictly decreases) and checks that `x` is not
+/// redefined between the earlier shift and the combining instruction.
+pub(crate) fn fuse_rotate_right(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    let ror_key = constraints.keys.extend_integer_word;
+    let ror_row = row(catalog, ror_key)?;
+    if ror_row.operands.len() != 2
+        || ror_row.operands[0].access != register_model::RegisterOperandAccess::Use
+        || ror_row.operands[1].access != register_model::RegisterOperandAccess::Def
+        || ror_row.operands[0].class != ror_row.operands[1].class
+        || ror_row
+            .operands
+            .iter()
+            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
+        || !ror_row.implicit_uses.is_empty()
+        || !ror_row.implicit_defs.is_empty()
+    {
+        return Ok(());
+    }
+    let expected_class = ror_row.operands[0].class;
+    let implicit_uses = ror_row.implicit_uses.clone();
+    let implicit_defs = ror_row.implicit_defs.clone();
+    let clobbers = ror_row.clobbers.clone();
+
+    // Fast pre-check: require at least one block with an immediate left shift,
+    // an immediate unsigned right shift, and a subsequent OR/XOR/WrappingAdd
+    // combiner before scanning function-wide vreg uses.
+    let has_rotate_candidate_block = function.blocks.iter().any(|block| {
+        if block.instructions.len() < 3 {
+            return false;
+        }
+        let mut has_shl = false;
+        let mut has_shr = false;
+        for inst in &block.instructions {
+            match inst.kind {
+                SelectedInstructionKind::ShiftLeftI64Immediate { .. } => has_shl = true,
+                SelectedInstructionKind::ShiftRightU64Immediate { .. } => has_shr = true,
+                SelectedInstructionKind::BitwiseOrI64
+                | SelectedInstructionKind::BitwiseXorI64
+                | SelectedInstructionKind::WrappingAddI64
+                    if has_shl && has_shr =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    });
+    if !has_rotate_candidate_block {
+        return Ok(());
+    }
+
+    let vreg_count = function.virtual_registers.len();
+    let (defs, mut uses, pinned_or_tied, is_expected_class) =
+        collect_vreg_def_use_facts(function, expected_class);
+
     let has_settlements = !function.contracts.boundary_settlements.is_empty();
     let mut settlement_remaps: Vec<(selected_instructions::SelectedBlockId, Vec<u32>)> = Vec::new();
+    let mut deleted: Vec<bool> = Vec::new();
     let mut any_fused = false;
 
     for block in &mut function.blocks {
@@ -2347,7 +2436,8 @@ pub(crate) fn fuse_rotate_right(
         if len < 3 {
             continue;
         }
-        let mut deleted = vec![false; len];
+        deleted.clear();
+        deleted.resize(len, false);
         let mut block_changed = false;
 
         for k in 2..len {

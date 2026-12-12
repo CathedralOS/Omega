@@ -1,0 +1,1359 @@
+/*
+jump_contraction.omg:
+1:1 Omega port of the core control-flow contraction, block fallthrough ordering,
+and peephole fusion algorithms in
+`instruction-selection/src/instruction_selection/selection/transport/jump_contraction.rs`:
+- `mark_reachable_blocks` (reachability worklist from entry block for `prune_unreachable_blocks`)
+- `fallthrough_redirect_closes_cycle` (unique acyclic fallthrough chain check for `BypassEmptyBranchEdge`)
+- `order_blocks_for_fallthrough` (conditional-fallthrough chain decomposition + greedy jump-target chain ordering)
+- `classify_compare_zero_branch_fusion` (`CompareI64Zero`/`CompareI64Immediate(0)` + branch -> `BranchIfZero`/`BranchIfNonZero`)
+- `find_multiply_add_fusion_target` (same-block single-use `mul -> add` fusion with clobber and call-barrier checks)
+- `check_rotate_right_fusion` (complementary 64-bit / 32-bit shift-combine rotate fusion and clobber liveness check)
+
+Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by` measure.
+*/
+
+public const NONE_BLOCK: u32 = 4294967295u32;
+
+public data BlockSuccessorSpan [copy] {
+    successor_start: u32;
+    successor_count: u32;
+}
+
+public data FallthroughBlockSummary [copy] {
+    has_conditional_fallthrough: bool;
+    conditional_fallthrough_target: u32;
+    has_unconditional_jump: bool;
+    unconditional_jump_target: u32;
+}
+
+public data FallthroughOrderResult [copy] {
+    valid: bool;
+    reordered: bool;
+    ordered_count: u64;
+}
+
+public data CompareZeroKind [copy] {
+    case CompareI64Zero;
+    case CompareI64ImmediateZero;
+    case Other;
+}
+
+public data BranchTerminatorKind [copy] {
+    case ConditionalBranchNonZero;
+    case ConditionalBranchZero;
+    case Other;
+}
+
+public data CompareZeroFusionKind [copy] {
+    case None;
+    case BranchIfNonZeroI64;
+    case BranchIfZeroI64;
+}
+
+public data PeepholeInstKind [copy] {
+    case MultiplyI64;
+    case AddOrAddressI64;
+    case ShiftLeftImmediate;
+    case ShiftRightUnsignedImmediate;
+    case BitwiseOrXorOrWrapAdd;
+    case MaskToU32;
+    case CallOrBarrier;
+    case Other;
+}
+
+public data PeepholeInst [copy] {
+    kind: PeepholeInstKind;
+    use_reg_a: u32;
+    use_reg_b: u32;
+    def_reg: u32;
+    has_def: bool;
+    shift_amount: u8;
+    has_work_or_obligation: bool;
+    reads_flags: bool;
+    clobbers_flags: bool;
+}
+
+public data MultiplyAddMatch [copy] {
+    matched: bool;
+    add_instruction_index: u64;
+    addend_register: u32;
+}
+
+public data RotateFusionResult [copy] {
+    matched: bool;
+    is_32bit: bool;
+    rotate_right_shift: u8;
+    target_instruction_index: u64;
+}
+
+data WorklistPushState [copy] {
+    worklist_len: u64;
+    reachable_count: u64;
+}
+
+data ChainTraceState [copy] {
+    ok: bool;
+    tail_block_index: u32;
+    visited_count: u64;
+}
+
+data DecomposeState [copy] {
+    ok: bool;
+    visited_count: u64;
+}
+
+// Mirrors `prune_unreachable_blocks` reachability DFS from `entry_block_index`.
+// Marks `reachable[block_index]` and returns the number of reachable blocks.
+public machine mark_reachable_blocks(
+    spans: @[BlockSuccessorSpan],
+    successor_pool: @[u32],
+    entry_block_index: u64,
+    reachable: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires spans.length <= 1048576u64
+    requires successor_pool.length <= 1048576u64
+    requires reachable.length == spans.length
+    requires worklist.length >= spans.length
+{
+    clear_reachable(reachable, 0u64);
+    transition entry_block_index < spans.length {
+        false -> 0u64,
+        true -> {
+            reachable[entry_block_index] = true;
+            worklist[0u64] = entry_block_index as u32;
+            let step_budget: u64 = spans.length + successor_pool.length + 1u64;
+            drain_worklist(spans, successor_pool, reachable, worklist, 1u64, 1u64, step_budget)
+        }
+    }
+
+    machine clear_reachable(
+        flags: @mutable [bool],
+        block_index: u64
+    )
+        requires block_index <= flags.length
+        terminates by flags.length - block_index
+    {
+        transition block_index < flags.length {
+            false -> {
+            },
+            true -> {
+                flags[block_index] = false;
+                clear_reachable(flags, block_index + 1u64)
+            }
+        }
+    }
+
+    machine push_successors(
+        successor_pool: @[u32],
+        reachable: @mutable [bool],
+        worklist: @mutable [u32],
+        pool_index: u64,
+        pool_end: u64,
+        worklist_len: u64,
+        reachable_count: u64
+    ) -> WorklistPushState
+        requires pool_index <= pool_end && pool_end <= successor_pool.length
+        requires worklist_len <= worklist.length
+        requires reachable_count <= reachable.length
+        requires worklist.length >= reachable.length
+        terminates by pool_end - pool_index
+    {
+        transition pool_index < pool_end {
+            false -> WorklistPushState { worklist_len: worklist_len, reachable_count: reachable_count },
+            true -> {
+                let target_index: u64 = successor_pool[pool_index] as u64;
+                transition target_index < reachable.length {
+                    false -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
+                    true -> {
+                        let already_seen: bool = reachable[target_index];
+                        match already_seen {
+                            true -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
+                            false -> {
+                                transition worklist_len < worklist.length {
+                                    false -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
+                                    true -> {
+                                        transition reachable_count < reachable.length {
+                                            false ->
+                                                push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
+                                            true -> {
+                                                reachable[target_index] = true;
+                                                worklist[worklist_len] = target_index as u32;
+                                                push_successors(
+                                                    successor_pool,
+                                                    reachable,
+                                                    worklist,
+                                                    pool_index + 1u64,
+                                                    pool_end,
+                                                    worklist_len + 1u64,
+                                                    reachable_count + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_worklist(
+        spans: @[BlockSuccessorSpan],
+        successor_pool: @[u32],
+        reachable: @mutable [bool],
+        worklist: @mutable [u32],
+        worklist_len: u64,
+        reachable_count: u64,
+        budget: u64
+    ) -> u64
+        requires reachable.length == spans.length
+        requires worklist.length >= spans.length
+        requires worklist_len <= worklist.length
+        requires reachable_count <= reachable.length
+        terminates by budget
+    {
+        transition budget > 0u64 {
+            false -> reachable_count,
+            true -> {
+                transition worklist_len > 0u64 {
+                    false -> reachable_count,
+                    true -> {
+                        let top_index: u64 = worklist_len - 1u64;
+                        let current_block: u64 = worklist[top_index] as u64;
+                        transition current_block < spans.length {
+                            false -> drain_worklist(spans, successor_pool, reachable, worklist, top_index, reachable_count, budget - 1u64),
+                            true -> {
+                                let span: BlockSuccessorSpan = spans[current_block];
+                                let start_pos: u64 = span.successor_start as u64;
+                                let span_count: u64 = span.successor_count as u64;
+                                transition start_pos <= successor_pool.length {
+                                    false -> drain_worklist(spans, successor_pool, reachable, worklist, top_index, reachable_count, budget - 1u64),
+                                    true -> {
+                                        transition span_count <= successor_pool.length - start_pos {
+                                            false -> drain_worklist(spans, successor_pool, reachable, worklist, top_index, reachable_count, budget - 1u64),
+                                            true -> {
+                                                let next_state: WorklistPushState = push_successors(
+                                                    successor_pool,
+                                                    reachable,
+                                                    worklist,
+                                                    start_pos,
+                                                    start_pos + span_count,
+                                                    top_index,
+                                                    reachable_count
+                                                );
+                                                let next_worklist_len: u64 = next_state.worklist_len;
+                                                let next_reachable_count: u64 = next_state.reachable_count;
+                                                transition next_worklist_len <= worklist.length {
+                                                    false -> next_reachable_count,
+                                                    true -> {
+                                                        transition next_reachable_count <= reachable.length {
+                                                            false -> next_reachable_count,
+                                                            true ->
+                                                                drain_worklist(
+                                                                    spans,
+                                                                    successor_pool,
+                                                                    reachable,
+                                                                    worklist,
+                                                                    next_worklist_len,
+                                                                    next_reachable_count,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the `BypassEmptyBranchEdge` fallthrough-chain acyclicity check:
+// returns `true` if redirecting block `source_block_index`'s conditional
+// fallthrough edge to `target_block_index` would close a cycle or violate
+// entry/uniqueness invariants.
+public machine fallthrough_redirect_blocks_chain(
+    fallthrough_next: @[u32],
+    fallthrough_claimed: @[bool],
+    entry_block_index: u32,
+    source_block_index: u32,
+    target_block_index: u32
+) -> bool
+    requires fallthrough_next.length == fallthrough_claimed.length
+{
+    let target_pos: u64 = target_block_index as u64;
+    transition target_pos < fallthrough_claimed.length {
+        false -> true,
+        true -> {
+            let claimed: bool = fallthrough_claimed[target_pos];
+            match target_block_index == source_block_index || target_block_index == entry_block_index || claimed {
+                true -> true,
+                false -> {
+                    let first_next: u32 = fallthrough_next[target_pos];
+                    walk_chain(fallthrough_next, source_block_index, first_next, fallthrough_next.length)
+                }
+            }
+        }
+    }
+
+    machine walk_chain(
+        fallthrough_next: @[u32],
+        source_block_index: u32,
+        cursor: u32,
+        remaining_steps: u64
+    ) -> bool
+        terminates by remaining_steps
+    {
+        match cursor == NONE_BLOCK {
+            true -> false,
+            false -> {
+                match cursor == source_block_index {
+                    true -> true,
+                    false -> {
+                        transition remaining_steps > 0u64 {
+                            false -> true,
+                            true -> {
+                                let cursor_pos: u64 = cursor as u64;
+                                transition cursor_pos < fallthrough_next.length {
+                                    false -> false,
+                                    true -> walk_chain(fallthrough_next, source_block_index, fallthrough_next[cursor_pos], remaining_steps - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `order_blocks_for_fallthrough`: decomposes blocks into atomic
+// conditional-fallthrough chains, verifies acyclicity, derives `jump_next_root`
+// and `remaining_jump_preds`, and emits the greedy block order starting from
+// `entry_block_index` using monotone ready/unplaced root hints.
+public machine order_blocks_for_fallthrough(
+    blocks: @[FallthroughBlockSummary],
+    entry_block_index: u32,
+    ft_next: @mutable [u32],
+    ft_prev: @mutable [u32],
+    visited: @mutable [bool],
+    chain_tail: @mutable [u32],
+    jump_next_root: @mutable [u32],
+    remaining_jump_preds: @mutable [u32],
+    root_placed: @mutable [bool],
+    order_out: @mutable [u32]
+) -> FallthroughOrderResult
+    requires
+    blocks.length <= 1048576u64
+    requires ft_next.length ==
+    blocks.length
+    requires ft_prev.length ==
+    blocks.length
+    requires visited.length ==
+    blocks.length
+    requires chain_tail.length ==
+    blocks.length
+    requires jump_next_root.length ==
+    blocks.length
+    requires remaining_jump_preds.length ==
+    blocks.length
+    requires root_placed.length ==
+    blocks.length
+    requires order_out.length ==
+    blocks.length
+{
+    let count: u64 = blocks.length;
+    transition count <= 1u64 {
+        true -> FallthroughOrderResult { valid: true, reordered: false, ordered_count: count },
+        false -> {
+            let entry_pos: u64 = entry_block_index as u64;
+            transition entry_pos < count {
+                false -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: 0u64 },
+                true -> {
+                    init_tables(ft_next, ft_prev, visited, chain_tail, jump_next_root, remaining_jump_preds, root_placed, 0u64);
+                    let edges_ok: bool = build_fallthrough_edges(blocks, entry_block_index, ft_next, ft_prev, 0u64);
+                    match edges_ok {
+                        false -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: 0u64 },
+                        true -> {
+                            let entry_has_prev: bool = ft_prev[entry_pos] != NONE_BLOCK;
+                            match entry_has_prev {
+                                true -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: 0u64 },
+                                false -> {
+                                    let visit_result: DecomposeState = decompose_chains(@ft_next[..], @ft_prev[..], visited, chain_tail, 0u64, 0u64);
+                                    let chains_ok: bool = visit_result.ok;
+                                    let visited_count: u64 = visit_result.visited_count;
+                                    match chains_ok && visited_count == count {
+                                        false -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: 0u64 },
+                                        true -> {
+                                            derive_jump_next_roots(
+                                                blocks,
+                                                entry_block_index,
+                                                @ft_prev[..],
+                                                @chain_tail[..],
+                                                jump_next_root,
+                                                remaining_jump_preds,
+                                                0u64
+                                            );
+                                            let after_entry_len: u64 = emit_chain(
+                                                entry_block_index,
+                                                @ft_next[..],
+                                                @jump_next_root[..],
+                                                root_placed,
+                                                remaining_jump_preds,
+                                                order_out,
+                                                0u64,
+                                                count
+                                            );
+                                            transition after_entry_len <= count {
+                                                false -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: 0u64 },
+                                                true -> {
+                                                    let final_len: u64 = emit_remaining_chains(
+                                                        @ft_next[..],
+                                                        @ft_prev[..],
+                                                        @jump_next_root[..],
+                                                        root_placed,
+                                                        remaining_jump_preds,
+                                                        order_out,
+                                                        after_entry_len,
+                                                        0u64,
+                                                        0u64,
+                                                        count
+                                                    );
+                                                    transition final_len == count {
+                                                        false -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: final_len },
+                                                        true -> {
+                                                            let is_identity: bool = order_is_identity(@order_out[..], 0u64);
+                                                            FallthroughOrderResult {
+                                                                valid: true,
+                                                                reordered: !is_identity,
+                                                                ordered_count: final_len
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine init_tables(
+        ft_next: @mutable [u32],
+        ft_prev: @mutable [u32],
+        visited: @mutable [bool],
+        chain_tail: @mutable [u32],
+        jump_next_root: @mutable [u32],
+        remaining_jump_preds: @mutable [u32],
+        root_placed: @mutable [bool],
+        block_index: u64
+    )
+        requires ft_prev.length == ft_next.length
+        requires visited.length == ft_next.length
+        requires chain_tail.length == ft_next.length
+        requires jump_next_root.length == ft_next.length
+        requires remaining_jump_preds.length == ft_next.length
+        requires root_placed.length == ft_next.length
+        requires block_index <= ft_next.length
+        terminates by ft_next.length - block_index
+    {
+        transition block_index < ft_next.length {
+            false -> {
+            },
+            true -> {
+                ft_next[block_index] = NONE_BLOCK;
+                ft_prev[block_index] = NONE_BLOCK;
+                visited[block_index] = false;
+                chain_tail[block_index] = NONE_BLOCK;
+                jump_next_root[block_index] = NONE_BLOCK;
+                remaining_jump_preds[block_index] = 0u32;
+                root_placed[block_index] = false;
+                init_tables(ft_next, ft_prev, visited, chain_tail, jump_next_root, remaining_jump_preds, root_placed, block_index + 1u64)
+            }
+        }
+    }
+
+    machine build_fallthrough_edges(
+        blocks: @[FallthroughBlockSummary],
+        entry_block_index: u32,
+        ft_next: @mutable [u32],
+        ft_prev: @mutable [u32],
+        block_index: u64
+    ) -> bool
+        requires
+        blocks.length <= 1048576u64
+        requires ft_next.length ==
+        blocks.length
+        requires ft_prev.length ==
+        blocks.length
+        requires block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        transition block_index < blocks.length {
+            false -> true,
+            true -> {
+                let block_info: FallthroughBlockSummary = blocks[block_index];
+                match block_info.has_conditional_fallthrough {
+                    false -> build_fallthrough_edges(blocks, entry_block_index, ft_next, ft_prev, block_index + 1u64),
+                    true -> {
+                        let target_id: u32 = block_info.conditional_fallthrough_target;
+                        let target_pos: u64 = target_id as u64;
+                        transition target_pos < blocks.length {
+                            false -> false,
+                            true -> {
+                                let existing_prev: u32 = ft_prev[target_pos];
+                                match target_pos == block_index || target_id == entry_block_index || existing_prev != NONE_BLOCK {
+                                    true -> false,
+                                    false -> {
+                                        ft_next[block_index] = target_id;
+                                        ft_prev[target_pos] = block_index as u32;
+                                        build_fallthrough_edges(blocks, entry_block_index, ft_next, ft_prev, block_index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine trace_chain(
+        ft_next: @[u32],
+        visited: @mutable [bool],
+        current_block: u64,
+        visited_count: u64,
+        remaining_steps: u64
+    ) -> ChainTraceState
+        requires ft_next.length <= 1048576u64
+        requires visited.length == ft_next.length
+        requires current_block < ft_next.length
+        requires visited_count <= ft_next.length
+        terminates by remaining_steps
+    {
+        let already_visited: bool = visited[current_block];
+        match already_visited {
+            true -> ChainTraceState {
+                    ok: false,
+                    tail_block_index: NONE_BLOCK,
+                    visited_count: visited_count
+                },
+            false -> {
+                transition visited_count < ft_next.length {
+                    false -> ChainTraceState {
+                            ok: false,
+                            tail_block_index: NONE_BLOCK,
+                            visited_count: visited_count
+                        },
+                    true -> {
+                        visited[current_block] = true;
+                        let next_visited_count: u64 = visited_count + 1u64;
+                        let next_id: u32 = ft_next[current_block];
+                        match next_id == NONE_BLOCK {
+                            true -> ChainTraceState {
+                                    ok: true,
+                                    tail_block_index: current_block as u32,
+                                    visited_count: next_visited_count
+                                },
+                            false -> {
+                                transition remaining_steps > 0u64 {
+                                    false -> ChainTraceState {
+                                            ok: false,
+                                            tail_block_index: NONE_BLOCK,
+                                            visited_count: next_visited_count
+                                        },
+                                    true -> {
+                                        let next_pos: u64 = next_id as u64;
+                                        transition next_pos < ft_next.length {
+                                            false -> ChainTraceState {
+                                                    ok: false,
+                                                    tail_block_index: NONE_BLOCK,
+                                                    visited_count: next_visited_count
+                                                },
+                                            true -> trace_chain(ft_next, visited, next_pos, next_visited_count, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decompose_chains(
+        ft_next: @[u32],
+        ft_prev: @[u32],
+        visited: @mutable [bool],
+        chain_tail: @mutable [u32],
+        root_index: u64,
+        visited_count: u64
+    ) -> DecomposeState
+        requires ft_next.length <= 1048576u64
+        requires ft_prev.length == ft_next.length
+        requires visited.length == ft_next.length
+        requires chain_tail.length == ft_next.length
+        requires root_index <= ft_next.length
+        requires visited_count <= ft_next.length
+        terminates by ft_next.length - root_index
+    {
+        transition root_index < ft_next.length {
+            false -> DecomposeState { ok: true, visited_count: visited_count },
+            true -> {
+                let prev_id: u32 = ft_prev[root_index];
+                match prev_id != NONE_BLOCK {
+                    true -> decompose_chains(ft_next, ft_prev, visited, chain_tail, root_index + 1u64, visited_count),
+                    false -> {
+                        let traced: ChainTraceState = trace_chain(ft_next, visited, root_index, visited_count, ft_next.length);
+                        let chain_ok: bool = traced.ok;
+                        let tail_id: u32 = traced.tail_block_index;
+                        let next_visited: u64 = traced.visited_count;
+                        match chain_ok {
+                            false -> DecomposeState { ok: false, visited_count: next_visited },
+                            true -> {
+                                chain_tail[root_index] = tail_id;
+                                transition next_visited <= ft_next.length {
+                                    false -> DecomposeState { ok: false, visited_count: next_visited },
+                                    true -> decompose_chains(ft_next, ft_prev, visited, chain_tail, root_index + 1u64, next_visited)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine derive_jump_next_roots(
+        blocks: @[FallthroughBlockSummary],
+        entry_block_index: u32,
+        ft_prev: @[u32],
+        chain_tail: @[u32],
+        jump_next_root: @mutable [u32],
+        remaining_jump_preds: @mutable [u32],
+        root_index: u64
+    )
+        requires ft_prev.length ==
+        blocks.length
+        requires chain_tail.length ==
+        blocks.length
+        requires jump_next_root.length ==
+        blocks.length
+        requires remaining_jump_preds.length ==
+        blocks.length
+        requires root_index <=
+        blocks.length
+        terminates by
+        blocks.length - root_index
+    {
+        transition root_index < blocks.length {
+            false -> {
+            },
+            true -> {
+                let prev_id: u32 = ft_prev[root_index];
+                match prev_id != NONE_BLOCK {
+                    true -> derive_jump_next_roots(blocks, entry_block_index, ft_prev, chain_tail, jump_next_root, remaining_jump_preds, root_index + 1u64),
+                    false -> {
+                        let tail_pos: u64 = chain_tail[root_index] as u64;
+                        transition tail_pos < blocks.length {
+                            false ->
+                                derive_jump_next_roots(blocks, entry_block_index, ft_prev, chain_tail, jump_next_root, remaining_jump_preds, root_index + 1u64),
+                            true -> {
+                                let tail_info: FallthroughBlockSummary = blocks[tail_pos];
+                                match tail_info.has_unconditional_jump {
+                                    false ->
+                                        derive_jump_next_roots(
+                                            blocks,
+                                            entry_block_index,
+                                            ft_prev,
+                                            chain_tail,
+                                            jump_next_root,
+                                            remaining_jump_preds,
+                                            root_index + 1u64
+                                        ),
+                                    true -> {
+                                        let target_id: u32 = tail_info.unconditional_jump_target;
+                                        let target_pos: u64 = target_id as u64;
+                                        transition target_pos < blocks.length {
+                                            false ->
+                                                derive_jump_next_roots(
+                                                    blocks,
+                                                    entry_block_index,
+                                                    ft_prev,
+                                                    chain_tail,
+                                                    jump_next_root,
+                                                    remaining_jump_preds,
+                                                    root_index + 1u64
+                                                ),
+                                            true -> {
+                                                let target_prev: u32 = ft_prev[target_pos];
+                                                match target_id != entry_block_index && target_pos != root_index && target_prev == NONE_BLOCK {
+                                                    false ->
+                                                        derive_jump_next_roots(
+                                                            blocks,
+                                                            entry_block_index,
+                                                            ft_prev,
+                                                            chain_tail,
+                                                            jump_next_root,
+                                                            remaining_jump_preds,
+                                                            root_index + 1u64
+                                                        ),
+                                                    true -> {
+                                                        jump_next_root[root_index] = target_id;
+                                                        let current_preds: u32 = remaining_jump_preds[target_pos];
+                                                        match current_preds < 4294967295u32 {
+                                                            true -> {
+                                                                remaining_jump_preds[target_pos] = current_preds + 1u32;
+                                                            },
+                                                            false -> {
+                                                            }
+                                                        };
+                                                        derive_jump_next_roots(
+                                                            blocks,
+                                                            entry_block_index,
+                                                            ft_prev,
+                                                            chain_tail,
+                                                            jump_next_root,
+                                                            remaining_jump_preds,
+                                                            root_index + 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_single_chain(
+        cursor: u32,
+        ft_next: @[u32],
+        order_out: @mutable [u32],
+        order_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires order_out.length == ft_next.length
+        requires order_len <= order_out.length
+        terminates by remaining_steps
+    {
+        match cursor == NONE_BLOCK {
+            true -> order_len,
+            false -> {
+                transition remaining_steps > 0u64 {
+                    false -> order_len,
+                    true -> {
+                        let cursor_pos: u64 = cursor as u64;
+                        transition cursor_pos < ft_next.length {
+                            false -> order_len,
+                            true -> {
+                                transition order_len < order_out.length {
+                                    false -> order_len,
+                                    true -> {
+                                        order_out[order_len] = cursor;
+                                        let next_cursor: u32 = ft_next[cursor_pos];
+                                        append_single_chain(next_cursor, ft_next, order_out, order_len + 1u64, remaining_steps - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_chain(
+        current_root: u32,
+        ft_next: @[u32],
+        jump_next_root: @[u32],
+        root_placed: @mutable [bool],
+        remaining_jump_preds: @mutable [u32],
+        order_out: @mutable [u32],
+        order_len: u64,
+        remaining_hops: u64
+    ) -> u64
+        requires jump_next_root.length == ft_next.length
+        requires root_placed.length == ft_next.length
+        requires remaining_jump_preds.length == ft_next.length
+        requires order_out.length == ft_next.length
+        requires order_len <= order_out.length
+        terminates by remaining_hops
+    {
+        transition remaining_hops > 0u64 {
+            false -> order_len,
+            true -> {
+                let root_pos: u64 = current_root as u64;
+                transition root_pos < ft_next.length {
+                    false -> order_len,
+                    true -> {
+                        root_placed[root_pos] = true;
+                        let next_order_len: u64 = append_single_chain(current_root, ft_next, order_out, order_len, ft_next.length);
+                        let next_root: u32 = jump_next_root[root_pos];
+                        match next_root == NONE_BLOCK {
+                            true -> next_order_len,
+                            false -> {
+                                let next_root_pos: u64 = next_root as u64;
+                                transition next_root_pos < ft_next.length {
+                                    false -> next_order_len,
+                                    true -> {
+                                        let preds: u32 = remaining_jump_preds[next_root_pos];
+                                        match preds > 0u32 {
+                                            true -> {
+                                                remaining_jump_preds[next_root_pos] = preds - 1u32;
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                        let already_placed: bool = root_placed[next_root_pos];
+                                        match already_placed {
+                                            true -> next_order_len,
+                                            false -> {
+                                                transition next_order_len <= order_out.length {
+                                                    false -> next_order_len,
+                                                    true ->
+                                                        emit_chain(
+                                                            next_root,
+                                                            ft_next,
+                                                            jump_next_root,
+                                                            root_placed,
+                                                            remaining_jump_preds,
+                                                            order_out,
+                                                            next_order_len,
+                                                            remaining_hops - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_next_ready_root(
+        ft_prev: @[u32],
+        root_placed: @[bool],
+        remaining_jump_preds: @[u32],
+        scan_index: u64
+    ) -> u32
+        requires ft_prev.length <= 1048576u64
+        requires root_placed.length == ft_prev.length
+        requires remaining_jump_preds.length == ft_prev.length
+        requires scan_index <= ft_prev.length
+        terminates by ft_prev.length - scan_index
+    {
+        transition scan_index < ft_prev.length {
+            false -> NONE_BLOCK,
+            true -> {
+                let is_root: bool = ft_prev[scan_index] == NONE_BLOCK;
+                let placed: bool = root_placed[scan_index];
+                let preds: u32 = remaining_jump_preds[scan_index];
+                match is_root && !placed && preds == 0u32 {
+                    true -> scan_index as u32,
+                    false -> find_next_ready_root(ft_prev, root_placed, remaining_jump_preds, scan_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_next_unplaced_root(
+        ft_prev: @[u32],
+        root_placed: @[bool],
+        scan_index: u64
+    ) -> u32
+        requires ft_prev.length <= 1048576u64
+        requires root_placed.length == ft_prev.length
+        requires scan_index <= ft_prev.length
+        terminates by ft_prev.length - scan_index
+    {
+        transition scan_index < ft_prev.length {
+            false -> NONE_BLOCK,
+            true -> {
+                let is_root: bool = ft_prev[scan_index] == NONE_BLOCK;
+                let placed: bool = root_placed[scan_index];
+                match is_root && !placed {
+                    true -> scan_index as u32,
+                    false -> find_next_unplaced_root(ft_prev, root_placed, scan_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine emit_remaining_chains(
+        ft_next: @[u32],
+        ft_prev: @[u32],
+        jump_next_root: @[u32],
+        root_placed: @mutable [bool],
+        remaining_jump_preds: @mutable [u32],
+        order_out: @mutable [u32],
+        order_len: u64,
+        ready_hint: u64,
+        unplaced_hint: u64,
+        remaining_rounds: u64
+    ) -> u64
+        requires ft_next.length <= 1048576u64
+        requires ft_prev.length == ft_next.length
+        requires jump_next_root.length == ft_next.length
+        requires root_placed.length == ft_next.length
+        requires remaining_jump_preds.length == ft_next.length
+        requires order_out.length == ft_next.length
+        requires order_len <= order_out.length
+        requires ready_hint <= ft_next.length
+        requires unplaced_hint <= ft_next.length
+        terminates by remaining_rounds
+    {
+        transition order_len < order_out.length {
+            false -> order_len,
+            true -> {
+                transition remaining_rounds > 0u64 {
+                    false -> order_len,
+                    true -> {
+                        let ready_root: u32 = find_next_ready_root(ft_prev, @root_placed[..], @remaining_jump_preds[..], ready_hint);
+                        match ready_root != NONE_BLOCK {
+                            true -> {
+                                let ready_pos: u64 = ready_root as u64;
+                                transition ready_pos < ft_next.length {
+                                    false -> order_len,
+                                    true -> {
+                                        let next_order_len: u64 = emit_chain(
+                                            ready_root,
+                                            ft_next,
+                                            jump_next_root,
+                                            root_placed,
+                                            remaining_jump_preds,
+                                            order_out,
+                                            order_len,
+                                            ft_next.length
+                                        );
+                                        transition next_order_len <= order_out.length {
+                                            false -> next_order_len,
+                                            true ->
+                                                emit_remaining_chains(
+                                                    ft_next,
+                                                    ft_prev,
+                                                    jump_next_root,
+                                                    root_placed,
+                                                    remaining_jump_preds,
+                                                    order_out,
+                                                    next_order_len,
+                                                    ready_pos + 1u64,
+                                                    unplaced_hint,
+                                                    remaining_rounds - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                let fallback_root: u32 = find_next_unplaced_root(ft_prev, @root_placed[..], unplaced_hint);
+                                match fallback_root == NONE_BLOCK {
+                                    true -> order_len,
+                                    false -> {
+                                        let fallback_pos: u64 = fallback_root as u64;
+                                        transition fallback_pos < ft_next.length {
+                                            false -> order_len,
+                                            true -> {
+                                                let next_order_len: u64 = emit_chain(
+                                                    fallback_root,
+                                                    ft_next,
+                                                    jump_next_root,
+                                                    root_placed,
+                                                    remaining_jump_preds,
+                                                    order_out,
+                                                    order_len,
+                                                    ft_next.length
+                                                );
+                                                transition next_order_len <= order_out.length {
+                                                    false -> next_order_len,
+                                                    true ->
+                                                        emit_remaining_chains(
+                                                            ft_next,
+                                                            ft_prev,
+                                                            jump_next_root,
+                                                            root_placed,
+                                                            remaining_jump_preds,
+                                                            order_out,
+                                                            next_order_len,
+                                                            ft_next.length,
+                                                            fallback_pos + 1u64,
+                                                            remaining_rounds - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine order_is_identity(
+        order: @[u32],
+        position_index: u64
+    ) -> bool
+        requires position_index <= order.length
+        terminates by order.length - position_index
+    {
+        transition position_index < order.length {
+            false -> true,
+            true -> {
+                let old_pos: u64 = order[position_index] as u64;
+                match old_pos == position_index {
+                    false -> false,
+                    true -> order_is_identity(order, position_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fuse_compare_zero_branches` per-block decision.
+public machine classify_compare_zero_branch_fusion(
+    compare_kind: CompareZeroKind,
+    branch_kind: BranchTerminatorKind,
+    has_obligations_or_memory_access: bool,
+    blocked_by_settlement: bool,
+    source_matches_expected_class: bool
+) -> CompareZeroFusionKind {
+    match has_obligations_or_memory_access || blocked_by_settlement || !source_matches_expected_class {
+        true -> CompareZeroFusionKind::None,
+        false ->
+            match compare_kind {
+                CompareZeroKind::Other -> CompareZeroFusionKind::None,
+                CompareZeroKind::CompareI64Zero ->
+                    match branch_kind {
+                        BranchTerminatorKind::ConditionalBranchNonZero -> CompareZeroFusionKind::BranchIfNonZeroI64,
+                        BranchTerminatorKind::ConditionalBranchZero -> CompareZeroFusionKind::BranchIfZeroI64,
+                        BranchTerminatorKind::Other -> CompareZeroFusionKind::None
+                    },
+                CompareZeroKind::CompareI64ImmediateZero ->
+                    match branch_kind {
+                        BranchTerminatorKind::ConditionalBranchNonZero -> CompareZeroFusionKind::BranchIfNonZeroI64,
+                        BranchTerminatorKind::ConditionalBranchZero -> CompareZeroFusionKind::BranchIfZeroI64,
+                        BranchTerminatorKind::Other -> CompareZeroFusionKind::None
+                    }
+            }
+    }
+}
+
+// Mirrors the inner search of `fuse_multiply_add`: given a single-use
+// `MultiplyI64` at `mul_index` defining `prod_reg` from `(lhs_reg, rhs_reg)`,
+// scans forward for its single consumer, checking intervening input clobbers
+// and call barriers when `mul_has_work_or_obligation` is true.
+public machine find_multiply_add_fusion_target(
+    instructions: @[PeepholeInst],
+    mul_index: u64,
+    lhs_reg: u32,
+    rhs_reg: u32,
+    prod_reg: u32,
+    mul_has_work_or_obligation: bool
+) -> MultiplyAddMatch
+    requires mul_index < instructions.length
+{
+    scan_forward(instructions, mul_index + 1u64, lhs_reg, rhs_reg, prod_reg, mul_has_work_or_obligation)
+
+    machine scan_forward(
+        instructions: @[PeepholeInst],
+        inst_index: u64,
+        lhs_reg: u32,
+        rhs_reg: u32,
+        prod_reg: u32,
+        mul_has_work_or_obligation: bool
+    ) -> MultiplyAddMatch
+        requires inst_index <= instructions.length
+        terminates by instructions.length - inst_index
+    {
+        transition inst_index < instructions.length {
+            false -> MultiplyAddMatch {
+                    matched: false,
+                    add_instruction_index: 0u64,
+                    addend_register: 0u32
+                },
+            true -> {
+                let candidate: PeepholeInst = instructions[inst_index];
+                let reads_prod: bool = candidate.use_reg_a == prod_reg || candidate.use_reg_b == prod_reg;
+                match reads_prod {
+                    true -> {
+                        match candidate.kind {
+                            PeepholeInstKind::AddOrAddressI64 -> {
+                                match candidate.use_reg_a == prod_reg && candidate.use_reg_b != prod_reg {
+                                    true -> MultiplyAddMatch {
+                                            matched: true,
+                                            add_instruction_index: inst_index,
+                                            addend_register: candidate.use_reg_b
+                                        },
+                                    false ->
+                                        match candidate.use_reg_b == prod_reg && candidate.use_reg_a != prod_reg {
+                                            true -> MultiplyAddMatch {
+                                                    matched: true,
+                                                    add_instruction_index: inst_index,
+                                                    addend_register: candidate.use_reg_a
+                                                },
+                                            false -> MultiplyAddMatch {
+                                                    matched: false,
+                                                    add_instruction_index: 0u64,
+                                                    addend_register: 0u32
+                                                }
+                                        }
+                                }
+                            },
+                            _ -> MultiplyAddMatch {
+                                    matched: false,
+                                    add_instruction_index: 0u64,
+                                    addend_register: 0u32
+                                }
+                        }
+                    },
+                    false -> {
+                        let clobbers_input: bool = candidate.has_def && (candidate.def_reg == lhs_reg || candidate.def_reg == rhs_reg);
+                        let is_barrier: bool = match candidate.kind {
+                            PeepholeInstKind::CallOrBarrier -> true,
+                            _ -> false
+                        };
+                        match clobbers_input || (mul_has_work_or_obligation && is_barrier) {
+                            true -> MultiplyAddMatch {
+                                    matched: false,
+                                    add_instruction_index: 0u64,
+                                    addend_register: 0u32
+                                },
+                            false -> scan_forward(instructions, inst_index + 1u64, lhs_reg, rhs_reg, prod_reg, mul_has_work_or_obligation)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fuse_rotate_right` complementary shift-pair verification,
+// intervening `src_reg` clobber / work-barrier check, and post-target
+// newly-introduced flag clobber liveness verification.
+public machine check_rotate_right_fusion(
+    instructions: @[PeepholeInst],
+    first_shift_index: u64,
+    second_shift_index: u64,
+    combine_index: u64,
+    target_index: u64,
+    source_is_u32_clean: bool,
+    introduces_flag_clobber: bool,
+    terminator_is_return_without_flag_use: bool
+) -> RotateFusionResult
+    requires first_shift_index < instructions.length
+    requires second_shift_index < instructions.length
+    requires combine_index < instructions.length
+    requires target_index < instructions.length
+{
+    let shift_a: PeepholeInst = instructions[first_shift_index];
+    let shift_b: PeepholeInst = instructions[second_shift_index];
+    let combiner: PeepholeInst = instructions[combine_index];
+    let is_combiner_kind: bool = match combiner.kind {
+        PeepholeInstKind::BitwiseOrXorOrWrapAdd -> true,
+        _ -> false
+    };
+    let a_is_left: bool = match shift_a.kind {
+        PeepholeInstKind::ShiftLeftImmediate -> true,
+        _ -> false
+    };
+    let a_is_right: bool = match shift_a.kind {
+        PeepholeInstKind::ShiftRightUnsignedImmediate -> true,
+        _ -> false
+    };
+    let b_is_left: bool = match shift_b.kind {
+        PeepholeInstKind::ShiftLeftImmediate -> true,
+        _ -> false
+    };
+    let b_is_right: bool = match shift_b.kind {
+        PeepholeInstKind::ShiftRightUnsignedImmediate -> true,
+        _ -> false
+    };
+    let opposite_directions: bool = (a_is_left && b_is_right) || (a_is_right && b_is_left);
+    let valid_shift_amounts: bool = shift_a.shift_amount >= 1u8 && shift_a.shift_amount <= 63u8 && shift_b.shift_amount >= 1u8 && shift_b.shift_amount <= 63u8;
+    let same_source: bool = shift_a.use_reg_a == shift_b.use_reg_a;
+    match is_combiner_kind && opposite_directions && valid_shift_amounts && same_source {
+        false -> RotateFusionResult {
+                matched: false,
+                is_32bit: false,
+                rotate_right_shift: 0u8,
+                target_instruction_index: 0u64
+            },
+        true -> {
+            let sum_shift: u16 = (shift_a.shift_amount as u16) + (shift_b.shift_amount as u16);
+            let is_64bit: bool = sum_shift == 64u16 && target_index == combine_index;
+            let is_32bit: bool = sum_shift == 32u16 && source_is_u32_clean && target_index > combine_index;
+            match is_64bit || is_32bit {
+                false -> RotateFusionResult {
+                        matched: false,
+                        is_32bit: false,
+                        rotate_right_shift: 0u8,
+                        target_instruction_index: 0u64
+                    },
+                true -> {
+                    let ror_shift: u8 = match a_is_left {
+                        true -> shift_b.shift_amount,
+                        false -> shift_a.shift_amount
+                    };
+                    let earliest: u64 = match first_shift_index < second_shift_index {
+                        true -> first_shift_index,
+                        false -> second_shift_index
+                    };
+                    transition earliest <= target_index {
+                        false -> RotateFusionResult {
+                                matched: false,
+                                is_32bit: false,
+                                rotate_right_shift: 0u8,
+                                target_instruction_index: 0u64
+                            },
+                        true -> {
+                            let blocked: bool = check_intervening_blocked(
+                                instructions,
+                                earliest,
+                                target_index,
+                                shift_a.use_reg_a,
+                                first_shift_index,
+                                shift_a.has_work_or_obligation,
+                                second_shift_index,
+                                shift_b.has_work_or_obligation,
+                                combine_index,
+                                combiner.has_work_or_obligation,
+                                is_32bit
+                            );
+                            match blocked {
+                                true -> RotateFusionResult {
+                                        matched: false,
+                                        is_32bit: false,
+                                        rotate_right_shift: 0u8,
+                                        target_instruction_index: 0u64
+                                    },
+                                false -> {
+                                    let flags_safe: bool = match introduces_flag_clobber {
+                                        false -> true,
+                                        true -> flags_dead_after_target(instructions, target_index + 1u64, terminator_is_return_without_flag_use)
+                                    };
+                                    match flags_safe {
+                                        false -> RotateFusionResult {
+                                                matched: false,
+                                                is_32bit: false,
+                                                rotate_right_shift: 0u8,
+                                                target_instruction_index: 0u64
+                                            },
+                                        true ->
+                                            RotateFusionResult {
+                                                matched: true,
+                                                is_32bit: is_32bit,
+                                                rotate_right_shift: ror_shift,
+                                                target_instruction_index: target_index
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_intervening_blocked(
+        instructions: @[PeepholeInst],
+        inst_index: u64,
+        target_index: u64,
+        src_reg: u32,
+        first_shift_index: u64,
+        first_has_work: bool,
+        second_shift_index: u64,
+        second_has_work: bool,
+        combine_index: u64,
+        combine_has_work: bool,
+        is_32bit: bool
+    ) -> bool
+        requires inst_index <= target_index && target_index <= instructions.length
+        terminates by target_index - inst_index
+    {
+        transition inst_index < target_index {
+            false -> false,
+            true -> {
+                let mid: PeepholeInst = instructions[inst_index];
+                let writes_src: bool = mid.has_def && mid.def_reg == src_reg;
+                let is_barrier: bool = match mid.kind {
+                    PeepholeInstKind::CallOrBarrier -> true,
+                    _ -> false
+                };
+                let barrier_blocks: bool = is_barrier && ((first_has_work && inst_index > first_shift_index) || (second_has_work && inst_index > second_shift_index)
+                    || (is_32bit && combine_has_work && inst_index > combine_index));
+                match writes_src || barrier_blocks {
+                    true -> true,
+                    false ->
+                        check_intervening_blocked(
+                            instructions,
+                            inst_index + 1u64,
+                            target_index,
+                            src_reg,
+                            first_shift_index,
+                            first_has_work,
+                            second_shift_index,
+                            second_has_work,
+                            combine_index,
+                            combine_has_work,
+                            is_32bit
+                        )
+                }
+            }
+        }
+    }
+
+    machine flags_dead_after_target(
+        instructions: @[PeepholeInst],
+        inst_index: u64,
+        terminator_is_return_without_flag_use: bool
+    ) -> bool
+        requires inst_index <= instructions.length
+        terminates by instructions.length - inst_index
+    {
+        transition inst_index < instructions.length {
+            false -> terminator_is_return_without_flag_use,
+            true -> {
+                let after: PeepholeInst = instructions[inst_index];
+                match after.reads_flags {
+                    true -> false,
+                    false ->
+                        match after.clobbers_flags {
+                            true -> true,
+                            false -> flags_dead_after_target(instructions, inst_index + 1u64, terminator_is_return_without_flag_use)
+                        }
+                }
+            }
+        }
+    }
+}
