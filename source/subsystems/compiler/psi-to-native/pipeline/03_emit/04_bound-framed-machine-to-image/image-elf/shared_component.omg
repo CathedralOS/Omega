@@ -351,3 +351,666 @@ public machine validate_shared_elf_header(
         }
     }
 }
+
+public const SHARED_ERR_DUPLICATE_EXPORT: u8 = 4u8;
+public const SHARED_ERR_EXPORT_NOT_TEXT_FUNCTION: u8 = 5u8;
+public const SHARED_ERR_OVERFLOW: u8 = 6u8;
+
+public const R_X86_64_JUMP_SLOT: u64 = 7u64;
+public const R_X86_64_RELATIVE: u64 = 8u64;
+public const R_AARCH64_JUMP_SLOT: u64 = 1026u64;
+public const R_AARCH64_RELATIVE: u64 = 1027u64;
+
+public const DT_NULL: u64 = 0u64;
+public const DT_NEEDED: u64 = 1u64;
+public const DT_PLTRELSZ: u64 = 2u64;
+public const DT_PLTGOT: u64 = 3u64;
+public const DT_HASH: u64 = 4u64;
+public const DT_STRTAB: u64 = 5u64;
+public const DT_SYMTAB: u64 = 6u64;
+public const DT_RELA: u64 = 7u64;
+public const DT_RELASZ: u64 = 8u64;
+public const DT_RELAENT: u64 = 9u64;
+public const DT_STRSZ: u64 = 10u64;
+public const DT_SYMENT: u64 = 11u64;
+public const DT_SONAME: u64 = 14u64;
+public const DT_PLTREL: u64 = 20u64;
+public const DT_JMPREL: u64 = 23u64;
+public const DT_FLAGS: u64 = 30u64;
+public const DT_VERSYM: u64 = 1879048176u64; // 0x6fff_fff0
+public const DT_FLAGS_1: u64 = 1879048187u64; // 0x6fff_fffb
+public const DT_VERNEED: u64 = 1879048190u64; // 0x6fff_fffe
+public const DT_VERNEEDNUM: u64 = 1879048191u64; // 0x6fff_ffff
+
+public const DF_BIND_NOW: u64 = 8u64;
+public const DF_1_NOW: u64 = 1u64;
+
+public data ComponentExportCheck [copy] {
+    name_start: u64;
+    name_length: u64;
+    slot_commitment: [u8; 32];
+    symbol_handle_valid: bool;
+    is_text_function: bool;
+    symbol_offset: u64;
+    symbol_size: u64;
+}
+
+public data SharedSectionHeader [copy] {
+    name_offset: u32;
+    section_kind: u32;
+    flags: u64;
+    address: u64;
+    file_offset: u64;
+    byte_size: u64;
+    link: u32;
+    information: u32;
+    alignment: u64;
+    entry_size: u64;
+}
+
+public data SharedLayoutInputs [copy] {
+    arch: u8;
+    read_only_end: u64;
+    text_body_bytes: u64;
+    data_body_bytes: u64;
+    bss_size: u64;
+    bss_alignment: u64;
+    import_count: u64;
+    needed_count: u64;
+    has_soname: bool;
+    data_relative_count: u64;
+    verneed_count: u64;
+}
+
+public data SharedLayoutPlan [copy] {
+    status: u8;
+    page_size: u64;
+    text_offset: u64;
+    procedure_offset: u64;
+    text_size: u64;
+    data_offset: u64;
+    got_offset: u64;
+    got_size: u64;
+    dynamic_offset: u64;
+    dynamic_entry_count: u64;
+    dynamic_size: u64;
+    initialized_end: u64;
+    bss_offset: u64;
+    memory_end: u64;
+    section_offset: u64;
+    total_file_bytes: u64;
+}
+
+public data SharedDynamicTableInputs [copy] {
+    has_soname: bool;
+    soname_offset: u32;
+    hash_offset: u64;
+    dynstr_offset: u64;
+    dynsym_offset: u64;
+    dynstr_length: u64;
+    got_offset: u64;
+    data_relative_count: u64;
+    rela_dyn_offset: u64;
+    rela_dyn_size: u64;
+    import_count: u64;
+    rela_plt_offset: u64;
+    rela_plt_size: u64;
+    verneed_count: u64;
+    versym_offset: u64;
+    verneed_offset: u64;
+}
+
+machine bytes_contain_nul(
+    slice: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= slice.length
+    reaches none
+    terminates by slice.length - byte_index
+{
+    transition byte_index < slice.length {
+        true ->
+            match slice[byte_index] == 0u8 {
+                true -> true,
+                false -> bytes_contain_nul(slice, byte_index + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine bytes_equal_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires left.length == right.length && byte_index <= left.length
+    reaches none
+    terminates by left.length - byte_index
+{
+    transition byte_index < left.length {
+        true ->
+            match left[byte_index] == right[byte_index] {
+                true -> bytes_equal_loop(left, right, byte_index + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine commitment_is_zero(
+    commitment: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= 32u64
+    reaches none
+    terminates by 32u64 - byte_index
+{
+    transition byte_index < 32u64 {
+        true ->
+            match commitment[byte_index] != 0u8 {
+                true -> false,
+                false -> commitment_is_zero(commitment, byte_index + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine commitments_equal(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= 32u64
+    reaches none
+    terminates by 32u64 - byte_index
+{
+    transition byte_index < 32u64 {
+        true ->
+            match left[byte_index] != right[byte_index] {
+                true -> false,
+                false -> commitments_equal(left, right, byte_index + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine is_power_of_two_u64(
+    value: u64
+) -> bool
+    reaches none
+{
+    value > 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+machine align_up_checked(
+    value: u64,
+    alignment: u64
+) -> u64
+    requires alignment >= 1u64 && alignment <= 1048576u64 && value <= 1000000000000000u64
+    ensures result <= value + alignment
+    reaches none
+{
+    let remainder: u64 = value % alignment;
+    match remainder == 0u64 || remainder >= alignment {
+        true -> value,
+        false -> value + (alignment - remainder)
+    }
+}
+
+// Mirrors `shared_component/contents.rs::emit_foreign` soname validation.
+public machine validate_foreign_soname(
+    soname: @[u8]
+) -> u8
+    reaches none
+{
+    match soname.length == 0u64 || bytes_contain_nul(soname, 0u64) {
+        true -> SHARED_ERR_INVALID,
+        false -> SHARED_OK
+    }
+}
+
+// Mirrors `shared_component/contents.rs::emit` export custody validation:
+// non-empty exports, non-empty NUL-free names, non-zero commitments, valid
+// Text Function symbols in bounds, and pairwise-distinct names and commitments.
+public machine validate_component_exports_custody(
+    exports: @[ComponentExportCheck],
+    name_bytes: @[u8],
+    text_length: u64
+) -> u8
+    reaches none
+{
+    match exports.length == 0u64 {
+        true -> SHARED_ERR_INVALID,
+        false -> check_each_export(exports, name_bytes, text_length, 0u64)
+    }
+
+    machine check_each_export(
+        exports: @[ComponentExportCheck],
+        name_bytes: @[u8],
+        text_length: u64,
+        export_index: u64
+    ) -> u8
+        requires export_index <= exports.length
+        reaches none
+        terminates by exports.length - export_index
+    {
+        transition export_index < exports.length {
+            true -> {
+                let row: ComponentExportCheck = exports[export_index];
+                let name_in_bounds: bool = row.name_length > 0u64 && row.name_start <= name_bytes.length && row.name_length <= name_bytes.length - row.name_start;
+                match !name_in_bounds || !row.symbol_handle_valid || commitment_is_zero(@row.slot_commitment, 0u64) {
+                    true -> SHARED_ERR_INVALID,
+                    false -> {
+                        let name_slice: @[u8] = @name_bytes[row.name_start..row.name_start + row.name_length];
+                        match bytes_contain_nul(name_slice, 0u64) {
+                            true -> SHARED_ERR_INVALID,
+                            false ->
+                                match !row.is_text_function || row.symbol_size == 0u64 || row.symbol_offset > text_length || row.symbol_size > text_length - row.symbol_offset {
+                                    true -> SHARED_ERR_EXPORT_NOT_TEXT_FUNCTION,
+                                    false ->
+                                        match has_duplicate_after(exports, name_bytes, row, name_slice, export_index + 1u64) {
+                                            true -> SHARED_ERR_DUPLICATE_EXPORT,
+                                            false -> check_each_export(exports, name_bytes, text_length, export_index + 1u64)
+                                        }
+                                }
+                        }
+                    }
+                }
+            },
+            false -> SHARED_OK
+        }
+    }
+
+    machine has_duplicate_after(
+        exports: @[ComponentExportCheck],
+        name_bytes: @[u8],
+        reference_row: ComponentExportCheck,
+        reference_name: @[u8],
+        peer_index: u64
+    ) -> bool
+        requires peer_index <= exports.length
+        reaches none
+        terminates by exports.length - peer_index
+    {
+        transition peer_index < exports.length {
+            true -> {
+                let peer: ComponentExportCheck = exports[peer_index];
+                let same_commitment: bool = commitments_equal(@reference_row.slot_commitment, @peer.slot_commitment, 0u64);
+                let peer_in_bounds: bool = peer.name_start <= name_bytes.length && peer.name_length <= name_bytes.length - peer.name_start;
+                let same_name: bool = match peer_in_bounds && peer.name_length == reference_name.length {
+                    true -> bytes_equal_loop(reference_name, @name_bytes[peer.name_start..peer.name_start + peer.name_length], 0u64),
+                    false -> false
+                };
+                match same_commitment || same_name {
+                    true -> true,
+                    false -> has_duplicate_after(exports, name_bytes, reference_row, reference_name, peer_index + 1u64)
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+// Mirrors `shared_component/contents.rs::emit_shared_entries` `Absolute64` check.
+public machine validate_data_relative_relocation(
+    is_data_section: bool,
+    byte_width: u8,
+    relocation_offset: u64,
+    data_length: u64,
+    symbol_handle_valid: bool,
+    target_is_import_or_none: bool
+) -> u8
+    reaches none
+{
+    match !is_data_section || byte_width != 8u8 || data_length < 8u64 || relocation_offset > data_length - 8u64 || !symbol_handle_valid || target_is_import_or_none {
+        true -> SHARED_ERR_INVALID,
+        false -> SHARED_OK
+    }
+}
+
+public machine shared_relative_reloc_kind(
+    arch: u8
+) -> u64
+    reaches none
+{
+    match arch == |tp|::ARCH_X86_64 {
+        true -> R_X86_64_RELATIVE,
+        false ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> R_AARCH64_RELATIVE,
+                false -> 0u64
+            }
+    }
+}
+
+public machine shared_jump_slot_reloc_kind(
+    arch: u8
+) -> u64
+    reaches none
+{
+    match arch == |tp|::ARCH_X86_64 {
+        true -> R_X86_64_JUMP_SLOT,
+        false ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> R_AARCH64_JUMP_SLOT,
+                false -> 0u64
+            }
+    }
+}
+
+// Mirrors `shared_component/contents.rs::emit_shared_entries` segment, GOT,
+// dynamic table, BSS, and final section-table layout geometry.
+public machine plan_shared_component_layout(
+    inputs: SharedLayoutInputs
+) -> SharedLayoutPlan
+    reaches none
+{
+    let page_size: u64 = match inputs.arch == |tp|::ARCH_X86_64 {
+        true -> 4096u64,
+        false ->
+            match inputs.arch == |tp|::ARCH_AARCH64 {
+                true -> 65536u64,
+                false -> 0u64
+            }
+    };
+    match page_size == 0u64 {
+        true -> empty_plan(SHARED_ERR_INVALID),
+        false ->
+            match inputs.bss_alignment == 0u64 || !is_power_of_two_u64(inputs.bss_alignment) {
+                true -> empty_plan(SHARED_ERR_ALIGNMENT),
+                false ->
+                    match inputs.import_count > 1000000u64 || inputs.needed_count > 1000000u64 || inputs.read_only_end > 1099511627776u64 || inputs.text_body_bytes > 1099511627776u64
+                            || inputs.data_body_bytes > 1099511627776u64 || inputs.bss_size > 1099511627776u64 || inputs.bss_alignment > 1048576u64 {
+                        true -> empty_plan(SHARED_ERR_OVERFLOW),
+                        false -> {
+                            let text_offset: u64 = align_up_checked(inputs.read_only_end, page_size);
+                            let procedure_offset: u64 = align_up_checked(inputs.text_body_bytes, 16u64);
+                            let text_size: u64 = procedure_offset + (inputs.import_count * 16u64);
+                            let data_offset: u64 = align_up_checked(text_offset + text_size, page_size);
+                            let got_offset: u64 = align_up_checked(data_offset + inputs.data_body_bytes, 8u64);
+                            let got_size: u64 = (inputs.import_count + 3u64) * 8u64;
+                            let dynamic_offset: u64 = got_offset + got_size;
+                            let soname_slot: u64 = match inputs.has_soname {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            let rela_dyn_slots: u64 = match inputs.data_relative_count > 0u64 {
+                                true -> 3u64,
+                                false -> 0u64
+                            };
+                            let jmprel_slots: u64 = match inputs.import_count > 0u64 {
+                                true -> 3u64,
+                                false -> 0u64
+                            };
+                            let verneed_slots: u64 = match inputs.verneed_count > 0u64 {
+                                true -> 3u64,
+                                false -> 0u64
+                            };
+                            // DT_NEEDED + optional DT_SONAME + 8 mandatory + optional groups + DT_NULL
+                            let dynamic_entry_count: u64 = inputs.needed_count + soname_slot + 8u64 + rela_dyn_slots + jmprel_slots + verneed_slots + 1u64;
+                            let dynamic_size: u64 = dynamic_entry_count * 16u64;
+                            let initialized_end: u64 = dynamic_offset + dynamic_size;
+                            let bss_offset: u64 = align_up_checked(initialized_end, inputs.bss_alignment);
+                            let memory_end: u64 = bss_offset + inputs.bss_size;
+                            let names_length: u64 = shared_section_names().length;
+                            let safe_names_length: u64 = match names_length <= 4096u64 {
+                                true -> names_length,
+                                false -> 4096u64
+                            };
+                            let section_offset: u64 = align_up_checked(initialized_end + safe_names_length, 8u64);
+                            let total_file_bytes: u64 = section_offset + (SHARED_SECTION_COUNT * 64u64);
+                            SharedLayoutPlan {
+                                status: SHARED_OK,
+                                page_size: page_size,
+                                text_offset: text_offset,
+                                procedure_offset: procedure_offset,
+                                text_size: text_size,
+                                data_offset: data_offset,
+                                got_offset: got_offset,
+                                got_size: got_size,
+                                dynamic_offset: dynamic_offset,
+                                dynamic_entry_count: dynamic_entry_count,
+                                dynamic_size: dynamic_size,
+                                initialized_end: initialized_end,
+                                bss_offset: bss_offset,
+                                memory_end: memory_end,
+                                section_offset: section_offset,
+                                total_file_bytes: total_file_bytes
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine empty_plan(
+        status: u8
+    ) -> SharedLayoutPlan
+        reaches none
+    {
+        SharedLayoutPlan {
+            status: status,
+            page_size: 0u64,
+            text_offset: 0u64,
+            procedure_offset: 0u64,
+            text_size: 0u64,
+            data_offset: 0u64,
+            got_offset: 0u64,
+            got_size: 0u64,
+            dynamic_offset: 0u64,
+            dynamic_entry_count: 0u64,
+            dynamic_size: 0u64,
+            initialized_end: 0u64,
+            bss_offset: 0u64,
+            memory_end: 0u64,
+            section_offset: 0u64,
+            total_file_bytes: 0u64
+        }
+    }
+}
+
+// Encodes all `Elf64_Dyn` `(tag, value)` pairs in exact `contents.rs` order,
+// returning the number of bytes written (or 0 on insufficient buffer capacity).
+public machine encode_shared_dynamic_table(
+    needed_offsets: @[u32],
+    inputs: SharedDynamicTableInputs,
+    output: @mutable [u8]
+) -> u64
+    reaches none
+{
+    let soname_slot: u64 = match inputs.has_soname {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let rela_slots: u64 = match inputs.data_relative_count > 0u64 {
+        true -> 3u64,
+        false -> 0u64
+    };
+    let jmprel_slots: u64 = match inputs.import_count > 0u64 {
+        true -> 3u64,
+        false -> 0u64
+    };
+    let ver_slots: u64 = match inputs.verneed_count > 0u64 {
+        true -> 3u64,
+        false -> 0u64
+    };
+    match needed_offsets.length > 1000000u64 {
+        true -> 0u64,
+        false -> {
+            let entry_count: u64 = needed_offsets.length + soname_slot + 8u64 + rela_slots + jmprel_slots + ver_slots + 1u64;
+            let required_bytes: u64 = entry_count * 16u64;
+            match output.length < required_bytes {
+                true -> 0u64,
+                false -> {
+                    let offset_after_needed: u64 = write_needed_loop(needed_offsets, 0u64, output, 0u64);
+                    let offset_after_soname: u64 = match inputs.has_soname {
+                        true -> write_dyn_entry(output, offset_after_needed, DT_SONAME, inputs.soname_offset as u64),
+                        false -> offset_after_needed
+                    };
+                    let o1: u64 = write_dyn_entry(output, offset_after_soname, DT_HASH, inputs.hash_offset);
+                    let o2: u64 = write_dyn_entry(output, o1, DT_STRTAB, inputs.dynstr_offset);
+                    let o3: u64 = write_dyn_entry(output, o2, DT_SYMTAB, inputs.dynsym_offset);
+                    let o4: u64 = write_dyn_entry(output, o3, DT_STRSZ, inputs.dynstr_length);
+                    let o5: u64 = write_dyn_entry(output, o4, DT_SYMENT, 24u64);
+                    let o6: u64 = write_dyn_entry(output, o5, DT_PLTGOT, inputs.got_offset);
+                    let o7: u64 = write_dyn_entry(output, o6, DT_FLAGS, DF_BIND_NOW);
+                    let o8: u64 = write_dyn_entry(output, o7, DT_FLAGS_1, DF_1_NOW);
+                    let o9: u64 = match inputs.data_relative_count > 0u64 {
+                        true -> {
+                            let r1: u64 = write_dyn_entry(output, o8, DT_RELA, inputs.rela_dyn_offset);
+                            let r2: u64 = write_dyn_entry(output, r1, DT_RELASZ, inputs.rela_dyn_size);
+                            write_dyn_entry(output, r2, DT_RELAENT, 24u64)
+                        },
+                        false -> o8
+                    };
+                    let o10: u64 = match inputs.import_count > 0u64 {
+                        true -> {
+                            let j1: u64 = write_dyn_entry(output, o9, DT_JMPREL, inputs.rela_plt_offset);
+                            let j2: u64 = write_dyn_entry(output, j1, DT_PLTRELSZ, inputs.rela_plt_size);
+                            write_dyn_entry(output, j2, DT_PLTREL, 7u64)
+                        },
+                        false -> o9
+                    };
+                    let o11: u64 = match inputs.verneed_count > 0u64 {
+                        true -> {
+                            let v1: u64 = write_dyn_entry(output, o10, DT_VERSYM, inputs.versym_offset);
+                            let v2: u64 = write_dyn_entry(output, v1, DT_VERNEED, inputs.verneed_offset);
+                            write_dyn_entry(output, v2, DT_VERNEEDNUM, inputs.verneed_count)
+                        },
+                        false -> o10
+                    };
+                    write_dyn_entry(output, o11, DT_NULL, 0u64)
+                }
+            }
+        }
+    }
+
+    machine write_dyn_entry(
+        output: @mutable [u8],
+        write_offset: u64,
+        tag: u64,
+        value: u64
+    ) -> u64
+        requires write_offset <= output.length
+        ensures result <= output.length
+        reaches none
+    {
+        match output.length - write_offset >= 16u64 {
+            true -> {
+                let slot: @mutable [u8] = @mutable output[write_offset..write_offset + 16u64];
+                put_le_u64(slot, 0u64, tag);
+                put_le_u64(slot, 8u64, value);
+                write_offset + 16u64
+            },
+            false -> write_offset
+        }
+    }
+
+    machine write_needed_loop(
+        needed_offsets: @[u32],
+        needed_index: u64,
+        output: @mutable [u8],
+        write_offset: u64
+    ) -> u64
+        requires needed_index <= needed_offsets.length
+        requires write_offset <= output.length
+        ensures result <= output.length
+        reaches none
+        terminates by needed_offsets.length - needed_index
+    {
+        transition needed_index < needed_offsets.length {
+            true -> {
+                let next_offset: u64 = write_dyn_entry(output, write_offset, DT_NEEDED, needed_offsets[needed_index] as u64);
+                write_needed_loop(needed_offsets, needed_index + 1u64, output, next_offset)
+            },
+            false -> write_offset
+        }
+    }
+}
+
+// Encodes a 24-byte `Elf64_Rela` entry for `.rela.dyn` (`R_*_RELATIVE`).
+public machine encode_rela_dyn_entry(
+    output: @mutable [u8],
+    relocation_address: u64,
+    relative_kind: u64,
+    addend: u64
+) -> u8
+    reaches none
+{
+    match output.length < 24u64 || relative_kind == 0u64 {
+        true -> SHARED_ERR_INVALID,
+        false -> {
+            put_le_u64(output, 0u64, relocation_address);
+            put_le_u64(output, 8u64, relative_kind);
+            put_le_u64(output, 16u64, addend);
+            SHARED_OK
+        }
+    }
+}
+
+// Encodes a 24-byte `Elf64_Rela` entry for `.rela.plt` (`R_*_JUMP_SLOT`).
+public machine encode_rela_plt_entry(
+    output: @mutable [u8],
+    got_slot_address: u64,
+    dynamic_symbol_index: u32,
+    jump_slot_kind: u64
+) -> u8
+    reaches none
+{
+    match output.length < 24u64 || jump_slot_kind == 0u64 {
+        true -> SHARED_ERR_INVALID,
+        false -> {
+            put_le_u64(output, 0u64, got_slot_address);
+            put_le_u64(output, 8u64, ((dynamic_symbol_index as u64) << 32u64) | jump_slot_kind);
+            put_le_u64(output, 16u64, 0u64);
+            SHARED_OK
+        }
+    }
+}
+
+// Encodes a 64-byte `Elf64_Shdr` section header.
+public machine encode_shared_section_header(
+    output: @mutable [u8],
+    section: SharedSectionHeader
+) -> u8
+    reaches none
+{
+    match output.length < 64u64 {
+        true -> SHARED_ERR_INVALID,
+        false -> {
+            put_le_u32(output, 0u64, section.name_offset);
+            put_le_u32(output, 4u64, section.section_kind);
+            put_le_u64(output, 8u64, section.flags);
+            put_le_u64(output, 16u64, section.address);
+            put_le_u64(output, 24u64, section.file_offset);
+            put_le_u64(output, 32u64, section.byte_size);
+            put_le_u32(output, 40u64, section.link);
+            put_le_u32(output, 44u64, section.information);
+            put_le_u64(output, 48u64, section.alignment);
+            put_le_u64(output, 56u64, section.entry_size);
+            SHARED_OK
+        }
+    }
+}
+
+// Mirrors `shared_component/contents.rs` post-emission export load-segment check.
+public machine verify_export_within_load_segment(
+    section_index: u16,
+    symbol_value: u64,
+    symbol_size: u64,
+    text_offset: u64,
+    text_size: u64,
+    data_offset: u64,
+    data_length: u64
+) -> bool
+    reaches none
+{
+    let segment_start: u64 = match section_index == 1u16 {
+        true -> text_offset,
+        false -> data_offset
+    };
+    let segment_length: u64 = match section_index == 1u16 {
+        true -> text_size,
+        false -> data_length
+    };
+    symbol_value >= segment_start && symbol_value - segment_start <= segment_length && symbol_size <= segment_length - (symbol_value - segment_start)
+}
