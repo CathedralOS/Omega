@@ -134,3 +134,66 @@ public machine should_collect_data_fact_scopes(
 ) -> bool {
     definition_fact_count > 0u64 || any_variant_has_facts
 }
+
+machine any_value_param_step(
+    param_is_value: @[bool],
+    idx: u64
+) -> bool
+    requires idx <= param_is_value.length
+    terminates by param_is_value.length - idx
+{
+    match idx >= param_is_value.length {
+        true -> false,
+        false ->
+            match param_is_value[idx] {
+                true -> true,
+                false -> any_value_param_step(param_is_value, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Skips allocating the descriptor-parameter exclusion vector in
+    `assign_domain_fact_symbols` when a data definition declares no
+    `TypeParameterKind::Value` parameters.
+*/
+public machine should_build_descriptor_param_filter(
+    param_is_value: @[bool]
+) -> bool {
+    any_value_param_step(param_is_value, 0u64)
+}
+
+public data ZeroGatePlan [copy] {
+    zero_gated: bool;
+    evaluated_memberships: bool;
+}
+
+/*
+    In-place short-circuiting zero-gate verdict mirroring `update_data_zero_gates`:
+    returns immediately without probing domain byte predicates when the data
+    definition has no `requires_facts` or when expression/first-variant checks
+    already force `zero_gated = true`.
+*/
+public machine evaluate_data_zero_gate_short_circuit(
+    has_requires_facts: bool,
+    any_expr_gates_zero: bool,
+    first_variant_gates_zero: bool,
+    saw_membership: bool,
+    memberships_admit_zero: bool
+) -> ZeroGatePlan {
+    match first_variant_gates_zero {
+        true -> ZeroGatePlan { zero_gated: true, evaluated_memberships: false },
+        false ->
+            match has_requires_facts {
+                false -> ZeroGatePlan { zero_gated: false, evaluated_memberships: false },
+                true ->
+                    match any_expr_gates_zero {
+                        true -> ZeroGatePlan { zero_gated: true, evaluated_memberships: false },
+                        false -> ZeroGatePlan {
+                                zero_gated: saw_membership && !memberships_admit_zero,
+                                evaluated_memberships: true
+                            }
+                    }
+            }
+    }
+}

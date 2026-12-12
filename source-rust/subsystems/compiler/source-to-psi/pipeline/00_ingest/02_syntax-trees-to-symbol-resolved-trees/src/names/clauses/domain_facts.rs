@@ -6,7 +6,6 @@
 */
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::{JoinedPath, SymbolTable};
-use crate::tables::body_expressions;
 use crate::tables::resolved_declarations;
 use semantic_vocabulary::byte_predicates::ByteSequencePredicate;
 use symbols::{SymbolHandle, SymbolKind};
@@ -161,49 +160,18 @@ pub(in crate::names) fn assign_domain_fact_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
 ) {
-    if program
-        .domain_definitions
-        .iter()
-        .any(|domain| domain.alias.is_some())
-    {
-        let alias_symbols = program
-            .domain_definitions
-            .iter()
-            .map(|domain| {
-                domain
-                    .alias
-                    .as_ref()
-                    .map(|alias| {
-                        alias
-                            .constituents
-                            .iter()
-                            .map(|constituent| {
-                                let members = program.domain_path_members(constituent.domain);
-                                let name = members.joined_path();
-                                resolve_domain_symbol(
-                                    symbols,
-                                    &name,
-                                    diagnostic_path_source_span(members),
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>();
-        let mut alias_symbols = alias_symbols.into_iter();
-        program.domain_definitions.for_each_mut(|domain| {
-            let resolved = alias_symbols
-                .next()
-                .expect("one alias-resolution set per domain");
-            let Some(alias) = domain.alias.as_mut() else {
-                return;
-            };
-            for (constituent, symbol) in alias.constituents.iter_mut().zip(resolved) {
-                constituent.domain_symbol = symbol;
-            }
-        });
-    }
+    let domain_path_members = &program.tables.declarations.domain_path_members;
+    program.roots.domain_definitions.for_each_mut(|domain| {
+        let Some(alias) = domain.alias.as_mut() else {
+            return;
+        };
+        for constituent in &mut alias.constituents {
+            let members = domain_path_members.span_or_empty(constituent.domain);
+            let name = members.joined_path();
+            constituent.domain_symbol =
+                resolve_domain_symbol(symbols, &name, diagnostic_path_source_span(members));
+        }
+    });
     let mut proof_fact_scopes = program
         .domain_definitions
         .iter()
@@ -244,21 +212,33 @@ pub(in crate::names) fn assign_domain_fact_symbols(
         if definition.requires_facts.is_empty() && !has_variant_facts {
             return Vec::new();
         }
-        let descriptor_parameters = program
-            .data_type_parameters(definition.type_parameters)
-            .iter()
-            .filter(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
-            .zip(members)
-            .filter_map(|(parameter, member)| match member {
-                DataMember::Field(field) if field.name == parameter.name => Some(parameter.symbol),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let mut local_symbols = resolved_declarations(program)
+        let params = resolved_declarations(program)
             .data_type_parameters
-            .span_or_empty(definition.type_parameters)
+            .span_or_empty(definition.type_parameters);
+        let descriptor_parameters = if params
             .iter()
-            .filter(|parameter| !descriptor_parameters.contains(&parameter.symbol))
+            .any(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
+        {
+            params
+                .iter()
+                .filter(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
+                .zip(members)
+                .filter_map(|(parameter, member)| match member {
+                    DataMember::Field(field) if field.name == parameter.name => {
+                        Some(parameter.symbol)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let mut local_symbols = params
+            .iter()
+            .filter(|parameter| {
+                descriptor_parameters.is_empty()
+                    || !descriptor_parameters.contains(&parameter.symbol)
+            })
             .map(|parameter| (parameter.name.as_str().to_owned(), parameter.symbol))
             .collect::<Vec<_>>();
         local_symbols.extend(members.iter().filter_map(|member| match member {
@@ -457,88 +437,86 @@ pub(in crate::names) fn assign_domain_fact_symbols(
     until typed application preparation retains their actual arguments.
 */
 fn update_data_zero_gates(program: &mut SymbolResolvedTrees) {
-    let membership_results = program
-        .data_definitions
-        .iter()
-        .map(|definition| {
-            let facts = resolved_declarations(program)
-                .proof_facts
-                .span_or_empty(definition.requires_facts);
-            let mut saw_membership = false;
-            let mut memberships_admit_zero = true;
-            for fact in facts {
-                let ProofFact::Membership(membership) = fact else {
-                    continue;
-                };
-                saw_membership = true;
-                memberships_admit_zero &=
-                    resolved_domain_byte_predicate(program, membership.domain_symbol)
-                        .is_some_and(|predicate| predicate.holds_for(&[]));
-            }
-            let expressions_gate_zero = facts
-                .iter()
-                .filter_map(|fact| match fact {
-                    ProofFact::Expression(expression) => Some(*expression),
-                    ProofFact::Membership(_) => None,
-                })
-                .any(|expression| {
-                    zero_fold(program, definition, expression).is_none_or(|value| value == 0)
-                });
-            let first_variant_gates_zero = resolved_declarations(program)
-                .data_members
-                .span_or_empty(definition.members)
-                .iter()
-                .filter_map(|member| match member {
-                    DataMember::Variant(variant) => Some(variant),
-                    DataMember::Field(_) => None,
-                })
-                .next()
-                .is_some_and(|variant| {
-                    resolved_declarations(program)
-                        .proof_facts
-                        .span_or_empty(variant.requires_facts)
-                        .iter()
-                        .any(|fact| match fact {
-                            ProofFact::Expression(expression) => {
-                                fact_expression_is_constant_false(program, *expression)
-                            }
-                            ProofFact::Membership(_) => false,
-                        })
-                });
-            (
-                saw_membership,
-                memberships_admit_zero,
-                expressions_gate_zero,
-                first_variant_gates_zero,
-            )
-        })
-        .collect::<Vec<_>>();
+    let symbols = &program.symbols;
+    let domain_definitions = &program.roots.domain_definitions;
+    let proof_facts = &program.tables.declarations.proof_facts;
+    let data_members = &program.tables.declarations.data_members;
+    let expressions = &program.tables.bodies.expressions;
 
-    let mut membership_results = membership_results.into_iter();
-    program.data_definitions.for_each_mut(|definition| {
-        let (
-            saw_membership,
-            memberships_admit_zero,
-            expressions_gate_zero,
-            first_variant_gates_zero,
-        ) = membership_results
-            .next()
-            .expect("one zero result per data definition");
-        definition.zero_gated = expressions_gate_zero
-            || first_variant_gates_zero
-            || (saw_membership && !memberships_admit_zero);
+    program.roots.data_definitions.for_each_mut(|definition| {
+        let first_variant_gates_zero = data_members
+            .span_or_empty(definition.members)
+            .iter()
+            .find_map(|member| match member {
+                DataMember::Variant(variant) => Some(variant),
+                DataMember::Field(_) => None,
+            })
+            .is_some_and(|variant| {
+                proof_facts
+                    .span_or_empty(variant.requires_facts)
+                    .iter()
+                    .any(|fact| match fact {
+                        ProofFact::Expression(expression) => {
+                            fact_expression_is_constant_false(expressions, *expression)
+                        }
+                        ProofFact::Membership(_) => false,
+                    })
+            });
+        if first_variant_gates_zero {
+            definition.zero_gated = true;
+            return;
+        }
+        let facts = proof_facts.span_or_empty(definition.requires_facts);
+        if facts.is_empty() {
+            definition.zero_gated = false;
+            return;
+        }
+        let expressions_gate_zero = facts
+            .iter()
+            .filter_map(|fact| match fact {
+                ProofFact::Expression(expression) => Some(*expression),
+                ProofFact::Membership(_) => None,
+            })
+            .any(|expression| {
+                zero_fold(expressions, data_members, definition, expression)
+                    .is_none_or(|value| value == 0)
+            });
+        if expressions_gate_zero {
+            definition.zero_gated = true;
+            return;
+        }
+        let mut saw_membership = false;
+        let mut memberships_admit_zero = true;
+        for fact in facts {
+            let ProofFact::Membership(membership) = fact else {
+                continue;
+            };
+            saw_membership = true;
+            memberships_admit_zero &= resolved_domain_byte_predicate(
+                symbols,
+                domain_definitions,
+                proof_facts,
+                expressions,
+                membership.domain_symbol,
+            )
+            .is_some_and(|predicate| predicate.holds_for(&[]));
+            if !memberships_admit_zero {
+                break;
+            }
+        }
+        definition.zero_gated = saw_membership && !memberships_admit_zero;
     });
 }
 
 fn zero_fold(
-    program: &SymbolResolvedTrees,
+    expressions: &ExpressionTable,
+    data_members: &arena::RetainedArena<DataMember>,
     definition: &DataDefinition,
     expression: ExpressionHandle,
 ) -> Option<i128> {
     use crate::source_resolved::expression::{BinaryOperator, ExpressionNode};
-    match program.tables.bodies.expressions.expression(expression) {
-        ExpressionNode::Name(path) => resolved_declarations(program)
-            .data_members
+    match expressions.expression(expression) {
+        ExpressionNode::Name(path) => data_members
             .span_or_empty(definition.members)
             .iter()
             .any(|member| {
@@ -549,12 +527,12 @@ fn zero_fold(
         ExpressionNode::Member(member)
             if CollectionMeasure::from_authored_spelling(member.member.as_str()).is_some() =>
         {
-            (zero_fold(program, definition, member.receiver)? == 0).then_some(0)
+            (zero_fold(expressions, data_members, definition, member.receiver)? == 0).then_some(0)
         }
         ExpressionNode::Integer(literal) => literal.decimal_value_i128(),
         ExpressionNode::Binary(binary) => {
-            let left = zero_fold(program, definition, binary.left)?;
-            let right = zero_fold(program, definition, binary.right)?;
+            let left = zero_fold(expressions, data_members, definition, binary.left)?;
+            let right = zero_fold(expressions, data_members, definition, binary.right)?;
             match binary.operator {
                 BinaryOperator::Add => left.checked_add(right),
                 BinaryOperator::Subtract => left.checked_sub(right),
@@ -581,10 +559,10 @@ fn zero_fold(
     counted -- an unprovable fact is not a contradiction.
 */
 fn fact_expression_is_constant_false(
-    program: &SymbolResolvedTrees,
+    expressions: &ExpressionTable,
     expression: ExpressionHandle,
 ) -> bool {
-    match program.tables.bodies.expressions.expression(expression) {
+    match expressions.expression(expression) {
         ExpressionNode::Integer(literal) => literal.decimal_value_i128() == Some(0),
         ExpressionNode::Boolean(value) => !*value,
         _ => false,
@@ -592,15 +570,19 @@ fn fact_expression_is_constant_false(
 }
 
 fn resolved_domain_byte_predicate(
-    program: &SymbolResolvedTrees,
+    symbols: &SymbolTable,
+    domain_definitions: &arena::OrderedRootArena<crate::source_resolved::domain::DomainDefinition>,
+    proof_facts: &arena::RetainedArena<ProofFact>,
+    expressions: &ExpressionTable,
     domain_symbol: SymbolHandle,
 ) -> Option<ByteSequencePredicate> {
-    let domain = program.domain_definition_by_symbol(domain_symbol)?;
-    let [ProofFact::Expression(expression)] = program.proof_facts(domain.facts) else {
+    let domain = domain_definitions
+        .iter()
+        .find(|domain| domain.symbol == domain_symbol)?;
+    let [ProofFact::Expression(expression)] = proof_facts.span_or_empty(domain.facts) else {
         return None;
     };
-    let ExpressionNode::Call(call) = program.tables.bodies.expressions.expression(*expression)
-    else {
+    let ExpressionNode::Call(call) = expressions.expression(*expression) else {
         return None;
     };
     if !call.target_symbol.is_valid()
@@ -609,38 +591,31 @@ fn resolved_domain_byte_predicate(
     {
         return None;
     }
-    let target = if program.symbols.get(call.target_symbol).kind == symbols::SymbolKind::State {
-        program.symbols.get(call.target_symbol).parent
+    let target = if symbols.get(call.target_symbol).kind == symbols::SymbolKind::State {
+        symbols.get(call.target_symbol).parent
     } else {
         call.target_symbol
     };
     let Some(language_core::sealed_intrinsics::SealedIntrinsic::CompilerPrimitive(
         language_core::sealed_intrinsics::CompilerPrimitive::ByteObservation(predicate),
-    )) = program
-        .symbols
-        .sealed_declaration(target, program.symbols.name(target))
+    )) = symbols.sealed_declaration(target, symbols.name(target))
     else {
         return None;
     };
-    let [argument] = body_expressions(program).expression_handles(call.arguments) else {
+    let [argument] = expressions.expression_handles(call.arguments) else {
         return None;
     };
     let mut argument = *argument;
-    if !matches!(
-        program.tables.bodies.expressions.expression(argument),
-        ExpressionNode::Borrow(_)
-    ) {
+    if !matches!(expressions.expression(argument), ExpressionNode::Borrow(_)) {
         return None;
     }
-    if let ExpressionNode::Borrow(borrow) = program.tables.bodies.expressions.expression(argument) {
+    if let ExpressionNode::Borrow(borrow) = expressions.expression(argument) {
         if borrow.access != language_core::ReferenceAccess::Shared {
             return None;
         }
         argument = borrow.target;
-        if let ExpressionNode::Indexed(indexed) =
-            program.tables.bodies.expressions.expression(argument)
-            && let ExpressionNode::Range(range) =
-                program.tables.bodies.expressions.expression(indexed.index)
+        if let ExpressionNode::Indexed(indexed) = expressions.expression(argument)
+            && let ExpressionNode::Range(range) = expressions.expression(indexed.index)
         {
             if range.start.is_valid() || range.end.is_valid() || range.end_inclusive {
                 return None;
@@ -648,10 +623,10 @@ fn resolved_domain_byte_predicate(
             argument = indexed.collection;
         }
     }
-    let ExpressionNode::Name(path) = program.tables.bodies.expressions.expression(argument) else {
+    let ExpressionNode::Name(path) = expressions.expression(argument) else {
         return None;
     };
-    let members = body_expressions(program).name_path_members(path.members);
+    let members = expressions.name_path_members(path.members);
     matches!(members, [member] if member.is_self_receiver()).then_some(predicate)
 }
 
@@ -704,10 +679,10 @@ impl ProofExpressionContext<'_> {
         argument: &mut crate::source_resolved::expression::StaticMachineArgument,
     ) {
         if argument.type_reference.is_valid() {
-            let mut reference = self
-                .child_type_references
-                .get(argument.type_reference)
-                .clone();
+            let mut reference = std::mem::replace(
+                self.child_type_references.get_mut(argument.type_reference),
+                crate::source_resolved::types::TypeReference::Unit,
+            );
             crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                 self.symbols,
                 self.child_type_references,
@@ -808,7 +783,10 @@ impl ProofExpressionContext<'_> {
     ) {
         if let Some(parameters) = self.local_type_parameters {
             for reference in arguments {
-                let mut target = self.child_type_references.get(reference).clone();
+                let mut target = std::mem::replace(
+                    self.child_type_references.get_mut(reference),
+                    crate::source_resolved::types::TypeReference::Unit,
+                );
                 crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
                     self.symbols,
                     self.child_type_references,
