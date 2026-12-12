@@ -164,16 +164,33 @@ public machine test_product_schema_custody_and_conflicts(
     |sq|::packet_init(@mutable bufs.packet);
 
     let s_name: [u8; 10] = "pkg::Entry";
+    let p_name: [u8; 11] = "pkg::Policy";
     let m_ts: |sq|::TextSpan = |sq|::module_push_bytes(@mutable bufs.module_view, @s_name[..]);
+    let m_ps: |sq|::TextSpan = |sq|::module_push_bytes(@mutable bufs.module_view, @p_name[..]);
     let p_ts: |sq|::TextSpan = |sq|::packet_push_bytes(@mutable bufs.packet, @s_name[..]);
+    let p_ps: |sq|::TextSpan = |sq|::packet_push_bytes(@mutable bufs.packet, @p_name[..]);
 
+    // Insert higher identity first and split `pkg::Entry` across two requests to exercise
+    // duplicate-name flag merging and identity-sorted storage for binary search.
     bufs.module_view.schema_reqs[0] = |sq|::SchemaRequestInfo {
+        identity_index: 12u32,
+        identity_text: m_ps,
+        is_calling_policy: true,
+        is_entry: false
+    };
+    bufs.module_view.schema_reqs[1] = |sq|::SchemaRequestInfo {
         identity_index: 7u32,
         identity_text: m_ts,
         is_calling_policy: true,
+        is_entry: false
+    };
+    bufs.module_view.schema_reqs[2] = |sq|::SchemaRequestInfo {
+        identity_index: 7u32,
+        identity_text: m_ts,
+        is_calling_policy: false,
         is_entry: true
     };
-    bufs.module_view.schema_req_count = 1u64;
+    bufs.module_view.schema_req_count = 3u64;
 
     bufs.packet.decls[0] = |sq|::SelectionDeclaration {
         id: 1u64,
@@ -183,23 +200,39 @@ public machine test_product_schema_custody_and_conflicts(
         purpose: |sq|::PURPOSE_PRODUCT,
         custody: |ds|::custody_package(pkg_a)
     };
-    bufs.packet.decl_count = 1u64;
+    bufs.packet.decls[1] = |sq|::SelectionDeclaration {
+        id: 2u64,
+        identity: p_ps,
+        has_callable_identity: false,
+        callable_identity: |sq|::text_span_empty(),
+        purpose: |sq|::PURPOSE_PRODUCT,
+        custody: |ds|::custody_package(pkg_a)
+    };
+    bufs.packet.decl_count = 2u64;
 
     |sq|::product_schema_custody_build(id1, @bufs.module_view, @bufs.packet, @mutable bufs.custody);
+    require_true(bufs.custody.count == 2u64);
+    require_true(bufs.custody.rows[0].identity == 7u32 && bufs.custody.rows[1].identity == 12u32);
     let ok_lu: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup(@bufs.custody, @id1, 7u32, true);
     require_true(ok_lu.status == |sq|::SQ_OK && ok_lu.custody.kind == |ds|::CUSTODY_PACKAGE);
+    let ok_pol: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup(@bufs.custody, @id1, 7u32, false);
+    require_true(ok_pol.status == |sq|::SQ_OK && ok_pol.custody.kind == |ds|::CUSTODY_PACKAGE);
+    let ok_p12: |sq|::SchemaCustodyResult = |sq|::product_schema_custody_lookup(@bufs.custody, @id1, 12u32, false);
+    require_true(ok_p12.status == |sq|::SQ_OK && ok_p12.custody.kind == |ds|::CUSTODY_PACKAGE);
+    // Policy-only schema must refuse entry lookup.
+    require_true(|sq|::product_schema_custody_lookup(@bufs.custody, @id1, 12u32, true).status == |sq|::SQ_ERR_CUSTODY_REFUSED);
     require_true(|sq|::product_schema_custody_lookup(@bufs.custody, @id_other, 7u32, true).status == |sq|::SQ_ERR_ARTIFACT_MISMATCH);
 
     // Adding a second Product declaration with a conflicting package owner must be flagged.
-    bufs.packet.decls[1] = |sq|::SelectionDeclaration {
-        id: 2u64,
+    bufs.packet.decls[2] = |sq|::SelectionDeclaration {
+        id: 3u64,
         identity: p_ts,
         has_callable_identity: false,
         callable_identity: |sq|::text_span_empty(),
         purpose: |sq|::PURPOSE_PRODUCT,
         custody: |ds|::custody_package(pkg_b)
     };
-    bufs.packet.decl_count = 2u64;
+    bufs.packet.decl_count = 3u64;
     |sq|::product_schema_custody_build(id1, @bufs.module_view, @bufs.packet, @mutable bufs.custody);
     require_true(|sq|::product_schema_custody_lookup(@bufs.custody, @id1, 7u32, false).status == |sq|::SQ_ERR_CONFLICTING_CUSTODY);
 }
