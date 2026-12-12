@@ -1,0 +1,8 @@
+use unary_prefixes_and_constants_test.omg as test_module;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_unary_prefixes_and_constants" };
+    _ = builder.tests.group::<|test_module|::Stage01UnaryPrefixesAndConstantsTests::run>();
+}

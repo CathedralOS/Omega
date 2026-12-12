@@ -1,0 +1,656 @@
+// Stage 01 single-dispatch unary prefix parsing, unannotated constant shown-type
+// classification, capability member/contract dispatch, and import fast paths.
+// Mirrors `01_tokens-to-syntax-trees/src/{expressions/operators.rs,
+// declarations/{constants.rs,capabilities.rs,imports.rs}}`.
+
+public const TOKEN_EOF: u32 = 0u32;
+public const TOKEN_IDENTIFIER: u32 = 1u32;
+public const TOKEN_KEYWORD: u32 = 2u32;
+public const TOKEN_NUMBER: u32 = 3u32;
+public const TOKEN_STRING: u32 = 4u32;
+public const TOKEN_AT: u32 = 10u32;
+public const TOKEN_APOSTROPHE: u32 = 11u32;
+public const TOKEN_EXCLAMATION: u32 = 12u32;
+public const TOKEN_TILDE: u32 = 13u32;
+public const TOKEN_DOLLAR: u32 = 14u32;
+public const TOKEN_MINUS: u32 = 15u32;
+public const TOKEN_QUESTION: u32 = 16u32;
+public const TOKEN_LEFT_PAREN: u32 = 17u32;
+public const TOKEN_RIGHT_PAREN: u32 = 18u32;
+public const TOKEN_PIPE: u32 = 19u32;
+public const TOKEN_COLON: u32 = 20u32;
+public const TOKEN_RIGHT_BRACE: u32 = 21u32;
+public const TOKEN_OTHER_PUNCT: u32 = 22u32;
+
+public const WORD_OTHER: u32 = 0u32;
+public const WORD_SUSPEND: u32 = 1u32;
+public const WORD_BLOCK: u32 = 2u32;
+public const WORD_SUSPENDS: u32 = 3u32;
+public const WORD_BLOCKS: u32 = 4u32;
+public const WORD_MOVE: u32 = 5u32;
+public const WORD_CLAUSE: u32 = 6u32;
+public const WORD_SELF_VALUE: u32 = 7u32;
+public const WORD_MUTABLE: u32 = 8u32;
+public const WORD_STATE: u32 = 9u32;
+public const WORD_ENTRY: u32 = 10u32;
+public const WORD_REQUIRES: u32 = 11u32;
+public const WORD_ENSURES: u32 = 12u32;
+public const WORD_BOUNDARY: u32 = 13u32;
+
+public const PREFIX_NONE: u32 = 0u32;
+public const PREFIX_BORROW_SHARED: u32 = 1u32;
+public const PREFIX_BORROW_MUTABLE: u32 = 2u32;
+public const PREFIX_LOGICAL_NOT: u32 = 3u32;
+public const PREFIX_BITWISE_NOT: u32 = 4u32;
+public const PREFIX_DEREFERENCE: u32 = 5u32;
+public const PREFIX_NEGATE: u32 = 6u32;
+public const PREFIX_ACKNOWLEDGE: u32 = 7u32;
+public const PREFIX_MOVE: u32 = 8u32;
+
+public const PREFIX_OK: u32 = 0u32;
+public const PREFIX_ERR_RETIRED_ACK: u32 = 1u32;
+public const PREFIX_ERR_DUPLICATE_SUSPENDS: u32 = 2u32;
+public const PREFIX_ERR_DUPLICATE_BLOCKS: u32 = 3u32;
+public const PREFIX_ERR_REVERSED_ACK_ORDER: u32 = 4u32;
+
+public const MODALITY_NEVER: u32 = 0u32;
+public const MODALITY_ALWAYS: u32 = 1u32;
+public const MODALITY_MAYBE: u32 = 2u32;
+
+public const EXPR_INTEGER_LANDED: u32 = 0u32;
+public const EXPR_INTEGER_ANONYMOUS: u32 = 1u32;
+public const EXPR_FLOAT_LANDED: u32 = 2u32;
+public const EXPR_FLOAT_ANONYMOUS: u32 = 3u32;
+public const EXPR_BOOLEAN: u32 = 4u32;
+public const EXPR_CAST_PLAIN: u32 = 5u32;
+public const EXPR_CAST_DOMAIN: u32 = 6u32;
+public const EXPR_UNARY: u32 = 7u32;
+public const EXPR_BINARY: u32 = 8u32;
+public const EXPR_OTHER: u32 = 9u32;
+
+public const SHOWN_NAMED: u32 = 0u32;
+public const SHOWN_CAST: u32 = 1u32;
+public const SHOWN_ANONYMOUS: u32 = 2u32;
+public const SHOWN_NEEDS_TYPING: u32 = 3u32;
+
+public const TYPE_NONE: u32 = 0u32;
+public const TYPE_BOOL: u32 = 1u32;
+public const TYPE_U8: u32 = 2u32;
+public const TYPE_U64: u32 = 3u32;
+public const TYPE_F64: u32 = 4u32;
+
+public const CAP_MEMBER_FIELD: u32 = 0u32;
+public const CAP_MEMBER_STATE: u32 = 1u32;
+public const CAP_MEMBER_ERR_REMOVED_ENTRY: u32 = 2u32;
+
+public const CAP_CONTRACT_REQUIRES: u32 = 0u32;
+public const CAP_CONTRACT_ENSURES: u32 = 1u32;
+public const CAP_CONTRACT_ERR_REMOVED_BOUNDARY: u32 = 2u32;
+public const CAP_CONTRACT_ERR_EXPECTED: u32 = 3u32;
+
+public data PrefixToken [copy] {
+    kind: u32;
+    word: u32;
+    name_like: bool;
+}
+
+public data UnaryPrefixResult [copy] {
+    status: u32;
+    prefix_kind: u32;
+    suspend_modality: u32;
+    block_modality: u32;
+    next_index: u64;
+}
+
+public data ConstantExprNode [copy] {
+    kind: u32;
+    type_code: u32;
+    left_index: u64;
+    right_index: u64;
+}
+
+public data ShownTypeResult [copy] {
+    kind: u32;
+    type_code: u32;
+}
+
+machine prefix_none(
+    token_index: u64
+) -> UnaryPrefixResult {
+    UnaryPrefixResult {
+        status: PREFIX_OK,
+        prefix_kind: PREFIX_NONE,
+        suspend_modality: MODALITY_NEVER,
+        block_modality: MODALITY_NEVER,
+        next_index: token_index
+    }
+}
+
+machine prefix_simple(
+    prefix_kind: u32,
+    next_index: u64
+) -> UnaryPrefixResult {
+    UnaryPrefixResult {
+        status: PREFIX_OK,
+        prefix_kind: prefix_kind,
+        suspend_modality: MODALITY_NEVER,
+        block_modality: MODALITY_NEVER,
+        next_index: next_index
+    }
+}
+
+machine prefix_error(
+    status: u32,
+    token_index: u64
+) -> UnaryPrefixResult {
+    UnaryPrefixResult {
+        status: status,
+        prefix_kind: PREFIX_NONE,
+        suspend_modality: MODALITY_NEVER,
+        block_modality: MODALITY_NEVER,
+        next_index: token_index
+    }
+}
+
+machine strip_optional_question(
+    tokens: @[PrefixToken],
+    token_index: u64
+) -> u64
+    requires token_index <= tokens.length
+    ensures result >= token_index, result <= tokens.length
+{
+    match token_index < tokens.length {
+        false -> token_index,
+        true ->
+            match tokens[token_index].kind == TOKEN_QUESTION {
+                true -> token_index + 1u64,
+                false -> token_index
+            }
+    }
+}
+
+machine find_matching_right_paren(
+    tokens: @[PrefixToken],
+    scan_index: u64,
+    depth: u64
+) -> u64
+    requires scan_index <= tokens.length, depth <= scan_index
+    ensures result <= tokens.length
+    terminates by (tokens.length - scan_index)
+{
+    transition scan_index < tokens.length {
+        false -> tokens.length,
+        true -> {
+            let kind: u32 = tokens[scan_index].kind;
+            let next_index: u64 = scan_index + 1u64;
+            match kind {
+                17u32 -> find_matching_right_paren(tokens, next_index, depth + 1u64),
+                18u32 ->
+                    match depth == 0u64 {
+                        true -> scan_index,
+                        false -> find_matching_right_paren(tokens, next_index, depth - 1u64)
+                    },
+                _ -> find_matching_right_paren(tokens, next_index, depth)
+            }
+        }
+    }
+}
+
+machine starts_parenthesized_call(
+    tokens: @[PrefixToken],
+    token_index: u64
+) -> bool
+    requires token_index < tokens.length
+{
+    let after_open: u64 = token_index + 1u64;
+    let close_index: u64 = find_matching_right_paren(tokens, after_open, 0u64);
+    match close_index < tokens.length {
+        false -> false,
+        true -> {
+            let after_close: u64 = close_index + 1u64;
+            match after_close < tokens.length {
+                false -> false,
+                true -> tokens[after_close].kind == TOKEN_LEFT_PAREN
+            }
+        }
+    }
+}
+
+machine starts_non_clause_call_target(
+    tokens: @[PrefixToken],
+    token_index: u64
+) -> bool
+    requires token_index <= tokens.length
+{
+    match token_index < tokens.length {
+        false -> false,
+        true -> {
+            let token: PrefixToken = tokens[token_index];
+            match token.kind {
+                17u32 -> starts_parenthesized_call(tokens, token_index),
+                3u32 -> true,
+                4u32 -> true,
+                13u32 -> true,
+                12u32 -> true,
+                14u32 -> true,
+                10u32 -> true,
+                19u32 -> true,
+                1u32 ->
+                    token.word != WORD_CLAUSE && token.word != WORD_SUSPENDS && token.word != WORD_BLOCKS && token.word != WORD_REQUIRES && token.word != WORD_ENSURES,
+                2u32 -> token.word != WORD_SELF_VALUE,
+                _ -> false
+            }
+        }
+    }
+}
+
+machine is_word_token(
+    token: PrefixToken
+) -> bool {
+    token.kind == TOKEN_IDENTIFIER || token.kind == TOKEN_KEYWORD
+}
+
+machine starts_ack_target(
+    tokens: @[PrefixToken],
+    token_index: u64
+) -> bool
+    requires token_index <= tokens.length
+{
+    match token_index < tokens.length {
+        false -> false,
+        true -> {
+            let token: PrefixToken = tokens[token_index];
+            match is_word_token(token) && (token.word == WORD_SUSPENDS || token.word == WORD_BLOCKS) {
+                true -> {
+                    let after_second: u64 = strip_optional_question(tokens, token_index + 1u64);
+                    starts_non_clause_call_target(tokens, after_second)
+                },
+                false -> starts_non_clause_call_target(tokens, token_index)
+            }
+        }
+    }
+}
+
+machine read_modality(
+    tokens: @[PrefixToken],
+    token_index: u64
+) -> u32
+    requires token_index <= tokens.length
+{
+    match token_index < tokens.length {
+        false -> MODALITY_ALWAYS,
+        true ->
+            match tokens[token_index].kind == TOKEN_QUESTION {
+                true -> MODALITY_MAYBE,
+                false -> MODALITY_ALWAYS
+            }
+    }
+}
+
+// Mirrors `expressions/operators.rs::take_unary_prefix` with a single dispatch
+// on the current token kind so literals and ordinary identifiers exit in O(1).
+public machine classify_unary_prefix(
+    tokens: @[PrefixToken],
+    token_index: u64,
+    allows_type_expression: bool
+) -> UnaryPrefixResult
+    requires token_index <= tokens.length
+{
+    match token_index < tokens.length {
+        false -> prefix_none(token_index),
+        true -> {
+            let token: PrefixToken = tokens[token_index];
+            let next_index: u64 = token_index + 1u64;
+            match token.kind {
+                10u32 -> {
+                    // `@` starts a lifetime reference type only when followed by `'` in type position.
+                    let is_lifetime_ref: bool = match allows_type_expression && next_index < tokens.length {
+                        true -> tokens[next_index].kind == TOKEN_APOSTROPHE,
+                        false -> false
+                    };
+                    match is_lifetime_ref {
+                        true -> prefix_none(token_index),
+                        false ->
+                            match next_index < tokens.length {
+                                true ->
+                                    match is_word_token(tokens[next_index]) && tokens[next_index].word == WORD_MUTABLE {
+                                        true -> prefix_simple(PREFIX_BORROW_MUTABLE, next_index + 1u64),
+                                        false -> prefix_simple(PREFIX_BORROW_SHARED, next_index)
+                                    },
+                                false -> prefix_simple(PREFIX_BORROW_SHARED, next_index)
+                            }
+                    }
+                },
+                12u32 -> prefix_simple(PREFIX_LOGICAL_NOT, next_index),
+                13u32 -> prefix_simple(PREFIX_BITWISE_NOT, next_index),
+                14u32 -> prefix_simple(PREFIX_DEREFERENCE, next_index),
+                15u32 -> prefix_simple(PREFIX_NEGATE, next_index),
+                1u32 -> classify_word_unary_prefix(tokens, token_index, token.word),
+                2u32 -> classify_word_unary_prefix(tokens, token_index, token.word),
+                _ -> prefix_none(token_index)
+            }
+        }
+    }
+}
+
+machine classify_word_unary_prefix(
+    tokens: @[PrefixToken],
+    token_index: u64,
+    word: u32
+) -> UnaryPrefixResult
+    requires token_index < tokens.length
+{
+    let next_index: u64 = token_index + 1u64;
+    match word {
+        1u32 -> check_retired_ack(tokens, token_index, next_index),
+        2u32 -> check_retired_ack(tokens, token_index, next_index),
+        3u32 -> classify_suspends_prefix(tokens, token_index, next_index),
+        4u32 -> classify_blocks_prefix(tokens, token_index, next_index),
+        5u32 ->
+            match next_index < tokens.length {
+                false -> prefix_none(token_index),
+                true -> {
+                    let follower: PrefixToken = tokens[next_index];
+                    match follower.name_like || follower.kind == TOKEN_DOLLAR {
+                        true -> prefix_simple(PREFIX_MOVE, next_index),
+                        false -> prefix_none(token_index)
+                    }
+                }
+            },
+        _ -> prefix_none(token_index)
+    }
+}
+
+machine check_retired_ack(
+    tokens: @[PrefixToken],
+    token_index: u64,
+    next_index: u64
+) -> UnaryPrefixResult
+    requires token_index < tokens.length, next_index == token_index + 1u64
+{
+    let target_index: u64 = match next_index < tokens.length {
+        false -> next_index,
+        true -> {
+            let second: PrefixToken = tokens[next_index];
+            match is_word_token(second) && (second.word == WORD_SUSPEND || second.word == WORD_BLOCK) {
+                true -> next_index + 1u64,
+                false -> next_index
+            }
+        }
+    };
+    match starts_non_clause_call_target(tokens, target_index) {
+        true -> prefix_error(PREFIX_ERR_RETIRED_ACK, token_index),
+        false -> prefix_none(token_index)
+    }
+}
+
+machine classify_suspends_prefix(
+    tokens: @[PrefixToken],
+    token_index: u64,
+    after_keyword: u64
+) -> UnaryPrefixResult
+    requires token_index < tokens.length, after_keyword == token_index + 1u64
+{
+    let after_suspend_q: u64 = strip_optional_question(tokens, after_keyword);
+    match starts_ack_target(tokens, after_suspend_q) {
+        false -> prefix_none(token_index),
+        true -> {
+            let suspend_modality: u32 = read_modality(tokens, after_keyword);
+            match after_suspend_q < tokens.length {
+                false ->
+                    UnaryPrefixResult {
+                        status: PREFIX_OK,
+                        prefix_kind: PREFIX_ACKNOWLEDGE,
+                        suspend_modality: suspend_modality,
+                        block_modality: MODALITY_NEVER,
+                        next_index: after_suspend_q
+                    },
+                true -> {
+                    let follower: PrefixToken = tokens[after_suspend_q];
+                    match is_word_token(follower) && follower.word == WORD_SUSPENDS {
+                        true -> prefix_error(PREFIX_ERR_DUPLICATE_SUSPENDS, after_suspend_q),
+                        false ->
+                            match is_word_token(follower) && follower.word == WORD_BLOCKS {
+                                true -> {
+                                    let after_blocks: u64 = after_suspend_q + 1u64;
+                                    let block_modality: u32 = read_modality(tokens, after_blocks);
+                                    let final_index: u64 = strip_optional_question(tokens, after_blocks);
+                                    UnaryPrefixResult {
+                                        status: PREFIX_OK,
+                                        prefix_kind: PREFIX_ACKNOWLEDGE,
+                                        suspend_modality: suspend_modality,
+                                        block_modality: block_modality,
+                                        next_index: final_index
+                                    }
+                                },
+                                false ->
+                                    UnaryPrefixResult {
+                                        status: PREFIX_OK,
+                                        prefix_kind: PREFIX_ACKNOWLEDGE,
+                                        suspend_modality: suspend_modality,
+                                        block_modality: MODALITY_NEVER,
+                                        next_index: after_suspend_q
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_blocks_prefix(
+    tokens: @[PrefixToken],
+    token_index: u64,
+    after_keyword: u64
+) -> UnaryPrefixResult
+    requires token_index < tokens.length, after_keyword == token_index + 1u64
+{
+    let after_block_q: u64 = strip_optional_question(tokens, after_keyword);
+    match starts_ack_target(tokens, after_block_q) {
+        false -> prefix_none(token_index),
+        true -> {
+            let block_modality: u32 = read_modality(tokens, after_keyword);
+            match after_block_q < tokens.length {
+                false ->
+                    UnaryPrefixResult {
+                        status: PREFIX_OK,
+                        prefix_kind: PREFIX_ACKNOWLEDGE,
+                        suspend_modality: MODALITY_NEVER,
+                        block_modality: block_modality,
+                        next_index: after_block_q
+                    },
+                true -> {
+                    let follower: PrefixToken = tokens[after_block_q];
+                    match is_word_token(follower) && follower.word == WORD_SUSPENDS {
+                        true -> prefix_error(PREFIX_ERR_REVERSED_ACK_ORDER, after_block_q),
+                        false ->
+                            match is_word_token(follower) && follower.word == WORD_BLOCKS {
+                                true -> prefix_error(PREFIX_ERR_DUPLICATE_BLOCKS, after_block_q),
+                                false ->
+                                    UnaryPrefixResult {
+                                        status: PREFIX_OK,
+                                        prefix_kind: PREFIX_ACKNOWLEDGE,
+                                        suspend_modality: MODALITY_NEVER,
+                                        block_modality: block_modality,
+                                        next_index: after_block_q
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine peel_unary_root(
+    nodes: @[ConstantExprNode],
+    node_index: u64
+) -> u64
+    requires node_index < nodes.length
+    ensures result < nodes.length
+    terminates by node_index
+{
+    let node: ConstantExprNode = nodes[node_index];
+    transition node.kind == EXPR_UNARY && node.left_index < node_index {
+        true -> peel_unary_root(nodes, node.left_index),
+        false -> node_index
+    }
+}
+
+machine bit_is_set(
+    mask: u64,
+    bit_index: u64
+) -> bool
+    requires bit_index < 64u64
+{
+    ((mask >> bit_index) & 1u64) != 0u64
+}
+
+machine mark_anonymous_mask(
+    nodes: @[ConstantExprNode],
+    root_index: u64,
+    scan_index: u64,
+    anonymous_mask: u64
+) -> u64
+    requires root_index < nodes.length, root_index < 64u64, scan_index <= root_index + 1u64
+    terminates by (root_index + 1u64 - scan_index)
+{
+    transition scan_index <= root_index {
+        false -> anonymous_mask,
+        true -> {
+            let node: ConstantExprNode = nodes[scan_index];
+            let is_anon: bool = match node.kind {
+                1u32 -> true,
+                3u32 -> true,
+                7u32 ->
+                    match node.left_index < scan_index {
+                        true -> bit_is_set(anonymous_mask, node.left_index),
+                        false -> false
+                    },
+                8u32 ->
+                    match node.left_index < scan_index && node.right_index < scan_index {
+                        true -> (bit_is_set(anonymous_mask, node.left_index) && bit_is_set(anonymous_mask, node.right_index)),
+                        false -> false
+                    },
+                _ -> false
+            };
+            let next_mask: u64 = match is_anon {
+                true -> (anonymous_mask | (1u64 << scan_index)),
+                false -> anonymous_mask
+            };
+            mark_anonymous_mask(nodes, root_index, scan_index + 1u64, next_mask)
+        }
+    }
+}
+
+// Mirrors `declarations/constants.rs::shown_type` using static type codes
+// without heap allocation.
+public machine classify_constant_shown_type(
+    nodes: @[ConstantExprNode],
+    node_index: u64
+) -> ShownTypeResult
+    requires node_index < nodes.length
+{
+    let root_index: u64 = peel_unary_root(nodes, node_index);
+    let node: ConstantExprNode = nodes[root_index];
+    match node.kind {
+        0u32 -> ShownTypeResult { kind: SHOWN_NAMED, type_code: node.type_code },
+        1u32 -> ShownTypeResult { kind: SHOWN_ANONYMOUS, type_code: TYPE_NONE },
+        2u32 -> ShownTypeResult { kind: SHOWN_NAMED, type_code: node.type_code },
+        3u32 -> ShownTypeResult { kind: SHOWN_ANONYMOUS, type_code: TYPE_NONE },
+        4u32 -> ShownTypeResult { kind: SHOWN_NAMED, type_code: TYPE_BOOL },
+        5u32 -> ShownTypeResult { kind: SHOWN_CAST, type_code: node.type_code },
+        6u32 -> ShownTypeResult { kind: SHOWN_NEEDS_TYPING, type_code: TYPE_NONE },
+        8u32 ->
+            match root_index < 64u64 && node.left_index < root_index && node.right_index < root_index {
+                true -> {
+                    let anonymous_mask: u64 = mark_anonymous_mask(nodes, root_index, 0u64, 0u64);
+                    match bit_is_set(anonymous_mask, root_index) {
+                        true -> ShownTypeResult { kind: SHOWN_ANONYMOUS, type_code: TYPE_NONE },
+                        false -> ShownTypeResult { kind: SHOWN_NEEDS_TYPING, type_code: TYPE_NONE }
+                    }
+                },
+                false -> ShownTypeResult { kind: SHOWN_NEEDS_TYPING, type_code: TYPE_NONE }
+            },
+        _ -> ShownTypeResult { kind: SHOWN_NEEDS_TYPING, type_code: TYPE_NONE }
+    }
+}
+
+// Mirrors `declarations/capabilities.rs` single-dispatch member classification.
+public machine classify_capability_member_head(
+    tokens: @[PrefixToken],
+    token_index: u64
+) -> u32
+    requires token_index < tokens.length
+{
+    let token: PrefixToken = tokens[token_index];
+    match is_word_token(token) {
+        false -> CAP_MEMBER_FIELD,
+        true ->
+            match token.word {
+                10u32 -> {
+                    let next_index: u64 = token_index + 1u64;
+                    let has_colon: bool = match next_index < tokens.length {
+                        true -> tokens[next_index].kind == TOKEN_COLON,
+                        false -> false
+                    };
+                    match has_colon {
+                        true -> CAP_MEMBER_FIELD,
+                        false -> CAP_MEMBER_ERR_REMOVED_ENTRY
+                    }
+                },
+                9u32 ->
+                    match token.kind == TOKEN_KEYWORD {
+                        true -> CAP_MEMBER_STATE,
+                        false -> CAP_MEMBER_FIELD
+                    },
+                _ -> CAP_MEMBER_FIELD
+            }
+    }
+}
+
+// Mirrors `declarations/capabilities.rs::stops_unbraced_capability_state`.
+public machine stops_unbraced_capability_state(
+    tokens: @[PrefixToken],
+    token_index: u64
+) -> bool
+    requires token_index <= tokens.length
+{
+    match token_index < tokens.length {
+        false -> true,
+        true -> {
+            let token: PrefixToken = tokens[token_index];
+            match token.kind {
+                21u32 -> true,
+                2u32 -> token.word == WORD_STATE || token.word == WORD_ENTRY,
+                1u32 -> token.word == WORD_ENTRY,
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors `declarations/capabilities.rs::parse_capability_contract` clause dispatch.
+public machine classify_capability_contract_kind(
+    token: PrefixToken
+) -> u32 {
+    match is_word_token(token) {
+        false -> CAP_CONTRACT_ERR_EXPECTED,
+        true ->
+            match token.word {
+                11u32 -> CAP_CONTRACT_REQUIRES,
+                12u32 -> CAP_CONTRACT_ENSURES,
+                13u32 -> CAP_CONTRACT_ERR_REMOVED_BOUNDARY,
+                _ -> CAP_CONTRACT_ERR_EXPECTED
+            }
+    }
+}
+
+// Mirrors `declarations/imports.rs::mark_product_operand_imports` empty-import fast path.
+public machine should_collect_product_operand_imports(
+    import_count: u64,
+    occurrence_count: u64
+) -> bool {
+    import_count > 0u64 && occurrence_count > 0u64
+}
