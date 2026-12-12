@@ -1,0 +1,154 @@
+// 1:1 port of image-emission/src/image/dynamic_elf.rs and image-emission/src/image/image.rs:
+// - `require_ordinary_image_root`
+// - `validate_dynamic_elf_target`
+// - `validate_requested_dynamic_elf_image`
+// - `validate_dynamic_elf_image_emission`
+// - `dynamic_elf_orchestration_stage`
+
+public const OBJECT_FORMAT_ELF: u32 = 0u32;
+public const OBJECT_FORMAT_PE_COFF: u32 = 1u32;
+public const OBJECT_FORMAT_MACHO: u32 = 2u32;
+public const OBJECT_FORMAT_WASM: u32 = 3u32;
+
+public const ARCH_X86_64: u32 = 0u32;
+public const ARCH_AARCH64: u32 = 1u32;
+public const ARCH_WASM32: u32 = 2u32;
+public const ARCH_WASM64: u32 = 3u32;
+
+public const ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP: u32 = 0u32;
+public const ORCHESTRATION_OWNER_ELF: u32 = 1u32;
+public const ORCHESTRATION_OWNER_PRODUCTION_BRIDGE: u32 = 2u32;
+
+public const STATUS_OK: u32 = 0u32;
+public const STATUS_INSTALLED_PRIVATE_ROOT_FORBIDDEN: u32 = 1u32;
+public const STATUS_REQUIRES_NORMALIZED_ELF_IMPORTS: u32 = 2u32;
+public const STATUS_SOURCE_ARTIFACT_MISMATCH: u32 = 3u32;
+public const STATUS_FRAGMENT_REPLAY_FAILED: u32 = 4u32;
+public const STATUS_ENTRY_PREPARATION_FAILED: u32 = 5u32;
+public const STATUS_TARGET_MISMATCH: u32 = 6u32;
+public const STATUS_TERMINAL_IMAGE_VALIDATION_FAILED: u32 = 7u32;
+public const STATUS_ENTRY_IMAGE_BUILD_FAILED: u32 = 8u32;
+public const STATUS_REPLAYED_IMAGE_MISMATCH: u32 = 9u32;
+
+public data DynamicElfTargetCheck [copy] {
+    artifact_target_id: u32;
+    image_target_id: u32;
+    object_format: u32;
+    architecture: u32;
+}
+
+public data DynamicElfEmissionCheck [copy] {
+    fragment_replay_valid: bool;
+    entry_preparation_valid: bool;
+    target_check: DynamicElfTargetCheck;
+    terminal_image_valid: bool;
+    entry_image_build_valid: bool;
+    replayed_image_matches: bool;
+    replayed_symbol_digest: u64;
+    admitted_symbol_digest: u64;
+}
+
+public data RequestedDynamicElfCheck [copy] {
+    artifact_object_format: u32;
+    normalized_import_count: u64;
+    artifact_matches: bool;
+    emission: DynamicElfEmissionCheck;
+}
+
+public machine require_ordinary_image_root(
+    has_installed_entry_execution: bool
+) -> u32 {
+    match has_installed_entry_execution {
+        true -> STATUS_INSTALLED_PRIVATE_ROOT_FORBIDDEN,
+        _ -> STATUS_OK
+    }
+}
+
+public machine validate_dynamic_elf_target(
+    check: DynamicElfTargetCheck
+) -> u32 {
+    let arch_supported: bool = check.architecture == ARCH_X86_64 || check.architecture == ARCH_AARCH64;
+    let valid: bool = check.artifact_target_id == check.image_target_id && check.object_format == OBJECT_FORMAT_ELF && arch_supported;
+    match valid {
+        true -> STATUS_OK,
+        _ -> STATUS_TARGET_MISMATCH
+    }
+}
+
+public machine validate_dynamic_elf_image_emission(
+    check: DynamicElfEmissionCheck
+) -> u32 {
+    match check.fragment_replay_valid {
+        false -> STATUS_FRAGMENT_REPLAY_FAILED,
+        _ -> {
+            match check.entry_preparation_valid {
+                false -> STATUS_ENTRY_PREPARATION_FAILED,
+                _ -> {
+                    let target_status: u32 = validate_dynamic_elf_target(check.target_check);
+                    match target_status != STATUS_OK {
+                        true -> target_status,
+                        _ -> {
+                            match check.terminal_image_valid {
+                                false -> STATUS_TERMINAL_IMAGE_VALIDATION_FAILED,
+                                _ -> {
+                                    match check.entry_image_build_valid {
+                                        false -> STATUS_ENTRY_IMAGE_BUILD_FAILED,
+                                        _ -> {
+                                            let replay_ok: bool = check.replayed_image_matches && check.replayed_symbol_digest == check.admitted_symbol_digest;
+                                            match replay_ok {
+                                                true -> STATUS_OK,
+                                                _ -> STATUS_REPLAYED_IMAGE_MISMATCH
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_requested_dynamic_elf_image(
+    check: RequestedDynamicElfCheck
+) -> u32 {
+    match check.artifact_object_format != OBJECT_FORMAT_ELF || check.normalized_import_count == 0u64 {
+        true -> STATUS_REQUIRES_NORMALIZED_ELF_IMPORTS,
+        _ -> {
+            match check.artifact_matches {
+                false -> STATUS_SOURCE_ARTIFACT_MISMATCH,
+                _ -> validate_dynamic_elf_image_emission(check.emission)
+            }
+        }
+    }
+}
+
+public machine dynamic_elf_orchestration_owner(
+    has_installed_entry_execution: bool,
+    entry_preparation_ok: bool,
+    entry_image_build_ok: bool,
+    elf_emission_ok: bool,
+    target_valid: bool
+) -> u32 {
+    match has_installed_entry_execution {
+        true -> ORCHESTRATION_OWNER_PRODUCTION_BRIDGE,
+        _ -> {
+            match !entry_preparation_ok || !entry_image_build_ok {
+                true -> ORCHESTRATION_OWNER_HOSTED_ENTRY_PREP,
+                _ -> {
+                    match !elf_emission_ok {
+                        true -> ORCHESTRATION_OWNER_ELF,
+                        _ -> {
+                            match target_valid {
+                                true -> STATUS_OK,
+                                _ -> ORCHESTRATION_OWNER_PRODUCTION_BRIDGE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

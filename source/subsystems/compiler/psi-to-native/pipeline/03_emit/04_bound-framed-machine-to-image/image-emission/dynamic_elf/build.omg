@@ -1,0 +1,8 @@
+use dynamic_elf_test.omg as delftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_dynamic_elf" };
+    _ = builder.tests.group::<|delftest|::DynamicElfTests::run>();
+}

@@ -590,15 +590,16 @@ struct ExecutionOrder<'a> {
 
 impl<'a> ExecutionOrder<'a> {
     fn new(body: &'a TerminalMachine, invocations: &[Call<'a>]) -> Result<Self, String> {
+        let total_sites: usize = body
+            .blocks
+            .iter()
+            .map(|block| block.operations.len() + 1)
+            .sum();
         let mut positions: Vec<(InvocationSite, (semantic_vocabulary::BlockId, usize))> =
-            Vec::new();
+            Vec::with_capacity(total_sites);
         for block in &body.blocks {
             for (ordinal, operation) in block.operations.iter().enumerate() {
-                let site = InvocationSite::Operation(operation.id);
-                match positions.binary_search_by_key(&site, |(existing, _)| *existing) {
-                    Ok(_) => return Err("arrival execution order repeats an operation".into()),
-                    Err(pos) => positions.insert(pos, (site, (block.id, ordinal))),
-                }
+                positions.push((InvocationSite::Operation(operation.id), (block.id, ordinal)));
             }
             let site = match block.terminator {
                 terminal_psi::Terminator::InvokeNoNormal { edge, .. } => {
@@ -610,13 +611,23 @@ impl<'a> ExecutionOrder<'a> {
                 _ => None,
             };
             if let Some(site) = site {
-                match positions.binary_search_by_key(&site, |(existing, _)| *existing) {
-                    Ok(_) => {
-                        return Err("arrival execution order repeats a terminal invocation".into());
-                    }
-                    Err(pos) => positions.insert(pos, (site, (block.id, block.operations.len()))),
-                }
+                positions.push((site, (block.id, block.operations.len())));
             }
+        }
+        if positions.len() > 1 && !positions.is_sorted_by_key(|(site, _)| *site) {
+            positions.sort_unstable_by_key(|(site, _)| *site);
+        }
+        if let Some(pair) = positions.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(match pair[0].0 {
+                InvocationSite::Operation(_) => {
+                    "arrival execution order repeats an operation".into()
+                }
+                InvocationSite::InvokeNoNormal(_)
+                | InvocationSite::ExternalCompletion(_)
+                | InvocationSite::Cleanup { .. } => {
+                    "arrival execution order repeats a terminal invocation".into()
+                }
+            });
         }
         let mut calls = Vec::new();
         for call in invocations {
@@ -626,7 +637,9 @@ impl<'a> ExecutionOrder<'a> {
                 calls.push((*callee, site, call.arguments));
             }
         }
-        calls.sort_by_key(|(callee, site, _)| (*callee, *site));
+        if calls.len() > 1 && !calls.is_sorted_by_key(|(callee, site, _)| (*callee, *site)) {
+            calls.sort_by_key(|(callee, site, _)| (*callee, *site));
+        }
         let mut grouped: Vec<(MachineId, Vec<(InvocationSite, &'a [StructuralArgument])>)> =
             Vec::new();
         for (callee, site, actuals) in calls {

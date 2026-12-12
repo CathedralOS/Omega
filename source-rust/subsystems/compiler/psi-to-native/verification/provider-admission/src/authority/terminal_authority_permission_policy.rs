@@ -46,18 +46,33 @@ impl TerminalAuthorityPermissionPolicy {
         &self.rows
     }
 
+    fn find_row(
+        &self,
+        service_schema: ServiceSchemaDigest,
+        requirement_identity: &str,
+    ) -> Option<&TerminalAuthorityPermissionPolicyRow> {
+        let index = self
+            .rows
+            .binary_search_by(|row| {
+                row.service_schema()
+                    .as_bytes()
+                    .cmp(service_schema.as_bytes())
+                    .then_with(|| {
+                        self.identities
+                            .text(row.requirement_identity())
+                            .cmp(&Some(requirement_identity))
+                    })
+            })
+            .ok()?;
+        Some(&self.rows[index])
+    }
+
     pub(crate) fn permission_for(
         &self,
         service_schema: ServiceSchemaDigest,
         requirement_identity: &str,
     ) -> Result<TerminalAuthorityDisposition, MissingTerminalAuthorityPermission> {
-        self.rows
-            .iter()
-            .find(|row| {
-                row.service_schema() == service_schema
-                    && self.identities.text(row.requirement_identity())
-                        == Some(requirement_identity)
-            })
+        self.find_row(service_schema, requirement_identity)
             .map(|row| row.permitted().clone())
             .ok_or_else(|| MissingTerminalAuthorityPermission {
                 service_schema,
@@ -101,7 +116,8 @@ pub fn terminal_authority_permission_policy_with_rows(
     }) {
         return Err(TerminalAuthorityPermissionPolicyBuildError::InvalidRequirement);
     }
-    rows.sort_by(|left, right| {
+    let compare_rows = |left: &TerminalAuthorityPermissionPolicyRow,
+                        right: &TerminalAuthorityPermissionPolicyRow| {
         left.service_schema()
             .as_bytes()
             .cmp(right.service_schema().as_bytes())
@@ -110,7 +126,10 @@ pub fn terminal_authority_permission_policy_with_rows(
                     .text(left.requirement_identity())
                     .cmp(&identities.text(right.requirement_identity()))
             })
-    });
+    };
+    if rows.len() > 1 && !rows.is_sorted_by(|left, right| compare_rows(left, right).is_le()) {
+        rows.sort_by(compare_rows);
+    }
     if let Some(rows) = rows.windows(2).find(|rows| {
         rows[0].service_schema() == rows[1].service_schema()
             && rows[0].requirement_identity() == rows[1].requirement_identity()
@@ -160,31 +179,132 @@ fn permission_policy_identity(
     )
 }
 
+type PermissionCoordinate<'a> = (ServiceSchemaDigest, &'a str);
+
+struct FlatCoordinateSet<'a> {
+    entries: Vec<PermissionCoordinate<'a>>,
+    buckets: Vec<usize>,
+}
+
+impl<'a> FlatCoordinateSet<'a> {
+    const EMPTY: usize = usize::MAX;
+
+    fn with_capacity(expected_len: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(expected_len),
+            buckets: Vec::new(),
+        }
+    }
+
+    fn hash_coordinate(coordinate: PermissionCoordinate<'_>) -> usize {
+        let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in coordinate.0.as_bytes() {
+            state ^= u64::from(byte);
+            state = state.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        state ^= 0xff;
+        state = state.wrapping_mul(0x0000_0100_0000_01b3);
+        for &byte in coordinate.1.as_bytes() {
+            state ^= u64::from(byte);
+            state = state.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        (state ^ (state >> 33)) as usize
+    }
+
+    fn rebuild_buckets(&mut self, min_buckets: usize) {
+        let bucket_count = min_buckets.next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        self.buckets.clear();
+        self.buckets.resize(bucket_count, Self::EMPTY);
+        for (entry_index, &entry) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_coordinate(entry) & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, coordinate: PermissionCoordinate<'a>) -> bool {
+        if self.buckets.is_empty() {
+            match self.entries.last() {
+                None => {
+                    self.entries.push(coordinate);
+                    return true;
+                }
+                Some(&last) if last < coordinate => {
+                    self.entries.push(coordinate);
+                    return true;
+                }
+                Some(&last) if last == coordinate => return false,
+                Some(_) => {
+                    let target_buckets = self
+                        .entries
+                        .capacity()
+                        .max(self.entries.len() + 1)
+                        .saturating_mul(2);
+                    self.rebuild_buckets(target_buckets);
+                }
+            }
+        } else if (self.entries.len() + 1).saturating_mul(2) > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len().saturating_mul(2));
+        }
+
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_coordinate(coordinate) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == Self::EMPTY {
+                let entry_index = self.entries.len();
+                self.entries.push(coordinate);
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            if self.entries[existing_index] == coordinate {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn contains(&self, coordinate: PermissionCoordinate<'_>) -> bool {
+        if self.buckets.is_empty() {
+            return self.entries.binary_search(&coordinate).is_ok();
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_coordinate(coordinate) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == Self::EMPTY {
+                return false;
+            }
+            if self.entries[existing_index] == coordinate {
+                return true;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 pub fn validate_retained_package_terminal_authority_permissions(
     retained: &[ServiceTerminalAuthorityPermission],
     retained_identities: &terminal_psi::TerminalIdentityTable,
     accepted: &crate::TerminalAuthorityPermissionPolicy,
 ) -> Result<(), Vec<Diagnostic>> {
-    let mut seen: Vec<(ServiceSchemaDigest, &str)> = Vec::with_capacity(retained.len());
+    let mut seen = FlatCoordinateSet::with_capacity(retained.len());
     let mut diagnostics = Vec::new();
     for permission in retained {
         let requirement = retained_identities
             .text(permission.requirement_identity())
             .unwrap_or_default();
         let coordinate = (permission.service_schema(), requirement);
-        match seen.binary_search(&coordinate) {
-            Ok(_) => {
-                diagnostics.push(Diagnostic::error(format!(
-                    "retained Terminal package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
-                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
-                continue;
-            }
-            Err(position) => seen.insert(position, coordinate),
+        if !seen.insert(coordinate) {
+            diagnostics.push(Diagnostic::error(format!(
+                "retained Terminal package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
+            continue;
         }
-        match accepted.rows().iter().find(|row| {
-            row.service_schema() == permission.service_schema()
-                && accepted.identities().text(row.requirement_identity()) == Some(requirement)
-        }) {
+        match accepted.find_row(permission.service_schema(), requirement) {
             Some(row) if row.permitted() == permission.permitted() => {}
             Some(_) => diagnostics.push(Diagnostic::error(format!(
                 "retained Terminal package permission for `{requirement}` alters the accepted disposition",
@@ -199,10 +319,7 @@ pub fn validate_retained_package_terminal_authority_permissions(
             .identities()
             .text(row.requirement_identity())
             .unwrap_or_default();
-        if seen
-            .binary_search(&(row.service_schema(), requirement))
-            .is_err()
-        {
+        if !seen.contains((row.service_schema(), requirement)) {
             diagnostics.push(Diagnostic::error(format!(
                 "accepted package terminal-authority permission for `{requirement}` was not retained",
             )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
@@ -238,20 +355,17 @@ pub fn validate_package_terminal_authority_permission_custody<'a>(
     permissions: impl Iterator<Item = &'a ServiceTerminalAuthorityPermission>,
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> Result<(), Vec<Diagnostic>> {
-    let mut seen: Vec<(ServiceSchemaDigest, &str)> = Vec::new();
+    let mut seen = FlatCoordinateSet::with_capacity(permissions.size_hint().0);
     let mut diagnostics = Vec::new();
     for permission in permissions {
         let requirement = identities
             .text(permission.requirement_identity())
             .unwrap_or_default();
         let coordinate = (permission.service_schema(), requirement);
-        match seen.binary_search(&coordinate) {
-            Ok(_) => {
-                diagnostics.push(Diagnostic::error(format!(
-                    "package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
-                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
-            }
-            Err(position) => seen.insert(position, coordinate),
+        if !seen.insert(coordinate) {
+            diagnostics.push(Diagnostic::error(format!(
+                "package permission custody repeats terminal-authority permission `{requirement}` for one exact service schema",
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
         }
     }
     if diagnostics.is_empty() {
