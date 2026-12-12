@@ -3,7 +3,7 @@ use {compiler_foundation}/semantic-records/integer_types.omg as types;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use scalar-operations/boolean_and_float_ops.omg as bf;
 use scalar-operations/float_result_policy.omg as fp;
-use scalar-operations/integer.omg as integers;
+use {compiler_psi}/semantics/integer_operations.omg as integers;
 
 public trait InterpreterScalarOperationsTests {
     machine run()
@@ -78,6 +78,11 @@ machine signed_arithmetic_policies()
     let trapping: u64 = |psi|::ARITH_TRAP;
     let divide: u8 = |psi|::OP_DIV_TRAP;
     let remainder: u8 = |psi|::OP_MOD_TRAP;
+    expect_trap(|integers|::arithmetic(|psi|::OP_NEG_TRAP, signed_byte, trapping, 128, 0));
+    expect_value(|integers|::arithmetic(|psi|::OP_NEG_TRAP, signed_byte, saturating, 128, 0), 127);
+    expect_value(|integers|::arithmetic(|psi|::OP_NEG_TRAP, signed_byte, wrapping, 128, 0), 128);
+    assert_true(|integers|::extend(255, 8, true) == 18446744073709551615u64);
+    assert_true(|integers|::extend(511, 8, false) == 255);
     // -7 / 2 = -3, -7 % 2 = -1. Values are stored as low carrier bits.
     expect_value(|integers|::arithmetic(divide, signed_byte, trapping, 249, 2), 253);
     expect_value(|integers|::arithmetic(remainder, signed_byte, trapping, 249, 2), 255);
