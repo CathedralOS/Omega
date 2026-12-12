@@ -71,7 +71,40 @@ pub struct DescriptorResultContents {
 pub struct ActivationBacking<Source> {
     pub(crate) preparation: semantic_vocabulary::BoundaryMachineId,
     pub(crate) sources: Vec<Source>,
-    pub(crate) worker_result: BTreeMap<Vec<DescriptorPathSegment>, Vec<Source>>,
+    /// Sorted unique `(path, sources)` rows preserving each worker result slot's origins.
+    pub(crate) worker_result: Vec<(Vec<DescriptorPathSegment>, Vec<Source>)>,
+}
+
+impl<Source> ActivationBacking<Source> {
+    pub(crate) fn worker_result_get(&self, path: &[DescriptorPathSegment]) -> Option<&[Source]> {
+        self.worker_result
+            .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(path))
+            .ok()
+            .map(|idx| self.worker_result[idx].1.as_slice())
+    }
+
+    pub(crate) fn worker_result_get_mut(
+        &mut self,
+        path: &[DescriptorPathSegment],
+    ) -> Option<&mut Vec<Source>> {
+        let idx = self
+            .worker_result
+            .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(path))
+            .ok()?;
+        Some(&mut self.worker_result[idx].1)
+    }
+
+    pub(crate) fn worker_result_contains(&self, path: &[DescriptorPathSegment]) -> bool {
+        self.worker_result
+            .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(path))
+            .is_ok()
+    }
+
+    pub(crate) fn has_empty_worker_result(&self) -> bool {
+        self.worker_result
+            .iter()
+            .any(|(_, sources)| sources.is_empty())
+    }
 }
 
 /// A helper stepping an incoming owner can return its original stack. Keep the

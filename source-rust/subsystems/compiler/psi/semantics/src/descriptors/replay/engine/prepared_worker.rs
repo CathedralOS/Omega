@@ -38,7 +38,7 @@ pub(super) fn prepared_worker_summary(
     };
     let mut has_any_origin = false;
     for slot in body_slots() {
-        if !packet_ref.worker_result.contains_key(&slot.path) {
+        if !packet_ref.worker_result_contains(&slot.path) {
             return None;
         }
         for origin in &slot.origins {
@@ -55,7 +55,7 @@ pub(super) fn prepared_worker_summary(
             has_any_origin = true;
         }
     }
-    if !has_any_origin && packet_ref.worker_result.values().any(Vec::is_empty) {
+    if !has_any_origin && packet_ref.has_empty_worker_result() {
         return None;
     }
     let mut contents = contents.clone();
@@ -66,10 +66,10 @@ pub(super) fn prepared_worker_summary(
     };
     let packet = owner.activation_backing.as_mut()?;
     for slot in body_slots() {
-        let binding = packet.worker_result.get_mut(&slot.path)?;
+        let binding = packet.worker_result_get_mut(&slot.path)?;
         binding.extend(slot.origins.iter().cloned());
     }
-    if packet.worker_result.values().any(Vec::is_empty) {
+    if packet.has_empty_worker_result() {
         return None;
     }
     Some(Summary {
@@ -105,7 +105,7 @@ mod tests {
             activation_backing: Some(ActivationBacking {
                 preparation: BoundaryMachineId::new(1).unwrap(),
                 sources: vec![],
-                worker_result: [(value_path.clone(), Vec::new())].into(),
+                worker_result: vec![(value_path.clone(), Vec::new())],
             }),
         };
         let target = DescriptorInvocationTarget::PrepareWorker {
@@ -143,9 +143,14 @@ mod tests {
         let [DescriptorStoredOrigin::ProducedContents(owner)] = result.origins.as_slice() else {
             panic!("owner keeps its inputs")
         };
-        let sources = &owner.activation_backing.as_ref().unwrap().worker_result[&value_path];
+        let sources = owner
+            .activation_backing
+            .as_ref()
+            .unwrap()
+            .worker_result_get(&value_path)
+            .unwrap();
         assert!(matches!(
-            sources.as_slice(),
+            sources,
             [DescriptorStoredOrigin::IncomingSlot { position: 0, .. }]
         ));
         assert!(summary.effects.observed().unwrap().is_empty());

@@ -1648,7 +1648,8 @@ impl<'a> Replay<'a> {
                                 }
                                 sources.sort();
                                 sources.dedup();
-                                let mut worker_result = BTreeMap::new();
+                                let mut worker_result =
+                                    Vec::with_capacity(backing.worker_result.len());
                                 for (path, inputs) in &backing.worker_result {
                                     let mut bound = Vec::new();
                                     for input in inputs {
@@ -1663,7 +1664,7 @@ impl<'a> Replay<'a> {
                                     }
                                     bound.sort();
                                     bound.dedup();
-                                    worker_result.insert(path.clone(), bound);
+                                    worker_result.push((path.clone(), bound));
                                 }
                                 Some(ActivationBacking {
                                     preparation: backing.preparation,
