@@ -8,7 +8,7 @@ pub mod retained_plan;
 mod verification;
 mod wire_format;
 
-pub use records::{COMPONENT_DESCRIPTION_SCHEMA_V3, DescribeError};
+pub use records::{COMPONENT_DESCRIPTION_SCHEMA, DescribeError};
 pub use verification::{
     AcceptedComponentAssumptions, ComponentVerificationRejection, ComponentVerificationRequest,
     VerifiedComponent, verify_component,

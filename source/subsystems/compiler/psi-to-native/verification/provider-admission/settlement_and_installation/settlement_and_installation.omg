@@ -7,15 +7,12 @@ public const SAME_STACK_ALIGNMENT: u64 = 16u64;
 
 public const BINDING_IMPORT: u64 = 0u64;
 public const BINDING_SYSCALL: u64 = 1u64;
-public const BINDING_LEGACY_VTABLE_FIELD: u64 = 2u64;
-public const BINDING_LEGACY_TABLE_FN: u64 = 3u64;
-public const BINDING_LEGACY_VTABLE_SLOT: u64 = 4u64;
 public const BINDING_OTHER: u64 = 5u64;
 
 public const SOURCE_ROUTE_IMPORT: u64 = 0u64;
 public const SOURCE_ROUTE_SYSCALL: u64 = 1u64;
 public const SOURCE_ROUTE_SKIP: u64 = 2u64;
-public const SOURCE_ROUTE_REJECT_LEGACY_TABLE: u64 = 3u64;
+public const SOURCE_ROUTE_REJECT_UNKNOWN: u64 = 3u64;
 
 public const NATIVE_SETTLE_OK: u64 = 0u64;
 public const NATIVE_SETTLE_SKIP_OUT_OF_SCOPE: u64 = 1u64;
@@ -74,9 +71,9 @@ public machine classify_source_binding_kind(
             match kind == BINDING_SYSCALL {
                 true -> SOURCE_ROUTE_SYSCALL,
                 false ->
-                    match kind == BINDING_LEGACY_VTABLE_FIELD || kind == BINDING_LEGACY_TABLE_FN || kind == BINDING_LEGACY_VTABLE_SLOT {
-                        true -> SOURCE_ROUTE_REJECT_LEGACY_TABLE,
-                        false -> SOURCE_ROUTE_SKIP
+                    match kind == BINDING_OTHER {
+                        true -> SOURCE_ROUTE_SKIP,
+                        false -> SOURCE_ROUTE_REJECT_UNKNOWN
                     }
             }
     }

@@ -277,8 +277,7 @@ machine test_target_profile_and_app_id(
                 require_true(|tp|::hosted_intrinsic_bundle_from_native_target(|tp|::profile_native_target(bundle_profile, |tp|::target_linux_x64())) == bundle);
                 check_all_bundles(bundle_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -297,8 +296,7 @@ machine test_target_profile_and_app_id(
                 require_true(|tp|::call_entry_stack_residue_bytes(target).some);
                 check_hosted_targets(targets, target_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -318,8 +316,7 @@ machine test_target_profile_and_app_id(
                 require_true(|tp|::profile_from_build_case_name(|tp|::profile_build_case_name(p)) == p);
                 check_all_profiles(profile_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -697,8 +694,7 @@ machine test_target_semantics(
                 verify_closed(closed, expected);
                 check_address_models(enc, profile_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -715,8 +711,7 @@ machine test_target_semantics(
                 require_true(closed.semantics_version == 1u32);
                 require_true(!|af|::digest32_eq(@closed.commitment, @zero));
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -944,8 +939,7 @@ machine test_float_realization(
                 require_true(r.kind != |fr|::FLOAT_REAL_NONE);
                 check_all_ops(profile, operation_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1053,8 +1047,7 @@ machine test_simd_features(
                 require_true(|af|::aarch64_set_contains(|af|::aarch64_set_with_implied(req.aarch64), |af|::AARCH64_FEAT_NEON));
                 check_all_primitives(primitive_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1379,8 +1372,7 @@ machine test_cpu_feature_policies(
                 require_true(supports_self.some && supports_self.value);
                 check_all_x86_features(feature_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1407,8 +1399,7 @@ machine test_cpu_feature_policies(
                 require_true(supports_self.some && supports_self.value);
                 check_all_aarch64_features(feature_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

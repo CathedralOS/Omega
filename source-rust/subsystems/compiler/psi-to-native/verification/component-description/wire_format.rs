@@ -244,7 +244,7 @@ pub fn decode_component_description_with_artifact(
         return Err(DescriptionDecodeRejection::InvalidMagic);
     }
     let schema = reader.u32()?;
-    if schema != COMPONENT_DESCRIPTION_SCHEMA_V3 {
+    if schema != COMPONENT_DESCRIPTION_SCHEMA {
         return Err(DescriptionDecodeRejection::UnsupportedTag(
             "description schema",
         ));

@@ -769,7 +769,7 @@ machine validate_methods_loop(
 machine validate_binding(
     row: RawProviderRow
 ) -> u64 {
-    match row.binding_tag == BINDING_RETIRED {
+    match row.binding_tag == BINDING_RETIRED || row.binding_tag == BINDING_INDEXED || row.binding_tag == BINDING_IMPORT_A || row.binding_tag == BINDING_IMPORT_B {
         true -> ERR_RETIRED_BINDING_TAG,
         _ ->
             match row.binding_tag > BINDING_CHECKED_ADAPTER {
