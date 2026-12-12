@@ -3,8 +3,7 @@ use domain_constraints_and_qualifications.omg as dcq;
 
 public trait DomainConstraintsAndAliasesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_domain_alias_expansion_cycle_and_dedup()
     satisfies DomainConstraintsAndAliasesTests::run
     crashes? Trap
-    terminates?
 {
     // 0: leaf D0, 1: leaf D1, 2: alias A2 = D0 + D1 (carrier 10), 3: alias A3 = A2 + D1 (dedup D1),
     // 4: cyclic alias A4 -> A5, 5: cyclic alias A5 -> A4, 6: empty alias A6.
@@ -125,7 +123,6 @@ public machine test_domain_alias_expansion_cycle_and_dedup()
 public machine test_domain_constraint_selection_arity_ambiguity_and_qualifications()
     satisfies DomainConstraintsAndAliasesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Policy-only constraint span triggers fast-path skips.
     let policy_only: [|dcq|::ConstraintEntry; 2] = [

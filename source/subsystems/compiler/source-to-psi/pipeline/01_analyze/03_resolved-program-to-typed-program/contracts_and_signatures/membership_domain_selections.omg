@@ -33,9 +33,7 @@ public data MembershipSelectionOutcome [copy] {
 // unconstrained base type identity, or report missing / conflicting carriers.
 public machine validate_holder_carrier_identities(
     holders: @[HolderCarrierRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_holders(holders, 0u64, false, 0u64, false)
 
     machine scan_holders(
@@ -45,7 +43,8 @@ public machine validate_holder_carrier_identities(
         first_identity: u64,
         saw_missing: bool
     ) -> u32
-        terminates?
+        requires holder_index <= holders.length
+        terminates by holders.length - holder_index
     {
         transition holder_index >= holders.length {
             true ->
@@ -56,14 +55,14 @@ public machine validate_holder_carrier_identities(
             false -> {
                 let row: HolderCarrierRow = holders[holder_index];
                 match row.has_carrier {
-                    false -> scan_holders(holders, holder_index +% 1u64, has_first_identity, first_identity, true),
+                    false -> scan_holders(holders, holder_index + 1u64, has_first_identity, first_identity, true),
                     true ->
                         match has_first_identity {
-                            false -> scan_holders(holders, holder_index +% 1u64, true, row.unconstrained_type_identity, saw_missing),
+                            false -> scan_holders(holders, holder_index + 1u64, true, row.unconstrained_type_identity, saw_missing),
                             true ->
                                 match row.unconstrained_type_identity != first_identity {
                                     true -> CARRIER_CHECK_CONFLICTING_BASE,
-                                    false -> scan_holders(holders, holder_index +% 1u64, true, first_identity, saw_missing)
+                                    false -> scan_holders(holders, holder_index + 1u64, true, first_identity, saw_missing)
                                 }
                         }
                 }
@@ -78,9 +77,7 @@ public machine validate_holder_carrier_identities(
 public machine select_membership_domain_across_carriers(
     lookups: @[CarrierDomainLookupRow],
     supplied_argument_count: u32
-) -> MembershipSelectionOutcome
-    terminates?
-{
+) -> MembershipSelectionOutcome {
     scan_lookups(lookups, supplied_argument_count, 0u64, MEMBERSHIP_ABSENT)
 
     machine scan_lookups(
@@ -89,7 +86,8 @@ public machine select_membership_domain_across_carriers(
         lookup_index: u64,
         selected_symbol: u32
     ) -> MembershipSelectionOutcome
-        terminates?
+        requires lookup_index <= lookups.length
+        terminates by lookups.length - lookup_index
     {
         transition lookup_index >= lookups.length {
             true ->
@@ -129,7 +127,7 @@ public machine select_membership_domain_across_carriers(
                                                     status: SELECTION_STATUS_CONFLICTING_DECLARATIONS,
                                                     selected_domain_symbol: MEMBERSHIP_ABSENT
                                                 },
-                                            false -> scan_lookups(lookups, supplied_argument_count, lookup_index +% 1u64, row.selected_domain_symbol)
+                                            false -> scan_lookups(lookups, supplied_argument_count, lookup_index + 1u64, row.selected_domain_symbol)
                                         }
                                 }
                         }

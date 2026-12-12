@@ -51,14 +51,15 @@ machine find_parameter_slot(
     target_symbol: u32,
     slot_index: u64
 ) -> u64
-    terminates?
+    requires slot_index <= parameter_symbols.length
+    terminates by parameter_symbols.length - slot_index
 {
     transition slot_index >= parameter_symbols.length {
         true -> parameter_symbols.length,
         false ->
             match parameter_symbols[slot_index] == target_symbol {
                 true -> slot_index,
-                false -> find_parameter_slot(parameter_symbols, target_symbol, slot_index +% 1u64)
+                false -> find_parameter_slot(parameter_symbols, target_symbol, slot_index + 1u64)
             }
     }
 }
@@ -73,9 +74,7 @@ public machine unify_formal_and_actual_types(
     actual_root: u32,
     inferred_slots: @mutable [u32],
     work_stack: @mutable [UnifyWorkPair]
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition work_stack.length == 0u64 {
         true -> UNIFY_STATUS_OK,
         false -> {
@@ -92,7 +91,7 @@ public machine unify_formal_and_actual_types(
         work_stack: @mutable [UnifyWorkPair],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by remaining_count
     {
         transition remaining_count == 0u64 || formal_offset >= child_arguments.length || actual_offset >= child_arguments.length || stack_depth >= work_stack.length {
             true -> stack_depth,
@@ -122,7 +121,7 @@ public machine unify_formal_and_actual_types(
         stack_depth: u64,
         remaining_steps: u32
     ) -> u32
-        terminates?
+        terminates by remaining_steps
     {
         transition stack_depth == 0u64 || remaining_steps == 0u32 {
             true -> UNIFY_STATUS_OK,

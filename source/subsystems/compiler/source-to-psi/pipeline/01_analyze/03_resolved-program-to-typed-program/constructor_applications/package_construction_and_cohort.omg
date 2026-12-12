@@ -49,9 +49,7 @@ public machine collect_cohort_call_and_binary_operands(
     expressions: @[CohortExpressionRow],
     call_arguments: @[u32],
     output_operands: @mutable [u32]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let total: u64 = scan_expressions(expressions, call_arguments, output_operands, 0u64, 0u64);
     clamp_u64_to_u32(total)
 
@@ -62,7 +60,7 @@ public machine collect_cohort_call_and_binary_operands(
         output_operands: @mutable [u32],
         output_count: u64
     ) -> u64
-        terminates?
+        terminates by remaining_count
     {
         transition remaining_count == 0u64 || argument_offset >= call_arguments.length || output_count >= output_operands.length {
             true -> output_count,
@@ -80,7 +78,8 @@ public machine collect_cohort_call_and_binary_operands(
         expression_index: u64,
         output_count: u64
     ) -> u64
-        terminates?
+        requires expression_index <= expressions.length
+        terminates by expressions.length - expression_index
     {
         transition expression_index >= expressions.length {
             true -> output_count,
@@ -106,7 +105,7 @@ public machine collect_cohort_call_and_binary_operands(
                     },
                     _ -> output_count
                 };
-                scan_expressions(expressions, call_arguments, output_operands, expression_index +% 1u64, next_count)
+                scan_expressions(expressions, call_arguments, output_operands, expression_index + 1u64, next_count)
             }
         }
     }
@@ -119,7 +118,7 @@ public machine peel_recast_storage_root(
     root_expression: u32,
     remaining_steps: u32
 ) -> u32
-    terminates?
+    terminates by remaining_steps
 {
     let slot: u64 = root_expression as u64;
     transition remaining_steps == 0u32 || slot >= expressions.length {
@@ -140,9 +139,7 @@ public machine validate_package_construction(
     active_case_symbol: u32,
     fields: @[PackageFieldOwnerRow],
     witnesses: @[PackageWitnessRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     match verify_fields(declaration_symbol, active_case_symbol, fields, 0u64) {
         false -> PACKAGE_VALIDATION_FOREIGN_FIELD,
         true -> verify_witnesses(witnesses, 0u64)
@@ -154,7 +151,8 @@ public machine validate_package_construction(
         fields: @[PackageFieldOwnerRow],
         field_index: u64
     ) -> bool
-        terminates?
+        requires field_index <= fields.length
+        terminates by fields.length - field_index
     {
         transition field_index >= fields.length {
             true -> true,
@@ -164,7 +162,7 @@ public machine validate_package_construction(
                 let variant_owner: bool = active_case_symbol != COHORT_ABSENT && row.field_parent_symbol == active_case_symbol && row.field_grandparent_symbol == declaration_symbol;
                 match direct_owner || variant_owner {
                     false -> false,
-                    true -> verify_fields(declaration_symbol, active_case_symbol, fields, field_index +% 1u64)
+                    true -> verify_fields(declaration_symbol, active_case_symbol, fields, field_index + 1u64)
                 }
             }
         }
@@ -174,7 +172,8 @@ public machine validate_package_construction(
         witnesses: @[PackageWitnessRow],
         witness_index: u64
     ) -> u32
-        terminates?
+        requires witness_index <= witnesses.length
+        terminates by witnesses.length - witness_index
     {
         transition witness_index >= witnesses.length {
             true -> PACKAGE_VALIDATION_OK,
@@ -185,7 +184,7 @@ public machine validate_package_construction(
                     true ->
                         match row.is_unsized {
                             true -> PACKAGE_VALIDATION_UNSIZED_WITNESS,
-                            false -> verify_witnesses(witnesses, witness_index +% 1u64)
+                            false -> verify_witnesses(witnesses, witness_index + 1u64)
                         }
                 }
             }

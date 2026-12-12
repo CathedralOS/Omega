@@ -3,8 +3,7 @@ use package_construction_and_cohort.omg;
 
 public trait Stage03ConstructorApplicationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -26,7 +25,6 @@ machine assert_equal_u32(
 public machine test_iterative_operand_unification_and_conflict_detection()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     // Type 0: Generic(base 100, args [1, 1]) -> formal Box<T, T>
     // Type 1: Named(symbol 10) -> generic parameter T
@@ -129,7 +127,6 @@ public machine test_iterative_operand_unification_and_conflict_detection()
 public machine test_direct_expression_inference_routing()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     let mono_call: |operand_unification_and_inference|::InferredExpressionRow = |operand_unification_and_inference|::InferredExpressionRow {
         node_kind: |operand_unification_and_inference|::INFER_EXPRESSION_CALL,
@@ -161,7 +158,6 @@ public machine test_direct_expression_inference_routing()
 public machine test_single_pass_cohort_operands_and_recast_root_peeling()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable expressions: [|package_construction_and_cohort|::CohortExpressionRow; 4];
     expressions[0u64] = |package_construction_and_cohort|::CohortExpressionRow {
@@ -213,7 +209,6 @@ public machine test_single_pass_cohort_operands_and_recast_root_peeling()
 public machine test_package_construction_field_and_witness_validation()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable fields: [|package_construction_and_cohort|::PackageFieldOwnerRow; 1];
     fields[0u64] = |package_construction_and_cohort|::PackageFieldOwnerRow { field_parent_symbol: 50u32, field_grandparent_symbol: 10u32 };

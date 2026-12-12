@@ -10,15 +10,13 @@ public trait LoweredExpressionIndexTests {
     machine run(
         workspace: @mutable LoweredExpressionWorkspace
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data LoweredExpressionTestFunction = machine(workspace: @mutable LoweredExpressionWorkspace) crashes? Trap terminates?;
+public data LoweredExpressionTestFunction = machine(workspace: @mutable LoweredExpressionWorkspace) crashes? Trap;
 
 public machine with_lowered_expression_workspace<const Test: LoweredExpressionTestFunction>()
     crashes? Trap
-    terminates?
 {
     mutable workspace: LoweredExpressionWorkspace;
     Test(@mutable workspace);
@@ -28,7 +26,6 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    terminates?
 {
     match condition {
         true -> {
@@ -75,7 +72,6 @@ public machine test_inline_spillover_keep_first_and_last_wins(
 )
     satisfies LoweredExpressionIndexTests::run
     crashes? Trap
-    terminates?
 {
     let initial_state: |expr_index|::LoweredIndexState = |expr_index|::empty_lowered_index_state();
     let src_zero: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 1u32, generation: 1u32 };
