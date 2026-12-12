@@ -179,7 +179,16 @@ impl TerminalAccessStorage {
                 else {
                     return None;
                 };
-                let backing = fields.iter().find(|field| field.id == storage)?;
+                let backing = fields
+                    .first()
+                    .and_then(|first| storage.get().checked_sub(first.id.get()))
+                    .and_then(|delta| usize::try_from(delta).ok())
+                    .filter(|&slot| {
+                        fields.get(slot).is_some_and(|field| field.id == storage)
+                            && (slot == 0 || fields[slot - 1].id < storage)
+                    })
+                    .map(|slot| &fields[slot])
+                    .or_else(|| crate::find_by_identity(fields, storage, |field| field.id))?;
                 Some(vec![crate::StructuralPathSegment::Field(backing.identity)])
             }
         }

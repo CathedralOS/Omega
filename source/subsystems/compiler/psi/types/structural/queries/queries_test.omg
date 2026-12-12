@@ -309,6 +309,32 @@ machine field_case_lookup_and_initializer_test()
         && |q|::live_field(@fields[..], 4u64, 2u64, 200u32) == |q|::NOT_FOUND && |q|::find_structural_case(@cases[..], 0u64, 1u64, 50u64) == 0u64
         && t0.valid && !t0.has_case && t0.field_identity == 101u32 && t2.valid && t2.has_case && t2.case_id == 50u64 && t2.field_identity == 103u32
         && !t_bad.valid);
+
+    // Base-offset dense & sparse lookups for live_field_by_id and find_structural_case.
+    require_true(|q|::live_field_by_id(@fields[..], 0u64, 3u64, 1u64) == |q|::NOT_FOUND && |q|::live_field_by_id(@fields[..], 0u64, 3u64, 2u64) == 1u64
+        && |q|::live_field_by_id(@fields[..], 0u64, 3u64, 3u64) == 2u64 && |q|::live_field_by_id(@fields[..], 0u64, 3u64, 99u64) == |q|::NOT_FOUND);
+    let multi_cases: [|f|::StructuralCaseDecl; 3] = [
+        |f|::StructuralCaseDecl {
+            id: 50u64,
+            identity: 500u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |f|::StructuralCaseDecl {
+            id: 51u64,
+            identity: 501u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |f|::StructuralCaseDecl {
+            id: 60u64,
+            identity: 502u32,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    require_true(|q|::find_structural_case(@multi_cases[..], 0u64, 3u64, 50u64) == 0u64 && |q|::find_structural_case(@multi_cases[..], 0u64, 3u64, 51u64) == 1u64
+        && |q|::find_structural_case(@multi_cases[..], 0u64, 3u64, 60u64) == 2u64 && |q|::find_structural_case(@multi_cases[..], 0u64, 3u64, 55u64) == |q|::NOT_FOUND);
 }
 
 // Mirrors `atomic_outcomes.rs::outcome_cannot_establish_another_multiplicity_or_declaration_predicate`

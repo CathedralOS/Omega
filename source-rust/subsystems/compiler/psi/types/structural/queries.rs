@@ -384,6 +384,18 @@ pub fn live_field_by_id(
     fields: &[StructuralFieldDeclaration],
     id: StructuralFieldId,
 ) -> Option<&StructuralFieldDeclaration> {
+    if let Some(first) = fields.first()
+        && let Some(slot) = id
+            .get()
+            .checked_sub(first.id.get())
+            .and_then(|delta| usize::try_from(delta).ok())
+        && let Some(field) = fields.get(slot)
+        && field.id == id
+        && !field.relevance.is_erased()
+        && (slot == 0 || fields[slot - 1].id < id)
+    {
+        return Some(field);
+    }
     fields
         .iter()
         .find(|field| field.id == id && !field.relevance.is_erased())
@@ -404,7 +416,18 @@ pub fn find_structural_case(
     cases: &[StructuralCaseDeclaration],
     id: StructuralCaseId,
 ) -> Option<&StructuralCaseDeclaration> {
-    cases.iter().find(|case| case.id == id)
+    if let Some(first) = cases.first()
+        && let Some(slot) = id
+            .get()
+            .checked_sub(first.id.get())
+            .and_then(|delta| usize::try_from(delta).ok())
+        && let Some(case) = cases.get(slot)
+        && case.id == id
+        && (slot == 0 || cases[slot - 1].id < id)
+    {
+        return Some(case);
+    }
+    crate::find_by_identity(cases, id, |case| case.id)
 }
 
 pub fn structural_case_initializer_path(
