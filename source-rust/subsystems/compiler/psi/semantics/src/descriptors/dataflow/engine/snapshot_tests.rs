@@ -628,6 +628,47 @@ fn owned_resolutions_reuse_only_the_local_path() {
 }
 
 #[test]
+fn slot_coordinates_move_the_local_path_or_the_projected_carrier() {
+    let mut local = location(1);
+    local.path.push(DescriptorPathSegment::FixedIndex(5));
+    let mut carrier = location(2);
+    carrier.path.push(DescriptorPathSegment::Referent);
+    for resolution in [
+        StorageResolution::Unique(local.clone()),
+        StorageResolution::CapturedEntry {
+            location: local.clone(),
+            entry: location(3),
+        },
+        StorageResolution::OpaqueLocation(local.clone(), "opaque"),
+    ] {
+        let original = resolution.local_coordinate().unwrap().path.as_ptr();
+        let slot = resolution.into_slot_coordinate(carrier.clone()).unwrap();
+        assert_eq!(slot, local);
+        assert_eq!(slot.path.as_ptr(), original);
+    }
+    let argument = |source| DescriptorCallOrigin::Argument {
+        source: location(source).root,
+        projection: Projection::new(&[]),
+    };
+    for resolution in [
+        StorageResolution::Projected(argument(1)),
+        StorageResolution::OpaqueProjection(argument(1), "opaque"),
+    ] {
+        let input = carrier.clone();
+        let original = input.path.as_ptr();
+        let slot = resolution.into_slot_coordinate(input).unwrap();
+        assert_eq!(slot, carrier);
+        assert_eq!(slot.path.as_ptr(), original);
+    }
+    for resolution in [
+        StorageResolution::Alternatives(vec![argument(1), argument(2)]),
+        StorageResolution::OpaqueAlternatives(vec![argument(1), argument(2)], "opaque"),
+    ] {
+        assert!(resolution.into_slot_coordinate(carrier.clone()).is_none());
+    }
+}
+
+#[test]
 fn canonical_storage_borrows_direct_paths_and_owns_resolved_coordinates() {
     let root = location(1);
     let machine = bare_machine(

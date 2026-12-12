@@ -96,6 +96,21 @@ public machine local_coordinate(
     }
 }
 
+// A projected slot uses its original carrier. Multiple addresses have
+// no single slot, even when the caller supplies a valid carrier.
+public machine slot_coordinate(
+    resolution: StorageResolution,
+    carrier: u64
+) -> u64
+    reaches none
+{
+    match singular_coordinate(resolution) {
+        StorageCoordinate::Local { location as local } -> local,
+        StorageCoordinate::Projected { origin as _origin } -> carrier,
+        StorageCoordinate::Missing -> 0u64
+    }
+}
+
 // A logical coordinate may survive even when the address is unavailable.
 public machine resolution_is_unavailable(
     resolution: StorageResolution

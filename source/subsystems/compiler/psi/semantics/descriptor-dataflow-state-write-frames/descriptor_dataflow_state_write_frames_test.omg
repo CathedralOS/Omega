@@ -85,6 +85,19 @@ public machine test_resolved_coordinates_retain_their_handles()
             _ -> false
         }
     );
+
+    assert_true(|al|::slot_coordinate(missing, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(unique, 53u64) == 71u64);
+    assert_true(|al|::slot_coordinate(captured, 53u64) == 71u64);
+    assert_true(|al|::slot_coordinate(opaque, 53u64) == 71u64);
+    assert_true(|al|::slot_coordinate(projected, 53u64) == 53u64);
+    assert_true(|al|::slot_coordinate(opaque_projection, 53u64) == 53u64);
+    assert_true(|al|::slot_coordinate(family, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(opaque_family, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(invalid, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(missing_origin, 53u64) == 0u64);
+    assert_true(|al|::slot_coordinate(projected, 0u64) == 0u64);
+    assert_true(|al|::slot_coordinate(captured, 0u64) == 71u64);
 }
 
 public machine test_unknown_ancestors_across_words()

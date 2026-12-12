@@ -632,46 +632,49 @@ impl<'a> DescriptorDataflow<'a> {
         let reads = transfer.reads();
         let position = transfer.position();
         let canonical = |location: &DescriptorLocation| {
-            if position.is_some() {
-                if before.slots.is_direct_storage(location) {
-                    return Some(TransferDestination::Slot(location.clone()));
+            if position.is_none() || before.slots.is_direct_storage(location) {
+                return Some(TransferDestination::Slot(location.clone()));
+            }
+            if location.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+                return self
+                    .canonical_contents_packet(machine, before, location)
+                    .map(TransferDestination::Slot);
+            }
+            let resolution = self.resolve_indirect_storage(machine, before, location, None)?;
+            match resolution {
+                StorageResolution::Unique(slot)
+                | StorageResolution::CapturedEntry { location: slot, .. }
+                | StorageResolution::OpaqueLocation(slot, _) => {
+                    Some(TransferDestination::Slot(slot))
                 }
-                if location.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
-                    return self
-                        .canonical_contents_packet(machine, before, location)
-                        .map(TransferDestination::Slot);
-                }
-                let resolution = self.resolve_storage(machine, before, location, None)?;
-                if let Some(slot) = resolution.local_coordinate() {
-                    return Some(TransferDestination::Slot(slot.clone()));
-                }
-                if let Some(slot) = resolution.slot_coordinate(location) {
+                StorageResolution::Projected(ref origin)
+                | StorageResolution::OpaqueProjection(ref origin, _) => {
+                    let slot = location.clone();
+                    let guest_storage = match origin {
+                        DescriptorCallOrigin::Argument { projection, .. } => {
+                            !projection.is_native_enclosing_storage()
+                                && !projection.is_resident_extent_view()
+                        }
+                        DescriptorCallOrigin::NativeAddress { .. }
+                        | DescriptorCallOrigin::AccessFormation { .. } => false,
+                        _ => true,
+                    };
+                    if !guest_storage {
+                        return Some(TransferDestination::Slot(slot));
+                    }
                     let relative_slots =
                         self.relative_tracked_slots(machine, before, location, reads);
                     if matches!(relative_slots.as_deref(), Some([])) {
                         return Some(TransferDestination::Slot(slot));
                     }
-                    let guest_storage = match &resolution {
-                        StorageResolution::Projected(origin)
-                        | StorageResolution::OpaqueProjection(origin, _) => match origin {
-                            DescriptorCallOrigin::Argument { projection, .. } => {
-                                !projection.is_native_enclosing_storage()
-                                    && !projection.is_resident_extent_view()
-                            }
-                            DescriptorCallOrigin::NativeAddress { .. }
-                            | DescriptorCallOrigin::AccessFormation { .. } => false,
-                            _ => true,
-                        },
-                        _ => false,
-                    };
-                    if !guest_storage {
-                        return Some(TransferDestination::Slot(slot));
-                    }
+                    // An opaque projection keeps the carrier but cannot establish
+                    // the storage targets needed to apply a tracked write.
+                    let origins = std::slice::from_ref(origin);
                     if let Some(relative_slots) = relative_slots
-                        && let Ok(origins) =
-                            self.checked_storage_family(machine, before, resolution)
+                        && resolution.unavailable().is_none()
+                        && self.validate_storage_origins(machine, origins).is_ok()
                         && let Some(targets) =
-                            self.storage_family_targets(machine, before, &origins, reads)
+                            self.storage_family_targets(machine, before, origins, reads)
                     {
                         return Some(TransferDestination::ProjectedSlot {
                             slot,
@@ -679,23 +682,23 @@ impl<'a> DescriptorDataflow<'a> {
                             relative_slots,
                         });
                     }
-                    return Some(TransferDestination::UnresolvedProjectedSlot(slot));
+                    Some(TransferDestination::UnresolvedProjectedSlot(slot))
                 }
-                let origins = self
-                    .checked_storage_family(machine, before, resolution)
-                    .ok()?;
-                let relative_slots =
-                    self.relative_tracked_slots(machine, before, location, reads)?;
-                if relative_slots.is_empty() {
-                    return Some(TransferDestination::UntrackedFamily);
+                StorageResolution::Alternatives(_) | StorageResolution::OpaqueAlternatives(..) => {
+                    let origins = self
+                        .checked_storage_family(machine, before, resolution)
+                        .ok()?;
+                    let relative_slots =
+                        self.relative_tracked_slots(machine, before, location, reads)?;
+                    if relative_slots.is_empty() {
+                        return Some(TransferDestination::UntrackedFamily);
+                    }
+                    let targets = self.storage_family_targets(machine, before, &origins, reads)?;
+                    Some(TransferDestination::TargetFamily {
+                        targets,
+                        relative_slots,
+                    })
                 }
-                let targets = self.storage_family_targets(machine, before, &origins, reads)?;
-                Some(TransferDestination::TargetFamily {
-                    targets,
-                    relative_slots,
-                })
-            } else {
-                Some(TransferDestination::Slot(location.clone()))
             }
         };
         // Moving an owned parameter ends its name for loan liveness, but

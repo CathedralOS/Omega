@@ -269,9 +269,12 @@ impl DescriptorDataflow<'_> {
         let expected = self.unknown_contents_type(machine, packet)?;
         let mut carrier = packet.clone();
         carrier.path.pop()?;
-        let mut canonical = self
-            .resolve_storage(machine, state, &carrier, None)?
-            .slot_coordinate(&carrier)?;
+        let mut canonical = if state.slots.is_direct_storage(&carrier) {
+            carrier
+        } else {
+            self.resolve_indirect_storage(machine, state, &carrier, None)?
+                .into_slot_coordinate(carrier)?
+        };
         canonical.path.push(DescriptorPathSegment::UnknownContents);
         (self.unknown_contents_type(machine, &canonical)? == expected).then_some(canonical)
     }
