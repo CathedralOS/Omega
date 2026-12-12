@@ -1,0 +1,530 @@
+// 1:1 port of instruction-selection `selection/scalar_graph/arithmetic/integer_arithmetic.rs`:
+//   - `bitwise_and_mask_width`
+//   - `decode_u12`, `decode_u12_plus_one`, `decode_signed_u12_delta`
+//   - `decode_shift_constant`, `decode_power_of_two_shift`
+//   - `match_exact_add_subtract_immediate`, `match_compare_immediate`
+//   - single-use same-block constant folding selection (`select_single_use_folded_constants`)
+
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+
+public const CMP_EQUAL: u8 = 0u8;
+public const CMP_LESS_THAN: u8 = 1u8;
+public const CMP_LESS_OR_EQUAL: u8 = 2u8;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data ConstantInteger [copy] {
+    is_negative: bool;
+    magnitude: u64;
+}
+
+public data DecodedImmediate [copy] {
+    ok: bool;
+    immediate: u64;
+}
+
+public data SignedU12Delta [copy] {
+    ok: bool;
+    is_negative: bool;
+    magnitude: u64;
+}
+
+public data ImmediateCapabilities [copy] {
+    architecture: u8;
+    add_i64_immediate: bool;
+    subtract_i64_immediate: bool;
+    compare_i64_immediate: bool;
+}
+
+machine count_trailing_zeros_nonzero(
+    value: u64
+) -> u64
+    requires value > 0u64
+    ensures result <= 63u64
+{
+    scan_bits(value, 0u64)
+
+    machine scan_bits(
+        remaining: u64,
+        bit_index: u64
+    ) -> u64
+        requires bit_index <= 63u64
+        ensures result <= 63u64
+        terminates by 63u64 - bit_index
+    {
+        transition (bit_index == 63u64) {
+            true -> 63u64,
+            false -> {
+                transition ((remaining & 1u64) != 0u64) {
+                    true -> bit_index,
+                    false -> scan_bits(remaining >> 1u64, bit_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine bitwise_and_mask_width(
+    mask: u64,
+    architecture: u8
+) -> DecodedImmediate {
+    transition (mask == 0u64 || mask == U64_MAX) {
+        true -> DecodedImmediate { ok: false, immediate: 0u64 },
+        false -> {
+            let plus_one: u64 = mask + 1u64;
+            transition ((mask & plus_one) != 0u64) {
+                true -> DecodedImmediate { ok: false, immediate: 0u64 },
+                false -> {
+                    let width: u64 = count_trailing_zeros_nonzero(plus_one);
+                    let max_width: u64 = match architecture == ARCH_AARCH64 {
+                        true -> 63u64,
+                        false ->
+                            match architecture == ARCH_X86_64 {
+                                true -> 31u64,
+                                false -> 0u64
+                            }
+                    };
+                    match width >= 1u64 && width <= max_width {
+                        true -> DecodedImmediate { ok: true, immediate: width },
+                        false -> DecodedImmediate { ok: false, immediate: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_u12(
+    constant: ConstantInteger
+) -> DecodedImmediate {
+    match !constant.is_negative && constant.magnitude <= 4095u64 {
+        true -> DecodedImmediate { ok: true, immediate: constant.magnitude },
+        false -> DecodedImmediate { ok: false, immediate: 0u64 }
+    }
+}
+
+public machine decode_u12_plus_one(
+    constant: ConstantInteger
+) -> DecodedImmediate {
+    match constant.is_negative {
+        true ->
+            match constant.magnitude == 1u64 {
+                true -> DecodedImmediate { ok: true, immediate: 0u64 },
+                false -> DecodedImmediate { ok: false, immediate: 0u64 }
+            },
+        false ->
+            match constant.magnitude < 4095u64 {
+                true -> DecodedImmediate { ok: true, immediate: constant.magnitude + 1u64 },
+                false -> DecodedImmediate { ok: false, immediate: 0u64 }
+            }
+    }
+}
+
+public machine decode_signed_u12_delta(
+    constant: ConstantInteger
+) -> SignedU12Delta {
+    match constant.is_negative {
+        false ->
+            match constant.magnitude <= 4095u64 {
+                true -> SignedU12Delta { ok: true, is_negative: false, magnitude: constant.magnitude },
+                false -> SignedU12Delta { ok: false, is_negative: false, magnitude: 0u64 }
+            },
+        true ->
+            match constant.magnitude >= 1u64 && constant.magnitude <= 4095u64 {
+                true -> SignedU12Delta { ok: true, is_negative: true, magnitude: constant.magnitude },
+                false -> SignedU12Delta { ok: false, is_negative: false, magnitude: 0u64 }
+            }
+    }
+}
+
+public machine decode_shift_constant(
+    is_wrapping: bool,
+    value_bits: u64,
+    constant: ConstantInteger
+) -> DecodedImmediate
+    requires value_bits >= 1u64 && value_bits <= 64u64
+{
+    match !is_wrapping {
+        true ->
+            match !constant.is_negative && constant.magnitude < value_bits {
+                true -> DecodedImmediate { ok: true, immediate: constant.magnitude },
+                false -> DecodedImmediate { ok: false, immediate: 0u64 }
+            },
+        false ->
+            match !constant.is_negative {
+                true -> DecodedImmediate { ok: true, immediate: constant.magnitude % value_bits },
+                false -> {
+                    let rem: u64 = constant.magnitude % value_bits;
+                    let euclid: u64 = match rem == 0u64 {
+                        true -> 0u64,
+                        false -> value_bits - rem
+                    };
+                    DecodedImmediate { ok: true, immediate: euclid }
+                }
+            }
+    }
+}
+
+public machine decode_power_of_two_shift(
+    constant: ConstantInteger,
+    value_bits: u64
+) -> DecodedImmediate
+    requires value_bits >= 1u64 && value_bits <= 64u64
+{
+    transition (constant.is_negative || constant.magnitude == 0u64) {
+        true -> DecodedImmediate { ok: false, immediate: 0u64 },
+        false -> {
+            let is_pow2: bool = (constant.magnitude & (constant.magnitude - 1u64)) == 0u64;
+            transition (!is_pow2) {
+                true -> DecodedImmediate { ok: false, immediate: 0u64 },
+                false -> {
+                    let shift: u64 = count_trailing_zeros_nonzero(constant.magnitude);
+                    match shift < value_bits && shift <= 63u64 {
+                        true -> DecodedImmediate { ok: true, immediate: shift },
+                        false -> DecodedImmediate { ok: false, immediate: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data ExactAddSubImmediateMatch [copy] {
+    matched: bool;
+    other_value_id: u64;
+    constant_value_id: u64;
+    emit_add: bool;
+    immediate: u64;
+    constant_is_left: bool;
+}
+
+machine try_exact_add_sub_candidate(
+    is_add_op: bool,
+    other_value_id: u64,
+    constant_value_id: u64,
+    constant_is_left: bool,
+    has_constant: bool,
+    constant_is_fixed_int: bool,
+    constant: ConstantInteger,
+    capabilities: ImmediateCapabilities
+) -> ExactAddSubImmediateMatch {
+    match !has_constant || !constant_is_fixed_int {
+        true ->
+            ExactAddSubImmediateMatch {
+                matched: false,
+                other_value_id: 0u64,
+                constant_value_id: 0u64,
+                emit_add: false,
+                immediate: 0u64,
+                constant_is_left: false
+            },
+        false -> {
+            let delta: SignedU12Delta = decode_signed_u12_delta(constant);
+            let emit_add: bool = is_add_op != delta.is_negative;
+            let supported: bool = match emit_add {
+                true -> capabilities.add_i64_immediate,
+                false -> capabilities.subtract_i64_immediate
+            };
+            match delta.ok && supported {
+                true ->
+                    ExactAddSubImmediateMatch {
+                        matched: true,
+                        other_value_id: other_value_id,
+                        constant_value_id: constant_value_id,
+                        emit_add: emit_add,
+                        immediate: delta.magnitude,
+                        constant_is_left: constant_is_left
+                    },
+                false ->
+                    ExactAddSubImmediateMatch {
+                        matched: false,
+                        other_value_id: 0u64,
+                        constant_value_id: 0u64,
+                        emit_add: false,
+                        immediate: 0u64,
+                        constant_is_left: false
+                    }
+            }
+        }
+    }
+}
+
+public machine match_exact_add_subtract_immediate(
+    is_add_op: bool,
+    left_value_id: u64,
+    right_value_id: u64,
+    left_has_constant: bool,
+    left_is_fixed_int: bool,
+    left_constant: ConstantInteger,
+    right_has_constant: bool,
+    right_is_fixed_int: bool,
+    right_constant: ConstantInteger,
+    capabilities: ImmediateCapabilities
+) -> ExactAddSubImmediateMatch {
+    let right_match: ExactAddSubImmediateMatch = try_exact_add_sub_candidate(
+        is_add_op,
+        left_value_id,
+        right_value_id,
+        false,
+        right_has_constant,
+        right_is_fixed_int,
+        right_constant,
+        capabilities
+    );
+    match right_match.matched || !is_add_op {
+        true -> right_match,
+        false -> try_exact_add_sub_candidate(is_add_op, right_value_id, left_value_id, true, left_has_constant, left_is_fixed_int, left_constant, capabilities)
+    }
+}
+
+public data CompareImmediateMatch [copy] {
+    matched: bool;
+    operand_value_id: u64;
+    constant_value_id: u64;
+    immediate: u64;
+    invert_branch: bool;
+}
+
+machine try_compare_candidate(
+    operand_value_id: u64,
+    constant_value_id: u64,
+    plus_one_and_invert: bool,
+    operand_is_integer: bool,
+    has_constant: bool,
+    constant_matches_type: bool,
+    constant: ConstantInteger,
+    capabilities: ImmediateCapabilities
+) -> CompareImmediateMatch {
+    match !has_constant || !constant_matches_type || (plus_one_and_invert && !operand_is_integer) {
+        true -> CompareImmediateMatch {
+                matched: false,
+                operand_value_id: 0u64,
+                constant_value_id: 0u64,
+                immediate: 0u64,
+                invert_branch: false
+            },
+        false -> {
+            let decoded: DecodedImmediate = match plus_one_and_invert {
+                true -> decode_u12_plus_one(constant),
+                false -> decode_u12(constant)
+            };
+            let allowed: bool = decoded.ok && (decoded.immediate == 0u64 || capabilities.compare_i64_immediate);
+            match allowed {
+                true ->
+                    CompareImmediateMatch {
+                        matched: true,
+                        operand_value_id: operand_value_id,
+                        constant_value_id: constant_value_id,
+                        immediate: decoded.immediate,
+                        invert_branch: plus_one_and_invert
+                    },
+                false -> CompareImmediateMatch {
+                        matched: false,
+                        operand_value_id: 0u64,
+                        constant_value_id: 0u64,
+                        immediate: 0u64,
+                        invert_branch: false
+                    }
+            }
+        }
+    }
+}
+
+public machine match_compare_immediate(
+    predicate: u8,
+    operand_is_integer: bool,
+    is_branch_compare: bool,
+    left_value_id: u64,
+    right_value_id: u64,
+    left_has_constant: bool,
+    left_matches_type: bool,
+    left_constant: ConstantInteger,
+    right_has_constant: bool,
+    right_matches_type: bool,
+    right_constant: ConstantInteger,
+    capabilities: ImmediateCapabilities
+) -> CompareImmediateMatch {
+    match predicate == CMP_EQUAL {
+        true -> {
+            let right_first: CompareImmediateMatch = try_compare_candidate(
+                left_value_id,
+                right_value_id,
+                false,
+                operand_is_integer,
+                right_has_constant,
+                right_matches_type,
+                right_constant,
+                capabilities
+            );
+            match right_first.matched {
+                true -> right_first,
+                false ->
+                    try_compare_candidate(
+                        right_value_id,
+                        left_value_id,
+                        false,
+                        operand_is_integer,
+                        left_has_constant,
+                        left_matches_type,
+                        left_constant,
+                        capabilities
+                    )
+            }
+        },
+        false ->
+            match predicate == CMP_LESS_THAN {
+                true -> {
+                    let right_first: CompareImmediateMatch = try_compare_candidate(
+                        left_value_id,
+                        right_value_id,
+                        false,
+                        operand_is_integer,
+                        right_has_constant,
+                        right_matches_type,
+                        right_constant,
+                        capabilities
+                    );
+                    match right_first.matched || !is_branch_compare {
+                        true -> right_first,
+                        false ->
+                            try_compare_candidate(
+                                right_value_id,
+                                left_value_id,
+                                true,
+                                operand_is_integer,
+                                left_has_constant,
+                                left_matches_type,
+                                left_constant,
+                                capabilities
+                            )
+                    }
+                },
+                false ->
+                    match predicate == CMP_LESS_OR_EQUAL {
+                        true ->
+                            match is_branch_compare {
+                                true -> {
+                                    let left_first: CompareImmediateMatch = try_compare_candidate(
+                                        right_value_id,
+                                        left_value_id,
+                                        false,
+                                        operand_is_integer,
+                                        left_has_constant,
+                                        left_matches_type,
+                                        left_constant,
+                                        capabilities
+                                    );
+                                    match left_first.matched {
+                                        true -> left_first,
+                                        false ->
+                                            try_compare_candidate(
+                                                left_value_id,
+                                                right_value_id,
+                                                true,
+                                                operand_is_integer,
+                                                right_has_constant,
+                                                right_matches_type,
+                                                right_constant,
+                                                capabilities
+                                            )
+                                    }
+                                },
+                                false ->
+                                    try_compare_candidate(
+                                        left_value_id,
+                                        right_value_id,
+                                        false,
+                                        operand_is_integer,
+                                        right_has_constant,
+                                        right_matches_type,
+                                        right_constant,
+                                        capabilities
+                                    )
+                            },
+                        false ->
+                            CompareImmediateMatch {
+                                matched: false,
+                                operand_value_id: 0u64,
+                                constant_value_id: 0u64,
+                                immediate: 0u64,
+                                invert_branch: false
+                            }
+                    }
+            }
+    }
+}
+
+public data SingleUseConstantCandidate [copy] {
+    constant_value_id: u64;
+    constant_operation_id: u64;
+    defined_block_id: u64;
+    defined_index: u64;
+    has_ownership_events: bool;
+    use_count: u64;
+    consumer_block_id: u64;
+    consumer_index: u64;
+    consumer_has_mask_source: bool;
+    consumer_selected_constant_value_id: u64;
+    consumer_has_selected_constant: bool;
+}
+
+// 1:1 port of the O(single-use constants) folding pass in `ImmediateConstants::analyze_with_scoped_ranges`.
+public machine select_single_use_folded_constants(
+    candidates: @[SingleUseConstantCandidate],
+    folded_ops_out: @mutable [u64],
+    max_folded_ops: u64
+) -> u64
+    requires max_folded_ops == folded_ops_out.length
+    ensures result <= max_folded_ops
+{
+    scan_candidates(candidates, folded_ops_out, max_folded_ops, 0u64, 0u64)
+
+    machine maybe_push_folded_op(
+        out_ops: @mutable [u64],
+        written: u64,
+        cap: u64,
+        should_push: bool,
+        operation_id: u64
+    ) -> u64
+        requires cap == out_ops.length
+        requires written <= cap
+        ensures result <= cap
+    {
+        transition (should_push && written < cap) {
+            true -> {
+                out_ops[written] = operation_id;
+                written + 1u64
+            },
+            false -> written
+        }
+    }
+
+    machine scan_candidates(
+        entries: @[SingleUseConstantCandidate],
+        out_ops: @mutable [u64],
+        cap: u64,
+        candidate_index: u64,
+        written: u64
+    ) -> u64
+        requires cap == out_ops.length
+        requires candidate_index <= entries.length
+        requires written <= cap
+        ensures result <= cap
+        terminates by entries.length - candidate_index
+    {
+        transition (candidate_index < entries.length) {
+            false -> written,
+            true -> {
+                let item: SingleUseConstantCandidate = entries[candidate_index];
+                let same_block_after_def: bool = item.defined_block_id == item.consumer_block_id && item.defined_index < item.consumer_index;
+                let can_fold: bool = item.use_count == 1u64 && !item.has_ownership_events && same_block_after_def && !item.consumer_has_mask_source
+                    && item.consumer_has_selected_constant && item.consumer_selected_constant_value_id == item.constant_value_id;
+                let next_written: u64 = maybe_push_folded_op(out_ops, written, cap, can_fold, item.constant_operation_id);
+                scan_candidates(entries, out_ops, cap, candidate_index + 1u64, next_written)
+            }
+        }
+    }
+}
