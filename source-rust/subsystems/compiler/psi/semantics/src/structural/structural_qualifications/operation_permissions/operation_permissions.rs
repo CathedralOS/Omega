@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use super::*;
 use crate::borrowed_storage::Projection;
 use crate::descriptor_lifetimes::{
@@ -14,6 +12,47 @@ use crate::descriptor_results::{
 };
 use crate::module_analyses::DescriptorRowView;
 use access_vocabulary::AccessOperation;
+
+/// Flat sorted key-value table replacing small `BTreeMap` memo tables without
+/// per-entry tree-node allocations.
+struct FlatMap<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K, V> Default for FlatMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<K: Ord, V> FlatMap<K, V> {
+    fn get(&self, key: &K) -> Option<&V> {
+        self.entries
+            .binary_search_by(|(candidate, _)| candidate.cmp(key))
+            .ok()
+            .map(|index| &self.entries[index].1)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if self.entries.last().is_some_and(|(last, _)| *last < key) {
+            self.entries.push((key, value));
+            return;
+        }
+        match self
+            .entries
+            .binary_search_by(|(candidate, _)| candidate.cmp(&key))
+        {
+            Ok(index) => self.entries[index].1 = value,
+            Err(index) => self.entries.insert(index, (key, value)),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
 
 // Reuse a judgment only for this function, instruction and value. The
 // same helper can receive different storage on its separate invocations.
@@ -85,7 +124,7 @@ struct RuleJudgment<'a> {
     allowed: &'a [Caller],
     original: &'a Subject,
     denial: &'static str,
-    answers: BTreeMap<(Subject, bool, bool), Option<Judged<bool>>>,
+    answers: FlatMap<(Subject, bool, bool), Option<Judged<bool>>>,
 }
 
 enum IncomingAccess<'a> {
@@ -125,7 +164,7 @@ struct PermissionsContext<'a> {
 struct Permissions<'ctx, 'a> {
     ctx: &'ctx PermissionsContext<'a>,
     analysis: DescriptorAnalysis<'a>,
-    subject_callers: BTreeMap<Subject, SubjectCallers>,
+    subject_callers: FlatMap<Subject, SubjectCallers>,
 }
 
 impl<'a> std::ops::Deref for Permissions<'_, 'a> {
@@ -141,7 +180,7 @@ impl<'ctx, 'a> Permissions<'ctx, 'a> {
         Self {
             ctx,
             analysis,
-            subject_callers: BTreeMap::new(),
+            subject_callers: FlatMap::default(),
         }
     }
 }
@@ -1116,7 +1155,7 @@ impl<'a> Permissions<'_, 'a> {
                     allowed,
                     original,
                     denial: denied,
-                    answers: BTreeMap::new(),
+                    answers: FlatMap::default(),
                 };
                 if self.route(original.clone(), false, false, &mut judgment)? {
                     Ok(())
@@ -1175,7 +1214,7 @@ impl<'a> Permissions<'_, 'a> {
         // alternative intersection nor a bare formal can erase them.
         self.rules(&original, &original, operation, requirements)?;
         let mut pending = vec![(original.clone(), false)];
-        let mut visited: BTreeMap<Subject, bool> = BTreeMap::new();
+        let mut visited: FlatMap<Subject, bool> = FlatMap::default();
         while let Some((subject, completed)) = pending.pop() {
             if completed {
                 visited.insert(subject, true);
@@ -1710,7 +1749,7 @@ impl<'a> Permissions<'_, 'a> {
             public_input: None,
         };
         let mut pending = vec![(original, false)];
-        let mut visited: BTreeMap<Subject, bool> = BTreeMap::new();
+        let mut visited: FlatMap<Subject, bool> = FlatMap::default();
         while let Some((subject, completed)) = pending.pop() {
             if completed {
                 visited.insert(subject, true);
@@ -2909,4 +2948,31 @@ fn validate_collecting(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod flat_map_tests {
+    use super::FlatMap;
+
+    #[test]
+    fn flat_map_preserves_sorted_lookup_overwrite_and_clear() {
+        let mut map: FlatMap<u32, Option<bool>> = FlatMap::default();
+        assert_eq!(map.get(&5), None);
+
+        // Tail-push fast path (strictly ascending) + out-of-order insert + overwrite.
+        map.insert(2, None);
+        map.insert(7, Some(false));
+        map.insert(4, Some(true));
+        map.insert(2, Some(true));
+        map.insert(1, None);
+
+        assert_eq!(map.get(&1), Some(&None));
+        assert_eq!(map.get(&2), Some(&Some(true)));
+        assert_eq!(map.get(&4), Some(&Some(true)));
+        assert_eq!(map.get(&7), Some(&Some(false)));
+        assert_eq!(map.get(&3), None);
+
+        map.clear();
+        assert_eq!(map.get(&2), None);
+    }
 }

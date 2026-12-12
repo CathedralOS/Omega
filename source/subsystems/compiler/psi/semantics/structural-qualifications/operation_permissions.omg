@@ -1,0 +1,500 @@
+// Flat sorted memoization and exposed-position worklist for operation permissions.
+// Mirrors `FlatMap` in `operation_permissions/operation_permissions.rs` and
+// the flat sorted `exposed` worklist in `operation_permissions/isolated_requirement.rs`.
+
+public const JUDGMENT_ABSENT: u8 = 0u8;
+public const JUDGMENT_IN_PROGRESS: u8 = 1u8;
+public const JUDGMENT_FOUND: u8 = 2u8;
+public const JUDGMENT_NOT_FOUND: u8 = 3u8;
+public const JUDGMENT_DENIED: u8 = 4u8;
+
+public const CMP_LT: u8 = 0u8;
+public const CMP_EQ: u8 = 1u8;
+public const CMP_GT: u8 = 2u8;
+
+public data AnswerKey [copy] {
+    machine_id: u64;
+    block_id: u64;
+    op_index: u64;
+    source_tag: u64;
+    granted: bool;
+    encountered: bool;
+}
+
+public data AnswerEntry [copy] {
+    key: AnswerKey;
+    state: u8;
+}
+
+public data FlowPosition [copy] {
+    block_id: u64;
+    op_index: u64;
+}
+
+public data FlowEdge [copy] {
+    from_pos: FlowPosition;
+    to_pos: FlowPosition;
+}
+
+data SearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+machine cmp_u64(
+    left: u64,
+    right: u64
+) -> u8 {
+    match left < right {
+        true -> CMP_LT,
+        false ->
+            match left > right {
+                true -> CMP_GT,
+                false -> CMP_EQ
+            }
+    }
+}
+
+machine cmp_bool(
+    left: bool,
+    right: bool
+) -> u8 {
+    match left == right {
+        true -> CMP_EQ,
+        false ->
+            match right {
+                true -> CMP_LT,
+                false -> CMP_GT
+            }
+    }
+}
+
+public machine answer_key_cmp(
+    left: AnswerKey,
+    right: AnswerKey
+) -> u8 {
+    let c0: u8 = cmp_u64(left.machine_id, right.machine_id);
+    match c0 != CMP_EQ {
+        true -> c0,
+        false -> {
+            let c1: u8 = cmp_u64(left.block_id, right.block_id);
+            match c1 != CMP_EQ {
+                true -> c1,
+                false -> {
+                    let c2: u8 = cmp_u64(left.op_index, right.op_index);
+                    match c2 != CMP_EQ {
+                        true -> c2,
+                        false -> {
+                            let c3: u8 = cmp_u64(left.source_tag, right.source_tag);
+                            match c3 != CMP_EQ {
+                                true -> c3,
+                                false -> {
+                                    let c4: u8 = cmp_bool(left.granted, right.granted);
+                                    match c4 != CMP_EQ {
+                                        true -> c4,
+                                        false -> cmp_bool(left.encountered, right.encountered)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine answer_bsearch(
+    entries: @[AnswerEntry],
+    target: AnswerKey,
+    lo: u64,
+    hi: u64
+) -> SearchResult
+    requires lo <= hi && hi <= entries.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> SearchResult { found: false, index: lo },
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo && mid - lo < hi - lo {
+                        false -> SearchResult { found: false, index: lo },
+                        true -> {
+                            let ord: u8 = answer_key_cmp(entries[mid].key, target);
+                            match ord == CMP_EQ {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match ord == CMP_LT {
+                                        true -> answer_bsearch(entries, target, next_lo, hi),
+                                        false -> answer_bsearch(entries, target, lo, mid)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine answer_shift_right(
+    entries: @mutable [AnswerEntry],
+    insert_at: u64,
+    cur: u64
+)
+    requires insert_at <= cur && cur < entries.length
+    terminates by cur - insert_at
+{
+    match cur == insert_at {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = cur - 1u64;
+            entries[cur] = entries[prev];
+            answer_shift_right(entries, insert_at, prev)
+        }
+    }
+}
+
+public machine answer_table_get(
+    entries: @[AnswerEntry],
+    count: u64,
+    key: AnswerKey
+) -> u8 {
+    match count <= entries.length {
+        false -> JUDGMENT_ABSENT,
+        true -> {
+            let res: SearchResult = answer_bsearch(entries, key, 0u64, count);
+            match res.found && res.index < entries.length {
+                true -> entries[res.index].state,
+                false -> JUDGMENT_ABSENT
+            }
+        }
+    }
+}
+
+public machine answer_table_upsert(
+    entries: @mutable [AnswerEntry],
+    count: @mutable u64,
+    key: AnswerKey,
+    state: u8
+) -> bool {
+    let cur_count: u64 = $count;
+    match cur_count <= entries.length {
+        false -> false,
+        true ->
+            match cur_count > 0u64 && answer_key_cmp(entries[cur_count - 1u64].key, key) == CMP_LT {
+                true ->
+                    match cur_count < entries.length {
+                        false -> false,
+                        true -> {
+                            entries[cur_count] = AnswerEntry { key: key, state: state };
+                            $count = cur_count + 1u64;
+                            true
+                        }
+                    },
+                false -> {
+                    let res: SearchResult = answer_bsearch(entries, key, 0u64, cur_count);
+                    match res.found && res.index < entries.length {
+                        true -> {
+                            entries[res.index] = AnswerEntry { key: key, state: state };
+                            true
+                        },
+                        false ->
+                            match cur_count < entries.length && res.index <= cur_count {
+                                false -> false,
+                                true -> {
+                                    answer_shift_right(entries, res.index, cur_count);
+                                    entries[res.index] = AnswerEntry { key: key, state: state };
+                                    $count = cur_count + 1u64;
+                                    true
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine flow_position_cmp(
+    left: FlowPosition,
+    right: FlowPosition
+) -> u8 {
+    let c0: u8 = cmp_u64(left.block_id, right.block_id);
+    match c0 != CMP_EQ {
+        true -> c0,
+        false -> cmp_u64(left.op_index, right.op_index)
+    }
+}
+
+machine pos_bsearch(
+    positions: @[FlowPosition],
+    target: FlowPosition,
+    lo: u64,
+    hi: u64
+) -> SearchResult
+    requires lo <= hi && hi <= positions.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> SearchResult { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> SearchResult { found: false, index: lo },
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo && mid - lo < hi - lo {
+                        false -> SearchResult { found: false, index: lo },
+                        true -> {
+                            let ord: u8 = flow_position_cmp(positions[mid], target);
+                            match ord == CMP_EQ {
+                                true -> SearchResult { found: true, index: mid },
+                                false ->
+                                    match ord == CMP_LT {
+                                        true -> pos_bsearch(positions, target, next_lo, hi),
+                                        false -> pos_bsearch(positions, target, lo, mid)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pos_shift_right(
+    positions: @mutable [FlowPosition],
+    insert_at: u64,
+    cur: u64
+)
+    requires insert_at <= cur && cur < positions.length
+    terminates by cur - insert_at
+{
+    match cur == insert_at {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = cur - 1u64;
+            positions[cur] = positions[prev];
+            pos_shift_right(positions, insert_at, prev)
+        }
+    }
+}
+
+public machine position_set_contains(
+    positions: @[FlowPosition],
+    count: u64,
+    target: FlowPosition
+) -> bool {
+    match count <= positions.length {
+        false -> false,
+        true -> {
+            let res: SearchResult = pos_bsearch(positions, target, 0u64, count);
+            res.found
+        }
+    }
+}
+
+public machine position_set_insert(
+    positions: @mutable [FlowPosition],
+    count: @mutable u64,
+    target: FlowPosition
+) -> bool {
+    let cur_count: u64 = $count;
+    match cur_count <= positions.length {
+        false -> false,
+        true ->
+            match cur_count > 0u64 && flow_position_cmp(positions[cur_count - 1u64], target) == CMP_LT {
+                true ->
+                    match cur_count < positions.length {
+                        false -> false,
+                        true -> {
+                            positions[cur_count] = target;
+                            $count = cur_count + 1u64;
+                            true
+                        }
+                    },
+                false -> {
+                    let res: SearchResult = pos_bsearch(positions, target, 0u64, cur_count);
+                    match res.found {
+                        true -> false,
+                        false ->
+                            match cur_count < positions.length && res.index <= cur_count {
+                                false -> false,
+                                true -> {
+                                    pos_shift_right(positions, res.index, cur_count);
+                                    positions[res.index] = target;
+                                    $count = cur_count + 1u64;
+                                    true
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine push_successors_loop(
+    edges: @[FlowEdge],
+    source: FlowPosition,
+    edge_idx: u64,
+    worklist: @mutable [FlowPosition],
+    work_len: @mutable u64
+) -> bool
+    requires edge_idx <= edges.length
+    terminates by edges.length - edge_idx
+{
+    match edge_idx >= edges.length {
+        true -> true,
+        false -> {
+            let edge: FlowEdge = edges[edge_idx];
+            match flow_position_cmp(edge.from_pos, source) == CMP_EQ {
+                false -> push_successors_loop(edges, source, edge_idx + 1u64, worklist, work_len),
+                true -> {
+                    let wl: u64 = $work_len;
+                    match wl < worklist.length {
+                        false -> false,
+                        true -> {
+                            worklist[wl] = edge.to_pos;
+                            $work_len = wl + 1u64;
+                            push_successors_loop(edges, source, edge_idx + 1u64, worklist, work_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_worklist_loop(
+    seeds: @[FlowPosition],
+    idx: u64,
+    worklist: @mutable [FlowPosition],
+    work_len: @mutable u64
+) -> bool
+    requires idx <= seeds.length
+    terminates by seeds.length - idx
+{
+    match idx >= seeds.length {
+        true -> true,
+        false -> {
+            let wl: u64 = $work_len;
+            match wl < worklist.length {
+                false -> false,
+                true -> {
+                    worklist[wl] = seeds[idx];
+                    $work_len = wl + 1u64;
+                    seed_worklist_loop(seeds, idx + 1u64, worklist, work_len)
+                }
+            }
+        }
+    }
+}
+
+machine collect_exposed_loop(
+    edges: @[FlowEdge],
+    exposed: @mutable [FlowPosition],
+    exposed_count: @mutable u64,
+    worklist: @mutable [FlowPosition],
+    work_len: @mutable u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    let wl: u64 = $work_len;
+    match wl == 0u64 {
+        true -> true,
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false ->
+                    match wl <= worklist.length {
+                        false -> false,
+                        true -> {
+                            let top_idx: u64 = wl - 1u64;
+                            let pos: FlowPosition = worklist[top_idx];
+                            $work_len = top_idx;
+                            let already: bool = position_set_contains(exposed, $exposed_count, pos);
+                            match already {
+                                true -> collect_exposed_loop(edges, exposed, exposed_count, worklist, work_len, fuel - 1u64),
+                                false -> {
+                                    let inserted: bool = position_set_insert(exposed, exposed_count, pos);
+                                    match inserted {
+                                        false -> false,
+                                        true -> {
+                                            let pushed: bool = push_successors_loop(edges, pos, 0u64, worklist, work_len);
+                                            match pushed {
+                                                false -> false,
+                                                true -> collect_exposed_loop(edges, exposed, exposed_count, worklist, work_len, fuel - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine collect_exposed_positions(
+    edges: @[FlowEdge],
+    seeds: @[FlowPosition],
+    exposed: @mutable [FlowPosition],
+    exposed_count: @mutable u64,
+    worklist: @mutable [FlowPosition],
+    fuel: u64
+) -> bool {
+    $exposed_count = 0u64;
+    mutable work_len: u64 = 0u64;
+    let seeded: bool = seed_worklist_loop(seeds, 0u64, worklist, @mutable work_len);
+    match seeded {
+        false -> false,
+        true -> collect_exposed_loop(edges, exposed, exposed_count, worklist, @mutable work_len, fuel)
+    }
+}
+
+machine retain_unexposed_loop(
+    candidates: @[FlowPosition],
+    exposed: @[FlowPosition],
+    exposed_count: u64,
+    out: @mutable [FlowPosition],
+    idx: u64,
+    written: u64
+) -> u64
+    requires idx <= candidates.length
+    terminates by candidates.length - idx
+{
+    match idx >= candidates.length {
+        true -> written,
+        false -> {
+            let cand: FlowPosition = candidates[idx];
+            match position_set_contains(exposed, exposed_count, cand) {
+                true -> retain_unexposed_loop(candidates, exposed, exposed_count, out, idx + 1u64, written),
+                false ->
+                    match written < out.length {
+                        false -> written,
+                        true -> {
+                            out[written] = cand;
+                            retain_unexposed_loop(candidates, exposed, exposed_count, out, idx + 1u64, written + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine retain_unexposed_candidates(
+    candidates: @[FlowPosition],
+    exposed: @[FlowPosition],
+    exposed_count: u64,
+    out: @mutable [FlowPosition]
+) -> u64 {
+    retain_unexposed_loop(candidates, exposed, exposed_count, out, 0u64, 0u64)
+}

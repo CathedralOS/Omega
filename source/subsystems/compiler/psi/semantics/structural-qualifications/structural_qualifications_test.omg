@@ -2,6 +2,7 @@ use structural_qualifications.omg as sq;
 use default_requirements.omg as dr;
 use default_operations.omg as dop;
 use machine_validation.omg as mv;
+use operation_permissions.omg as op;
 
 public trait PsiSemanticsStructuralQualificationsTests {
     machine run()
@@ -422,4 +423,97 @@ machine test_machine_validation_and_provisional_uses()
     mutable delivered2: [bool; 1];
     delivered2[0u64] = false;
     assert_true(!|mv|::validate_provisional_uses(@prov[..], 1u64, @uses_dup[..], 2u64, @mutable delivered2[..]));
+}
+
+machine test_operation_permissions_flat_tables()
+    satisfies PsiSemanticsStructuralQualificationsTests::run
+    crashes? Trap
+{
+    let k1: |op|::AnswerKey = |op|::AnswerKey {
+        machine_id: 1u64,
+        block_id: 2u64,
+        op_index: 0u64,
+        source_tag: 10u64,
+        granted: false,
+        encountered: true
+    };
+    let k2: |op|::AnswerKey = |op|::AnswerKey {
+        machine_id: 1u64,
+        block_id: 4u64,
+        op_index: 1u64,
+        source_tag: 10u64,
+        granted: true,
+        encountered: true
+    };
+    let k3: |op|::AnswerKey = |op|::AnswerKey {
+        machine_id: 1u64,
+        block_id: 3u64,
+        op_index: 0u64,
+        source_tag: 10u64,
+        granted: false,
+        encountered: false
+    };
+    let k_missing: |op|::AnswerKey = |op|::AnswerKey {
+        machine_id: 2u64,
+        block_id: 1u64,
+        op_index: 0u64,
+        source_tag: 10u64,
+        granted: false,
+        encountered: false
+    };
+
+    let empty_entry: |op|::AnswerEntry = |op|::AnswerEntry { key: k_missing, state: |op|::JUDGMENT_ABSENT };
+    mutable table: [|op|::AnswerEntry; 3] = [empty_entry, empty_entry, empty_entry];
+    mutable count: u64 = 0u64;
+
+    // Ascending tail-push, out-of-order insert, and in-progress -> completed overwrite.
+    assert_true(|op|::answer_table_get(@table[..], count, k1) == |op|::JUDGMENT_ABSENT);
+    assert_true(|op|::answer_table_upsert(@mutable table[..], @mutable count, k1, |op|::JUDGMENT_IN_PROGRESS));
+    assert_true(|op|::answer_table_upsert(@mutable table[..], @mutable count, k2, |op|::JUDGMENT_DENIED));
+    assert_true(|op|::answer_table_upsert(@mutable table[..], @mutable count, k3, |op|::JUDGMENT_NOT_FOUND));
+    assert_true(count == 3u64);
+    assert_true(|op|::answer_table_get(@table[..], count, k1) == |op|::JUDGMENT_IN_PROGRESS);
+    assert_true(|op|::answer_table_upsert(@mutable table[..], @mutable count, k1, |op|::JUDGMENT_FOUND));
+    assert_true(count == 3u64);
+    assert_true(|op|::answer_table_get(@table[..], count, k1) == |op|::JUDGMENT_FOUND);
+    assert_true(|op|::answer_table_get(@table[..], count, k2) == |op|::JUDGMENT_DENIED);
+    assert_true(|op|::answer_table_get(@table[..], count, k3) == |op|::JUDGMENT_NOT_FOUND);
+
+    // Negative twin: absent key misses and inserting into full table fails closed.
+    assert_true(|op|::answer_table_get(@table[..], count, k_missing) == |op|::JUDGMENT_ABSENT);
+    assert_true(!|op|::answer_table_upsert(@mutable table[..], @mutable count, k_missing, |op|::JUDGMENT_FOUND));
+    assert_true(count == 3u64);
+
+    // Exposed-position DFS worklist with a cycle (1,0) -> (2,0) -> (1,0) and isolated (3,0).
+    let p10: |op|::FlowPosition = |op|::FlowPosition { block_id: 1u64, op_index: 0u64 };
+    let p20: |op|::FlowPosition = |op|::FlowPosition { block_id: 2u64, op_index: 0u64 };
+    let p21: |op|::FlowPosition = |op|::FlowPosition { block_id: 2u64, op_index: 1u64 };
+    let p30: |op|::FlowPosition = |op|::FlowPosition { block_id: 3u64, op_index: 0u64 };
+    let edges: [|op|::FlowEdge; 3] = [
+        |op|::FlowEdge { from_pos: p10, to_pos: p20 },
+        |op|::FlowEdge { from_pos: p20, to_pos: p10 },
+        |op|::FlowEdge { from_pos: p20, to_pos: p21 }
+    ];
+    let seeds: [|op|::FlowPosition; 1] = [p10];
+    mutable exposed: [|op|::FlowPosition; 4] = [p10, p10, p10, p10];
+    mutable exposed_count: u64 = 0u64;
+    mutable worklist: [|op|::FlowPosition; 8] = [p10, p10, p10, p10, p10, p10, p10, p10];
+    let ok: bool = |op|::collect_exposed_positions(@edges[..], @seeds[..], @mutable exposed[..], @mutable exposed_count, @mutable worklist[..], 16u64);
+    assert_true(ok);
+    assert_true(exposed_count == 3u64);
+    assert_true(|op|::position_set_contains(@exposed[..], exposed_count, p10));
+    assert_true(|op|::position_set_contains(@exposed[..], exposed_count, p20));
+    assert_true(|op|::position_set_contains(@exposed[..], exposed_count, p21));
+    assert_true(!|op|::position_set_contains(@exposed[..], exposed_count, p30));
+
+    let candidates: [|op|::FlowPosition; 3] = [p21, p30, p10];
+    mutable retained: [|op|::FlowPosition; 3] = [p10, p10, p10];
+    let kept: u64 = |op|::retain_unexposed_candidates(@candidates[..], @exposed[..], exposed_count, @mutable retained[..]);
+    assert_true(kept == 1u64);
+    assert_true(|op|::flow_position_cmp(retained[0u64], p30) == |op|::CMP_EQ);
+
+    // Negative twin: insufficient exposed buffer capacity fails closed.
+    mutable tiny_exposed: [|op|::FlowPosition; 1] = [p10];
+    mutable tiny_count: u64 = 0u64;
+    assert_true(!|op|::collect_exposed_positions(@edges[..], @seeds[..], @mutable tiny_exposed[..], @mutable tiny_count, @mutable worklist[..], 16u64));
 }
