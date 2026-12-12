@@ -1172,25 +1172,7 @@ fn same_type_arguments(
 
 /// Types in separate declarations can name corresponding local binders.
 /// Only their declared positions correspond. Free nominal symbols keep their identity.
-pub(super) fn same_type_values_in_binders(
-    program: &SymbolResolvedTrees,
-    left: Vec<TypeReference>,
-    right: Vec<TypeReference>,
-    left_binders: &[TypeParameter],
-    right_binders: &[TypeParameter],
-    source: SourceSpan,
-) -> Result<bool, Diagnostic> {
-    same_type_refs_in_binders(
-        program,
-        left.iter(),
-        right.iter(),
-        left_binders,
-        right_binders,
-        source,
-    )
-}
-
-fn same_type_refs_in_binders<'a>(
+pub(super) fn same_type_refs_in_binders<'a>(
     program: &'a SymbolResolvedTrees,
     left: impl ExactSizeIterator<Item = &'a TypeReference>,
     right: impl ExactSizeIterator<Item = &'a TypeReference>,

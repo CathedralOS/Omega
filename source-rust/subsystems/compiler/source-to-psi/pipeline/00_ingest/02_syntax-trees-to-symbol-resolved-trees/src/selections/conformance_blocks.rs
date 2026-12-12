@@ -486,6 +486,9 @@ pub(crate) fn route_named_implementation_calls(
                 .collect()
         });
     }
+    if implementation_rows.entries.is_empty() {
+        return;
+    }
     let mut select_requirement = |site: &super::body_calls::CallSite<'_>| {
         named_implementation_requirement(&implementation_rows, site)
     };
@@ -1110,7 +1113,13 @@ fn normalize_one(
         &mut requirements,
     );
 
+    const UNIT_TYPE: TypeReference = TypeReference::Unit;
     let mut normalized = Vec::with_capacity(requirements.len());
+    let mut qualifiers = Vec::new();
+    let mut candidates = Vec::new();
+    let mut matching = Vec::new();
+    let mut expected_refs = Vec::new();
+    let mut supplied_refs = Vec::new();
     for authored in authored_rows
         .iter()
         .filter(|row| row.source != ConformanceRowSource::TraitDefault)
@@ -1120,50 +1129,54 @@ fn normalize_one(
                 .filter(|row| row.source == ConformanceRowSource::TraitDefault),
         )
     {
-        let inherited_qualifiers = (authored.source == ConformanceRowSource::Inline).then(|| {
+        let use_qualifiers = authored.source == ConformanceRowSource::Inline;
+        qualifiers.clear();
+        if use_qualifiers {
             let member = authored
                 .provisional_realization_ordinal
                 .filter(|ordinal| *ordinal < program.machines.len())
                 .map(|ordinal| &program.machines[ordinal])
                 .or_else(|| program.machines.by_symbol(authored.realization_machine));
-            let qualifiers = member
-                .into_iter()
-                .flat_map(|machine| program.machine_trait_conformances(machine.satisfies))
-                .filter(|edge| edge.requirement.as_ref() == Some(&authored.requirement_name))
-                .map(|edge| edge.symbol)
-                .collect::<Vec<_>>();
-            let inherited = qualifiers
-                .iter()
-                .copied()
-                .filter(|qualifier| {
-                    requirements.iter().any(|requirement| {
-                        requirement.declaring_trait == *qualifier
-                            && *requirement.requirement_name == authored.requirement_name
-                    })
-                })
-                .collect::<Vec<_>>();
+            qualifiers.extend(
+                member
+                    .into_iter()
+                    .flat_map(|machine| program.machine_trait_conformances(machine.satisfies))
+                    .filter(|edge| edge.requirement.as_ref() == Some(&authored.requirement_name))
+                    .map(|edge| edge.symbol),
+            );
             // A member's own `satisfies Trait::name` names the slot
             // it fills. When every such qualifier names a trait
             // outside this implementation's requirement closure, the
             // member fills no slot here; an empty list would instead
             // read as unqualified and let an equal name substitute a
             // different requirement owner.
-            if inherited.is_empty() {
-                qualifiers
-            } else {
-                inherited
+            if qualifiers.iter().any(|qualifier| {
+                requirements.iter().any(|requirement| {
+                    requirement.declaring_trait == *qualifier
+                        && *requirement.requirement_name == authored.requirement_name
+                })
+            }) {
+                qualifiers.retain(|qualifier| {
+                    requirements.iter().any(|requirement| {
+                        requirement.declaring_trait == *qualifier
+                            && *requirement.requirement_name == authored.requirement_name
+                    })
+                });
             }
-        });
-        let candidates = requirements
-            .iter()
-            .filter(|instance| {
-                let requirement = *instance;
-                *requirement.requirement_name == authored.requirement_name
-                    && inherited_qualifiers.as_ref().map_or_else(
-                        || {
-                            if authored.source == ConformanceRowSource::Reference {
-                                return requirement.declaring_trait == authored.declaring_trait;
-                            }
+        }
+        candidates.clear();
+        candidates.extend(
+            requirements
+                .iter()
+                .filter(|instance| {
+                    let requirement = *instance;
+                    *requirement.requirement_name == authored.requirement_name
+                        && if use_qualifiers {
+                            qualifiers.is_empty()
+                                || qualifiers.contains(&requirement.declaring_trait)
+                        } else if authored.source == ConformanceRowSource::Reference {
+                            requirement.declaring_trait == authored.declaring_trait
+                        } else {
                             authored.declaring_trait_name.as_str().is_empty()
                                 || *requirement.declaring_trait_name
                                     == authored.declaring_trait_name
@@ -1171,20 +1184,15 @@ fn normalize_one(
                                     .symbols
                                     .display_path(requirement.declaring_trait, "::")
                                     == authored.declaring_trait_name.as_str()
-                        },
-                        |qualifiers| {
-                            qualifiers.is_empty()
-                                || qualifiers.contains(&requirement.declaring_trait)
-                        },
-                    )
-                    && authored
-                        .provisional_requirement_ordinal
-                        .is_none_or(|ordinal| requirement.ordinal == ordinal)
-            })
-            .copied()
-            .collect::<Vec<_>>();
+                        }
+                        && authored
+                            .provisional_requirement_ordinal
+                            .is_none_or(|ordinal| requirement.ordinal == ordinal)
+                })
+                .copied(),
+        );
         let realizations = resolve_realizations(program, authored, None);
-        let mut matching = Vec::new();
+        matching.clear();
         if !candidates.is_empty()
             && !realizations.is_empty()
             && !(candidates.len() == 1 && realizations.len() == 1)
@@ -1230,8 +1238,9 @@ fn normalize_one(
         // result types to identify one slot; later checking still judges
         // the selected member's complete refinement obligations.
         if matching.len() > 1 {
-            let mut complete = Vec::with_capacity(matching.len());
-            for (requirement, machine, state) in matching {
+            let mut write = 0;
+            for read in 0..matching.len() {
+                let (requirement, machine, state) = matching[read];
                 let expected = program.state_parameters(requirement.signature.parameters);
                 let supplied = program.state_parameters(state.parameters);
                 if expected.len() != supplied.len()
@@ -1241,36 +1250,31 @@ fn normalize_one(
                 {
                     continue;
                 }
-                let expected = expected
-                    .iter()
-                    .map(|parameter| parameter.type_reference.clone())
-                    .chain(std::iter::once(
-                        requirement
-                            .signature
-                            .return_type
-                            .clone()
-                            .unwrap_or(TypeReference::Unit),
-                    ))
-                    .collect();
-                let supplied = supplied
-                    .iter()
-                    .map(|parameter| parameter.type_reference.clone())
-                    .chain(std::iter::once(
-                        state.return_type.clone().unwrap_or(TypeReference::Unit),
-                    ))
-                    .collect();
-                if super::callable_inference::same_type_values_in_binders(
+                expected_refs.clear();
+                expected_refs.extend(expected.iter().map(|parameter| &parameter.type_reference));
+                expected_refs.push(
+                    requirement
+                        .signature
+                        .return_type
+                        .as_ref()
+                        .unwrap_or(&UNIT_TYPE),
+                );
+                supplied_refs.clear();
+                supplied_refs.extend(supplied.iter().map(|parameter| &parameter.type_reference));
+                supplied_refs.push(state.return_type.as_ref().unwrap_or(&UNIT_TYPE));
+                if super::callable_inference::same_type_refs_in_binders(
                     program,
-                    expected,
-                    supplied,
+                    expected_refs.iter().copied(),
+                    supplied_refs.iter().copied(),
                     program.data_type_parameters(requirement.signature.type_parameters),
                     program.data_type_parameters(machine.type_parameters),
                     authored.requirement_name.source_span(),
                 )? {
-                    complete.push((requirement, machine, state));
+                    matching[write] = (requirement, machine, state);
+                    write += 1;
                 }
             }
-            matching = complete;
+            matching.truncate(write);
         }
         let (requirement, machine, state) = match (
             candidates.as_slice(),
