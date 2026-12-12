@@ -1,0 +1,943 @@
+/*
+1:1 structurally total Omega port of `installation-admission`'s selected CFG,
+dominator, spill-value reaching-writer flow, CPU-origin capture, and privileged
+termination verification:
+- `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/src/selected/control.rs`
+- `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/src/selected/spill_values.rs`
+- `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/src/selected/cpu_origins.rs`
+- `source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/src/selected/selected.rs`
+
+All loops, bitmask fixpoints, and binary searches are structurally total
+(`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_BLOCKS: u64 = 16;
+public const MAX_INSTRS: u64 = 32;
+public const MAX_STORES: u64 = 16;
+
+// Status codes.
+public const SCS_OK: u64 = 0;
+public const ERR_NONCANONICAL_BLOCK_ID: u64 = 1;
+public const ERR_BRANCH_OUTSIDE_FN: u64 = 2;
+public const ERR_DUPLICATE_INSTR_ID: u64 = 3;
+public const ERR_NO_ENTRY_BLOCK: u64 = 4;
+public const ERR_INSTR_OUTSIDE_CFG: u64 = 5;
+public const ERR_UNREACHABLE_RELOAD: u64 = 6;
+public const ERR_NO_SINGLE_WRITER: u64 = 7;
+public const ERR_PRIV_DOMAIN_MISMATCH: u64 = 8;
+public const ERR_PRIV_NON_TERMINATOR_STOP: u64 = 9;
+public const ERR_PRIV_TRAP_KIND_MISMATCH: u64 = 10;
+
+// Spill Writer lattice tags.
+public const WRITER_UNREACHABLE: u64 = 0;
+public const WRITER_MISSING: u64 = 1;
+public const WRITER_STORE: u64 = 2;
+public const WRITER_DIFFERENT: u64 = 3;
+
+// Instruction kinds for CPU origin capture & privileged termination.
+public const KIND_OTHER: u64 = 0;
+public const KIND_INDIRECT_CALL: u64 = 1;
+public const KIND_INT_ENABLE: u64 = 2;
+public const KIND_RESTORE_FLAGS_OR_PRIV_EXIT: u64 = 3;
+public const KIND_MSR_READ: u64 = 4;
+public const KIND_MSR_WRITE: u64 = 5;
+public const KIND_CRASH: u64 = 6;
+public const KIND_PRIVILEGED_CRASH: u64 = 7;
+
+// Unmask change kinds.
+public const UNMASK_ENABLE: u64 = 1;
+public const UNMASK_RESTORE_UNKNOWN_FLAGS: u64 = 2;
+
+// MSR access kinds.
+public const MSR_READ: u64 = 1;
+public const MSR_WRITE: u64 = 2;
+
+public data InstrPos [copy] {
+    instr_id: u64;
+    block_idx: u64;
+    pos_idx: u64;
+}
+
+public data SelectedBlockInput [copy] {
+    block_id: u64;
+    succ_count: u64;
+    succs: [u64; 4];
+    has_trap_terminator: u64;
+    terminator_kind: u64;
+    has_body_privileged_crash: u64;
+}
+
+public data ControlGraph [copy] {
+    status: u64;
+    block_count: u64;
+    pos_count: u64;
+    positions: [InstrPos; 32];
+    reachable_mask: u64;
+    dominators: [u64; 16];
+}
+
+public data PrecedesResult [copy] {
+    status: u64;
+    value: u64;
+}
+
+public data SpillWriter [copy] {
+    tag: u64;
+    store_id: u64;
+}
+
+public data SpillFlowResult [copy] {
+    entries: [SpillWriter; 16];
+}
+
+public data BlockStore [copy] {
+    position: u64;
+    store_id: u64;
+}
+
+public data ResolvedWriter [copy] {
+    status: u64;
+    store_id: u64;
+}
+
+public data CpuOriginInstr [copy] {
+    instr_id: u64;
+    kind: u64;
+}
+
+public data FunctionCpuOrigins [copy] {
+    unmask_count: u64;
+    unmask_ids: [u64; 16];
+    unmask_kinds: [u64; 16];
+    indirect_call_count: u64;
+    indirect_call_ids: [u64; 16];
+    msr_count: u64;
+    msr_ids: [u64; 16];
+    msr_access: [u64; 16];
+}
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+machine bit_for_block(
+    b: u64
+) -> u64
+    requires b < MAX_BLOCKS
+{
+    1 << b
+}
+
+// =========================================================================
+// control.rs: Graph construction, guarded sort, reachability & dominators
+// =========================================================================
+
+machine validate_blocks_succs(
+    succs: @[u64; 4],
+    succ_n: u64,
+    block_count: u64,
+    j: u64
+) -> u64
+    requires succ_n <= 4 && j <= succ_n
+    terminates by succ_n - j
+{
+    transition j < succ_n {
+        true ->
+            match succs[j] >= block_count {
+                true -> ERR_BRANCH_OUTSIDE_FN,
+                _ -> validate_blocks_succs(succs, succ_n, block_count, j + 1)
+            },
+        _ -> SCS_OK
+    }
+}
+
+machine validate_blocks_loop(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    i: u64
+) -> u64
+    requires block_count <= MAX_BLOCKS && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true -> {
+            let b: SelectedBlockInput = blocks[i];
+            match b.block_id != i {
+                true -> ERR_NONCANONICAL_BLOCK_ID,
+                _ -> {
+                    let s_n: u64 = clamp_u64(b.succ_count, 4);
+                    let rc: u64 = validate_blocks_succs(@b.succs, s_n, block_count, 0);
+                    match rc != SCS_OK {
+                        true -> rc,
+                        _ -> validate_blocks_loop(blocks, block_count, i + 1)
+                    }
+                }
+            }
+        },
+        _ -> SCS_OK
+    }
+}
+
+machine copy_positions_loop(
+    src: @[InstrPos; 32],
+    dst: @mutable [InstrPos; 32],
+    n: u64,
+    i: u64
+)
+    requires n <= MAX_INSTRS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            copy_positions_loop(src, dst, n, i + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine is_positions_sorted(
+    pos: @[InstrPos; 32],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_INSTRS && i <= n
+    terminates by n - i
+{
+    transition i + 1 < n {
+        true ->
+            match pos[i].instr_id <= pos[i + 1].instr_id {
+                true -> is_positions_sorted(pos, n, i + 1),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine shift_pos_down(
+    pos: @mutable [InstrPos; 32],
+    k: u64,
+    item: InstrPos
+)
+    requires k < MAX_INSTRS
+    terminates by k
+{
+    transition k > 0 {
+        true ->
+            match pos[k - 1].instr_id > item.instr_id {
+                true -> {
+                    pos[k] = pos[k - 1];
+                    shift_pos_down(pos, k - 1, item)
+                },
+                _ -> {
+                    pos[k] = item;
+                }
+            },
+        _ -> {
+            pos[0] = item;
+        }
+    }
+}
+
+machine insertion_sort_positions(
+    pos: @mutable [InstrPos; 32],
+    n: u64,
+    i: u64
+)
+    requires n <= MAX_INSTRS && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let item: InstrPos = pos[i];
+            shift_pos_down(pos, i, item);
+            insertion_sort_positions(pos, n, i + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine has_dup_pos(
+    pos: @[InstrPos; 32],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_INSTRS && i <= n
+    terminates by n - i
+{
+    transition i + 1 < n {
+        true ->
+            match pos[i].instr_id == pos[i + 1].instr_id {
+                true -> true,
+                _ -> has_dup_pos(pos, n, i + 1)
+            },
+        _ -> false
+    }
+}
+
+machine add_block_succs_to_mask(
+    succs: @[u64; 4],
+    succ_n: u64,
+    block_count: u64,
+    j: u64,
+    mask: u64
+) -> u64
+    requires succ_n <= 4 && block_count <= MAX_BLOCKS && j <= succ_n
+    terminates by succ_n - j
+{
+    transition j < succ_n {
+        true -> {
+            let nxt: u64 = succs[j];
+            let next_mask: u64 = match nxt < block_count {
+                true -> mask | bit_for_block(nxt),
+                _ -> mask
+            };
+            add_block_succs_to_mask(succs, succ_n, block_count, j + 1, next_mask)
+        },
+        _ -> mask
+    }
+}
+
+machine reach_step_blocks(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    i: u64,
+    mask: u64
+) -> u64
+    requires block_count <= MAX_BLOCKS && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true -> {
+            let next_mask: u64 = match (mask & bit_for_block(i)) != 0 {
+                true -> {
+                    let b: SelectedBlockInput = blocks[i];
+                    let s_n: u64 = clamp_u64(b.succ_count, 4);
+                    add_block_succs_to_mask(@b.succs, s_n, block_count, 0, mask)
+                },
+                _ -> mask
+            };
+            reach_step_blocks(blocks, block_count, i + 1, next_mask)
+        },
+        _ -> mask
+    }
+}
+
+machine compute_reachable_mask(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    remaining_passes: u64,
+    mask: u64
+) -> u64
+    requires block_count <= MAX_BLOCKS && remaining_passes <= MAX_BLOCKS
+    terminates by remaining_passes
+{
+    transition remaining_passes > 0 {
+        true -> {
+            let next_mask: u64 = reach_step_blocks(blocks, block_count, 0, mask);
+            match next_mask == mask {
+                true -> mask,
+                _ -> compute_reachable_mask(blocks, block_count, remaining_passes - 1, next_mask)
+            }
+        },
+        _ -> mask
+    }
+}
+
+machine block_has_succ(
+    succs: @[u64; 4],
+    succ_n: u64,
+    target: u64,
+    j: u64
+) -> bool
+    requires succ_n <= 4 && j <= succ_n
+    terminates by succ_n - j
+{
+    transition j < succ_n {
+        true ->
+            match succs[j] == target {
+                true -> true,
+                _ -> block_has_succ(succs, succ_n, target, j + 1)
+            },
+        _ -> false
+    }
+}
+
+machine intersect_preds_for_block(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    target: u64,
+    reachable_mask: u64,
+    doms: @[u64; 16],
+    p: u64,
+    acc: u64
+) -> u64
+    requires block_count <= MAX_BLOCKS && p <= block_count
+    terminates by block_count - p
+{
+    transition p < block_count {
+        true -> {
+            let next_acc: u64 = match (reachable_mask & bit_for_block(p)) != 0 {
+                true -> {
+                    let pb: SelectedBlockInput = blocks[p];
+                    let s_n: u64 = clamp_u64(pb.succ_count, 4);
+                    match block_has_succ(@pb.succs, s_n, target, 0) {
+                        true -> acc & doms[p],
+                        _ -> acc
+                    }
+                },
+                _ -> acc
+            };
+            intersect_preds_for_block(blocks, block_count, target, reachable_mask, doms, p + 1, next_acc)
+        },
+        _ -> acc
+    }
+}
+
+machine init_dominators_loop(
+    doms: @mutable [u64; 16],
+    block_count: u64,
+    entry: u64,
+    reachable_mask: u64,
+    i: u64
+)
+    requires block_count <= MAX_BLOCKS && entry < block_count && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true -> {
+            doms[i] = match i == entry {
+                true -> bit_for_block(entry),
+                _ -> reachable_mask
+            };
+            init_dominators_loop(doms, block_count, entry, reachable_mask, i + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dom_pass_blocks(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    entry: u64,
+    reachable_mask: u64,
+    doms: @mutable [u64; 16],
+    i: u64,
+    changed: bool
+) -> bool
+    requires block_count <= MAX_BLOCKS && entry < block_count && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true -> {
+            let next_changed: bool = match i != entry && (reachable_mask & bit_for_block(i)) != 0 {
+                true -> {
+                    let inter: u64 = intersect_preds_for_block(blocks, block_count, i, reachable_mask, doms, 0, reachable_mask);
+                    let updated: u64 = inter | bit_for_block(i);
+                    match updated != doms[i] {
+                        true -> {
+                            doms[i] = updated;
+                            true
+                        },
+                        _ -> changed
+                    }
+                },
+                _ -> changed
+            };
+            dom_pass_blocks(blocks, block_count, entry, reachable_mask, doms, i + 1, next_changed)
+        },
+        _ -> changed
+    }
+}
+
+machine compute_dominators_loop(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    entry: u64,
+    reachable_mask: u64,
+    doms: @mutable [u64; 16],
+    remaining_passes: u64
+)
+    requires block_count <= MAX_BLOCKS && entry < block_count && remaining_passes <= MAX_BLOCKS
+    terminates by remaining_passes
+{
+    transition remaining_passes > 0 {
+        true ->
+            match dom_pass_blocks(blocks, block_count, entry, reachable_mask, doms, 0, false) {
+                true -> compute_dominators_loop(blocks, block_count, entry, reachable_mask, doms, remaining_passes - 1),
+                _ -> {
+                }
+            },
+        _ -> {
+        }
+    }
+}
+
+public machine build_control_graph(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    entry_block: u64,
+    raw_positions: @[InstrPos; 32],
+    pos_count: u64
+) -> ControlGraph {
+    mutable out: ControlGraph;
+    let b_n: u64 = clamp_u64(block_count, MAX_BLOCKS);
+    let p_n: u64 = clamp_u64(pos_count, MAX_INSTRS);
+    let brc: u64 = validate_blocks_loop(blocks, b_n, 0);
+    match brc != SCS_OK {
+        true -> {
+            out.status = brc;
+            out
+        },
+        _ ->
+            match entry_block >= b_n {
+                true -> {
+                    out.status = ERR_NO_ENTRY_BLOCK;
+                    out
+                },
+                _ -> {
+                    copy_positions_loop(raw_positions, @mutable out.positions, p_n, 0);
+                    match p_n > 1 {
+                        true ->
+                            match !is_positions_sorted(@out.positions, p_n, 0) {
+                                true -> insertion_sort_positions(@mutable out.positions, p_n, 1),
+                                _ -> {
+                                }
+                            },
+                        _ -> {
+                        }
+                    };
+                    match p_n > 1 && has_dup_pos(@out.positions, p_n, 0) {
+                        true -> {
+                            out.status = ERR_DUPLICATE_INSTR_ID;
+                            out
+                        },
+                        _ -> {
+                            let rmask: u64 = compute_reachable_mask(blocks, b_n, b_n, bit_for_block(entry_block));
+                            init_dominators_loop(@mutable out.dominators, b_n, entry_block, rmask, 0);
+                            compute_dominators_loop(blocks, b_n, entry_block, rmask, @mutable out.dominators, b_n);
+                            out.status = SCS_OK;
+                            out.block_count = b_n;
+                            out.pos_count = p_n;
+                            out.reachable_mask = rmask;
+                            out
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine binary_search_pos(
+    pos: @[InstrPos; 32],
+    lo: u64,
+    hi: u64,
+    instr_id: u64
+) -> u64
+    requires lo <= hi && hi <= MAX_INSTRS
+    ensures result <= MAX_INSTRS
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let cur: u64 = pos[mid].instr_id;
+                    match cur == instr_id {
+                        true -> mid,
+                        _ ->
+                            match cur < instr_id {
+                                true -> binary_search_pos(pos, mid + 1, hi, instr_id),
+                                _ -> binary_search_pos(pos, lo, mid, instr_id)
+                            }
+                    }
+                },
+                _ -> MAX_INSTRS
+            }
+        },
+        _ -> MAX_INSTRS
+    }
+}
+
+public machine graph_precedes(
+    graph: @ControlGraph,
+    first_id: u64,
+    last_id: u64
+) -> PrecedesResult {
+    let p_n: u64 = clamp_u64(graph.pos_count, MAX_INSTRS);
+    let b_n: u64 = clamp_u64(graph.block_count, MAX_BLOCKS);
+    let ai: u64 = binary_search_pos(@graph.positions, 0, p_n, first_id);
+    let bi: u64 = binary_search_pos(@graph.positions, 0, p_n, last_id);
+    match ai >= p_n || bi >= p_n {
+        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+        _ -> {
+            let a: InstrPos = graph.positions[ai];
+            let b: InstrPos = graph.positions[bi];
+            match a.block_idx >= b_n || b.block_idx >= b_n {
+                true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+                _ -> {
+                    let both_reach: bool = (graph.reachable_mask & bit_for_block(a.block_idx)) != 0 && (graph.reachable_mask & bit_for_block(b.block_idx)) != 0;
+                    match !both_reach {
+                        true -> PrecedesResult { status: SCS_OK, value: 0 },
+                        _ -> {
+                            let prec: bool = match a.block_idx == b.block_idx {
+                                true -> a.pos_idx < b.pos_idx,
+                                _ -> (graph.dominators[b.block_idx] & bit_for_block(a.block_idx)) != 0
+                            };
+                            PrecedesResult {
+                                status: SCS_OK,
+                                value: match prec {
+                                    true -> 1,
+                                    _ -> 0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine graph_block_dominates(
+    graph: @ControlGraph,
+    block_id: u64,
+    instr_id: u64
+) -> PrecedesResult {
+    let p_n: u64 = clamp_u64(graph.pos_count, MAX_INSTRS);
+    let b_n: u64 = clamp_u64(graph.block_count, MAX_BLOCKS);
+    let idx: u64 = binary_search_pos(@graph.positions, 0, p_n, instr_id);
+    match idx >= p_n {
+        true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
+        _ -> {
+            let dst: u64 = graph.positions[idx].block_idx;
+            match block_id >= b_n || dst >= b_n {
+                true -> PrecedesResult { status: SCS_OK, value: 0 },
+                _ -> {
+                    let ok: bool = (graph.reachable_mask & bit_for_block(block_id)) != 0 && (graph.reachable_mask & bit_for_block(dst)) != 0 && (graph.dominators[dst] & bit_for_block(block_id)) != 0;
+                    PrecedesResult {
+                        status: SCS_OK,
+                        value: match ok {
+                            true -> 1,
+                            _ -> 0
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// spill_values.rs: reaching-writer dataflow lattice & reload resolution
+// =========================================================================
+
+public machine writer_merge(
+    cur: SpillWriter,
+    incoming: SpillWriter
+) -> SpillWriter {
+    match incoming.tag == WRITER_UNREACHABLE || (cur.tag == incoming.tag && cur.store_id == incoming.store_id) {
+        true -> cur,
+        _ ->
+            match cur.tag == WRITER_UNREACHABLE {
+                true -> incoming,
+                _ -> SpillWriter { tag: WRITER_DIFFERENT, store_id: 0 }
+            }
+    }
+}
+
+machine propagate_to_succs(
+    succs: @[u64; 4],
+    succ_n: u64,
+    block_count: u64,
+    outgoing: SpillWriter,
+    entries: @mutable [SpillWriter; 16],
+    j: u64,
+    changed: bool
+) -> bool
+    requires succ_n <= 4 && block_count <= MAX_BLOCKS && j <= succ_n
+    terminates by succ_n - j
+{
+    transition j < succ_n {
+        true -> {
+            let nxt: u64 = succs[j];
+            let next_changed: bool = match nxt < block_count {
+                true -> {
+                    let prev: SpillWriter = entries[nxt];
+                    let merged: SpillWriter = writer_merge(prev, outgoing);
+                    match merged.tag != prev.tag || merged.store_id != prev.store_id {
+                        true -> {
+                            entries[nxt] = merged;
+                            true
+                        },
+                        _ -> changed
+                    }
+                },
+                _ -> changed
+            };
+            propagate_to_succs(succs, succ_n, block_count, outgoing, entries, j + 1, next_changed)
+        },
+        _ -> changed
+    }
+}
+
+machine spill_flow_pass(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    last_stores: @[u64; 16],
+    entries: @mutable [SpillWriter; 16],
+    i: u64,
+    changed: bool
+) -> bool
+    requires block_count <= MAX_BLOCKS && i <= block_count
+    terminates by block_count - i
+{
+    transition i < block_count {
+        true -> {
+            let ent: SpillWriter = entries[i];
+            let next_changed: bool = match ent.tag == WRITER_UNREACHABLE {
+                true -> changed,
+                _ -> {
+                    let last_id: u64 = last_stores[i];
+                    let outgoing: SpillWriter = match last_id != 0 {
+                        true -> SpillWriter { tag: WRITER_STORE, store_id: last_id },
+                        _ -> ent
+                    };
+                    let b: SelectedBlockInput = blocks[i];
+                    let s_n: u64 = clamp_u64(b.succ_count, 4);
+                    propagate_to_succs(@b.succs, s_n, block_count, outgoing, entries, 0, changed)
+                }
+            };
+            spill_flow_pass(blocks, block_count, last_stores, entries, i + 1, next_changed)
+        },
+        _ -> changed
+    }
+}
+
+machine spill_flow_fixpoint(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    last_stores: @[u64; 16],
+    entries: @mutable [SpillWriter; 16],
+    remaining_passes: u64
+)
+    requires block_count <= MAX_BLOCKS && remaining_passes <= 48
+    terminates by remaining_passes
+{
+    transition remaining_passes > 0 {
+        true ->
+            match spill_flow_pass(blocks, block_count, last_stores, entries, 0, false) {
+                true -> spill_flow_fixpoint(blocks, block_count, last_stores, entries, remaining_passes - 1),
+                _ -> {
+                }
+            },
+        _ -> {
+        }
+    }
+}
+
+public machine compute_spill_entries(
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64,
+    entry: u64,
+    last_stores: @[u64; 16]
+) -> SpillFlowResult {
+    mutable out: SpillFlowResult;
+    let b_n: u64 = clamp_u64(block_count, MAX_BLOCKS);
+    match entry < b_n {
+        true -> {
+            out.entries[entry] = SpillWriter { tag: WRITER_MISSING, store_id: 0 };
+            spill_flow_fixpoint(blocks, b_n, last_stores, @mutable out.entries, 48);
+            out
+        },
+        _ -> out
+    }
+}
+
+machine find_last_store_before(
+    stores: @[BlockStore; 16],
+    n: u64,
+    load_pos: u64,
+    idx: u64,
+    best_id: u64
+) -> u64
+    requires n <= MAX_STORES && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        true ->
+            match stores[idx].position < load_pos {
+                true -> find_last_store_before(stores, n, load_pos, idx + 1, stores[idx].store_id),
+                _ -> best_id
+            },
+        _ -> best_id
+    }
+}
+
+public machine resolve_spill_writer(
+    flow: @SpillFlowResult,
+    block_idx: u64,
+    stores_in_block: @[BlockStore; 16],
+    store_count: u64,
+    load_pos: u64
+) -> ResolvedWriter {
+    match block_idx >= MAX_BLOCKS {
+        true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0 },
+        _ -> {
+            let entry_writer: SpillWriter = flow.entries[block_idx];
+            match entry_writer.tag == WRITER_UNREACHABLE {
+                true -> ResolvedWriter { status: ERR_UNREACHABLE_RELOAD, store_id: 0 },
+                _ -> {
+                    let s_n: u64 = clamp_u64(store_count, MAX_STORES);
+                    let local_store: u64 = find_last_store_before(stores_in_block, s_n, load_pos, 0, 0);
+                    match local_store != 0 {
+                        true -> ResolvedWriter { status: SCS_OK, store_id: local_store },
+                        _ ->
+                            match entry_writer.tag == WRITER_STORE {
+                                true -> ResolvedWriter { status: SCS_OK, store_id: entry_writer.store_id },
+                                _ -> ResolvedWriter { status: ERR_NO_SINGLE_WRITER, store_id: 0 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// cpu_origins.rs & selected.rs: capture & privileged termination check
+// =========================================================================
+
+machine capture_cpu_origins_loop(
+    instrs: @[CpuOriginInstr; 16],
+    n: u64,
+    idx: u64,
+    out: @mutable FunctionCpuOrigins,
+    u_n: u64,
+    c_n: u64,
+    m_n: u64
+)
+    requires n <= MAX_BLOCKS && idx <= n && u_n <= idx && c_n <= idx && m_n <= idx
+    terminates by n - idx
+{
+    transition idx < n {
+        true -> {
+            let cur: CpuOriginInstr = instrs[idx];
+            match cur.kind == KIND_INDIRECT_CALL {
+                true -> {
+                    out.indirect_call_ids[c_n] = cur.instr_id;
+                    out.indirect_call_count = c_n + 1;
+                    capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n, c_n + 1, m_n)
+                },
+                _ ->
+                    match cur.kind == KIND_INT_ENABLE {
+                        true -> {
+                            out.unmask_ids[u_n] = cur.instr_id;
+                            out.unmask_kinds[u_n] = UNMASK_ENABLE;
+                            out.unmask_count = u_n + 1;
+                            capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n + 1, c_n, m_n)
+                        },
+                        _ ->
+                            match cur.kind == KIND_RESTORE_FLAGS_OR_PRIV_EXIT {
+                                true -> {
+                                    out.unmask_ids[u_n] = cur.instr_id;
+                                    out.unmask_kinds[u_n] = UNMASK_RESTORE_UNKNOWN_FLAGS;
+                                    out.unmask_count = u_n + 1;
+                                    capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n + 1, c_n, m_n)
+                                },
+                                _ ->
+                                    match cur.kind == KIND_MSR_READ || cur.kind == KIND_MSR_WRITE {
+                                        true -> {
+                                            out.msr_ids[m_n] = cur.instr_id;
+                                            out.msr_access[m_n] = match cur.kind == KIND_MSR_READ {
+                                                true -> MSR_READ,
+                                                _ -> MSR_WRITE
+                                            };
+                                            out.msr_count = m_n + 1;
+                                            capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n, c_n, m_n + 1)
+                                        },
+                                        _ -> capture_cpu_origins_loop(instrs, n, idx + 1, out, u_n, c_n, m_n)
+                                    }
+                            }
+                    }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine capture_function_cpu_origins(
+    instrs: @[CpuOriginInstr; 16],
+    count: u64
+) -> FunctionCpuOrigins {
+    mutable out: FunctionCpuOrigins;
+    let n: u64 = clamp_u64(count, MAX_BLOCKS);
+    capture_cpu_origins_loop(instrs, n, 0, @mutable out, 0, 0, 0);
+    out
+}
+
+machine verify_priv_term_blocks(
+    blocks: @[SelectedBlockInput; 16],
+    n: u64,
+    expected_trap_kind: u64,
+    idx: u64
+) -> u64
+    requires n <= MAX_BLOCKS && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        true -> {
+            let b: SelectedBlockInput = blocks[idx];
+            match b.has_body_privileged_crash != 0 {
+                true -> ERR_PRIV_NON_TERMINATOR_STOP,
+                _ -> {
+                    let bad_trap: bool = (b.has_trap_terminator == 1 && b.terminator_kind != expected_trap_kind) || (b.has_trap_terminator == 0
+                        && b.terminator_kind == KIND_PRIVILEGED_CRASH);
+                    match bad_trap {
+                        true -> ERR_PRIV_TRAP_KIND_MISMATCH,
+                        _ -> verify_priv_term_blocks(blocks, n, expected_trap_kind, idx + 1)
+                    }
+                }
+            }
+        },
+        _ -> SCS_OK
+    }
+}
+
+public machine verify_privileged_termination(
+    has_execution: u64,
+    exec_psi: u64,
+    exec_target: u64,
+    exec_machine: u64,
+    has_bootstrap_assumption: u64,
+    selected_psi: u64,
+    selected_target: u64,
+    selected_entry: u64,
+    blocks: @[SelectedBlockInput; 16],
+    block_count: u64
+) -> u64 {
+    match has_execution == 1 && (exec_psi != selected_psi || exec_target != selected_target || exec_machine != selected_entry || has_bootstrap_assumption == 0) {
+        true -> ERR_PRIV_DOMAIN_MISMATCH,
+        _ -> {
+            let expected: u64 = match has_execution == 1 {
+                true -> KIND_PRIVILEGED_CRASH,
+                _ -> KIND_CRASH
+            };
+            let n: u64 = clamp_u64(block_count, MAX_BLOCKS);
+            verify_priv_term_blocks(blocks, n, expected, 0)
+        }
+    }
+}

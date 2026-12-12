@@ -1,0 +1,139 @@
+use selected_control_and_spills.omg as scs;
+
+public trait SelectedControlAndSpillsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_control_graph_dominators_and_precedes()
+    satisfies SelectedControlAndSpillsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Diamond CFG: 0 -> {1, 2}, 1 -> {3}, 2 -> {3}, plus unreachable block 4 -> {3}.
+    mutable blocks: [|scs|::SelectedBlockInput; 16];
+    blocks[0].block_id = 0;
+    blocks[0].succ_count = 2;
+    blocks[0].succs[0] = 1;
+    blocks[0].succs[1] = 2;
+
+    blocks[1].block_id = 1;
+    blocks[1].succ_count = 1;
+    blocks[1].succs[0] = 3;
+
+    blocks[2].block_id = 2;
+    blocks[2].succ_count = 1;
+    blocks[2].succs[0] = 3;
+
+    blocks[3].block_id = 3;
+    blocks[3].succ_count = 0;
+
+    blocks[4].block_id = 4;
+    blocks[4].succ_count = 1;
+    blocks[4].succs[0] = 3;
+
+    // Out-of-order instruction IDs to exercise guarded insertion sort + binary search.
+    mutable pos: [|scs|::InstrPos; 32];
+    pos[0] = |scs|::InstrPos { instr_id: 40, block_idx: 3, pos_idx: 0 };
+    pos[1] = |scs|::InstrPos { instr_id: 10, block_idx: 0, pos_idx: 0 };
+    pos[2] = |scs|::InstrPos { instr_id: 11, block_idx: 0, pos_idx: 1 };
+    pos[3] = |scs|::InstrPos { instr_id: 20, block_idx: 1, pos_idx: 0 };
+    pos[4] = |scs|::InstrPos { instr_id: 50, block_idx: 4, pos_idx: 0 };
+
+    let g: |scs|::ControlGraph = |scs|::build_control_graph(@blocks, 5, 0, @pos, 5);
+    require_true(g.status == |scs|::SCS_OK);
+    // Same-block ordering: 10 precedes 11, 11 does not precede 10.
+    require_true(|scs|::graph_precedes(@g, 10, 11).value == 1);
+    require_true(|scs|::graph_precedes(@g, 11, 10).value == 0);
+    // Entry block 0 dominates join block 3, so 10 precedes 40.
+    require_true(|scs|::graph_precedes(@g, 10, 40).value == 1);
+    // Branch block 1 does NOT dominate join block 3, so 20 does not precede 40.
+    require_true(|scs|::graph_precedes(@g, 20, 40).value == 0);
+    // Unreachable block 4 instruction 50 does not precede 40.
+    require_true(|scs|::graph_precedes(@g, 50, 40).value == 0);
+    require_true(|scs|::graph_block_dominates(@g, 0, 40).value == 1);
+    require_true(|scs|::graph_block_dominates(@g, 1, 40).value == 0);
+}
+
+public machine test_spill_flow_cpu_origins_and_privileged_termination()
+    satisfies SelectedControlAndSpillsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Loop CFG: 0 -> {1}, 1 -> {2, 3}, 2 -> {1}, 3 -> {}.
+    mutable blocks: [|scs|::SelectedBlockInput; 16];
+    blocks[0].block_id = 0;
+    blocks[0].succ_count = 1;
+    blocks[0].succs[0] = 1;
+    blocks[1].block_id = 1;
+    blocks[1].succ_count = 2;
+    blocks[1].succs[0] = 2;
+    blocks[1].succs[1] = 3;
+    blocks[2].block_id = 2;
+    blocks[2].succ_count = 1;
+    blocks[2].succs[0] = 1;
+    blocks[3].block_id = 3;
+    blocks[3].succ_count = 0;
+
+    // 1. Initialized in block 0 (store 10) reaches straight-line and loop reads.
+    mutable last_stores: [u64; 16];
+    last_stores[0] = 10;
+    let f1: |scs|::SpillFlowResult = |scs|::compute_spill_entries(@blocks, 4, 0, @last_stores);
+    require_true(f1.entries[0].tag == |scs|::WRITER_MISSING);
+    require_true(f1.entries[1].tag == |scs|::WRITER_STORE && f1.entries[1].store_id == 10);
+    require_true(f1.entries[3].tag == |scs|::WRITER_STORE && f1.entries[3].store_id == 10);
+
+    mutable empty_stores: [|scs|::BlockStore; 16];
+    let rw1: |scs|::ResolvedWriter = |scs|::resolve_spill_writer(@f1, 3, @empty_stores, 0, 5);
+    require_true(rw1.status == |scs|::SCS_OK && rw1.store_id == 10);
+
+    // 2. Backedge-only store in block 2 (store 10) yields WRITER_DIFFERENT at loop header 1 and exit 3.
+    last_stores[0] = 0;
+    last_stores[2] = 10;
+    let f2: |scs|::SpillFlowResult = |scs|::compute_spill_entries(@blocks, 4, 0, @last_stores);
+    require_true(f2.entries[1].tag == |scs|::WRITER_DIFFERENT);
+    require_true(f2.entries[3].tag == |scs|::WRITER_DIFFERENT);
+    let rw2: |scs|::ResolvedWriter = |scs|::resolve_spill_writer(@f2, 3, @empty_stores, 0, 5);
+    require_true(rw2.status == |scs|::ERR_NO_SINGLE_WRITER);
+
+    // 3. CPU origin capture.
+    mutable cinstrs: [|scs|::CpuOriginInstr; 16];
+    cinstrs[0] = |scs|::CpuOriginInstr { instr_id: 1, kind: |scs|::KIND_INDIRECT_CALL };
+    cinstrs[1] = |scs|::CpuOriginInstr { instr_id: 2, kind: |scs|::KIND_INT_ENABLE };
+    cinstrs[2] = |scs|::CpuOriginInstr { instr_id: 3, kind: |scs|::KIND_MSR_READ };
+    cinstrs[3] = |scs|::CpuOriginInstr { instr_id: 4, kind: |scs|::KIND_MSR_WRITE };
+    let origins: |scs|::FunctionCpuOrigins = |scs|::capture_function_cpu_origins(@cinstrs, 4);
+    require_true(origins.indirect_call_count == 1 && origins.indirect_call_ids[0] == 1);
+    require_true(origins.unmask_count == 1 && origins.unmask_kinds[0] == |scs|::UNMASK_ENABLE);
+    require_true(origins.msr_count == 2 && origins.msr_access[0] == |scs|::MSR_READ && origins.msr_access[1] == |scs|::MSR_WRITE);
+
+    // 4. Privileged termination check.
+    blocks[3].has_trap_terminator = 1;
+    blocks[3].terminator_kind = |scs|::KIND_PRIVILEGED_CRASH;
+    require_true(|scs|::verify_privileged_termination(1, 7, 1, 9, 1, 7, 1, 9, @blocks, 4) == |scs|::SCS_OK);
+    require_true(|scs|::verify_privileged_termination(0, 0, 0, 0, 0, 7, 1, 9, @blocks, 4) == |scs|::ERR_PRIV_TRAP_KIND_MISMATCH);
+    require_true(|scs|::verify_privileged_termination(1, 8, 1, 9, 1, 7, 1, 9, @blocks, 4) == |scs|::ERR_PRIV_DOMAIN_MISMATCH);
+}
