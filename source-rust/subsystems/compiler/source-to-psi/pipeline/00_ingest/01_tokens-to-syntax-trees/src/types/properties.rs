@@ -5,18 +5,23 @@ use tokens::PunctuationKind;
 pub(crate) fn parse_property_brackets<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, DataProperties> {
-    let mut properties = DataProperties::default();
-    let mut declared_multiplicity: Option<&'static str> = None;
     if !input.at_punctuation(PunctuationKind::LeftBracket) {
-        return Ok((properties, input));
+        return Ok((DataProperties::default(), input));
     }
 
+    let mut properties = DataProperties::default();
+    let mut declared_multiplicity: Option<&'static str> = None;
     let mut input = input.take_punctuation(PunctuationKind::LeftBracket, "[")?;
     while !input.at_punctuation(PunctuationKind::RightBracket) {
         let (name, next) = input.take_identifier()?;
-        match name.as_str(&input) {
-            spelling @ ("copy" | "linear") => {
-                let spelling = if spelling == "copy" { "copy" } else { "linear" };
+        let property_name = name.as_str(&input);
+        match property_name {
+            "copy" | "linear" => {
+                let (spelling, multiplicity) = if property_name == "copy" {
+                    ("copy", language_core::Multiplicity::Unrestricted)
+                } else {
+                    ("linear", language_core::Multiplicity::Linear)
+                };
                 if let Some(previous) = declared_multiplicity {
                     let message = if previous == spelling {
                         format!("duplicate type property `{spelling}`")
@@ -29,11 +34,7 @@ pub(crate) fn parse_property_brackets<'tokens, 'source>(
                     return Err(next.error_here(message));
                 }
                 declared_multiplicity = Some(spelling);
-                properties.multiplicity = if spelling == "copy" {
-                    language_core::Multiplicity::Unrestricted
-                } else {
-                    language_core::Multiplicity::Linear
-                };
+                properties.multiplicity = multiplicity;
                 input = next;
             }
             "zero_init" => {

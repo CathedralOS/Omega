@@ -277,36 +277,34 @@ fn finish_generic_arguments<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Step> {
     let input = input.take_punctuation(PunctuationKind::Greater, ">")?;
-    let argument_count = arguments.len();
-    let first_argument = arguments
-        .first()
-        .copied()
-        .unwrap_or_else(TypeReferenceHandle::invalid);
-    let arguments = syntax_trees
-        .type_references
-        .insert_type_reference_handles(arguments);
-    let type_reference = if base_name.as_str(syntax_trees) == "Join" {
-        return Err(input.error_here(
-            "`Join<T>` is retired: task activation returns a linear `Task<T>`; \
-             settle it with `finish()` or transfer it to another owner",
-        ));
-    } else if base_name.as_str(syntax_trees) == "Slice"
-        && lifetime_arguments.is_empty()
-        && argument_count == 1
-    {
-        syntax_trees
+    let type_reference = match base_name.as_str(syntax_trees) {
+        "Join" => {
+            return Err(input.error_here(
+                "`Join<T>` is retired: task activation returns a linear `Task<T>`; \
+                 settle it with `finish()` or transfer it to another owner",
+            ));
+        }
+        "Slice" if lifetime_arguments.is_empty() && arguments.len() == 1 => syntax_trees
             .type_references
             .insert(TypeReferenceNode::Slice {
-                element_type: first_argument,
-            })
-    } else {
-        syntax_trees
-            .type_references
-            .insert(TypeReferenceNode::Generic {
-                base_name,
-                lifetime_arguments,
-                arguments,
-            })
+                element_type: arguments[0],
+            }),
+        _ => {
+            let arguments = if arguments.is_empty() {
+                HandleSpan::empty()
+            } else {
+                syntax_trees
+                    .type_references
+                    .insert_type_reference_handles(arguments)
+            };
+            syntax_trees
+                .type_references
+                .insert(TypeReferenceNode::Generic {
+                    base_name,
+                    lifetime_arguments,
+                    arguments,
+                })
+        }
     };
     finish_named_type(type_reference, input, position)
 }
@@ -375,18 +373,27 @@ fn run_type_parser<'tokens, 'source>(
                 }
 
                 let authored = input;
-                let checkpoint = syntax_trees.append_checkpoint();
                 let (base_name, rest) = parse_static_name(input)?;
-                input = rest;
-                frames.push(TypeFrame::NamedPostCheck {
-                    authored,
-                    checkpoint,
-                    position,
-                });
-                step = Step::NamedType {
-                    base_name,
-                    position,
-                };
+                if rest.at_punctuation(PunctuationKind::Less) {
+                    let checkpoint = syntax_trees.append_checkpoint();
+                    frames.push(TypeFrame::NamedPostCheck {
+                        authored,
+                        checkpoint,
+                        position,
+                    });
+                    input = rest.take_punctuation(PunctuationKind::Less, "<")?;
+                    step = Step::NextGenericArg {
+                        base_name,
+                        position,
+                        lifetime_arguments: Vec::new(),
+                        arguments: Vec::new(),
+                    };
+                } else {
+                    let type_reference = syntax_trees.type_references.insert_named(base_name);
+                    let (next_step, rest) = finish_named_type(type_reference, rest, position)?;
+                    input = rest;
+                    step = next_step;
+                }
             }
             Step::NamedType {
                 base_name,
@@ -523,26 +530,51 @@ fn run_type_parser<'tokens, 'source>(
                     input = rest;
                     step = Step::Unwind(handle);
                 } else if input.at_path_head() {
-                    let checkpoint = syntax_trees.append_checkpoint();
-                    let const_expression = parse_static_argument_expression(syntax_trees, input)?;
-                    if let Some((expression, expression_rest)) = const_expression
-                        && !matches!(
-                            syntax_trees.expressions.expression(expression),
-                            ExpressionNode::Name { .. }
-                        )
-                        && (expression_rest.at_punctuation(PunctuationKind::Comma)
-                            || expression_rest.at_punctuation(PunctuationKind::Greater))
-                    {
-                        let handle = syntax_trees
-                            .type_references
-                            .insert(TypeReferenceNode::ConstExpression(expression));
-                        input = expression_rest;
-                        step = Step::Unwind(handle);
-                    } else {
-                        syntax_trees.rewind_appended(checkpoint);
-                        step = Step::EnterType {
-                            position: TypePosition::Ordinary,
-                        };
+                    let (first, after_first) = input.take_path_head()?;
+                    match after_first.first_punctuation() {
+                        Some(PunctuationKind::Comma | PunctuationKind::Greater) => {
+                            if first.as_str(&after_first) == "dyn" {
+                                return Err(input.error_here(
+                                    "`dyn` types are retired; use machine values and `some` packages",
+                                ));
+                            }
+                            let _ = input.deepen()?;
+                            let handle = syntax_trees.type_references.insert_named(first);
+                            input = after_first;
+                            step = Step::Unwind(handle);
+                        }
+                        Some(PunctuationKind::Less) => {
+                            step = Step::EnterType {
+                                position: TypePosition::Ordinary,
+                            };
+                        }
+                        _ if after_first.at_contextual("in") => {
+                            step = Step::EnterType {
+                                position: TypePosition::Ordinary,
+                            };
+                        }
+                        _ => {
+                            let checkpoint = syntax_trees.append_checkpoint();
+                            let const_expression =
+                                parse_static_argument_expression(syntax_trees, input)?;
+                            if let Some((expression, expression_rest)) = const_expression
+                                && !matches!(
+                                    syntax_trees.expressions.expression(expression),
+                                    ExpressionNode::Name { .. }
+                                )
+                            {
+                                let handle = syntax_trees
+                                    .type_references
+                                    .insert(TypeReferenceNode::ConstExpression(expression));
+                                input = expression_rest;
+                                step = Step::Unwind(handle);
+                            } else {
+                                syntax_trees.rewind_appended(checkpoint);
+                                step = Step::EnterType {
+                                    position: TypePosition::Ordinary,
+                                };
+                            }
+                        }
                     }
                 } else {
                     step = Step::EnterType {
