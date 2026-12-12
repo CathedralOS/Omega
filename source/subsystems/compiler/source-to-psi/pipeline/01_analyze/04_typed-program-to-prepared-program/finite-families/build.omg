@@ -1,0 +1,8 @@
+use finite_families_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_finite_families" };
+    _ = builder.tests.group::<|finite_families_test|::Stage04FiniteFamiliesTests::run>();
+}

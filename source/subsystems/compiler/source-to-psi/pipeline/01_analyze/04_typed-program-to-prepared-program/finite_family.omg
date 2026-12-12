@@ -11,9 +11,7 @@ public machine prepare_unsigned_roster(
     clause: |tables|::ContractSpan,
     binder: |tables|::GenericParam,
     roster: @mutable |family|::FiniteFamilyRoster
-)
-    terminates?
-{
+) {
     roster.count = 0;
     let bit_width: u64 = |psi|::int_bit_width(binder.const_ty_id);
     let span_start: u64 = clause.start;
@@ -44,8 +42,8 @@ machine collect_rows(
     row_index: u64,
     roster: @mutable |family|::FiniteFamilyRoster
 )
-    requires span_start <= source.length, span_length <= source.length - span_start
-    terminates?
+    requires span_start <= source.length, span_length <= source.length - span_start, row_index <= 31
+    terminates by 31 - row_index
 {
     transition token_index < 124 && token_index + 2 <= tokens.count && row_index < 31 {
         true -> {
@@ -94,9 +92,7 @@ machine collect_rows(
 machine unsigned_suffix_matches(
     suffix: u8,
     carrier: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         suffix == |lex|::INT_SUF_NONE -> true,
         suffix == |lex|::INT_SUF_U8 -> (carrier == |psi|::TY_U8),
