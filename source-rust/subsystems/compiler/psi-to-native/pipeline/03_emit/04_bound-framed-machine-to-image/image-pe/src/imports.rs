@@ -238,12 +238,19 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
         first_import: usize,
         last_import: usize,
         member_count: usize,
+        ilt_offset: usize,
+        dll_name_offset: usize,
     }
     let mut libraries: Vec<LibraryGroup<'_>> = Vec::new();
     let mut next_in_library = vec![usize::MAX; imports.len()];
     for (import_index, import) in imports.iter().enumerate() {
         let library = import.library.as_slice();
-        if let Some(group) = libraries.iter_mut().find(|group| group.name == library) {
+        let existing = if let Some(last) = libraries.last_mut().filter(|g| g.name == library) {
+            Some(last)
+        } else {
+            libraries.iter_mut().find(|group| group.name == library)
+        };
+        if let Some(group) = existing {
             next_in_library[group.last_import] = import_index;
             group.last_import = import_index;
             group.member_count += 1;
@@ -253,34 +260,34 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
                 first_import: import_index,
                 last_import: import_index,
                 member_count: 1,
+                ilt_offset: 0,
+                dll_name_offset: 0,
             });
         }
     }
 
     let descriptor_table_size = (libraries.len() + 1) * 20;
-    let mut ilt_offsets = Vec::with_capacity(libraries.len());
     // PE32+ lookup and address tables hold 8-byte entries. Twenty-byte
     // descriptors leave an odd library count 4 bytes short, and an AArch64
     // thunk can only load an 8-byte-aligned IAT slot.
     let ilt_region_offset = align_to(descriptor_table_size, 8);
     let mut cursor = ilt_region_offset;
-    for group in &libraries {
-        ilt_offsets.push(cursor);
+    for group in &mut libraries {
+        group.ilt_offset = cursor;
         cursor += (group.member_count + 1) * 8;
     }
     let iat_region_offset = cursor;
     let iat_region_size = iat_region_offset - ilt_region_offset;
     cursor += iat_region_size;
-    let mut dll_name_offsets = Vec::with_capacity(libraries.len());
-    for group in &libraries {
-        dll_name_offsets.push(cursor);
+    for group in &mut libraries {
+        group.dll_name_offset = cursor;
         cursor += group.name.len() + 1;
     }
     cursor = align_to(cursor, 2);
-    let mut hint_name_offsets = vec![None; imports.len()];
+    let mut hint_name_offsets = vec![usize::MAX; imports.len()];
     for (import_index, import) in imports.iter().enumerate() {
         if let PeImportLookup::ByName(export) = &import.lookup {
-            hint_name_offsets[import_index] = Some(cursor);
+            hint_name_offsets[import_index] = cursor;
             cursor = align_to(cursor + 2 + export.len() + 1, 2);
         }
     }
@@ -290,16 +297,16 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
     let mut iat_table_offsets = vec![0usize; imports.len()];
     for (library_index, group) in libraries.iter().enumerate() {
         let descriptor_offset = library_index * 20;
-        let ilt_base = ilt_offsets[library_index];
+        let ilt_base = group.ilt_offset;
         let iat_base = ilt_base + iat_region_size;
         let ilt_rva = rdata_rva + ilt_base as u32;
         let iat_rva = rdata_rva + iat_base as u32;
-        let dll_name_rva = rdata_rva + dll_name_offsets[library_index] as u32;
+        let dll_name_rva = rdata_rva + group.dll_name_offset as u32;
         write_u32_at(&mut bytes, descriptor_offset, ilt_rva);
         write_u32_at(&mut bytes, descriptor_offset + 12, dll_name_rva);
         write_u32_at(&mut bytes, descriptor_offset + 16, iat_rva);
 
-        let name_offset = dll_name_offsets[library_index];
+        let name_offset = group.dll_name_offset;
         bytes[name_offset..name_offset + group.name.len()].copy_from_slice(group.name);
 
         let mut import_index = group.first_import;
@@ -309,8 +316,10 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
                 &imports[import_index].lookup,
                 hint_name_offsets[import_index],
             ) {
-                (PeImportLookup::ByName(_), Some(offset)) => u64::from(rdata_rva + offset as u32),
-                (PeImportLookup::ByOrdinal(ordinal), None) => {
+                (PeImportLookup::ByName(_), offset) if offset != usize::MAX => {
+                    u64::from(rdata_rva + offset as u32)
+                }
+                (PeImportLookup::ByOrdinal(ordinal), usize::MAX) => {
                     IMAGE_ORDINAL_FLAG64 | u64::from(*ordinal)
                 }
                 _ => unreachable!("PE import lookup layout must match its retained case"),
@@ -325,11 +334,13 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
     }
 
     for (index, import) in imports.iter().enumerate() {
-        let (PeImportLookup::ByName(export), Some(name_offset)) =
-            (&import.lookup, hint_name_offsets[index])
-        else {
+        let PeImportLookup::ByName(export) = &import.lookup else {
             continue;
         };
+        let name_offset = hint_name_offsets[index];
+        if name_offset == usize::MAX {
+            continue;
+        }
         write_u16_at(&mut bytes, name_offset, 0);
         let symbol_start = name_offset + 2;
         bytes[symbol_start..symbol_start + export.len()].copy_from_slice(export);
