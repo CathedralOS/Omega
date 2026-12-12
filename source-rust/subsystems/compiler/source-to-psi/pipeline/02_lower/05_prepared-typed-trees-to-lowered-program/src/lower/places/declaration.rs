@@ -783,27 +783,29 @@ pub(crate) fn declare<'a, 'b>(
             }
         }
     }
-    for declaration in &mut structural_types {
-        let (fields, cases): (
-            &mut [StructuralFieldDeclaration],
-            &mut [StructuralCaseDeclaration],
-        ) = match &mut declaration.shape {
-            StructuralTypeShape::Record { fields, .. } => (fields, &mut []),
-            StructuralTypeShape::Sum { cases } => (&mut [], cases),
-            StructuralTypeShape::Mixed { fields, cases, .. } => (fields, cases),
-            _ => continue,
-        };
-        for field in fields
-            .iter_mut()
-            .chain(cases.iter_mut().flat_map(|case| &mut case.fields))
-        {
-            if field.inline_carrier.is_none()
-                && let StructuralFieldType::Scalar(scalar) = field.field_type
+    if !primitive_carriers.is_empty() {
+        for declaration in &mut structural_types {
+            let (fields, cases): (
+                &mut [StructuralFieldDeclaration],
+                &mut [StructuralCaseDeclaration],
+            ) = match &mut declaration.shape {
+                StructuralTypeShape::Record { fields, .. } => (fields, &mut []),
+                StructuralTypeShape::Sum { cases } => (&mut [], cases),
+                StructuralTypeShape::Mixed { fields, cases, .. } => (fields, cases),
+                _ => continue,
+            };
+            for field in fields
+                .iter_mut()
+                .chain(cases.iter_mut().flat_map(|case| &mut case.fields))
             {
-                field.inline_carrier = primitive_carriers
-                    .binary_search_by_key(&scalar, |(existing, _)| *existing)
-                    .ok()
-                    .map(|index| primitive_carriers[index].1);
+                if field.inline_carrier.is_none()
+                    && let StructuralFieldType::Scalar(scalar) = field.field_type
+                {
+                    field.inline_carrier = primitive_carriers
+                        .binary_search_by_key(&scalar, |(existing, _)| *existing)
+                        .ok()
+                        .map(|index| primitive_carriers[index].1);
+                }
             }
         }
     }
@@ -1239,8 +1241,12 @@ impl Records<'_> {
             machine,
             &mut memberships,
         )?;
-        memberships.1.sort_unstable();
-        memberships.1.dedup();
+        if memberships.1.len() > 1 {
+            if !memberships.1.is_sorted() {
+                memberships.1.sort_unstable();
+            }
+            memberships.1.dedup();
+        }
         Ok(memberships)
     }
 

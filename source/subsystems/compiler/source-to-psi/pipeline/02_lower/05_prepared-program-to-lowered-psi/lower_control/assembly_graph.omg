@@ -904,3 +904,108 @@ public machine plan_block_params(
     let written_outer: u64 = collect_written_outer_step(0u64, count, scratch_mask, outer_scalar_mask, blocks, reachable, 0u64);
     plan_params_step(0u64, count, scratch_mask, immutable_param_mask, written_outer, blocks, reachable, in_init, out_param_masks)
 }
+
+public data CaseGroupingSummary [copy] {
+    unique_count: u64;
+    all_distinct_fast_path: bool;
+}
+
+machine u64_slice_contains_loop(
+    items: @[u64],
+    count: u64,
+    target: u64,
+    pos: u64
+) -> bool
+    requires count <= items.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> false,
+        false ->
+            match items[pos] == target {
+                true -> true,
+                false -> u64_slice_contains_loop(items, count, target, pos + 1u64)
+            }
+    }
+}
+
+machine collect_unique_cases_loop(
+    arm_cases: @[u64],
+    arm_count: u64,
+    pos: u64,
+    out_cases: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires arm_count <= arm_cases.length
+    requires pos <= arm_count
+    requires out_len <= out_cases.length
+    ensures result <= out_cases.length
+    terminates by arm_count - pos
+{
+    match pos == arm_count {
+        true -> out_len,
+        false -> {
+            let c: u64 = arm_cases[pos];
+            match u64_slice_contains_loop(@out_cases[..], out_len, c, 0u64) {
+                true -> collect_unique_cases_loop(arm_cases, arm_count, pos + 1u64, out_cases, out_len),
+                false ->
+                    match out_len < out_cases.length {
+                        true -> {
+                            out_cases[out_len] = c;
+                            collect_unique_cases_loop(arm_cases, arm_count, pos + 1u64, out_cases, out_len + 1u64)
+                        },
+                        false -> out_len
+                    }
+            }
+        }
+    }
+}
+
+// Preserves source-order unique sum case selection and flags whether all arms
+// are distinct (allowing `case_decisions` to skip binary search grouping).
+public machine group_distinct_case_arms(
+    arm_cases: @[u64],
+    arm_count: u64,
+    out_cases: @mutable [u64]
+) -> CaseGroupingSummary
+    requires arm_count <= arm_cases.length
+    requires arm_count <= out_cases.length
+{
+    let unique_count: u64 = collect_unique_cases_loop(arm_cases, arm_count, 0u64, out_cases, 0u64);
+    CaseGroupingSummary {
+        unique_count: unique_count,
+        all_distinct_fast_path: unique_count == arm_count
+    }
+}
+
+// Reads `(block_idx, bit)` from a flattened `count * word_count` scratch bitset,
+// short-circuiting immediately when `word_count == 0`.
+public machine flat_scratch_bit_is_set(
+    in_init: @[u64],
+    word_count: u64,
+    block_idx: u64,
+    bit: u64
+) -> bool {
+    match word_count == 0u64 || word_count > 65536u64 || block_idx > 65536u64 {
+        true -> false,
+        false -> {
+            let word_offset: u64 = bit / 64u64;
+            match word_offset < word_count {
+                false -> false,
+                true -> {
+                    let base: u64 = block_idx * word_count;
+                    let idx: u64 = base + word_offset;
+                    match idx < in_init.length {
+                        false -> false,
+                        true -> {
+                            let shift: u64 = bit % 64u64;
+                            let mask: u64 = 1u64 << (shift as u8);
+                            (in_init[idx] & mask) != 0u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

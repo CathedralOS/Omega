@@ -171,83 +171,98 @@ impl Lowering<'_> {
 
         // 2. Must-initialization dataflow for scratch slots across reachable blocks.
         let mut sorted_scratch: Vec<usize> = scratch_slots.to_vec();
-        sorted_scratch.sort_unstable();
-        sorted_scratch.dedup();
+        if sorted_scratch.len() > 1 {
+            if !sorted_scratch.is_sorted() {
+                sorted_scratch.sort_unstable();
+            }
+            sorted_scratch.dedup();
+        }
         let word_count = sorted_scratch.len().div_ceil(64);
         let scratch_index = |slot: usize| sorted_scratch.binary_search(&slot).ok();
-        let mut all_scratch = vec![0u64; word_count];
-        for bit in 0..sorted_scratch.len() {
-            all_scratch[bit / 64] |= 1u64 << (bit % 64);
-        }
-        let mut block_gen = vec![vec![0u64; word_count]; count];
-        let mut block_kill = vec![vec![0u64; word_count]; count];
-        for (index, block) in blocks.iter().enumerate() {
-            if !reachable[index] {
-                continue;
+        let mut in_init = vec![0u64; count * word_count];
+        if word_count > 0 {
+            let mut all_scratch = vec![0u64; word_count];
+            for bit in 0..sorted_scratch.len() {
+                all_scratch[bit / 64] |= 1u64 << (bit % 64);
             }
-            for statement in &block.statements {
-                match statement {
-                    Statement::Bind { slot, .. } => {
-                        if let Some(bit) = scratch_index(*slot) {
-                            let mask = 1u64 << (bit % 64);
-                            block_gen[index][bit / 64] |= mask;
-                            block_kill[index][bit / 64] &= !mask;
-                        }
-                    }
-                    Statement::AssemblyRegister { slot } => {
-                        if let Some(bit) = scratch_index(*slot) {
-                            let mask = 1u64 << (bit % 64);
-                            block_kill[index][bit / 64] |= mask;
-                            block_gen[index][bit / 64] &= !mask;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let mut in_init = vec![vec![0u64; word_count]; count];
-        let mut out_init = vec![vec![0u64; word_count]; count];
-        for index in 1..count {
-            if reachable[index] {
-                in_init[index].copy_from_slice(&all_scratch);
-            }
-        }
-        for index in 0..count {
-            if reachable[index] {
-                for word in 0..word_count {
-                    out_init[index][word] =
-                        (in_init[index][word] & !block_kill[index][word]) | block_gen[index][word];
-                }
-            }
-        }
-        let mut next_in = vec![0u64; word_count];
-        loop {
-            let mut changed = false;
-            for index in 1..count {
+            let mut block_gen = vec![0u64; count * word_count];
+            let mut block_kill = vec![0u64; count * word_count];
+            for (index, block) in blocks.iter().enumerate() {
                 if !reachable[index] {
                     continue;
                 }
-                let mut preds = predecessors[index].iter().copied();
-                match preds.next() {
-                    Some(first) => next_in.copy_from_slice(&out_init[first]),
-                    None => next_in.fill(0),
-                }
-                for pred in preds {
-                    for word in 0..word_count {
-                        next_in[word] &= out_init[pred][word];
+                let base = index * word_count;
+                for statement in &block.statements {
+                    match statement {
+                        Statement::Bind { slot, .. } => {
+                            if let Some(bit) = scratch_index(*slot) {
+                                let mask = 1u64 << (bit % 64);
+                                block_gen[base + bit / 64] |= mask;
+                                block_kill[base + bit / 64] &= !mask;
+                            }
+                        }
+                        Statement::AssemblyRegister { slot } => {
+                            if let Some(bit) = scratch_index(*slot) {
+                                let mask = 1u64 << (bit % 64);
+                                block_kill[base + bit / 64] |= mask;
+                                block_gen[base + bit / 64] &= !mask;
+                            }
+                        }
+                        _ => {}
                     }
-                }
-                if next_in != in_init[index] {
-                    in_init[index].copy_from_slice(&next_in);
-                    for word in 0..word_count {
-                        out_init[index][word] = (in_init[index][word] & !block_kill[index][word])
-                            | block_gen[index][word];
-                    }
-                    changed = true;
                 }
             }
-            if !changed {
-                break;
+            let mut out_init = vec![0u64; count * word_count];
+            for (index, &is_reachable) in reachable.iter().enumerate().take(count).skip(1) {
+                if is_reachable {
+                    let base = index * word_count;
+                    in_init[base..base + word_count].copy_from_slice(&all_scratch);
+                }
+            }
+            for (index, &is_reachable) in reachable.iter().enumerate().take(count) {
+                if is_reachable {
+                    let base = index * word_count;
+                    for word in 0..word_count {
+                        out_init[base + word] = (in_init[base + word] & !block_kill[base + word])
+                            | block_gen[base + word];
+                    }
+                }
+            }
+            let mut next_in = vec![0u64; word_count];
+            loop {
+                let mut changed = false;
+                for index in 1..count {
+                    if !reachable[index] {
+                        continue;
+                    }
+                    let mut preds = predecessors[index].iter().copied();
+                    match preds.next() {
+                        Some(first) => {
+                            let pred_base = first * word_count;
+                            next_in.copy_from_slice(&out_init[pred_base..pred_base + word_count]);
+                        }
+                        None => next_in.fill(0),
+                    }
+                    for pred in preds {
+                        let pred_base = pred * word_count;
+                        for word in 0..word_count {
+                            next_in[word] &= out_init[pred_base + word];
+                        }
+                    }
+                    let base = index * word_count;
+                    if next_in.as_slice() != &in_init[base..base + word_count] {
+                        in_init[base..base + word_count].copy_from_slice(&next_in);
+                        for word in 0..word_count {
+                            out_init[base + word] = (in_init[base + word]
+                                & !block_kill[base + word])
+                                | block_gen[base + word];
+                        }
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
             }
         }
 
@@ -284,8 +299,9 @@ impl Lowering<'_> {
             block_ids[index] = Some(block_id);
 
             let mut param_slots = written_outer_scalars.clone();
+            let base = index * word_count;
             for (bit, &slot) in sorted_scratch.iter().enumerate() {
-                if (in_init[index][bit / 64] & (1u64 << (bit % 64))) != 0
+                if (in_init[base + bit / 64] & (1u64 << (bit % 64))) != 0
                     && !param_slots.contains(&slot)
                 {
                     param_slots.push(slot);
@@ -331,7 +347,7 @@ impl Lowering<'_> {
                 && !param_slots.contains(&slot)
             {
                 if let Some(bit) = scratch_index(slot)
-                    && (in_init[index][bit / 64] & (1u64 << (bit % 64))) == 0
+                    && (in_init[base + bit / 64] & (1u64 << (bit % 64))) == 0
                 {
                     return Err(crate::reject(
                         self.id,

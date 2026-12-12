@@ -708,3 +708,28 @@ public machine test_storage_path_walk_captures_and_refusals()
     );
     assert_true(cyclic_capture_result.status == |storage_metadata_and_paths|::PATH_ERR_CYCLIC_CAPTURE);
 }
+
+public machine test_remap_scalar_value_leaf_and_dedup_memberships()
+    satisfies Stage05StorageViewsAndPathsTests::run
+    crashes? Trap
+{
+    let empty_remap: [|storage_metadata_and_paths|::ValueRemapPair; 0] = [];
+    assert_true(|storage_metadata_and_paths|::remap_scalar_value_leaf(42u64, @empty_remap[..], 0u64) == 42u64);
+
+    let remap: [|storage_metadata_and_paths|::ValueRemapPair; 2] = [
+        |storage_metadata_and_paths|::ValueRemapPair { original: 10u64, replacement: 100u64 },
+        |storage_metadata_and_paths|::ValueRemapPair { original: 20u64, replacement: 200u64 }
+    ];
+    assert_true(|storage_metadata_and_paths|::remap_scalar_value_leaf(20u64, @remap[..], 2u64) == 200u64);
+    assert_true(|storage_metadata_and_paths|::remap_scalar_value_leaf(30u64, @remap[..], 2u64) == 30u64);
+
+    // Already-sorted memberships skip insertion sort and dedup in place.
+    mutable sorted_m: [u64; 4] = [1u64, 2u64, 2u64, 5u64];
+    let n1: u64 = |storage_metadata_and_paths|::dedup_sorted_memberships(@mutable sorted_m[..], 4u64);
+    assert_true(n1 == 3u64 && sorted_m[0u64] == 1u64 && sorted_m[1u64] == 2u64 && sorted_m[2u64] == 5u64);
+
+    // Unsorted memberships sort and dedup in place.
+    mutable unsorted_m: [u64; 5] = [9u64, 3u64, 9u64, 1u64, 3u64];
+    let n2: u64 = |storage_metadata_and_paths|::dedup_sorted_memberships(@mutable unsorted_m[..], 5u64);
+    assert_true(n2 == 3u64 && unsorted_m[0u64] == 1u64 && unsorted_m[1u64] == 3u64 && unsorted_m[2u64] == 9u64);
+}
