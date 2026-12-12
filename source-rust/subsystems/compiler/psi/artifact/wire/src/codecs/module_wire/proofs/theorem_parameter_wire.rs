@@ -145,4 +145,28 @@ mod tests {
         let mut reader = Reader::new(&bytes);
         assert_eq!(Contract::read(&mut reader).unwrap(), without);
     }
+
+    #[test]
+    fn nested_hypothesis_is_rejected_and_source_tags_round_trip() {
+        let mut nested = contract(Vec::new());
+        nested.proof_parameters.push(contract(Vec::new()));
+        let mut writer = Writer::default();
+        assert!(matches!(
+            Hypothesis::write(&mut writer, &nested),
+            Err(CodecError::MalformedMathematicalProofEvidence(_))
+        ));
+
+        let named = TheoremSource::Named(semantic_vocabulary::MachineId::new(7).unwrap());
+        let formal = TheoremSource::Formal(3);
+        for source in [named, formal] {
+            let mut writer = Writer::default();
+            Source::write(&mut writer, &source).expect("encode source");
+            let bytes = writer.finish();
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(Source::read(&mut reader).expect("decode source"), source);
+            assert_eq!(reader.remaining(), 0);
+        }
+        assert!(Source::read(&mut Reader::new(&[0])).is_err());
+        assert!(Source::read(&mut Reader::new(&[3, 1, 0, 0, 0])).is_err());
+    }
 }
