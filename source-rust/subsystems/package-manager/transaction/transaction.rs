@@ -386,7 +386,7 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
             Vec::new()
         } else {
             rows.iter()
-                .filter(|(key, _)| reviewed.binary_search(key).is_ok())
+                .filter(|(key, _)| contains_sorted(&reviewed, key))
                 .map(|(key, text)| (*key, text.clone()))
                 .collect()
         };
@@ -777,6 +777,30 @@ fn replace_proposal(
             .map_err(file_failure),
         None => write_proposal(files, content),
     }
+}
+
+fn contains_sorted<T: Ord>(sorted: &[T], target: &T) -> bool {
+    let Some(first) = sorted.first() else {
+        return false;
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match sorted[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return false;
+    }
+    sorted[1..last_index].binary_search(target).is_ok()
 }
 
 fn digest(bytes: &[u8]) -> [u8; 32] {

@@ -340,7 +340,7 @@ impl PrivateArtifactStoreRoot {
             let byte_len = metadata.len();
             total_bytes = total_bytes.saturating_add(byte_len);
             let is_protected = if let Some(protected) = &protected_sorted {
-                protected.binary_search(&name.as_str()).is_ok()
+                contains_sorted_str(protected, name.as_str())
             } else {
                 protected_entries.iter().any(|protected| *protected == name)
             };
@@ -374,6 +374,30 @@ impl PrivateArtifactStoreRoot {
         }
         evicted_bytes
     }
+}
+
+fn contains_sorted_str(sorted: &[&str], target: &str) -> bool {
+    let Some(&first) = sorted.first() else {
+        return false;
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match sorted[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return false;
+    }
+    sorted[1..last_index].binary_search(&target).is_ok()
 }
 
 fn configured_cache_max_bytes() -> u64 {

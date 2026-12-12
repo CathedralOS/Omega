@@ -84,21 +84,48 @@ impl<V> RetainedEntries<V> {
         }
     }
 
+    fn lookup_slot(&self, key: &[u8; 32]) -> Result<usize, usize> {
+        let Some((last_key, _)) = self.entries.last() else {
+            return Err(0);
+        };
+        let last_index = self.entries.len() - 1;
+        match last_key.cmp(key) {
+            std::cmp::Ordering::Less => return Err(self.entries.len()),
+            std::cmp::Ordering::Equal => return Ok(last_index),
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 0 {
+            return Err(0);
+        }
+        match self.entries[0].0.cmp(key) {
+            std::cmp::Ordering::Greater => return Err(0),
+            std::cmp::Ordering::Equal => return Ok(0),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index == 1 {
+            return Err(1);
+        }
+        match self.entries[1..last_index].binary_search_by_key(key, |(entry_key, _)| *entry_key) {
+            Ok(offset) => Ok(offset + 1),
+            Err(offset) => Err(offset + 1),
+        }
+    }
+
     fn get(&self, key: &[u8; 32]) -> Option<&V> {
-        let slot = self
-            .entries
-            .binary_search_by_key(key, |(entry_key, _)| *entry_key)
-            .ok()?;
+        let slot = self.lookup_slot(key).ok()?;
         Some(&self.entries[slot].1)
     }
 
     fn insert(&mut self, key: [u8; 32], value: V) {
-        match self
-            .entries
-            .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
-        {
+        match self.lookup_slot(&key) {
             Ok(slot) => self.entries[slot].1 = value,
-            Err(slot) => self.entries.insert(slot, (key, value)),
+            Err(slot) => {
+                if slot == self.entries.len() {
+                    self.entries.push((key, value));
+                } else {
+                    self.entries.insert(slot, (key, value));
+                }
+            }
         }
     }
 }
