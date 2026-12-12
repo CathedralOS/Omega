@@ -73,11 +73,20 @@ impl Program<'_> {
         let saved_dispatch_subjects = self.clause_dispatch_subjects.len();
         let saved_bound_qualifications = self.clause_bound_qualifications.len();
         let outcome = (|| -> Checked<Proposition> {
-            let mut bindings = scope.bound.to_vec();
-            let boolean_subjects =
-                self.bind_dispatch_locals(id, scope, machine, locals, &mut bindings)?;
+            let mut bindings = Vec::new();
+            let boolean_subjects = if locals.is_empty() {
+                Vec::new()
+            } else {
+                bindings.reserve(scope.bound.len() + locals.len());
+                bindings.extend_from_slice(scope.bound);
+                self.bind_dispatch_locals(id, scope, machine, locals, &mut bindings)?
+            };
             let local_scope = ClauseScope {
-                bound: &bindings,
+                bound: if locals.is_empty() {
+                    scope.bound
+                } else {
+                    &bindings
+                },
                 ..*scope
             };
             let arms = self.collect_dispatch_arms(
@@ -230,8 +239,12 @@ impl Program<'_> {
         let saved_dispatch_subjects = self.clause_dispatch_subjects.len();
         let saved_bound_qualifications = self.clause_bound_qualifications.len();
         let outcome = (|| -> Checked<Option<Vec<R>>> {
-            let mut bindings = scope.bound.to_vec();
-            let boolean_subjects =
+            let mut bindings = Vec::new();
+            let boolean_subjects = if locals.is_empty() {
+                Vec::new()
+            } else {
+                bindings.reserve(scope.bound.len() + locals.len());
+                bindings.extend_from_slice(scope.bound);
                 match self.bind_dispatch_locals(id, scope, machine, locals, &mut bindings) {
                     Ok(subjects) => subjects,
                     Err(err)
@@ -243,9 +256,14 @@ impl Program<'_> {
                         return Ok(None);
                     }
                     Err(err) => return Err(err),
-                };
+                }
+            };
             let local_scope = ClauseScope {
-                bound: &bindings,
+                bound: if locals.is_empty() {
+                    scope.bound
+                } else {
+                    &bindings
+                },
                 ..*scope
             };
             let arms = self.collect_dispatch_arms(
@@ -516,8 +534,10 @@ impl Program<'_> {
                 let mut definitely_taken = false;
                 for (arm, guard_expr, extra_pattern_cond) in guarded {
                     let saved_enclosing = self.enclosing_requires.len();
-                    self.enclosing_requires
-                        .extend(prior_negations.iter().cloned());
+                    if !prior_negations.is_empty() {
+                        self.enclosing_requires
+                            .extend(prior_negations.iter().cloned());
+                    }
                     let cond_result = (|| -> Checked<Proposition> {
                         if let Some((subject, expected_bool)) = boolean_pattern(typed, arm)
                             && let ExpressionNode::Name(path) =
@@ -557,7 +577,9 @@ impl Program<'_> {
                         }
                         Ok(cond)
                     })();
-                    self.enclosing_requires.truncate(saved_enclosing);
+                    if !prior_negations.is_empty() {
+                        self.enclosing_requires.truncate(saved_enclosing);
+                    }
                     let cond = cond_result?;
                     let decided = proof_admission::closed_guard(&cond, &mut Default::default())
                         .map_err(|_| unsupported(budget_reason))?;
@@ -577,7 +599,8 @@ impl Program<'_> {
                             if closed_only {
                                 return Ok(Vec::new());
                             }
-                            let mut clauses = prior_negations.clone();
+                            let mut clauses = Vec::with_capacity(prior_negations.len() + 1);
+                            clauses.extend(prior_negations.iter().cloned());
                             clauses.push(cond.clone());
                             let premise = crate::canonical::conjunction(clauses, id)?;
                             arms.push((DispatchTarget::Transition(arm.target), Some(premise)));
@@ -711,11 +734,16 @@ impl Program<'_> {
                                 "predicate body is not an exhaustive Boolean or guarded dispatch",
                             ));
                         };
+                        let has_failures = !case_failures[case].is_empty();
                         let saved = self.enclosing_requires.len();
-                        self.enclosing_requires
-                            .extend(case_failures[case].iter().cloned());
+                        if has_failures {
+                            self.enclosing_requires
+                                .extend(case_failures[case].iter().cloned());
+                        }
                         let full_cond = self.clause(id, local_scope, guard_expr);
-                        self.enclosing_requires.truncate(saved);
+                        if has_failures {
+                            self.enclosing_requires.truncate(saved);
+                        }
                         let full_cond = full_cond?;
 
                         let mut extra_parts = Vec::new();
@@ -748,7 +776,9 @@ impl Program<'_> {
                         if closed_only {
                             return Ok(Vec::new());
                         }
-                        let mut premise_parts = vec![membership];
+                        let mut premise_parts =
+                            Vec::with_capacity(1 + case_failures[case].len() + extra_parts.len());
+                        premise_parts.push(membership);
                         premise_parts.extend(case_failures[case].iter().cloned());
                         premise_parts.extend(extra_parts.iter().cloned());
                         let premise = crate::canonical::conjunction(premise_parts, id)?;
@@ -773,7 +803,9 @@ impl Program<'_> {
                                 subject: StructuralCaseSubject::new(root, path.clone()),
                                 case: self.data_type(id, record.record())?.cases()[case].id,
                             };
-                            let mut premise_parts = vec![membership];
+                            let mut premise_parts =
+                                Vec::with_capacity(2 + case_failures[case].len());
+                            premise_parts.push(membership);
                             premise_parts.extend(case_failures[case].iter().cloned());
                             if let TransitionGuardNode::When(guard_expr) = arm.guard {
                                 let saved = self.enclosing_requires.len();
@@ -863,10 +895,14 @@ impl Program<'_> {
                         ));
                     };
                     let saved = self.enclosing_requires.len();
-                    self.enclosing_requires
-                        .extend(prior_negations.iter().cloned());
+                    if !prior_negations.is_empty() {
+                        self.enclosing_requires
+                            .extend(prior_negations.iter().cloned());
+                    }
                     let cond = self.clause(id, local_scope, guard_expr);
-                    self.enclosing_requires.truncate(saved);
+                    if !prior_negations.is_empty() {
+                        self.enclosing_requires.truncate(saved);
+                    }
                     let cond = cond?;
                     let decided = proof_admission::closed_guard(&cond, &mut Default::default())
                         .map_err(|_| unsupported(budget_reason))?;
@@ -886,7 +922,8 @@ impl Program<'_> {
                             if closed_only {
                                 return Ok(Vec::new());
                             }
-                            let mut clauses = prior_negations.clone();
+                            let mut clauses = Vec::with_capacity(prior_negations.len() + 1);
+                            clauses.extend(prior_negations.iter().cloned());
                             clauses.push(cond.clone());
                             let premise = crate::canonical::conjunction(clauses, id)?;
                             arms.push((DispatchTarget::Transition(arm.target), Some(premise)));
@@ -920,7 +957,7 @@ fn negate_proposition_flat(
         return Ok(negation(prop));
     };
     let parts = std::mem::take(parts);
-    let mut flattened = Vec::new();
+    let mut flattened = Vec::with_capacity(parts.len());
     for part in parts {
         let mut neg = negation(part);
         if let Proposition::Disjunction(inner) = &mut neg {
@@ -1094,73 +1131,77 @@ fn classify_dispatch_tail<'a>(
         .iter()
         .position(|statement| !matches!(statement, StatementNode::LocalData(_)))?;
     let (locals, tail) = statements.split_at(split);
-    let kind = match tail {
-        [StatementNode::Expression(expr)] => DispatchTail::Expression(*expr),
-        [StatementNode::Transition(arm)] if is_ordinary_fallback_arm(typed, arm) => {
-            DispatchTail::SingleTransition(arm)
-        }
-        [
-            StatementNode::Transition(first),
-            StatementNode::Transition(second),
-        ] if boolean_pattern(typed, first)
-            .zip(boolean_pattern(typed, second))
-            .is_some_and(|((s1, b1), (s2, b2))| {
-                b1 != b2
-                    && typed
-                        .expression_table
-                        .expressions_structurally_equal(s1, s2)
-            }) =>
-        {
-            let (subject, first_value) = boolean_pattern(typed, first).expect("checked above");
-            let (_, second_value) = boolean_pattern(typed, second).expect("checked above");
+    if let [StatementNode::Expression(expr)] = tail {
+        return Some((locals, DispatchTail::Expression(*expr)));
+    }
+    if let [StatementNode::Transition(arm)] = tail
+        && is_ordinary_fallback_arm(typed, arm)
+    {
+        return Some((locals, DispatchTail::SingleTransition(arm)));
+    }
+    if let [
+        StatementNode::Transition(first),
+        StatementNode::Transition(second),
+    ] = tail
+        && let Some(((subject, first_value), (s2, second_value))) =
+            boolean_pattern(typed, first).zip(boolean_pattern(typed, second))
+        && first_value != second_value
+        && typed
+            .expression_table
+            .expressions_structurally_equal(subject, s2)
+    {
+        return Some((
+            locals,
             DispatchTail::BooleanPair {
                 first,
                 first_value,
                 second,
                 second_value,
                 subject,
-            }
-        }
-        [rest @ .., StatementNode::Transition(fallback)]
-            if !rest.is_empty()
-                && is_ordinary_fallback_arm(typed, fallback)
-                && rest.iter().all(|statement| {
-                    matches!(statement, StatementNode::Transition(arm) if ordinary_when_arm(typed, arm).is_some())
-                }) =>
-        {
-            let mut guarded = Vec::with_capacity(rest.len());
-            for statement in rest {
-                let StatementNode::Transition(arm) = statement else {
-                    unreachable!("checked above");
-                };
-                let (guard, extra) = ordinary_when_arm(typed, arm).expect("checked above");
+            },
+        ));
+    }
+    if let [rest @ .., StatementNode::Transition(fallback)] = tail
+        && !rest.is_empty()
+        && is_ordinary_fallback_arm(typed, fallback)
+    {
+        let mut guarded = Vec::with_capacity(rest.len());
+        let mut all_when = true;
+        for statement in rest {
+            if let StatementNode::Transition(arm) = statement
+                && let Some((guard, extra)) = ordinary_when_arm(typed, arm)
+            {
                 guarded.push((arm, guard, extra));
+            } else {
+                all_when = false;
+                break;
             }
-            DispatchTail::GuardedChain { guarded, fallback }
         }
-        arms if !arms.is_empty()
-            && arms.iter().all(|statement| {
-                matches!(
-                    statement,
-                    StatementNode::Transition(arm)
-                        if arm.exit == TransitionExit::Ordinary
-                            && !arm.continuation.is_valid()
-                            && arm.proof_selectors.is_empty()
-                            && arm.target.is_valid()
-                            && typed.statement_table.transition_patterns(arm.patterns).len() <= 1
-                )
-            }) =>
-        {
-            let transitions = arms
-                .iter()
-                .map(|statement| match statement {
-                    StatementNode::Transition(arm) => arm,
-                    _ => unreachable!("checked above"),
-                })
-                .collect();
-            DispatchTail::StructuralChain(transitions)
+        if all_when {
+            return Some((locals, DispatchTail::GuardedChain { guarded, fallback }));
         }
-        _ => return None,
-    };
-    Some((locals, kind))
+    }
+    if !tail.is_empty()
+        && tail.iter().all(|statement| {
+            matches!(
+                statement,
+                StatementNode::Transition(arm)
+                    if arm.exit == TransitionExit::Ordinary
+                        && !arm.continuation.is_valid()
+                        && arm.proof_selectors.is_empty()
+                        && arm.target.is_valid()
+                        && typed.statement_table.transition_patterns(arm.patterns).len() <= 1
+            )
+        })
+    {
+        let transitions = tail
+            .iter()
+            .map(|statement| match statement {
+                StatementNode::Transition(arm) => arm,
+                _ => unreachable!("checked above"),
+            })
+            .collect();
+        return Some((locals, DispatchTail::StructuralChain(transitions)));
+    }
+    None
 }

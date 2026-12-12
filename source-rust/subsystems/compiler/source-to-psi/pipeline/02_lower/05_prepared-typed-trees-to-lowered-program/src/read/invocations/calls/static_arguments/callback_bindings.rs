@@ -199,20 +199,24 @@ impl Program<'_> {
             Kind::StaticArgument | Kind::InstalledStaticArgument
         ) || selection.target().as_resolved().is_none_or(|selected| {
             let selected = selected.selected_symbol();
-            !self.typed.symbols.symbols().nodes().is_valid(selected)
-                || (selected != argument.symbol
-                    && !self.instantiates_callable(argument.symbol, selected)
-                    && self.entered_machine(selected) != self.entered_machine(argument.symbol)
-                    && !self
-                        .typed
-                        .named_bound_callable_selection(selected)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|bound| {
-                            bound.selected.symbol == argument.symbol
-                                || self.entered_machine(bound.selected.symbol)
-                                    == self.entered_machine(argument.symbol)
-                        }))
+            if !self.typed.symbols.symbols().nodes().is_valid(selected) {
+                return true;
+            }
+            if selected == argument.symbol || self.instantiates_callable(argument.symbol, selected)
+            {
+                return false;
+            }
+            let argument_machine = self.entered_machine(argument.symbol);
+            self.entered_machine(selected) != argument_machine
+                && !self
+                    .typed
+                    .named_bound_callable_selection(selected)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|bound| {
+                        bound.selected.symbol == argument.symbol
+                            || self.entered_machine(bound.selected.symbol) == argument_machine
+                    })
         }) {
             return Err(foreign(
                 "static call argument changed its authored selection",
@@ -381,23 +385,32 @@ impl Program<'_> {
         lexical_owner: SymbolHandle,
         arguments: &[(SymbolHandle, &StaticMachineArgument)],
     ) -> Checked<Vec<terminal_psi::static_reach::StaticReachArgument>> {
+        if arguments.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut bindings = Vec::with_capacity(arguments.len());
+        let mut callee_scopes = None;
         for &(parameter, argument) in arguments {
             let required = self
                 .typed
                 .retained_static_machine_contract(parameter)
                 .ok_or_else(|| identity(caller, "callable argument lost its originating contract"))?
                 .signature();
-            let row = self.machine_context(callee).ok_or_else(|| {
-                identity(caller, "callable argument lost its receiving type scope")
-            })?;
-            let scope = row.scope.clone();
-            let source_scope = row.source_scope.clone();
+            let (mut scope, mut source_scope) = match callee_scopes.take() {
+                Some(scopes) => scopes,
+                None => {
+                    let row = self.machine_context(callee).ok_or_else(|| {
+                        identity(caller, "callable argument lost its receiving type scope")
+                    })?;
+                    (row.scope.clone(), row.source_scope.clone())
+                }
+            };
             let outer = std::mem::replace(&mut self.scope, scope);
             let outer_source = std::mem::replace(&mut self.source_scope, source_scope);
             let read = self.binder_requirement(parameter, required, &[]);
-            self.source_scope = outer_source;
-            self.scope = outer;
+            source_scope = std::mem::replace(&mut self.source_scope, outer_source);
+            scope = std::mem::replace(&mut self.scope, outer);
+            callee_scopes = Some((scope, source_scope));
             let requirement = read?;
             let signature = self.machine_signature(requirement)?.clone();
             let checked = self.callback_conformance(
@@ -434,7 +447,11 @@ impl Program<'_> {
             crate::source_state::types::TypeReferenceHandle,
         )],
     ) -> Checked<Vec<terminal_psi::static_reach::StaticReachArgument>> {
+        if records.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut bindings = Vec::new();
+        let mut callee_scopes = None;
         for &(parameter, operand, actual_ref) in records {
             let Some(record) = self.record_parameter(parameter) else {
                 return Err(identity(
@@ -455,24 +472,31 @@ impl Program<'_> {
                     )
                 })
                 .collect();
-            let row = self
-                .machine_context(callee)
-                .ok_or_else(|| identity(caller, "record argument lost its receiving type scope"))?;
-            let callee_scope = row.scope.clone();
-            let callee_source_scope = row.source_scope.clone();
-            let callee_const_scope = row.const_scope.clone();
+            let (mut callee_scope, mut callee_source_scope, mut callee_const_scope) =
+                match callee_scopes.take() {
+                    Some(scopes) => scopes,
+                    None => {
+                        let row = self.machine_context(callee).ok_or_else(|| {
+                            identity(caller, "record argument lost its receiving type scope")
+                        })?;
+                        (
+                            row.scope.clone(),
+                            row.source_scope.clone(),
+                            row.const_scope.clone(),
+                        )
+                    }
+                };
+            bindings.reserve(members.len());
             for (member_pos, (req_symbol, member_application, member_sig)) in
                 members.into_iter().enumerate()
             {
-                let outer_scope = std::mem::replace(&mut self.scope, callee_scope.clone());
-                let outer_source =
-                    std::mem::replace(&mut self.source_scope, callee_source_scope.clone());
-                let outer_const =
-                    std::mem::replace(&mut self.const_scope, callee_const_scope.clone());
+                let outer_scope = std::mem::replace(&mut self.scope, callee_scope);
+                let outer_source = std::mem::replace(&mut self.source_scope, callee_source_scope);
+                let outer_const = std::mem::replace(&mut self.const_scope, callee_const_scope);
                 let read = self.record_requirement(parameter, member_pos, &member_sig, &[]);
-                self.const_scope = outer_const;
-                self.source_scope = outer_source;
-                self.scope = outer_scope;
+                callee_const_scope = std::mem::replace(&mut self.const_scope, outer_const);
+                callee_source_scope = std::mem::replace(&mut self.source_scope, outer_source);
+                callee_scope = std::mem::replace(&mut self.scope, outer_scope);
                 let requirement = read?;
                 let signature = self.machine_signature(requirement)?.clone();
                 let (selected, implementation) = if let Some(caller_record) =
@@ -582,6 +606,7 @@ impl Program<'_> {
                     conformance,
                 });
             }
+            callee_scopes = Some((callee_scope, callee_source_scope, callee_const_scope));
         }
         Ok(bindings)
     }
