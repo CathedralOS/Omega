@@ -141,28 +141,36 @@ public machine test_read_slot_paths_and_backing_partition()
     assert_true(part.captured_count == 2u64 && part.has_external);
 }
 
-machine test_dedup_storage_alternatives()
+public machine test_dedup_storage_alternatives()
     satisfies DescriptorDataflowStorageResolutionTests::run
     crashes? Trap
 {
-    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable repeated: [u64; 3] = [7u64, 7u64, 7u64];
+    let projected: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable repeated[..], false);
+    assert_true(projected.kind == 1u64 && projected.unique_count == 1u64 && projected.first_origin == 7u64);
+    let opaque: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable repeated[..], true);
+    assert_true(opaque.kind == 2u64 && opaque.unique_count == 1u64 && opaque.first_origin == 7u64);
 
-    // Duplicate single origin collapses to Projected (1) or OpaqueProjection (2).
-    let dup_one: [u64; 3] = [7u64, 7u64, 7u64];
-    let s1: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@dup_one[..], false, @mutable out[..]);
-    assert_true(s1.kind == 1u64 && s1.unique_count == 1u64 && s1.first_origin == 7u64);
-    let s1_op: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@dup_one[..], true, @mutable out[..]);
-    assert_true(s1_op.kind == 2u64 && s1_op.unique_count == 1u64 && s1_op.first_origin == 7u64);
+    mutable mixed: [u64; 5] = [9u64, 2u64, 9u64, 5u64, 2u64];
+    let alternatives: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable mixed[..], false);
+    assert_true(alternatives.kind == 3u64 && alternatives.unique_count == 3u64 && alternatives.first_origin == 2u64);
+    assert_true(mixed[0u64] == 2u64 && mixed[1u64] == 5u64 && mixed[2u64] == 9u64);
 
-    // Unsorted multi-origin list deduplicates in sorted order and collapses to Alternatives (3) / OpaqueAlternatives (4).
-    let multi: [u64; 5] = [9u64, 2u64, 9u64, 5u64, 2u64];
-    let sm: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@multi[..], false, @mutable out[..]);
-    assert_true(sm.kind == 3u64 && sm.unique_count == 3u64 && out[0u64] == 2u64 && out[1u64] == 5u64 && out[2u64] == 9u64);
-    let sm_op: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@multi[..], true, @mutable out[..]);
-    assert_true(sm_op.kind == 4u64 && sm_op.unique_count == 3u64);
+    let empty: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable mixed[0u64..0u64], false);
+    assert_true(empty.kind == 0u64 && empty.unique_count == 0u64 && empty.first_origin == 0u64);
+}
 
-    // Negative twin: empty input produces kind 0 (None).
-    let empty_arr: [u64; 1] = [0u64];
-    let se: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@empty_arr[0u64..0u64], false, @mutable out[..]);
-    assert_true(se.kind == 0u64 && se.unique_count == 0u64);
+public machine test_late_distinct_origin_prevents_a_single_projection()
+    satisfies DescriptorDataflowStorageResolutionTests::run
+    crashes? Trap
+{
+    mutable origins: [u64; 3] = [9u64, 9u64, 1u64];
+    let exact: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable origins[..], false);
+    assert_true(exact.kind == 3u64 && exact.unique_count == 2u64);
+    assert_true(origins[0u64] == 1u64 && origins[1u64] == 9u64);
+
+    mutable unavailable: [u64; 3] = [9u64, 9u64, 1u64];
+    let opaque: |re|::StorageAlternativesSummary = |re|::dedup_storage_alternatives(@mutable unavailable[..], true);
+    assert_true(opaque.kind == 4u64 && opaque.unique_count == 2u64);
+    assert_true(unavailable[0u64] == 1u64 && unavailable[1u64] == 9u64);
 }
