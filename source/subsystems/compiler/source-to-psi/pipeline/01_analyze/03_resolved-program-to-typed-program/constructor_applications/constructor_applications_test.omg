@@ -1,5 +1,6 @@
 use operand_unification_and_inference.omg;
 use package_construction_and_cohort.omg;
+use construction_destinations.omg;
 
 public trait Stage03ConstructorApplicationsTests {
     machine run()
@@ -9,6 +10,21 @@ public trait Stage03ConstructorApplicationsTests {
 machine assert_equal_u32(
     actual: u32,
     expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
 )
     crashes? Trap
 {
@@ -230,4 +246,130 @@ public machine test_package_construction_field_and_witness_validation()
         |package_construction_and_cohort|::validate_package_construction(10u32, 99u32, @fields[..], @witnesses[..]),
         |package_construction_and_cohort|::PACKAGE_VALIDATION_FOREIGN_FIELD
     );
+}
+
+// 5. Assigned-place receiving type unwraps whole-binding references except slices, and resolves array literal destinations.
+public machine test_assigned_place_and_array_literal_destinations()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    // 0: Constrained -> 1 (Reference -> 2: Other)
+    // 3: Reference -> 4 (Constrained -> 5: Slice -> 2: Other)
+    // 6: Constrained -> 7 (FixedArray -> 2: Other)
+    let types: [|construction_destinations|::DestTypeNode; 8] = [
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_CONSTRAINED,
+            inner_type_index: 1u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_REFERENCE,
+            inner_type_index: 2u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_OTHER,
+            inner_type_index: 0u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_REFERENCE,
+            inner_type_index: 4u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_CONSTRAINED,
+            inner_type_index: 5u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_SLICE,
+            inner_type_index: 2u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_CONSTRAINED,
+            inner_type_index: 7u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_FIXED_ARRAY,
+            inner_type_index: 2u32
+        }
+    ];
+
+    // Single-segment reference binding unwraps to referent (2); field write keeps declared (0).
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 0u32, true), 2u32);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 0u32, false), 0u32);
+    // Slice reference binding keeps declared (3).
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 3u32, true), 3u32);
+
+    // Array literal destination peels Constrained (6) -> FixedArray (7) with element (2).
+    let arr_ok: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 6u32);
+    assert_equal_u32(arr_ok.carrier_index, 7u32);
+    assert_equal_u32(arr_ok.element_type_index, 2u32);
+    let arr_none: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 2u32);
+    assert_equal_u32(arr_none.carrier_index, |construction_destinations|::DEST_ABSENT);
+}
+
+// 6. Mathematical binder elision permits eliding leading level binders while rejecting elided Type binders.
+public machine test_mathematical_binder_elision_and_constructor_guard()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let binders: [u32; 3] = [
+        |construction_destinations|::BINDER_KIND_LEVEL_OR_VALUE,
+        |construction_destinations|::BINDER_KIND_TYPE,
+        |construction_destinations|::BINDER_KIND_TYPE
+    ];
+    let ok_elide: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 2u64);
+    assert_equal_bool(ok_elide.elided_count == 1u64, true);
+    assert_equal_bool(ok_elide.valid, true);
+
+    // Eliding 2 binders would elide a Type binder -> rejected.
+    let bad_elide: |construction_destinations|::BinderElisionResult = |construction_destinations|::check_mathematical_binder_elision(@binders[..], 1u64);
+    assert_equal_bool(bad_elide.valid, false);
+
+    assert_equal_u32(
+        |construction_destinations|::classify_unreceived_constructor_landing(true, false, false),
+        |construction_destinations|::CTOR_LAND_SKIP_KNOWN_CONTEXT
+    );
+    assert_equal_u32(
+        |construction_destinations|::classify_unreceived_constructor_landing(false, false, false),
+        |construction_destinations|::CTOR_LAND_SKIP_UNRESOLVED_GENERIC
+    );
+    assert_equal_u32(|construction_destinations|::classify_unreceived_constructor_landing(false, false, true), |construction_destinations|::CTOR_LAND_FIELDS);
+}
+
+// 7. Block-tail destination demand follows nested blocks and stops cleanly on cycles or plain leaves.
+public machine test_block_tail_destination_demand()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let exprs: [|construction_destinations|::DestExprNode; 4] = [
+        |construction_destinations|::DestExprNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_EXPR_BLOCK,
+            tail_expr_index: 1u32
+        },
+        |construction_destinations|::DestExprNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_EXPR_CAST_DOMAIN_ENTRY,
+            tail_expr_index: 0u32
+        },
+        |construction_destinations|::DestExprNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_EXPR_BLOCK,
+            tail_expr_index: 2u32
+        },
+        |construction_destinations|::DestExprNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_EXPR_NAME_PLAIN,
+            tail_expr_index: 0u32
+        }
+    ];
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 0u32), true);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 2u32), false);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 3u32), false);
 }

@@ -1,0 +1,257 @@
+// Stage 03 construction destination preparation: assigned-place receiving type
+// resolution, array-literal destination peeling, mathematical binder elision
+// checking, recursive block-tail destination demand, and unreceived
+// constructor admission.
+// Mirrors `expressions/call_and_product_selections/construction_destinations.rs`.
+
+public const DEST_ABSENT: u32 = 4294967295u32;
+
+public const DEST_TYPE_OTHER: u32 = 0u32;
+public const DEST_TYPE_CONSTRAINED: u32 = 1u32;
+public const DEST_TYPE_REFERENCE: u32 = 2u32;
+public const DEST_TYPE_SLICE: u32 = 3u32;
+public const DEST_TYPE_FIXED_ARRAY: u32 = 4u32;
+
+public const DEST_EXPR_OTHER: u32 = 0u32;
+public const DEST_EXPR_NAME_VALUE_CALLABLE: u32 = 1u32;
+public const DEST_EXPR_NAME_PLAIN: u32 = 2u32;
+public const DEST_EXPR_NEEDS_DIRECT: u32 = 3u32;
+public const DEST_EXPR_BLOCK: u32 = 4u32;
+public const DEST_EXPR_CAST_DOMAIN_ENTRY: u32 = 5u32;
+
+public const BINDER_KIND_LEVEL_OR_VALUE: u32 = 0u32;
+public const BINDER_KIND_TYPE: u32 = 1u32;
+
+public const CTOR_LAND_SKIP_KNOWN_CONTEXT: u32 = 0u32;
+public const CTOR_LAND_SKIP_UNRESOLVED_GENERIC: u32 = 1u32;
+public const CTOR_LAND_FIELDS: u32 = 2u32;
+
+public data DestTypeNode [copy] {
+    valid: bool;
+    node_kind: u32;
+    inner_type_index: u32;
+}
+
+public data DestExprNode [copy] {
+    valid: bool;
+    node_kind: u32;
+    tail_expr_index: u32;
+}
+
+public data ArrayDestinationResult [copy] {
+    found: bool;
+    carrier_index: u32;
+    element_type_index: u32;
+}
+
+public data BinderElisionResult [copy] {
+    valid: bool;
+    elided_count: u64;
+}
+
+machine peel_constrained_type(
+    types: @[DestTypeNode],
+    start: u32,
+    steps: u64
+) -> u32
+    requires types.length <= 1048576u64
+    requires steps <= types.length
+    terminates by types.length - steps
+{
+    transition steps >= types.length || (start as u64) >= types.length {
+        true -> DEST_ABSENT,
+        false -> {
+            let node: DestTypeNode = types[start as u64];
+            match !node.valid {
+                true -> DEST_ABSENT,
+                false ->
+                    match node.node_kind == DEST_TYPE_CONSTRAINED {
+                        true -> peel_constrained_type(types, node.inner_type_index, steps + 1u64),
+                        false -> start
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `assigned_place_type`: unwraps `Reference { referee }` for whole-binding
+// writes unless the unconstrained referent is a `Slice`, otherwise keeps `declared`.
+public machine classify_assigned_place_receiving_type(
+    types: @[DestTypeNode],
+    declared_type_index: u32,
+    is_single_segment_binding: bool
+) -> u32
+    requires types.length <= 1048576u64
+{
+    match !is_single_segment_binding {
+        true -> declared_type_index,
+        false -> {
+            let carrier: u32 = peel_constrained_type(types, declared_type_index, 0u64);
+            transition carrier == DEST_ABSENT || (carrier as u64) >= types.length {
+                true -> declared_type_index,
+                false -> {
+                    let node: DestTypeNode = types[carrier as u64];
+                    match node.node_kind == DEST_TYPE_REFERENCE {
+                        false -> declared_type_index,
+                        true -> {
+                            let referee: u32 = node.inner_type_index;
+                            let unwrapped_referee: u32 = peel_constrained_type(types, referee, 0u64);
+                            transition unwrapped_referee == DEST_ABSENT || (unwrapped_referee as u64) >= types.length {
+                                true -> referee,
+                                false -> {
+                                    let ref_node: DestTypeNode = types[unwrapped_referee as u64];
+                                    match ref_node.node_kind == DEST_TYPE_SLICE {
+                                        true -> declared_type_index,
+                                        false -> referee
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `array_literal_destination`: peels `Constrained` wrappers around a
+// destination type to locate a `FixedArray` or `Slice` with a valid element type.
+public machine resolve_array_literal_destination(
+    types: @[DestTypeNode],
+    destination_index: u32
+) -> ArrayDestinationResult
+    requires types.length <= 1048576u64
+{
+    let carrier: u32 = peel_constrained_type(types, destination_index, 0u64);
+    transition carrier == DEST_ABSENT || (carrier as u64) >= types.length {
+        true -> ArrayDestinationResult {
+                found: false,
+                carrier_index: DEST_ABSENT,
+                element_type_index: DEST_ABSENT
+            },
+        false -> {
+            let node: DestTypeNode = types[carrier as u64];
+            let is_array_or_slice: bool = node.node_kind == DEST_TYPE_FIXED_ARRAY || node.node_kind == DEST_TYPE_SLICE;
+            match !is_array_or_slice {
+                true -> ArrayDestinationResult {
+                        found: false,
+                        carrier_index: DEST_ABSENT,
+                        element_type_index: DEST_ABSENT
+                    },
+                false -> {
+                    let elem: u32 = node.inner_type_index;
+                    transition (elem as u64) >= types.length {
+                        true -> ArrayDestinationResult {
+                                found: false,
+                                carrier_index: DEST_ABSENT,
+                                element_type_index: DEST_ABSENT
+                            },
+                        false ->
+                            match types[elem as u64].valid {
+                                true -> ArrayDestinationResult {
+                                        found: true,
+                                        carrier_index: carrier,
+                                        element_type_index: elem
+                                    },
+                                false -> ArrayDestinationResult {
+                                        found: false,
+                                        carrier_index: DEST_ABSENT,
+                                        element_type_index: DEST_ABSENT
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `binder_destination` elision check: leading universe-level binders may
+// be elided at a mathematical call site, but leading `Type` binders cannot.
+public machine check_mathematical_binder_elision(
+    binder_kinds: @[u32],
+    written_argument_count: u64
+) -> BinderElisionResult {
+    match written_argument_count > binder_kinds.length {
+        true -> BinderElisionResult { valid: false, elided_count: 0u64 },
+        false -> {
+            let elided: u64 = binder_kinds.length - written_argument_count;
+            match has_type_binder_in_prefix(binder_kinds, elided, 0u64) {
+                true -> BinderElisionResult { valid: false, elided_count: 0u64 },
+                false -> BinderElisionResult { valid: true, elided_count: elided }
+            }
+        }
+    }
+
+    machine has_type_binder_in_prefix(
+        kinds: @[u32],
+        limit: u64,
+        cursor: u64
+    ) -> bool
+        requires limit <= kinds.length
+        requires cursor <= limit
+        terminates by limit - cursor
+    {
+        transition cursor >= limit {
+            true -> false,
+            false ->
+                match kinds[cursor] == BINDER_KIND_TYPE {
+                    true -> true,
+                    false -> has_type_binder_in_prefix(kinds, limit, cursor + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `needs_destination`: iteratively follows `Block` tail expressions
+// with cycle protection to determine whether an expression demands a destination.
+public machine classify_expression_needs_destination(
+    exprs: @[DestExprNode],
+    start_index: u32
+) -> bool
+    requires exprs.length <= 1048576u64
+{
+    walk_expr(exprs, start_index, 0u64)
+
+    machine walk_expr(
+        exprs: @[DestExprNode],
+        current: u32,
+        steps: u64
+    ) -> bool
+        requires exprs.length <= 1048576u64
+        requires steps <= exprs.length
+        terminates by exprs.length - steps
+    {
+        transition steps >= exprs.length || (current as u64) >= exprs.length {
+            true -> false,
+            false -> {
+                let node: DestExprNode = exprs[current as u64];
+                match !node.valid {
+                    true -> false,
+                    false ->
+                        match node.node_kind == DEST_EXPR_BLOCK {
+                            true -> walk_expr(exprs, node.tail_expr_index, steps + 1u64),
+                            false ->
+                                node.node_kind == DEST_EXPR_NAME_VALUE_CALLABLE || node.node_kind == DEST_EXPR_NEEDS_DIRECT || node.node_kind == DEST_EXPR_CAST_DOMAIN_ENTRY
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the unreceived constructor landing guard in `prepare_inner`.
+public machine classify_unreceived_constructor_landing(
+    has_known_context: bool,
+    has_known_application: bool,
+    is_monomorphic: bool
+) -> u32 {
+    match has_known_context {
+        true -> CTOR_LAND_SKIP_KNOWN_CONTEXT,
+        false ->
+            match has_known_application || is_monomorphic {
+                true -> CTOR_LAND_FIELDS,
+                false -> CTOR_LAND_SKIP_UNRESOLVED_GENERIC
+            }
+    }
+}
