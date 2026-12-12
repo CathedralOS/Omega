@@ -1,0 +1,140 @@
+/*
+source-to-psi/driver/provider_declarations/provider_requests_and_retained.omg:
+1:1 Omega port of Build provider-request execution admission and retained
+provider selection rejoin verification from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/requests.rs`
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/retained.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use provider_form_and_record.omg as form_mod;
+
+public const BUILD_OP_PROVIDER_SELECTION: u8 = 0u8;
+public const BUILD_OP_PROVIDER_EXPORT: u8 = 1u8;
+
+public const REQUEST_OK: u8 = 0u8;
+public const REQUEST_OPERAND_OPEN_IN_EXECUTION: u8 = 1u8;
+public const REQUEST_MISSING_COMPOSITION_MODE: u8 = 2u8;
+public const REQUEST_EXPORT_FORBIDS_TARGET_OR_COMPOSITION: u8 = 3u8;
+
+public const REJOIN_OK: u8 = 0u8;
+public const REJOIN_SKIPPED_UNLOADED_DEFAULT: u8 = 1u8;
+public const REJOIN_RECORD_CHANGED: u8 = 2u8;
+public const REJOIN_FAMILY_PATH_OR_LEN_CHANGED: u8 = 3u8;
+public const REJOIN_FAMILY_OVERLOAD_CHANGED: u8 = 4u8;
+public const REJOIN_ROLE_CHANGED: u8 = 5u8;
+
+public data ExecutedProviderRequestRecord [copy] {
+    operation: u8;
+    has_applied_operand: bool;
+    authored_selection_present: bool;
+    executed_application_resolved: bool;
+    has_target: bool;
+    has_composition_mode: bool;
+    has_test_group: bool;
+}
+
+public data OperatorCoordinateSnapshot [copy] {
+    requirement_identity_id: u64;
+    static_parameter_count: u64;
+}
+
+public data RetainedRejoinVerificationInput [copy] {
+    is_default_selection: bool;
+    subject_source_loaded: bool;
+    expected_provider_symbol_id: u64;
+    actual_provider_symbol_id: u64;
+    saved_record_constant_count: u64;
+    actual_record_constant_count: u64;
+    saved_is_operator_family: bool;
+    actual_subject_kind: u8;
+    saved_family_path_id: u64;
+    actual_family_path_id: u64;
+}
+
+// Mirrors `requests::collect_provider_records` execution-time admission rules.
+public machine validate_executed_provider_request(
+    event: ExecutedProviderRequestRecord
+) -> u8
+    reaches none
+{
+    let selection_ready: bool = match event.has_applied_operand {
+        true -> event.executed_application_resolved,
+        false -> event.authored_selection_present
+    };
+    match !selection_ready {
+        true -> REQUEST_OPERAND_OPEN_IN_EXECUTION,
+        false ->
+            match event.operation == BUILD_OP_PROVIDER_SELECTION {
+                true ->
+                    match !event.has_composition_mode {
+                        true -> REQUEST_MISSING_COMPOSITION_MODE,
+                        false -> REQUEST_OK
+                    },
+                false ->
+                    match event.has_composition_mode || event.has_target || event.has_test_group {
+                        true -> REQUEST_EXPORT_FORBIDS_TARGET_OR_COMPOSITION,
+                        false -> REQUEST_OK
+                    }
+            }
+    }
+}
+
+// Mirrors `retained::rejoin_in_scope` default-loading skip + `rejoin_provider_selection`
+// post-form invariant checks (record symbol/constant length, operator-family roster, role).
+public machine verify_retained_provider_rejoin(
+    input: RetainedRejoinVerificationInput,
+    saved_coordinates: @[OperatorCoordinateSnapshot],
+    actual_coordinates: @[OperatorCoordinateSnapshot]
+) -> u8
+    reaches none
+{
+    match input.is_default_selection && !input.subject_source_loaded {
+        true -> REJOIN_SKIPPED_UNLOADED_DEFAULT,
+        false ->
+            match input.actual_provider_symbol_id != input.expected_provider_symbol_id || input.actual_record_constant_count != input.saved_record_constant_count {
+                true -> REJOIN_RECORD_CHANGED,
+                false ->
+                    match input.saved_is_operator_family {
+                        true ->
+                            match input.actual_subject_kind != |form_mod|::SUBJECT_KIND_BOUNDARY_OPERATOR_FAMILY {
+                                true -> REJOIN_ROLE_CHANGED,
+                                false ->
+                                    match input.saved_family_path_id != input.actual_family_path_id || saved_coordinates.length != actual_coordinates.length {
+                                        true -> REJOIN_FAMILY_PATH_OR_LEN_CHANGED,
+                                        false -> verify_coordinates(saved_coordinates, actual_coordinates, 0u64)
+                                    }
+                            },
+                        false ->
+                            match input.actual_subject_kind == |form_mod|::SUBJECT_KIND_BOUNDARY_TRAIT || input.actual_subject_kind == |form_mod|::SUBJECT_KIND_BOUNDARY_REQUIREMENT {
+                                true -> REJOIN_OK,
+                                false -> REJOIN_ROLE_CHANGED
+                            }
+                    }
+            }
+    }
+
+    machine verify_coordinates(
+        saved_coordinates: @[OperatorCoordinateSnapshot],
+        actual_coordinates: @[OperatorCoordinateSnapshot],
+        coordinate_index: u64
+    ) -> u8
+        reaches none
+        requires saved_coordinates.length == actual_coordinates.length
+        requires coordinate_index <= saved_coordinates.length
+        terminates by saved_coordinates.length - coordinate_index
+    {
+        match coordinate_index == saved_coordinates.length {
+            true -> REJOIN_OK,
+            false -> {
+                let saved: OperatorCoordinateSnapshot = saved_coordinates[coordinate_index];
+                let actual: OperatorCoordinateSnapshot = actual_coordinates[coordinate_index];
+                match saved.requirement_identity_id != actual.requirement_identity_id || saved.static_parameter_count != actual.static_parameter_count {
+                    true -> REJOIN_FAMILY_OVERLOAD_CHANGED,
+                    false -> verify_coordinates(saved_coordinates, actual_coordinates, coordinate_index + 1u64)
+                }
+            }
+        }
+    }
+}

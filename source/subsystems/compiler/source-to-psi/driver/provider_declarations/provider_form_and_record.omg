@@ -1,0 +1,295 @@
+/*
+source-to-psi/driver/provider_declarations/provider_form_and_record.omg:
+1:1 Omega port of provider declaration classification, static application
+checking, inherited lifetime-substitution validation, and provider record
+resolution from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/provider_declarations.rs`
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/record.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const SYMBOL_KIND_TRAIT: u8 = 1u8;
+public const SYMBOL_KIND_MACHINE: u8 = 2u8;
+public const SYMBOL_KIND_OPERATOR: u8 = 3u8;
+public const SYMBOL_KIND_CONST: u8 = 4u8;
+public const SYMBOL_KIND_OTHER: u8 = 5u8;
+
+public const SUBJECT_KIND_NONE: u8 = 0u8;
+public const SUBJECT_KIND_BOUNDARY_TRAIT: u8 = 1u8;
+public const SUBJECT_KIND_BOUNDARY_REQUIREMENT: u8 = 2u8;
+public const SUBJECT_KIND_BOUNDARY_OPERATOR_FAMILY: u8 = 3u8;
+
+public const FORM_OK: u8 = 0u8;
+public const FORM_INVALID_SYMBOL: u8 = 1u8;
+public const FORM_OUTSIDE_CONTEXT: u8 = 2u8;
+public const FORM_CONST_WITH_STATIC_ARGS: u8 = 3u8;
+public const FORM_RECORD_SLOT_VIEW: u8 = 4u8;
+public const FORM_RECORD_OUTSIDE_CONTEXT: u8 = 5u8;
+public const FORM_APPLICATION_MISMATCH: u8 = 6u8;
+public const FORM_SLOT_MISSING_APPLICATION: u8 = 7u8;
+public const FORM_SUBJECT_INVALID: u8 = 8u8;
+public const FORM_PROVIDER_NOT_NAMED_IMPL: u8 = 9u8;
+public const FORM_PROVIDER_MISSING_APPLICATION: u8 = 10u8;
+public const FORM_UNSUPPORTED_INHERITED_LIFETIME: u8 = 11u8;
+
+public const MAX_LIFETIME_ARGS: u64 = 8u64;
+public const MAX_IMPL_ROWS: u64 = 8u64;
+
+public data SlotDescriptor [copy] {
+    symbol_id: u64;
+    is_valid: bool;
+    in_context: bool;
+    symbol_kind: u8;
+    is_boundary_trait: bool;
+    trait_type_parameter_count: u64;
+    is_top_level_requirement: bool;
+    has_spelling: bool;
+    is_boundary_token_or_operator: bool;
+    has_application_identity: bool;
+    application_identity_id: u64;
+}
+
+public data ProviderRecordDescriptor [copy] {
+    symbol_id: u64;
+    is_valid: bool;
+    in_context: bool;
+    is_const_declaration: bool;
+    has_static_arguments: bool;
+    has_named_record_impl: bool;
+    record_impl_symbol_id: u64;
+    record_impl_in_context: bool;
+    all_record_constants_in_context: bool;
+    has_satisfied_application: bool;
+    satisfied_trait_symbol_id: u64;
+    satisfied_application_identity_id: u64;
+    is_named_implementation: bool;
+    impl_type_parameter_count: u64;
+    has_provider_application_identity: bool;
+    root_trait_present: bool;
+    root_trait_symbol_id: u64;
+    root_trait_lifetime_count: u64;
+    own_lifetime_count: u64;
+    trait_lifetime_arg_count: u64;
+    trait_lifetime_args: [u64; 8];
+}
+
+public data ImplementationRowLifetimeInfo [copy] {
+    declaring_trait_symbol_id: u64;
+    declaring_trait_has_lifetimes: bool;
+}
+
+public data ProviderFormOutcome [copy] {
+    status: u8;
+    subject_kind: u8;
+    resolved_provider_symbol_id: u64;
+}
+
+machine lifetime_args_spelled(
+    provider: ProviderRecordDescriptor,
+    arg_index: u64
+) -> bool
+    reaches none
+    requires provider.trait_lifetime_arg_count <= MAX_LIFETIME_ARGS
+    requires arg_index <= provider.trait_lifetime_arg_count
+    terminates by provider.trait_lifetime_arg_count - arg_index
+{
+    match arg_index == provider.trait_lifetime_arg_count {
+        true -> true,
+        false ->
+            match provider.trait_lifetime_args[arg_index] < provider.own_lifetime_count {
+                false -> false,
+                true -> lifetime_args_spelled(provider, arg_index + 1u64)
+            }
+    }
+}
+
+machine check_inherited_rows(
+    root_trait_present: bool,
+    root_trait_symbol_id: u64,
+    rows: @[ImplementationRowLifetimeInfo],
+    row_index: u64
+) -> bool
+    reaches none
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+{
+    match row_index == rows.length {
+        true -> true,
+        false -> {
+            let row: ImplementationRowLifetimeInfo = rows[row_index];
+            let is_direct: bool = root_trait_present && root_trait_symbol_id == row.declaring_trait_symbol_id;
+            match is_direct || !row.declaring_trait_has_lifetimes {
+                false -> false,
+                true -> check_inherited_rows(root_trait_present, root_trait_symbol_id, rows, row_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_provider_form(
+    slot: SlotDescriptor,
+    provider: ProviderRecordDescriptor,
+    impl_rows: @[ImplementationRowLifetimeInfo]
+) -> ProviderFormOutcome
+    reaches none
+    requires provider.trait_lifetime_arg_count <= MAX_LIFETIME_ARGS
+{
+    match !slot.is_valid || !provider.is_valid {
+        true -> ProviderFormOutcome {
+                status: FORM_INVALID_SYMBOL,
+                subject_kind: SUBJECT_KIND_NONE,
+                resolved_provider_symbol_id: 0u64
+            },
+        false ->
+            match !slot.in_context || !provider.in_context {
+                true -> ProviderFormOutcome {
+                        status: FORM_OUTSIDE_CONTEXT,
+                        subject_kind: SUBJECT_KIND_NONE,
+                        resolved_provider_symbol_id: 0u64
+                    },
+                false -> validate_record_and_slot(slot, provider, impl_rows)
+            }
+    }
+
+    machine validate_record_and_slot(
+        slot: SlotDescriptor,
+        provider: ProviderRecordDescriptor,
+        impl_rows: @[ImplementationRowLifetimeInfo]
+    ) -> ProviderFormOutcome
+        reaches none
+        requires provider.trait_lifetime_arg_count <= MAX_LIFETIME_ARGS
+    {
+        // Mirrors `record::for_slot`: resolve provider constant + check selected slot application.
+        let record_status: u8 = match provider.is_const_declaration {
+            false -> FORM_OK,
+            true ->
+                match provider.has_static_arguments {
+                    true -> FORM_CONST_WITH_STATIC_ARGS,
+                    false ->
+                        match !provider.has_named_record_impl {
+                            true -> FORM_RECORD_SLOT_VIEW,
+                            false ->
+                                match !provider.record_impl_in_context || !provider.all_record_constants_in_context {
+                                    true -> FORM_RECORD_OUTSIDE_CONTEXT,
+                                    false -> FORM_OK
+                                }
+                        }
+                }
+        };
+        match record_status != FORM_OK {
+            true -> ProviderFormOutcome {
+                    status: record_status,
+                    subject_kind: SUBJECT_KIND_NONE,
+                    resolved_provider_symbol_id: 0u64
+                },
+            false -> {
+                let resolved_symbol_id: u64 = match provider.is_const_declaration {
+                    true -> provider.record_impl_symbol_id,
+                    false -> provider.symbol_id
+                };
+                let app_matches: bool = match !slot.has_application_identity {
+                    true -> true,
+                    false ->
+                        provider.has_satisfied_application && provider.satisfied_trait_symbol_id == slot.symbol_id && provider.satisfied_application_identity_id == slot.application_identity_id
+                };
+                match !app_matches {
+                    true -> ProviderFormOutcome {
+                            status: FORM_APPLICATION_MISMATCH,
+                            subject_kind: SUBJECT_KIND_NONE,
+                            resolved_provider_symbol_id: 0u64
+                        },
+                    false -> validate_subject_and_implementation(slot, provider, impl_rows, resolved_symbol_id)
+                }
+            }
+        }
+    }
+
+    machine validate_subject_and_implementation(
+        slot: SlotDescriptor,
+        provider: ProviderRecordDescriptor,
+        impl_rows: @[ImplementationRowLifetimeInfo],
+        resolved_symbol_id: u64
+    ) -> ProviderFormOutcome
+        reaches none
+        requires provider.trait_lifetime_arg_count <= MAX_LIFETIME_ARGS
+    {
+        match !slot.has_application_identity && slot.symbol_kind == SYMBOL_KIND_TRAIT && slot.trait_type_parameter_count > 0u64 {
+            true -> ProviderFormOutcome {
+                    status: FORM_SLOT_MISSING_APPLICATION,
+                    subject_kind: SUBJECT_KIND_NONE,
+                    resolved_provider_symbol_id: 0u64
+                },
+            false -> {
+                let subject_kind: u8 = match slot.symbol_kind == SYMBOL_KIND_TRAIT && slot.is_boundary_trait {
+                    true -> SUBJECT_KIND_BOUNDARY_TRAIT,
+                    false ->
+                        match slot.symbol_kind == SYMBOL_KIND_MACHINE && !slot.has_spelling && slot.is_top_level_requirement {
+                            true -> SUBJECT_KIND_BOUNDARY_REQUIREMENT,
+                            false ->
+                                match slot.is_boundary_token_or_operator || slot.symbol_kind == SYMBOL_KIND_OPERATOR {
+                                    true -> SUBJECT_KIND_BOUNDARY_OPERATOR_FAMILY,
+                                    false -> SUBJECT_KIND_NONE
+                                }
+                        }
+                };
+                match subject_kind == SUBJECT_KIND_NONE {
+                    true -> ProviderFormOutcome {
+                            status: FORM_SUBJECT_INVALID,
+                            subject_kind: SUBJECT_KIND_NONE,
+                            resolved_provider_symbol_id: 0u64
+                        },
+                    false ->
+                        match !provider.is_named_implementation {
+                            true ->
+                                ProviderFormOutcome {
+                                    status: FORM_PROVIDER_NOT_NAMED_IMPL,
+                                    subject_kind: SUBJECT_KIND_NONE,
+                                    resolved_provider_symbol_id: 0u64
+                                },
+                            false ->
+                                match !provider.has_provider_application_identity && provider.impl_type_parameter_count > 0u64 {
+                                    true ->
+                                        ProviderFormOutcome {
+                                            status: FORM_PROVIDER_MISSING_APPLICATION,
+                                            subject_kind: SUBJECT_KIND_NONE,
+                                            resolved_provider_symbol_id: 0u64
+                                        },
+                                    false ->
+                                        match provider.impl_type_parameter_count == 0u64 {
+                                            false ->
+                                                ProviderFormOutcome {
+                                                    status: FORM_OK,
+                                                    subject_kind: subject_kind,
+                                                    resolved_provider_symbol_id: resolved_symbol_id
+                                                },
+                                            true -> {
+                                                let spelled: bool = provider.root_trait_present && provider.trait_lifetime_arg_count == provider.root_trait_lifetime_count
+                                                    && lifetime_args_spelled(provider, 0u64);
+                                                let rows_valid: bool = match !spelled {
+                                                    true -> impl_rows.length == 0u64,
+                                                    false -> check_inherited_rows(provider.root_trait_present, provider.root_trait_symbol_id, impl_rows, 0u64)
+                                                };
+                                                match rows_valid {
+                                                    false ->
+                                                        ProviderFormOutcome {
+                                                            status: FORM_UNSUPPORTED_INHERITED_LIFETIME,
+                                                            subject_kind: SUBJECT_KIND_NONE,
+                                                            resolved_provider_symbol_id: 0u64
+                                                        },
+                                                    true ->
+                                                        ProviderFormOutcome {
+                                                            status: FORM_OK,
+                                                            subject_kind: subject_kind,
+                                                            resolved_provider_symbol_id: resolved_symbol_id
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

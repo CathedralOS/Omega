@@ -1,0 +1,8 @@
+use provider_declarations_test.omg as provider_decl_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_provider_declarations" };
+    _ = builder.tests.group::<|provider_decl_tests|::CompilerDriverProviderDeclarationsTests::run>();
+}

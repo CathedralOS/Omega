@@ -87,11 +87,15 @@ pub(crate) fn evaluate_provider_request_constants(
     operation: BuildOperation,
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
 ) -> Result<(), Vec<Diagnostic>> {
-    let requests = declared
+    let mut requests = declared
         .iter()
         .map(Arc::as_ref)
         .chain(executed.iter().map(|event| event.request.as_ref()))
-        .filter(|request| request.operation == operation);
+        .filter(|request| request.operation == operation)
+        .peekable();
+    if requests.peek().is_none() {
+        return Ok(());
+    }
     let candidates = {
         let declarations = ProductDeclarationLookup::new(typed, &[ProductOperandRole::Provider]);
         let mut candidates = Vec::new();
