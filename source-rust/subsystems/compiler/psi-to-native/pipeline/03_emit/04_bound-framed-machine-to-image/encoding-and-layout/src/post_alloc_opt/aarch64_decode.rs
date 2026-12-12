@@ -128,6 +128,13 @@ impl PairRegClass {
         }
     }
 
+    pub(crate) const fn stride_shift(self) -> u32 {
+        match self {
+            Self::X | Self::D => 3,
+            Self::Q => 4,
+        }
+    }
+
     pub(crate) const fn is_gpr(self) -> bool {
         matches!(self, Self::X)
     }
@@ -460,11 +467,11 @@ pub(crate) fn encode_ldp_stp(
     rn: u32,
     offset: i64,
 ) -> Option<u32> {
-    let stride = class.stride_bytes();
-    if offset % stride != 0 {
+    let shift = class.stride_shift();
+    if (offset & ((1_i64 << shift) - 1)) != 0 {
         return None;
     }
-    let scaled = offset / stride;
+    let scaled = offset >> shift;
     if !(-64..=63).contains(&scaled) {
         return None;
     }
@@ -520,11 +527,11 @@ pub(crate) fn encode_post_index_pair(
     rn: u32,
     delta: i64,
 ) -> Option<u32> {
-    let stride = class.stride_bytes();
-    if delta % stride != 0 {
+    let shift = class.stride_shift();
+    if (delta & ((1_i64 << shift) - 1)) != 0 {
         return None;
     }
-    let scaled = delta / stride;
+    let scaled = delta >> shift;
     if !(-64..=63).contains(&scaled) {
         return None;
     }

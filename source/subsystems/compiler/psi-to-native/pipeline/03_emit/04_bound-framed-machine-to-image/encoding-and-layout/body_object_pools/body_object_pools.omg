@@ -56,7 +56,11 @@ machine next_multiple_of_pow2(
 ) -> u64
     requires align > 0u64 && value <= MAX_U64 - align
 {
-    let rem: u64 = value % align;
+    let mask: u64 = align - 1u64;
+    let rem: u64 = match (align & mask) == 0u64 {
+        true -> value & mask,
+        false -> value % align
+    };
     match rem == 0u64 {
         true -> value,
         false -> value + (align - rem)
@@ -153,7 +157,11 @@ machine find_aligned_duplicate_loop(
         false -> {
             let prev: LiteralSpan = literals[index];
             let prev_off: u64 = offsets[index];
-            let aligned_ok: bool = prev_off <= 0xffffffffu64 && (text_offset + prev_off) % alignment == 0u64;
+            let align_mask: u64 = alignment - 1u64;
+            let aligned_ok: bool = prev_off <= 0xffffffffu64 && match (alignment & align_mask) == 0u64 {
+                true -> ((text_offset + prev_off) & align_mask) == 0u64,
+                false -> (text_offset + prev_off) % alignment == 0u64
+            };
             let span_valid: bool = prev.len == target_len && prev.start <= src_bytes.length && prev.len <= src_bytes.length - prev.start;
             match aligned_ok && span_valid {
                 true ->
@@ -413,10 +421,10 @@ public machine encode_native_code_layout_metadata(
     out: @mutable [u8],
     data_offset: u64
 ) -> u64 {
-    match region_lengths.length <= 64u64 && out.length <= 0xffffffffu64 && data_offset % 8u64 == 0u64 {
+    match region_lengths.length <= 64u64 && out.length <= 0xffffffffu64 && (data_offset & 7u64) == 0u64 {
         false -> 0u64,
         true -> {
-            let byte_count: u64 = 24u64 + region_lengths.length * 16u64;
+            let byte_count: u64 = 24u64 + (region_lengths.length << 4u64);
             match out.length >= 24u64 && out.length >= byte_count && data_offset <= out.length - 24u64 && data_offset <= out.length - byte_count {
                 false -> 0u64,
                 true -> {
