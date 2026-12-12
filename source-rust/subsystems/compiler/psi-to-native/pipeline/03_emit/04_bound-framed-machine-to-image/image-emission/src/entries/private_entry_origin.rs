@@ -33,13 +33,22 @@ impl<'a> EntryOrigins<'a> {
                 "an installed private execution domain cannot be an image root",
             ));
         }
-        let mut entries = Vec::new();
         let source = artifact.composition_source.as_deref().unwrap_or(artifact);
+        let capacity = cohort_entry_count(source)
+            + artifact
+                .private_functions
+                .iter()
+                .map(|private| cohort_entry_count(&private.body))
+                .sum::<usize>();
+        let mut entries = Vec::with_capacity(capacity);
         collect(source, &mut entries)?;
         for private in &artifact.private_functions {
             collect(&private.body, &mut entries)?;
         }
-        if entries.len() > 1 && !entries.is_sorted_by_key(|row| row.0.to_bytes()) {
+        if entries.len() <= 1 {
+            return Ok(Self { entries });
+        }
+        if !entries.is_sorted_by_key(|row| row.0.to_bytes()) {
             entries.sort_unstable_by_key(|row| row.0.to_bytes());
         }
         let mut write = 0usize;
@@ -130,6 +139,11 @@ impl<'a> EntryOrigins<'a> {
         Ok(())
     }
 }
+fn cohort_entry_count(body: &ObjectArtifact) -> usize {
+    let facts = body.emission_input.installation_authority();
+    facts.native_callbacks().callbacks().len() + facts.installed_interrupts().entries().len()
+}
+
 fn collect<'a>(body: &'a ObjectArtifact, entries: &mut Vec<EntryOrigin<'a>>) -> Result<(), Error> {
     let facts = body.emission_input.installation_authority();
     let ordinary = facts.native_callbacks();

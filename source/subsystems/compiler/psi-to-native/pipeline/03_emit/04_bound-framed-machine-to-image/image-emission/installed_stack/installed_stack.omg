@@ -99,19 +99,15 @@ machine strictly_sorted_loop(
     ids: @[u64],
     index: u64
 ) -> bool
-    requires index <= ids.length
+    requires index >= 1u64 && index <= ids.length
     terminates by ids.length - index
 {
     match index >= ids.length {
         true -> true,
         false ->
-            match index == 0u64 {
-                true -> strictly_sorted_loop(ids, index + 1u64),
-                false ->
-                    match ids[index - 1u64] < ids[index] {
-                        false -> false,
-                        true -> strictly_sorted_loop(ids, index + 1u64)
-                    }
+            match ids[index - 1u64] < ids[index] {
+                false -> false,
+                true -> strictly_sorted_loop(ids, index + 1u64)
             }
     }
 }
@@ -119,40 +115,47 @@ machine strictly_sorted_loop(
 public machine check_unique_strictly_sorted(
     ids: @[u64]
 ) -> bool {
-    strictly_sorted_loop(ids, 0u64)
+    match ids.length <= 1u64 {
+        true -> true,
+        false -> strictly_sorted_loop(ids, 1u64)
+    }
 }
 
 machine binary_search_u64_loop(
     sorted: @[u64],
     target: u64,
     lo: u64,
-    hi: u64
+    span: u64
 ) -> bool
-    requires lo <= hi
-    requires hi <= sorted.length
-    terminates by hi - lo
+    requires lo <= sorted.length && span <= sorted.length - lo
+    terminates by span
 {
-    match lo >= hi {
-        true -> false,
-        false -> {
-            let half: u64 = (hi - lo) / 2u64;
+    let half: u64 = span >> 1u64;
+    match half < span && half < sorted.length - lo {
+        false -> false,
+        true -> {
             let mid: u64 = lo + half;
-            let cur: u64 = sorted[mid];
-            match cur == target {
-                true -> true,
-                false ->
-                    match cur < target {
-                        true ->
-                            match hi - (mid + 1u64) < hi - lo {
-                                true -> binary_search_u64_loop(sorted, target, mid + 1u64, hi),
-                                false -> false
-                            },
-                        false ->
-                            match mid - lo < hi - lo {
-                                true -> binary_search_u64_loop(sorted, target, lo, mid),
-                                false -> false
+            let rem: u64 = span - half;
+            match mid < sorted.length && rem >= 1u64 {
+                false -> false,
+                true -> {
+                    let cur: u64 = sorted[mid];
+                    match cur == target {
+                        true -> true,
+                        false -> {
+                            let right_lo: u64 = mid + 1u64;
+                            let right_span: u64 = rem - 1u64;
+                            match right_lo <= sorted.length && right_span <= sorted.length - right_lo {
+                                false -> false,
+                                true ->
+                                    match cur < target {
+                                        true -> binary_search_u64_loop(sorted, target, right_lo, right_span),
+                                        false -> binary_search_u64_loop(sorted, target, lo, half)
+                                    }
                             }
+                        }
                     }
+                }
             }
         }
     }

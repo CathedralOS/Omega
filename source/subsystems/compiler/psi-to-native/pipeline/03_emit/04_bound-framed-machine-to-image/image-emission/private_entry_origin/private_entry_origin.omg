@@ -177,30 +177,39 @@ machine bs_origin_loop(
     entries: @[EntryOriginRow],
     identity: u64,
     lo: u64,
-    hi: u64,
-    steps: u64
+    span: u64
 ) -> OriginLookup
-    requires lo <= hi && hi <= entries.length
-    terminates by steps
+    requires lo <= entries.length && span <= entries.length - lo
+    terminates by span
 {
-    match steps == 0u64 {
-        true -> OriginLookup { found: false, index: 0u64 },
-        false ->
-            match lo >= hi {
-                true -> OriginLookup { found: false, index: 0u64 },
-                false -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
+    let half: u64 = span >> 1u64;
+    match half < span && half < entries.length - lo {
+        false -> OriginLookup { found: false, index: 0u64 },
+        true -> {
+            let mid: u64 = lo + half;
+            let rem: u64 = span - half;
+            match mid < entries.length && rem >= 1u64 {
+                false -> OriginLookup { found: false, index: 0u64 },
+                true -> {
                     let row: EntryOriginRow = entries[mid];
                     match row.identity == identity {
                         true -> OriginLookup { found: true, index: mid },
-                        false ->
-                            match row.identity < identity {
-                                true -> bs_origin_loop(entries, identity, mid + 1u64, hi, steps - 1u64),
-                                false -> bs_origin_loop(entries, identity, lo, mid, steps - 1u64)
+                        false -> {
+                            let right_lo: u64 = mid + 1u64;
+                            let right_span: u64 = rem - 1u64;
+                            match right_lo <= entries.length && right_span <= entries.length - right_lo {
+                                false -> OriginLookup { found: false, index: 0u64 },
+                                true ->
+                                    match row.identity < identity {
+                                        true -> bs_origin_loop(entries, identity, right_lo, right_span),
+                                        false -> bs_origin_loop(entries, identity, lo, half)
+                                    }
                             }
+                        }
                     }
                 }
             }
+        }
     }
 }
 
@@ -211,7 +220,7 @@ public machine lookup_entry_origin(
 ) -> OriginLookup {
     match len > entries.length {
         true -> OriginLookup { found: false, index: 0u64 },
-        false -> bs_origin_loop(entries, identity, 0u64, len, len)
+        false -> bs_origin_loop(entries, identity, 0u64, len)
     }
 }
 
