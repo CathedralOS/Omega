@@ -1381,23 +1381,42 @@ impl Lowering<'_> {
             indices.dedup_by_key(|(case, _)| *case);
         }
         let mut cases = Vec::with_capacity(indices.len());
-        let mut groups: Vec<Vec<usize>> = Vec::with_capacity(indices.len());
+        let mut group_offsets = Vec::with_capacity(indices.len() + 1);
+        let mut group_positions = Vec::with_capacity(arms.len());
         if indices.len() == arms.len() {
+            group_offsets.push(0);
             for (position, (selector, _, _)) in arms.iter().enumerate() {
                 cases.push(selector.case);
-                groups.push(vec![position]);
+                group_positions.push(position);
+                group_offsets.push(position + 1);
             }
         } else {
-            for (position, (selector, _, _)) in arms.iter().enumerate() {
+            let mut arm_groups = Vec::with_capacity(arms.len());
+            let mut group_counts = Vec::with_capacity(indices.len());
+            for (selector, _, _) in &arms {
                 let slot = indices
                     .binary_search_by_key(&selector.case, |(case, _)| *case)
                     .expect("selected case is indexed");
-                let group = *indices[slot].1.get_or_insert_with(|| {
+                let group_index = *indices[slot].1.get_or_insert_with(|| {
                     cases.push(selector.case);
-                    groups.push(Vec::new());
-                    groups.len() - 1
+                    group_counts.push(0usize);
+                    group_counts.len() - 1
                 });
-                groups[group].push(position);
+                group_counts[group_index] += 1;
+                arm_groups.push(group_index);
+            }
+            group_offsets.push(0);
+            let mut running_total = 0usize;
+            for &count in &group_counts {
+                running_total += count;
+                group_offsets.push(running_total);
+            }
+            group_positions.resize(arms.len(), 0);
+            group_counts.copy_from_slice(&group_offsets[..cases.len()]);
+            for (position, group_index) in arm_groups.into_iter().enumerate() {
+                let cursor = group_counts[group_index];
+                group_positions[cursor] = position;
+                group_counts[group_index] = cursor + 1;
             }
         }
         let decided_in = self.current()?;
@@ -1414,7 +1433,9 @@ impl Lowering<'_> {
         let mut ended = None;
         let mut fallback = rest;
         let mut fallback_selected = selected.clone();
-        for (group, (block, chosen)) in groups.iter().zip(blocks) {
+        for (group_index, (block, chosen)) in blocks.into_iter().enumerate() {
+            let group =
+                &group_positions[group_offsets[group_index]..group_offsets[group_index + 1]];
             self.enter(block);
             let temporary = chosen.temporary();
             let unselected = chosen.without_case();

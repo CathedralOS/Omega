@@ -469,3 +469,47 @@ public machine test_distinct_case_arms_and_flat_scratch_bitset()
     require_true(|ag|::flat_scratch_bit_is_set(@flat_bits[..], 2u64, 1u64, 66u64));
     require_true(!|ag|::flat_scratch_bit_is_set(@flat_bits[..], 2u64, 1u64, 65u64));
 }
+
+public machine test_flat_csr_case_arm_grouping()
+    satisfies Stage05LoweringControlTests::run
+    crashes? Trap
+{
+    // 1. All-distinct fast path: 3 distinct cases [30, 10, 20] -> offsets [0, 1, 2, 3], positions [0, 1, 2].
+    let distinct: [u64; 3] = [30u64, 10u64, 20u64];
+    mutable out_cases: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable arm_groups: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable group_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable write_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable group_positions: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let s1: |ag|::CaseGroupingSummary = |ag|::group_case_arms_csr(
+        @distinct[..],
+        3u64,
+        @mutable out_cases[..],
+        @mutable arm_groups[..],
+        @mutable group_offsets[..],
+        @mutable write_cursors[..],
+        @mutable group_positions[..]
+    );
+    require_true(s1.unique_count == 3u64 && s1.all_distinct_fast_path);
+    require_true(out_cases[0u64] == 30u64 && out_cases[1u64] == 10u64 && out_cases[2u64] == 20u64);
+    require_true(group_offsets[0u64] == 0u64 && group_offsets[1u64] == 1u64 && group_offsets[2u64] == 2u64 && group_offsets[3u64] == 3u64);
+    require_true(group_positions[0u64] == 0u64 && group_positions[1u64] == 1u64 && group_positions[2u64] == 2u64);
+
+    // 2. Shared guarded cases: [10, 20, 10, 30, 20] -> unique [10, 20, 30],
+    //    offsets [0, 2, 4, 5], positions [0, 2, 1, 4, 3].
+    let shared: [u64; 5] = [10u64, 20u64, 10u64, 30u64, 20u64];
+    let s2: |ag|::CaseGroupingSummary = |ag|::group_case_arms_csr(
+        @shared[..],
+        5u64,
+        @mutable out_cases[..],
+        @mutable arm_groups[..],
+        @mutable group_offsets[..],
+        @mutable write_cursors[..],
+        @mutable group_positions[..]
+    );
+    require_true(s2.unique_count == 3u64 && !s2.all_distinct_fast_path);
+    require_true(out_cases[0u64] == 10u64 && out_cases[1u64] == 20u64 && out_cases[2u64] == 30u64);
+    require_true(group_offsets[0u64] == 0u64 && group_offsets[1u64] == 2u64 && group_offsets[2u64] == 4u64 && group_offsets[3u64] == 5u64);
+    require_true(group_positions[0u64] == 0u64 && group_positions[1u64] == 2u64);
+    require_true(group_positions[2u64] == 1u64 && group_positions[3u64] == 4u64 && group_positions[4u64] == 3u64);
+}

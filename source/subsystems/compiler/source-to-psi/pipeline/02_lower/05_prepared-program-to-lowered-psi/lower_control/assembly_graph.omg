@@ -488,10 +488,7 @@ machine rev_dfs_cycle(
                                         true -> push_preds_to_stack(ps, pe, pred_nodes, stack, rem_len),
                                         false -> rem_len
                                     };
-                                    match next_len <= stack.length {
-                                        true -> rev_dfs_cycle(target, count, budget - 1u64, next_len, pred_offsets, pred_nodes, seen, stack),
-                                        false -> false
-                                    }
+                                    rev_dfs_cycle(target, count, budget - 1u64, next_len, pred_offsets, pred_nodes, seen, stack)
                                 }
                             }
                     }
@@ -533,10 +530,7 @@ machine scan_unranked_loops(
                         true -> push_preds_to_stack(ps, pe, pred_nodes, stack, 0u64),
                         false -> 0u64
                     };
-                    let cyclic: bool = match init_len <= stack.length {
-                        true -> rev_dfs_cycle(idx, count, 1024u64, init_len, pred_offsets, pred_nodes, seen, stack),
-                        false -> false
-                    };
+                    let cyclic: bool = rev_dfs_cycle(idx, count, 1024u64, init_len, pred_offsets, pred_nodes, seen, stack);
                     match cyclic {
                         true -> idx,
                         false -> scan_unranked_loops(idx + 1u64, count, blocks, reachable, pred_offsets, pred_nodes, seen, stack)
@@ -1005,6 +999,193 @@ public machine flat_scratch_bit_is_set(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine find_case_group_loop(
+    unique_cases: @[u64],
+    unique_count: u64,
+    target_case: u64,
+    group_index: u64
+) -> u64
+    requires unique_count <= unique_cases.length && group_index <= unique_count
+    ensures result <= unique_count
+    terminates by unique_count - group_index
+{
+    transition group_index >= unique_count {
+        true -> unique_count,
+        false ->
+            match unique_cases[group_index] == target_case {
+                true -> group_index,
+                false -> find_case_group_loop(unique_cases, unique_count, target_case, group_index + 1u64)
+            }
+    }
+}
+
+machine zero_case_group_buf_loop(
+    buf: @mutable [u64],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= buf.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index >= limit {
+        true -> {
+        },
+        false -> {
+            buf[slot_index] = 0u64;
+            zero_case_group_buf_loop(buf, limit, slot_index + 1u64)
+        }
+    }
+}
+
+machine fill_distinct_case_csr_loop(
+    arm_count: u64,
+    group_offsets: @mutable [u64],
+    group_positions: @mutable [u64],
+    arm_index: u64
+)
+    requires arm_count < group_offsets.length && arm_count <= group_positions.length && arm_index <= arm_count
+    terminates by arm_count - arm_index
+{
+    transition arm_index >= arm_count {
+        true -> {
+        },
+        false -> {
+            group_positions[arm_index] = arm_index;
+            group_offsets[arm_index + 1u64] = arm_index + 1u64;
+            fill_distinct_case_csr_loop(arm_count, group_offsets, group_positions, arm_index + 1u64)
+        }
+    }
+}
+
+machine count_case_arm_groups_loop(
+    arm_cases: @[u64],
+    arm_count: u64,
+    unique_cases: @[u64],
+    unique_count: u64,
+    arm_groups: @mutable [u64],
+    group_offsets: @mutable [u64],
+    arm_index: u64
+)
+    requires arm_count <= arm_cases.length && arm_count <= arm_groups.length
+    requires unique_count <= unique_cases.length && unique_count < group_offsets.length
+    requires arm_index <= arm_count
+    terminates by arm_count - arm_index
+{
+    transition arm_index >= arm_count {
+        true -> {
+        },
+        false -> {
+            let group_slot: u64 = find_case_group_loop(unique_cases, unique_count, arm_cases[arm_index], 0u64);
+            arm_groups[arm_index] = group_slot;
+            match group_slot < unique_count && group_slot + 1u64 < group_offsets.length {
+                true -> {
+                    group_offsets[group_slot + 1u64] = group_offsets[group_slot + 1u64] +% 1u64;
+                },
+                false -> {
+                }
+            };
+            count_case_arm_groups_loop(arm_cases, arm_count, unique_cases, unique_count, arm_groups, group_offsets, arm_index + 1u64)
+        }
+    }
+}
+
+machine prefix_sum_case_groups_loop(
+    unique_count: u64,
+    group_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    group_index: u64,
+    running_total: u64
+)
+    requires unique_count < group_offsets.length && unique_count <= write_cursors.length && group_index <= unique_count
+    terminates by unique_count - group_index
+{
+    transition group_index >= unique_count {
+        true -> {
+        },
+        false -> {
+            let next_slot: u64 = group_index + 1u64;
+            write_cursors[group_index] = running_total;
+            let next_total: u64 = running_total +% group_offsets[next_slot];
+            group_offsets[next_slot] = next_total;
+            prefix_sum_case_groups_loop(unique_count, group_offsets, write_cursors, next_slot, next_total)
+        }
+    }
+}
+
+machine scatter_case_arm_positions_loop(
+    arm_count: u64,
+    unique_count: u64,
+    arm_groups: @[u64],
+    write_cursors: @mutable [u64],
+    group_positions: @mutable [u64],
+    arm_index: u64
+)
+    requires arm_count <= arm_groups.length && arm_count <= group_positions.length
+    requires unique_count <= write_cursors.length && arm_index <= arm_count
+    terminates by arm_count - arm_index
+{
+    transition arm_index >= arm_count {
+        true -> {
+        },
+        false -> {
+            let group_slot: u64 = arm_groups[arm_index];
+            match group_slot < unique_count && group_slot < write_cursors.length {
+                true -> {
+                    let write_index: u64 = write_cursors[group_slot];
+                    match write_index < group_positions.length {
+                        true -> {
+                            group_positions[write_index] = arm_index;
+                            write_cursors[group_slot] = write_index +% 1u64;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            scatter_case_arm_positions_loop(arm_count, unique_count, arm_groups, write_cursors, group_positions, arm_index + 1u64)
+        }
+    }
+}
+
+// Builds flat CSR case arm groups (`group_offsets` + `group_positions`) preserving
+// first-seen case order and per-case source order without nested vectors.
+public machine group_case_arms_csr(
+    arm_cases: @[u64],
+    arm_count: u64,
+    out_cases: @mutable [u64],
+    arm_groups: @mutable [u64],
+    group_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    group_positions: @mutable [u64]
+) -> CaseGroupingSummary
+    requires arm_count <= arm_cases.length && arm_count <= out_cases.length
+    requires arm_count <= arm_groups.length && arm_count < group_offsets.length
+    requires arm_count <= write_cursors.length && arm_count <= group_positions.length
+{
+    let summary: CaseGroupingSummary = group_distinct_case_arms(arm_cases, arm_count, out_cases);
+    match summary.all_distinct_fast_path {
+        true -> {
+            group_offsets[0u64] = 0u64;
+            fill_distinct_case_csr_loop(arm_count, group_offsets, group_positions, 0u64);
+            summary
+        },
+        false -> {
+            match summary.unique_count <= arm_count {
+                true -> {
+                    zero_case_group_buf_loop(group_offsets, summary.unique_count + 1u64, 0u64);
+                    count_case_arm_groups_loop(arm_cases, arm_count, @out_cases[..], summary.unique_count, arm_groups, group_offsets, 0u64);
+                    prefix_sum_case_groups_loop(summary.unique_count, group_offsets, write_cursors, 0u64, 0u64);
+                    scatter_case_arm_positions_loop(arm_count, summary.unique_count, @arm_groups[..], write_cursors, group_positions, 0u64);
+                    summary
+                },
+                false -> summary
             }
         }
     }
