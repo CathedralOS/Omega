@@ -115,28 +115,29 @@ machine relax_roots_once(
     edge_val: @[u64],
     is_anchor: @[bool],
     roots: @mutable [RootLattice],
-    i: u64
-)
+    slot_cursor: u64,
+    any_changed: bool
+) -> bool
     requires slot_count <= edge_start.length && slot_count <= edge_count.length
     requires slot_count <= is_anchor.length && slot_count <= roots.length
     requires edge_kind.length == edge_val.length
-    requires i <= slot_count
-    terminates by slot_count - i
+    requires slot_cursor <= slot_count
+    terminates by slot_count - slot_cursor
 {
-    transition i < slot_count {
-        false -> {
-        },
+    transition slot_cursor < slot_count {
+        false -> any_changed,
         _ -> {
-            let next_val: RootLattice = match is_anchor[i] {
-                true -> lattice_anchor(i),
+            let previous_value: RootLattice = roots[slot_cursor];
+            let next_value: RootLattice = match is_anchor[slot_cursor] {
+                true -> lattice_anchor(slot_cursor),
                 _ -> {
-                    let s: u64 = edge_start[i];
-                    let c: u64 = edge_count[i];
-                    match s <= 4096u64 && c <= 4096u64 {
+                    let edge_begin: u64 = edge_start[slot_cursor];
+                    let slot_edge_count: u64 = edge_count[slot_cursor];
+                    match edge_begin <= 4096u64 && slot_edge_count <= 4096u64 {
                         true -> {
-                            let end: u64 = s + c;
-                            match end <= edge_kind.length {
-                                true -> eval_slot_edges(@roots[..], edge_kind, edge_val, s, end, lattice_top()),
+                            let edge_end: u64 = edge_begin + slot_edge_count;
+                            match edge_end <= edge_kind.length {
+                                true -> eval_slot_edges(@roots[..], edge_kind, edge_val, edge_begin, edge_end, lattice_top()),
                                 _ -> lattice_bottom()
                             }
                         },
@@ -144,8 +145,9 @@ machine relax_roots_once(
                     }
                 }
             };
-            roots[i] = next_val;
-            relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, i + 1u64)
+            roots[slot_cursor] = next_value;
+            let slot_changed: bool = next_value.tag != previous_value.tag || next_value.id != previous_value.id;
+            relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, slot_cursor + 1u64, any_changed || slot_changed)
         }
     }
 }
@@ -158,19 +160,23 @@ machine relax_roots_passes(
     edge_val: @[u64],
     is_anchor: @[bool],
     roots: @mutable [RootLattice],
-    rem: u64
+    remaining_passes: u64
 )
     requires slot_count <= edge_start.length && slot_count <= edge_count.length
     requires slot_count <= is_anchor.length && slot_count <= roots.length
     requires edge_kind.length == edge_val.length
-    terminates by rem
+    terminates by remaining_passes
 {
-    transition rem > 0u64 {
+    transition remaining_passes > 0u64 {
         false -> {
         },
         _ -> {
-            relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, 0u64);
-            relax_roots_passes(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, rem - 1u64)
+            let changed: bool = relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, 0u64, false);
+            match changed {
+                false -> {
+                },
+                true -> relax_roots_passes(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, remaining_passes - 1u64)
+            }
         }
     }
 }
@@ -272,68 +278,207 @@ machine count_in_degrees(
     }
 }
 
-machine retire_outgoing_edges(
-    edge_targets: @[u64],
-    j: u64,
-    end: u64,
-    in_deg: @mutable [u64]
+data PopReadyResult [copy] {
+    block_index: u64;
+    heap_count: u64;
+}
+
+data FallbackPick [copy] {
+    block_index: u64;
+    next_cursor: u64;
+}
+
+machine ready_heap_sift_up(
+    ready_heap: @mutable [u64],
+    node_index: u64
 )
-    requires j <= end && end <= edge_targets.length
-    terminates by end - j
+    requires node_index < ready_heap.length
+    terminates by node_index
 {
-    transition j < end {
+    transition node_index > 0u64 {
         false -> {
         },
         _ -> {
-            let t: u64 = edge_targets[j];
-            match t < in_deg.length && in_deg[t] > 0u64 {
+            let parent_index: u64 = (node_index - 1u64) / 2u64;
+            match ready_heap[node_index] < ready_heap[parent_index] {
                 true -> {
-                    in_deg[t] = in_deg[t] - 1u64;
-                    retire_outgoing_edges(edge_targets, j + 1u64, end, in_deg)
+                    let parent_value: u64 = ready_heap[parent_index];
+                    ready_heap[parent_index] = ready_heap[node_index];
+                    ready_heap[node_index] = parent_value;
+                    ready_heap_sift_up(ready_heap, parent_index)
                 },
-                _ -> retire_outgoing_edges(edge_targets, j + 1u64, end, in_deg)
+                _ -> {
+                }
             }
         }
     }
 }
 
-machine find_lowest_ready(
-    block_count: u64,
-    in_deg: @[u64],
-    selected: @[u8],
-    i: u64
+machine ready_heap_push(
+    ready_heap: @mutable [u64],
+    heap_count: u64,
+    block_index: u64
 ) -> u64
-    requires block_count <= in_deg.length && block_count <= selected.length && i <= block_count
-    ensures result <= block_count
-    terminates by block_count - i
+    requires heap_count <= 64u64 && heap_count <= ready_heap.length
+    ensures result <= 64u64 && result <= ready_heap.length
 {
-    transition i < block_count {
-        false -> block_count,
-        _ ->
-            match selected[i] == 0u8 && in_deg[i] == 0u64 {
-                true -> i,
-                _ -> find_lowest_ready(block_count, in_deg, selected, i + 1u64)
-            }
+    match heap_count < 64u64 && heap_count < ready_heap.length {
+        false -> heap_count,
+        true -> {
+            ready_heap[heap_count] = block_index;
+            ready_heap_sift_up(ready_heap, heap_count);
+            heap_count + 1u64
+        }
     }
 }
 
-machine find_fallback(
+machine ready_heap_sift_down(
+    ready_heap: @mutable [u64],
+    heap_count: u64,
+    node_index: u64,
+    remaining_steps: u64
+)
+    requires heap_count <= 64u64 && heap_count <= ready_heap.length && node_index <= heap_count
+    terminates by remaining_steps
+{
+    let left_child: u64 = 2u64 * node_index + 1u64;
+    transition remaining_steps > 0u64 && left_child < heap_count && left_child < ready_heap.length && node_index < ready_heap.length {
+        false -> {
+        },
+        _ -> {
+            let right_child: u64 = left_child + 1u64;
+            let smallest_child: u64 = match right_child < heap_count && right_child < ready_heap.length && ready_heap[right_child] < ready_heap[left_child] {
+                true -> right_child,
+                _ -> left_child
+            };
+            match smallest_child < heap_count && smallest_child < ready_heap.length && ready_heap[smallest_child] < ready_heap[node_index] {
+                true -> {
+                    let parent_value: u64 = ready_heap[node_index];
+                    ready_heap[node_index] = ready_heap[smallest_child];
+                    ready_heap[smallest_child] = parent_value;
+                    ready_heap_sift_down(ready_heap, heap_count, smallest_child, remaining_steps - 1u64)
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}
+
+machine ready_heap_pop_unselected(
+    ready_heap: @mutable [u64],
+    heap_count: u64,
+    block_count: u64,
+    selected: @[u8]
+) -> PopReadyResult
+    requires heap_count <= 64u64 && heap_count <= ready_heap.length
+    requires block_count <= selected.length
+    ensures result.block_index <= block_count && result.heap_count <= heap_count
+    terminates by heap_count
+{
+    transition heap_count > 0u64 {
+        false -> PopReadyResult { block_index: block_count, heap_count: 0u64 },
+        _ -> {
+            let top_block: u64 = ready_heap[0u64];
+            let next_heap_count: u64 = heap_count - 1u64;
+            match next_heap_count > 0u64 {
+                true -> {
+                    ready_heap[0u64] = ready_heap[next_heap_count];
+                    ready_heap_sift_down(ready_heap, next_heap_count, 0u64, next_heap_count);
+                },
+                _ -> {
+                }
+            };
+            match top_block < block_count && top_block < selected.length && selected[top_block] == 0u8 {
+                true -> PopReadyResult { block_index: top_block, heap_count: next_heap_count },
+                _ -> ready_heap_pop_unselected(ready_heap, next_heap_count, block_count, selected)
+            }
+        }
+    }
+}
+
+machine seed_initial_ready_heap(
+    block_count: u64,
+    entry_block: u64,
+    in_deg: @[u64],
+    ready_heap: @mutable [u64],
+    heap_count: u64,
+    block_cursor: u64
+) -> u64
+    requires block_count <= 64u64 && block_count <= in_deg.length
+    requires heap_count <= 64u64 && heap_count <= ready_heap.length
+    requires block_cursor <= block_count
+    ensures result <= 64u64 && result <= ready_heap.length
+    terminates by block_count - block_cursor
+{
+    transition block_cursor < block_count {
+        false -> heap_count,
+        _ -> {
+            let next_heap_count: u64 = match block_cursor != entry_block && in_deg[block_cursor] == 0u64 {
+                true -> ready_heap_push(ready_heap, heap_count, block_cursor),
+                _ -> heap_count
+            };
+            seed_initial_ready_heap(block_count, entry_block, in_deg, ready_heap, next_heap_count, block_cursor + 1u64)
+        }
+    }
+}
+
+machine retire_outgoing_edges(
+    edge_targets: @[u64],
+    edge_cursor: u64,
+    edge_end: u64,
+    block_count: u64,
+    in_deg: @mutable [u64],
+    selected: @[u8],
+    ready_heap: @mutable [u64],
+    heap_count: u64
+) -> u64
+    requires edge_cursor <= edge_end && edge_end <= edge_targets.length
+    requires block_count <= in_deg.length && block_count <= selected.length
+    requires heap_count <= 64u64 && heap_count <= ready_heap.length
+    ensures result <= 64u64 && result <= ready_heap.length
+    terminates by edge_end - edge_cursor
+{
+    transition edge_cursor < edge_end {
+        false -> heap_count,
+        _ -> {
+            let target_block: u64 = edge_targets[edge_cursor];
+            let next_heap_count: u64 = match target_block < block_count && target_block < in_deg.length && target_block < selected.length && in_deg[target_block] > 0u64 {
+                true -> {
+                    let remaining_in_degree: u64 = in_deg[target_block] - 1u64;
+                    in_deg[target_block] = remaining_in_degree;
+                    match remaining_in_degree == 0u64 && selected[target_block] == 0u8 {
+                        true -> ready_heap_push(ready_heap, heap_count, target_block),
+                        _ -> heap_count
+                    }
+                },
+                _ -> heap_count
+            };
+            retire_outgoing_edges(edge_targets, edge_cursor + 1u64, edge_end, block_count, in_deg, selected, ready_heap, next_heap_count)
+        }
+    }
+}
+
+machine find_fallback_from(
     postorder: @[u64],
     block_count: u64,
     selected: @[u8],
-    i: u64
-) -> u64
-    requires block_count <= selected.length && i <= postorder.length
-    ensures result <= block_count
-    terminates by postorder.length - i
+    fallback_cursor: u64
+) -> FallbackPick
+    requires block_count <= selected.length && fallback_cursor <= postorder.length
+    ensures result.block_index <= block_count && result.next_cursor <= postorder.length
+    terminates by postorder.length - fallback_cursor
 {
-    transition i < postorder.length {
-        false -> block_count,
+    transition fallback_cursor < postorder.length {
+        false -> FallbackPick { block_index: block_count, next_cursor: fallback_cursor },
         _ -> {
-            let b: u64 = postorder[i];
-            match b < block_count && b < selected.length && selected[b] == 0u8 {
-                true -> b,
-                _ -> find_fallback(postorder, block_count, selected, i + 1u64)
+            let candidate_block: u64 = postorder[fallback_cursor];
+            match candidate_block < block_count && candidate_block < selected.length && selected[candidate_block] == 0u8 {
+                true -> FallbackPick {
+                        block_index: candidate_block,
+                        next_cursor: fallback_cursor + 1u64
+                    },
+                _ -> find_fallback_from(postorder, block_count, selected, fallback_cursor + 1u64)
             }
         }
     }
@@ -347,54 +492,90 @@ machine order_blocks_loop(
     postorder: @[u64],
     in_deg: @mutable [u64],
     selected: @mutable [u8],
+    ready_heap: @mutable [u64],
     out_order: @mutable [u64],
-    next: u64,
+    heap_count: u64,
+    fallback_cursor: u64,
+    next_block: u64,
     placed: u64
 ) -> BlockOrderResult
+    requires block_count <= 64u64
     requires block_count <= edge_start.length && block_count <= edge_count.length
     requires block_count <= in_deg.length && block_count <= selected.length && block_count <= out_order.length
+    requires heap_count <= 64u64 && heap_count <= ready_heap.length
+    requires fallback_cursor <= postorder.length
     requires placed <= block_count
     terminates by block_count - placed
 {
     transition placed < block_count {
         false -> BlockOrderResult { ok: true, count: placed },
         _ ->
-            match next < block_count && next < selected.length && next < edge_start.length && next < edge_count.length && selected[next] == 0u8 {
+            match next_block < block_count && next_block < selected.length && next_block < edge_start.length && next_block < edge_count.length
+                    && selected[next_block] == 0u8 {
                 false -> BlockOrderResult { ok: false, count: 0u64 },
                 _ -> {
-                    selected[next] = 1u8;
-                    out_order[placed] = next;
-                    let s: u64 = edge_start[next];
-                    let c: u64 = edge_count[next];
-                    match s <= 4096u64 && c <= 4096u64 {
+                    selected[next_block] = 1u8;
+                    out_order[placed] = next_block;
+                    let edge_begin: u64 = edge_start[next_block];
+                    let block_edge_count: u64 = edge_count[next_block];
+                    match edge_begin <= 4096u64 && block_edge_count <= 4096u64 {
                         false -> BlockOrderResult { ok: false, count: 0u64 },
                         _ -> {
-                            let end: u64 = s + c;
-                            match end <= edge_targets.length {
+                            let edge_end: u64 = edge_begin + block_edge_count;
+                            match edge_end <= edge_targets.length {
                                 false -> BlockOrderResult { ok: false, count: 0u64 },
                                 _ -> {
-                                    retire_outgoing_edges(edge_targets, s, end, in_deg);
+                                    let updated_heap_count: u64 = retire_outgoing_edges(
+                                        edge_targets,
+                                        edge_begin,
+                                        edge_end,
+                                        block_count,
+                                        in_deg,
+                                        @selected[..],
+                                        ready_heap,
+                                        heap_count
+                                    );
                                     let next_placed: u64 = placed + 1u64;
                                     match next_placed == block_count {
                                         true -> BlockOrderResult { ok: true, count: next_placed },
                                         _ -> {
-                                            let ready: u64 = find_lowest_ready(block_count, @in_deg[..], @selected[..], 0u64);
-                                            let pick: u64 = match ready < block_count {
-                                                true -> ready,
-                                                _ -> find_fallback(postorder, block_count, @selected[..], 0u64)
-                                            };
-                                            order_blocks_loop(
-                                                block_count,
-                                                edge_start,
-                                                edge_count,
-                                                edge_targets,
-                                                postorder,
-                                                in_deg,
-                                                selected,
-                                                out_order,
-                                                pick,
-                                                next_placed
-                                            )
+                                            let popped: PopReadyResult = ready_heap_pop_unselected(ready_heap, updated_heap_count, block_count, @selected[..]);
+                                            match popped.block_index < block_count {
+                                                true ->
+                                                    order_blocks_loop(
+                                                        block_count,
+                                                        edge_start,
+                                                        edge_count,
+                                                        edge_targets,
+                                                        postorder,
+                                                        in_deg,
+                                                        selected,
+                                                        ready_heap,
+                                                        out_order,
+                                                        popped.heap_count,
+                                                        fallback_cursor,
+                                                        popped.block_index,
+                                                        next_placed
+                                                    ),
+                                                _ -> {
+                                                    let fallback_pick: FallbackPick = find_fallback_from(postorder, block_count, @selected[..], fallback_cursor);
+                                                    order_blocks_loop(
+                                                        block_count,
+                                                        edge_start,
+                                                        edge_count,
+                                                        edge_targets,
+                                                        postorder,
+                                                        in_deg,
+                                                        selected,
+                                                        ready_heap,
+                                                        out_order,
+                                                        popped.heap_count,
+                                                        fallback_pick.next_cursor,
+                                                        fallback_pick.block_index,
+                                                        next_placed
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -431,7 +612,25 @@ public machine derive_block_order(
                     clear_u8(selected, block_count, 0u64);
                     match count_in_degrees(edge_targets, block_count, in_deg, 0u64) {
                         false -> BlockOrderResult { ok: false, count: 0u64 },
-                        _ -> order_blocks_loop(block_count, edge_start, edge_count, edge_targets, postorder, in_deg, selected, out_order, entry, 0u64)
+                        _ -> {
+                            mutable ready_heap: [u64; 64];
+                            let initial_heap_count: u64 = seed_initial_ready_heap(block_count, entry, @in_deg[..], @mutable ready_heap[..], 0u64, 0u64);
+                            order_blocks_loop(
+                                block_count,
+                                edge_start,
+                                edge_count,
+                                edge_targets,
+                                postorder,
+                                in_deg,
+                                selected,
+                                @mutable ready_heap[..],
+                                out_order,
+                                initial_heap_count,
+                                0u64,
+                                entry,
+                                0u64
+                            )
+                        }
                     }
                 }
             }
