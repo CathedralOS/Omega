@@ -467,8 +467,8 @@ impl<'a> DescriptorAnalysis<'a> {
                                 .descriptor_path(root_type, &source.path)
                                 .ok_or_else(incomplete_step)?;
                             spelling.extend_from_slice(&projection.path);
-                            let types = self.dataflow.types;
-                            if let Some(home) = self.dataflow.type_index.descriptor_location(
+                            let type_index = &*self.dataflow.type_index;
+                            if let Some(home) = type_index.descriptor_location(
                                 source.root,
                                 root_type,
                                 &spelling,
@@ -480,15 +480,11 @@ impl<'a> DescriptorAnalysis<'a> {
                                 // Keep the lending descriptor live without treating
                                 // its header as the returned element's address.
                                 let segments = crate::resolved_structural_path(
-                                    types.iter(),
-                                    root_type,
-                                    &spelling,
+                                    type_index, root_type, &spelling,
                                 )
                                 .map_err(|_| incomplete_step())?;
-                                let element =
-                                    crate::descriptor_lifetimes::view_element_descriptor_prefix(
-                                        types, root_type, &segments,
-                                    )
+                                let element = type_index
+                                    .view_element_descriptor_prefix(root_type, &segments)
                                     .map_err(|_| incomplete_step())?
                                     .ok_or_else(incomplete_step)?;
                                 let descriptor =

@@ -130,98 +130,65 @@ public machine valid_fixed_element_interval(
     start < end && end <= length && (end - start) <= 4096u64
 }
 
-// --- view_element_descriptor_prefix_with ---
-// PathStepKind:
-//   0 = Field (non-view), 1 = FixedIndex, 2 = RuntimeIndex, 3 = Referent, 4 = Extent
-// Result status:
-//   0 = Ok (prefix_idx valid if has_prefix), 1 = ChainedViewErr, 2 = ReferentUnderUnresolvedElementErr
+// Classify each typed step once. Only a fixed or runtime index owned by
+// a view selects its descriptor. Array indices and AnyElement pass through.
 public data ViewPathStep [copy] {
-    kind: u64;
-    owner_is_view_descriptor: bool;
-}
-
-public data ViewPath4 [copy] {
-    len: u64;
-    s0: ViewPathStep;
-    s1: ViewPathStep;
-    s2: ViewPathStep;
-    s3: ViewPathStep;
+    case Invalid;
+    case PassThrough;
+    case ViewIndex;
+    case Referent;
+    case Extent;
 }
 
 public data ViewPrefixResult [copy] {
-    status: u64;
-    has_prefix: bool;
-    prefix_index: u64;
+    case Invalid;
+    case NoPrefix;
+    case Found(index: u64);
+    case ChainedView;
+    case UnresolvedReferent;
 }
 
-machine step_at(
-    path: ViewPath4,
-    idx: u64
-) -> ViewPathStep
-    requires idx < 4u64
-{
-    transition (idx) {
-        0u64 -> path.s0,
-        1u64 -> path.s1,
-        2u64 -> path.s2,
-        _ -> path.s3
-    }
-}
+public machine view_element_descriptor_prefix(
+    path: @[ViewPathStep],
+    allow_chained_captures: bool
+) -> ViewPrefixResult {
+    scan(path, allow_chained_captures, 0u64, 0u64)
 
-machine view_prefix_loop(
-    path: ViewPath4,
-    idx: u64,
-    allow_chained_captures: bool,
-    has_elem: bool,
-    elem_pos: u64
-) -> ViewPrefixResult
-    requires path.len <= 4u64
-    requires idx <= path.len
-    terminates by path.len - idx
-{
-    transition (idx >= path.len) {
-        true -> ViewPrefixResult { status: 0u64, has_prefix: has_elem, prefix_index: elem_pos },
-        false -> {
-            let step: ViewPathStep = step_at(path, idx);
-            let is_index: bool = step.kind == 1u64 || step.kind == 2u64;
-            transition (is_index && step.owner_is_view_descriptor) {
-                true -> {
-                    transition (has_elem && !allow_chained_captures) {
-                        true -> ViewPrefixResult { status: 1u64, has_prefix: false, prefix_index: 0u64 },
-                        false -> view_prefix_loop(path, idx + 1u64, allow_chained_captures, true, idx)
-                    }
-                },
-                false -> {
-                    transition (step.kind == 3u64) {
-                        true -> {
-                            transition (has_elem) {
-                                true -> {
-                                    transition (allow_chained_captures) {
-                                        true -> view_prefix_loop(path, idx + 1u64, allow_chained_captures, false, 0u64),
-                                        false -> ViewPrefixResult { status: 2u64, has_prefix: false, prefix_index: 0u64 }
-                                    }
-                                },
-                                false -> view_prefix_loop(path, idx + 1u64, allow_chained_captures, false, 0u64)
-                            }
-                        },
-                        false -> {
-                            transition (step.kind == 4u64) {
-                                true -> ViewPrefixResult { status: 0u64, has_prefix: has_elem, prefix_index: elem_pos },
-                                false -> view_prefix_loop(path, idx + 1u64, allow_chained_captures, has_elem, elem_pos)
-                            }
-                        }
-                    }
+    // The exclusive end is zero until an index captures a view. A capture
+    // at the root therefore survives as a valid zero-based prefix.
+    machine scan(
+        path: @[ViewPathStep],
+        allow_chained_captures: bool,
+        position: u64,
+        capture_end: u64
+    ) -> ViewPrefixResult
+        requires capture_end <= position && position <= path.length
+        terminates by path.length - position
+    {
+        transition position == path.length {
+            true -> finish(capture_end),
+            false -> {
+                let step: ViewPathStep = path[position];
+                let next: u64 = position + 1u64;
+                transition {
+                    step == ViewPathStep::Invalid -> ViewPrefixResult::Invalid,
+                    step == ViewPathStep::Extent -> finish(capture_end),
+                    step == ViewPathStep::ViewIndex && capture_end != 0u64 && !allow_chained_captures -> ViewPrefixResult::ChainedView,
+                    step == ViewPathStep::ViewIndex -> scan(path, allow_chained_captures, next, next),
+                    step == ViewPathStep::Referent && capture_end != 0u64 && !allow_chained_captures -> ViewPrefixResult::UnresolvedReferent,
+                    step == ViewPathStep::Referent -> scan(path, allow_chained_captures, next, 0u64),
+                    _ -> scan(path, allow_chained_captures, next, capture_end)
                 }
             }
         }
     }
-}
 
-public machine view_element_descriptor_prefix(
-    path: ViewPath4,
-    allow_chained_captures: bool
-) -> ViewPrefixResult
-    requires path.len <= 4u64
-{
-    view_prefix_loop(path, 0u64, allow_chained_captures, false, 0u64)
+    machine finish(
+        capture_end: u64
+    ) -> ViewPrefixResult {
+        transition capture_end == 0u64 {
+            true -> ViewPrefixResult::NoPrefix,
+            false -> ViewPrefixResult::Found { index: capture_end - 1u64 }
+        }
+    }
 }

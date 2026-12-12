@@ -264,12 +264,10 @@ impl<'a> super::super::Storage<'a> {
     ) -> Checked<LoanRegion> {
         // A descriptor home and its captured payload can be borrowed at the
         // same time. Follow the backing only when the operation lends it.
-        let element = terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
-            self.types,
-            self.root_type(raw.root, concerns)?,
-            &raw.segments,
-        )
-        .map_err(|reason| self.foreign(concerns, reason))?;
+        let element = self
+            .type_index
+            .view_element_descriptor_prefix(self.root_type(raw.root, concerns)?, &raw.segments)
+            .map_err(|reason| self.foreign(concerns, reason))?;
         let shape = self.shape(raw, concerns)?;
         let is_view = matches!(shape, super::super::Shape::View)
             || matches!(shape, super::super::Shape::Typed(ty)
@@ -573,12 +571,9 @@ impl<'a> super::super::Storage<'a> {
             // `partitions[selected].records[position]` or
             // `items[i].state.Referent`). Use the innermost view descriptor
             // after the last `Referent`, if any.
-            if let Some(position) =
-                terminal_semantics::descriptor_lifetimes::resolved_view_element_descriptor_prefix(
-                    self.types,
-                    root_type,
-                    &resolved.segments,
-                )
+            if let Some(position) = self
+                .type_index
+                .resolved_view_element_descriptor_prefix(root_type, &resolved.segments)
                 .map_err(|reason| self.foreign(concerns, reason))?
             {
                 let prefix = super::super::Lineage {
@@ -924,12 +919,10 @@ impl<'a> super::super::Storage<'a> {
             })?;
             return Ok((None, reference_access(parent), Some(query), permitted));
         }
-        let element = terminal_semantics::descriptor_lifetimes::view_element_descriptor_prefix(
-            self.types,
-            self.root_type(raw.root, concerns)?,
-            &raw.segments,
-        )
-        .map_err(|reason| self.foreign(concerns, reason))?;
+        let element = self
+            .type_index
+            .view_element_descriptor_prefix(self.root_type(raw.root, concerns)?, &raw.segments)
+            .map_err(|reason| self.foreign(concerns, reason))?;
         if let Some(crossing) = element {
             let prefix_path = path.get(..crossing).ok_or_else(|| {
                 self.foreign(concerns, "view element lost its canonical source path")
