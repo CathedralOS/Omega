@@ -224,8 +224,8 @@ public machine solve_inhabitation(
         requires first_case.length == MAX_TYPES + 1u64
     {
         mutable propagation: Propagation;
-        let seeded_length: u64 = init_types(types, num_types, @mutable propagation, first_case, case_empty, 0u64, 0u64);
-        let wired_length: u64 = wire_edges(types, num_types, edges, num_edges, @mutable propagation, first_case, case_empty, 0u64, seeded_length);
+        init_types(types, num_types, @mutable propagation, first_case, case_empty, 0u64);
+        let wired_length: u64 = wire_edges(types, num_types, edges, num_edges, @mutable propagation, first_case, case_empty, 0u64, 0u64);
         let _: u64 = drain_queue(edges, first_case, @mutable propagation, case_empty, 0u64, wired_length);
         let mask: u64 = publish_exclusions(@propagation, first_case, case_empty, num_types, 0u64, 0u64);
         SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: mask }
@@ -288,39 +288,30 @@ public machine solve_inhabitation(
         }
     }
 
-    machine init_cases_for_type(
-        owner: u64,
-        base_case: u64,
-        count: u64,
-        excluded_mask: u64,
-        propagation: @mutable Propagation,
+    // Apply one bit per declared case. After the mask runs out every
+    // remaining case is live unless a field later proves it empty.
+    machine initialize_cases(
         case_empty: @mutable [bool],
-        case_index: u64,
-        queue_length: u64
+        first: u64,
+        end: u64,
+        mask: u64,
+        remaining: u64
     ) -> u64
-        requires case_empty.length == MAX_CASES
-        requires queue_length <= MAX_TYPES
-        requires owner < MAX_TYPES
-        requires case_index <= count
-        ensures result <= MAX_TYPES
-        terminates by count - case_index
+        requires first <= end && end <= case_empty.length
+        ensures result <= remaining
+        terminates by end - first
     {
-        transition case_index < count {
-            true -> {
-                match base_case <= MAX_CASES && case_index <= MAX_CASES && base_case + case_index < MAX_CASES {
-                    false -> queue_length,
-                    _ -> {
-                        let slot: u64 = base_case + case_index;
-                        case_empty[slot] = false;
-                        let next_length: u64 = match (excluded_mask & bit_u64(case_index)) != 0u64 {
-                            true -> notify_case(owner, slot, propagation, case_empty, queue_length),
-                            _ -> queue_length
-                        };
-                        init_cases_for_type(owner, base_case, count, excluded_mask, propagation, case_empty, case_index + 1u64, next_length)
-                    }
-                }
-            },
-            _ -> queue_length
+        transition first == end {
+            true -> remaining,
+            false -> {
+                let excluded: bool = (mask & 1u64) != 0u64;
+                case_empty[first] = excluded;
+                let next: u64 = match excluded && remaining != 0u64 {
+                    true -> remaining - 1u64,
+                    false -> remaining
+                };
+                initialize_cases(case_empty, first + 1u64, end, mask >> 1u64, next)
+            }
         }
     }
 
@@ -330,33 +321,32 @@ public machine solve_inhabitation(
         propagation: @mutable Propagation,
         first_case: @[u8],
         case_empty: @mutable [bool],
-        index: u64,
-        queue_length: u64
-    ) -> u64
+        index: u64
+    )
         requires num_types <= MAX_TYPES && num_types <= types.length
         requires first_case.length == MAX_TYPES + 1u64
         requires case_empty.length == MAX_CASES
-        requires queue_length <= MAX_TYPES
         requires index <= num_types
-        ensures result <= MAX_TYPES
         terminates by num_types - index
     {
-        transition index == num_types {
-            true -> queue_length,
-            false -> {
+        transition index < num_types {
+            true -> {
                 let row: TypeContractDesc = types[index];
                 let first: u64 = first_case[index] as u64;
                 let end: u64 = first_case[index + 1u64] as u64;
-                let count: u64 = match first <= end && end <= MAX_CASES {
-                    true -> end - first,
-                    false -> 0u64
+                propagation.type_empty[index] = row.requires_false;
+                match !row.requires_false && first < end && end <= MAX_CASES {
+                    true -> {
+                        let remaining: u64 = initialize_cases(case_empty, first, end, row.excluded_case_mask, end - first);
+                        propagation.cases_left[index] = remaining as u8;
+                        propagation.type_empty[index] = remaining == 0u64;
+                    },
+                    false -> {
+                    }
                 };
-                propagation.cases_left[index] = count as u8;
-                let next_length: u64 = match row.requires_false {
-                    true -> exclude_type(index, propagation, queue_length),
-                    false -> init_cases_for_type(index, first, count, row.excluded_case_mask, propagation, case_empty, 0u64, queue_length)
-                };
-                init_types(types, num_types, propagation, first_case, case_empty, index + 1u64, next_length)
+                init_types(types, num_types, propagation, first_case, case_empty, index + 1u64)
+            },
+            false -> {
             }
         }
     }

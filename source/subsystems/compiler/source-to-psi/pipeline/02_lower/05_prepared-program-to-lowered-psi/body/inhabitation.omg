@@ -410,121 +410,36 @@ machine validate_edges_step(
     }
 }
 
-machine fill_cases_step(
-    owner: u32,
-    base: u64,
-    case_index: u64,
-    count: u64,
-    pending_case_owner: @mutable [u32]
-) -> u64
-    requires base <= pending_case_owner.length
-    requires count <= pending_case_owner.length - base
-    requires case_index <= count
-    ensures result <= pending_case_owner.length
-    terminates by count - case_index
-{
-    transition case_index == count {
-        true -> {
-            base + count
-        },
-        false -> {
-            pending_case_owner[base + case_index] = owner;
-            fill_cases_step(owner, base, case_index + 1u64, count, pending_case_owner)
-        }
-    }
-}
-
-machine seed_cases_step(
-    mask: u64,
-    base: u64,
-    case_index: u64,
-    count: u64,
-    queue_length: u64,
-    type_empty: @mutable [bool],
-    type_cases_left: @mutable [u32],
-    pending_case_owner: @mutable [u32],
-    type_first_link: @[u32],
-    queue: @mutable [u32]
-) -> u64
-    requires type_empty.length == type_cases_left.length
-    requires type_empty.length == type_first_link.length
-    requires queue_length <= queue.length
-    requires count <= 64u64
-    requires case_index <= count
-    ensures result <= queue.length
-    terminates by count - case_index
-{
-    transition case_index == count {
-        true -> queue_length,
-        false -> {
-            let excluded: bool = ((mask >> case_index) & 1u64) != 0u64;
-            let next_length: u64 = match excluded && case_index <= pending_case_owner.length && base <= pending_case_owner.length - case_index {
-                true -> notify_dependent(true, base + case_index, type_empty, type_cases_left, pending_case_owner, type_first_link, queue, queue_length),
-                false -> queue_length
-            };
-            seed_cases_step(mask, base, case_index + 1u64, count, next_length, type_empty, type_cases_left, pending_case_owner, type_first_link, queue)
-        }
-    }
-}
-
+// No reverse links exist during initialization. Install each pending owner
+// once and count the cases that still need a proof.
 machine initialize_cases(
-    index: u64,
-    first_case: u64,
-    case_count: u64,
-    pending_case_owner: @mutable [u32]
-) -> u64
-    requires first_case <= pending_case_owner.length
-    requires index < MAX_TABLE_COUNT
-    ensures result <= pending_case_owner.length
-{
-    match case_count <= pending_case_owner.length - first_case {
-        true -> fill_cases_step((index + 1u64) as u32, first_case, 0u64, case_count, pending_case_owner),
-        false -> first_case
-    }
-}
-
-machine seed_type(
-    row: TypeContractRow,
-    index: u64,
-    first_case: u64,
-    queue_length: u64,
-    type_empty: @mutable [bool],
-    type_cases_left: @mutable [u32],
+    owner: u32,
+    first: u64,
+    end: u64,
+    mask: u64,
     pending_case_owner: @mutable [u32],
-    type_first_link: @[u32],
-    queue: @mutable [u32]
-) -> u64
-    requires type_empty.length == type_cases_left.length
-    requires index < type_empty.length
-    requires type_empty.length == type_first_link.length
-    requires queue_length <= queue.length
-    ensures result <= queue.length
+    remaining: u32
+) -> u32
+    requires first <= end && end <= pending_case_owner.length
+    ensures result <= remaining
+    terminates by end - first
 {
-    let case_count: u64 = row.case_count as u64;
-    match row.requires_false {
-        true -> exclude_type(index, type_empty, type_first_link, queue, queue_length),
-        false ->
-            match row.shape_kind == SHAPE_SUM && row.excluded_case_mask != 0u64 {
-                false -> queue_length,
+    transition first == end {
+        true -> remaining,
+        false -> {
+            let excluded: bool = (mask & 1u64) != 0u64;
+            let next: u32 = match excluded && remaining > 0u32 {
                 true -> {
-                    let mask_count: u64 = match case_count <= 64u64 {
-                        true -> case_count,
-                        false -> 64u64
-                    };
-                    seed_cases_step(
-                        row.excluded_case_mask,
-                        first_case,
-                        0u64,
-                        mask_count,
-                        queue_length,
-                        type_empty,
-                        type_cases_left,
-                        pending_case_owner,
-                        type_first_link,
-                        queue
-                    )
+                    pending_case_owner[first] = 0u32;
+                    remaining - 1u32
+                },
+                false -> {
+                    pending_case_owner[first] = owner;
+                    remaining
                 }
-            }
+            };
+            initialize_cases(owner, first + 1u64, end, mask >> 1u64, pending_case_owner, next)
+        }
     }
 }
 
@@ -533,16 +448,14 @@ machine init_types_step(
     total_len: u64,
     index: u64,
     first_case: u64,
-    queue_length: u64,
     dense_count: u64,
     sparse_ids: @mutable [u64],
     type_empty: @mutable [bool],
     type_cases_left: @mutable [u32],
     type_first_case: @mutable [u32],
     type_first_link: @mutable [u32],
-    pending_case_owner: @mutable [u32],
-    queue: @mutable [u32]
-) -> u64
+    pending_case_owner: @mutable [u32]
+)
     requires total_len <= contracts.length
     requires total_len <= MAX_TABLE_COUNT
     requires dense_count <= total_len
@@ -551,15 +464,13 @@ machine init_types_step(
     requires type_empty.length == type_cases_left.length
     requires type_empty.length == type_first_case.length
     requires type_empty.length == type_first_link.length
-    requires type_empty.length == queue.length
     requires index <= total_len
     requires first_case <= pending_case_owner.length
-    requires queue_length <= queue.length
-    ensures result <= queue.length
     terminates by total_len - index
 {
     transition index == total_len {
-        true -> queue_length,
+        true -> {
+        },
         false -> {
             let row: TypeContractRow = contracts[index];
             match index >= dense_count && index - dense_count < sparse_ids.length {
@@ -569,13 +480,11 @@ machine init_types_step(
                 false -> {
                 }
             };
-            type_empty[index] = false;
             let is_sum: bool = row.shape_kind == SHAPE_SUM;
             let declared_cases: u32 = match is_sum {
                 true -> row.case_count,
                 false -> 0u32
             };
-            type_cases_left[index] = declared_cases;
             let case_start: u32 = match first_case <= 4294967295u64 {
                 true -> first_case as u32,
                 false -> 4294967295u32
@@ -583,22 +492,29 @@ machine init_types_step(
             type_first_case[index] = case_start;
             type_first_link[index] = NO_LINK;
             let case_count: u64 = declared_cases as u64;
-            let next_cases: u64 = initialize_cases(index, first_case, case_count, pending_case_owner);
-            let next_length: u64 = seed_type(row, index, first_case, queue_length, type_empty, type_cases_left, pending_case_owner, type_first_link, queue);
+            let end: u64 = match case_count <= pending_case_owner.length - first_case {
+                true -> first_case + case_count,
+                false -> first_case
+            };
+            let mask: u64 = match row.requires_false {
+                true -> 0u64,
+                false -> row.excluded_case_mask
+            };
+            let remaining: u32 = initialize_cases((index + 1u64) as u32, first_case, end, mask, pending_case_owner, declared_cases);
+            type_cases_left[index] = remaining;
+            type_empty[index] = row.requires_false || (declared_cases != 0u32 && remaining == 0u32);
             init_types_step(
                 contracts,
                 total_len,
                 index + 1u64,
-                next_cases,
-                next_length,
+                end,
                 dense_count,
                 sparse_ids,
                 type_empty,
                 type_cases_left,
                 type_first_case,
                 type_first_link,
-                pending_case_owner,
-                queue
+                pending_case_owner
             )
         }
     }
@@ -1143,20 +1059,18 @@ public machine extend_inhabitation(
                                                 error_id: edge_check.error_id
                                             },
                                         false -> {
-                                            let seeded_count: u64 = init_types_step(
+                                            init_types_step(
                                                 contracts,
                                                 total_len,
                                                 start,
                                                 meta.case_count,
-                                                0u64,
                                                 dense_count,
                                                 sparse_ids,
                                                 type_empty,
                                                 type_cases_left,
                                                 type_first_case,
                                                 type_first_link,
-                                                pending_case_owner,
-                                                queue
+                                                pending_case_owner
                                             );
                                             let wired: PropagationState = wire_types_step(
                                                 contracts,
@@ -1165,7 +1079,7 @@ public machine extend_inhabitation(
                                                 dense_count,
                                                 start,
                                                 start,
-                                                PropagationState { link_count: 0u64, queue_length: seeded_count },
+                                                PropagationState { link_count: 0u64, queue_length: 0u64 },
                                                 sparse_ids,
                                                 type_empty,
                                                 type_cases_left,

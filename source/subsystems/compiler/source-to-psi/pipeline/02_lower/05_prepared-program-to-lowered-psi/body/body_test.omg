@@ -404,6 +404,56 @@ machine check_reverse_link_chain(
     }
 }
 
+public machine test_seed_mask_ends_at_the_sixty_fourth_case()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    mutable contracts: [|inh|::TypeContractRow; 3];
+    contracts[0].type_id = 1u64;
+    contracts[0].shape_kind = |inh|::SHAPE_SUM;
+    contracts[0].case_count = 65u32;
+    contracts[0].excluded_case_mask = 18446744073709551615u64;
+    contracts[1].type_id = 2u64;
+    contracts[1].shape_kind = |inh|::SHAPE_SUM;
+    contracts[1].case_count = 1u32;
+    contracts[1].excluded_case_mask = 1u64;
+    contracts[2].type_id = 3u64;
+    contracts[2].shape_kind = |inh|::SHAPE_SUM;
+    contracts[2].excluded_case_mask = 1u64;
+    mutable fields: [|inh|::OwnedFieldEdge; 1];
+    mutable sparse_ids: [u64; 1];
+    mutable type_empty: [bool; 3];
+    mutable type_cases_left: [u32; 3];
+    mutable type_first_case: [u32; 3];
+    mutable type_first_link: [u32; 3];
+    mutable pending_case_owner: [u32; 66];
+    mutable link_is_case: [bool; 3];
+    mutable link_dependent: [u32; 3];
+    mutable link_next: [u32; 3];
+    mutable queue: [u32; 3];
+    queue[0] = 99u32;
+    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        |inh|::empty_inhabitation_meta(),
+        @contracts[..],
+        3u64,
+        @fields[..],
+        0u64,
+        @mutable sparse_ids[..],
+        @mutable type_empty[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[..],
+        @mutable link_dependent[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(graph.error_code == |inh|::EXTEND_OK && graph.case_count == 66u64 && queue[0] == 99u32);
+    require_true(!type_empty[0] && type_cases_left[0] == 1u32 && type_empty[1] && !type_empty[2]);
+    require_true(pending_case_owner[0] == 0u32 && pending_case_owner[63] == 0u32 && pending_case_owner[64] == 1u32 && pending_case_owner[65] == 0u32);
+}
+
 public machine test_repeated_fields_exclude_a_case_once()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap

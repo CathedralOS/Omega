@@ -379,6 +379,30 @@ public machine test_first_and_last_link_propagate()
     }
 }
 
+public machine test_seed_mask_ends_at_the_sixty_fourth_case()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 3];
+    types[0].id = 1u64;
+    types[0].is_sum = true;
+    types[0].case_count = 65u64;
+    types[0].excluded_case_mask = 18446744073709551615u64;
+    types[1].id = 2u64;
+    types[1].is_sum = true;
+    types[1].case_count = 1u64;
+    types[1].excluded_case_mask = 1u64;
+    types[2].id = 3u64;
+    types[2].is_sum = true;
+    types[2].excluded_case_mask = 1u64;
+    mutable edges: [|inh|::OwnedFieldEdge; 1];
+    mutable case_empty: [bool; 128];
+    case_empty[64] = true;
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 0u64, @mutable case_empty[..]);
+    require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 2u64);
+    require_true(case_empty[0] && case_empty[63] && !case_empty[64] && case_empty[65]);
+}
+
 public machine test_full_case_count_and_exclusion_queue()
     satisfies InhabitationTests::run
     crashes? Trap
