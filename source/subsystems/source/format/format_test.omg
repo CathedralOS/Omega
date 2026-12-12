@@ -120,8 +120,8 @@ machine fmt_compact_empty_transition_and_match_arms(
     satisfies FormatTests::run
     crashes? Trap
 {
-    let input: [u8; 176] = "machine update(ready: bool) {\n    match ready { true -> {\n    }, false -> { apply(); } };\n    transition ready { true -> {\n        // Deliberately idle.\n    }, false -> {} }\n}\n";
-    let expected: [u8; 245] = "machine update(\n    ready: bool\n) {\n    match ready {\n        true -> {},\n        false -> {\n            apply();\n        }\n    };\n    transition ready {\n        true -> {\n            // Deliberately idle.\n        },\n        false -> {}\n    }\n}\n";
+    let input: [u8; 260] = "machine update(ready: bool) {\n    match ready { true -> {\n    }, false -> { apply(); } };\n    match ready { true -> { /* unchanged */ }, false -> { // nothing to do\n    } };\n    transition ready { true -> {\n        // Deliberately idle.\n    }, false -> {} }\n}\n";
+    let expected: [u8; 353] = "machine update(\n    ready: bool\n) {\n    match ready {\n        true -> {},\n        false -> {\n            apply();\n        }\n    };\n    match ready {\n        true -> { /* unchanged */ },\n        false -> { // nothing to do\n        }\n    };\n    transition ready {\n        true -> {\n            // Deliberately idle.\n        },\n        false -> {}\n    }\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 }
 

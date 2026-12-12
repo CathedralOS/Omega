@@ -89,7 +89,8 @@ machine start_inline_brace_block(
             }
     };
     |pe|::emit_token_text(src, tokens, comments, lbrace, out, ob);
-    match lbrace < rbrace && lbrace + 1 == rbrace && !|sc|::range_has_internal_comments(tokens, lbrace, |pe|::inc_idx(rbrace)) {
+    // emit_token_text preserves any inline block comments before the closing brace.
+    match lbrace < rbrace && lbrace + 1 == rbrace && !|pe|::has_trailing(tokens, lbrace) && !|pe|::has_leading(tokens, rbrace) {
         true -> |pe|::emit_token_text(src, tokens, comments, rbrace, out, ob),
         false -> {
             let body_ind: u64 = |pe|::add_indent(indent, rules.indent_width);

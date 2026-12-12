@@ -1148,8 +1148,11 @@ impl<'a> Printer<'a> {
             .find_matching_closing_delimiter(open_brace_index, block_end_index)
             .unwrap_or(block_end_index - 1);
         self.emit_token_text(open_brace_index);
+        // The closing token emits its own inline block comments. Only
+        // line comments and standalone comments need the indented layout.
         if open_brace_index + 1 == close_brace_index
-            && !self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1)
+            && !self.tokens[open_brace_index].has_trailing_comment()
+            && !self.tokens[close_brace_index].has_leading_comments()
         {
             self.emit_token_text(close_brace_index);
             return;

@@ -49,6 +49,8 @@ fn compacts_only_empty_transition_and_match_arms() {
 machine update(ready: bool) {
     match ready { true -> {
     }, false -> { apply(); } };
+    match ready { true -> { /* unchanged */ }, false -> { // nothing to do
+    } };
     transition ready { true -> {
         // Deliberately idle.
     }, false -> {} }
@@ -62,6 +64,11 @@ machine update(
         true -> {},
         false -> {
             apply();
+        }
+    };
+    match ready {
+        true -> { /* unchanged */ },
+        false -> { // nothing to do
         }
     };
     transition ready {
