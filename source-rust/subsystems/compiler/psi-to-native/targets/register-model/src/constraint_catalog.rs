@@ -610,6 +610,13 @@ pub struct RegisterInstructionConstraint {
 
 impl RegisterInstructionConstraint {
     pub fn operand(&self, operand: u16) -> Option<&RegisterOperandConstraint> {
+        if let Some(row) = self
+            .operands
+            .get(usize::from(operand))
+            .filter(|row| row.operand == operand)
+        {
+            return Some(row);
+        }
         self.operands.iter().find(|row| row.operand == operand)
     }
 
@@ -648,17 +655,29 @@ impl RegisterConstraintCatalog {
         views: &[RegisterViewId],
         accesses: &[RegisterOperandAccess],
     ) -> Option<&RegisterInstructionConstraint> {
-        self.constraints.iter().find(|row| {
-            keys.contains(&row.key)
-                && row.operands.len() == views.len()
-                && row.operands.len() == accesses.len()
-                && row.operands.iter().zip(views.iter().zip(accesses)).all(
-                    |(operand, (view, access))| {
-                        operand.fixed_view == Some(*view) && operand.access == *access
-                    },
-                )
-        })
+        if views.len() != accesses.len() || keys.is_empty() {
+            return None;
+        }
+        self.constraints
+            .iter()
+            .find(|row| keys.contains(&row.key) && row_matches_operands(row, views, accesses))
     }
+}
+
+fn row_matches_operands(
+    row: &RegisterInstructionConstraint,
+    views: &[RegisterViewId],
+    accesses: &[RegisterOperandAccess],
+) -> bool {
+    row.operands.len() == views.len()
+        && row.operands.len() == accesses.len()
+        && row
+            .operands
+            .iter()
+            .zip(views.iter().zip(accesses))
+            .all(|(operand, (view, access))| {
+                operand.fixed_view == Some(*view) && operand.access == *access
+            })
 }
 
 /// Immutable constraints retained with their physical-model and catalog identities.
@@ -696,6 +715,34 @@ impl PreparedRegisterConstraintCatalog {
             .binary_search_by_key(&key, |row| row.key)
             .ok()
             .map(|position| &self.catalog.constraints[position])
+    }
+
+    pub fn row_matching(
+        &self,
+        keys: &[RegisterConstraintKey],
+        views: &[RegisterViewId],
+        accesses: &[RegisterOperandAccess],
+    ) -> Option<&RegisterInstructionConstraint> {
+        if views.len() != accesses.len() || keys.is_empty() {
+            return None;
+        }
+        let mut best_row_index: Option<usize> = None;
+        for &key in keys {
+            let Ok(row_index) = self
+                .catalog
+                .constraints
+                .binary_search_by_key(&key, |row| row.key)
+            else {
+                continue;
+            };
+            if best_row_index.is_some_and(|best| row_index >= best) {
+                continue;
+            }
+            if row_matches_operands(&self.catalog.constraints[row_index], views, accesses) {
+                best_row_index = Some(row_index);
+            }
+        }
+        best_row_index.map(|row_index| &self.catalog.constraints[row_index])
     }
 
     pub const fn identity(&self) -> RegisterConstraintCatalogIdentity {

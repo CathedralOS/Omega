@@ -2866,7 +2866,8 @@ pub fn prepare_aarch64_register_constraint_catalog(
     Ok(canonical_aarch64_register_constraint_catalog().clone())
 }
 
-fn canonical_aarch64_register_constraint_catalog() -> &'static PreparedRegisterConstraintCatalog {
+pub(crate) fn canonical_aarch64_register_constraint_catalog()
+-> &'static PreparedRegisterConstraintCatalog {
     static CANONICAL: std::sync::OnceLock<PreparedRegisterConstraintCatalog> =
         std::sync::OnceLock::new();
     CANONICAL.get_or_init(|| {

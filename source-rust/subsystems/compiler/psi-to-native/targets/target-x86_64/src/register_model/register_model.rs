@@ -99,6 +99,7 @@ pub use call_keys::{
     x86_64_system_v_aggregate_return_keys, x86_64_system_v_normalized_foreign_call_keys,
     x86_64_system_v_register_call_keys, x86_64_system_v_register_unit_call_keys,
 };
+pub(crate) use constraint_catalog::canonical_x86_64_register_constraint_catalog;
 pub use constraint_catalog::x86_64_register_constraint_catalog_for;
 pub use constraint_catalog::{
     X86_64RegisterConstraintCatalogValidationError, prepare_x86_64_register_constraint_catalog,

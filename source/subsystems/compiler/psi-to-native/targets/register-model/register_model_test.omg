@@ -42,8 +42,7 @@ machine require_true(
     crashes? Trap
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -431,6 +430,76 @@ machine test_constraint_catalog_validation(
     );
     require_true(ok.error == |cc|::CCAT_OK);
     require_true(|cc|::find_constraint_by_key_sorted(@rows[..], req_keys[1u64]) == 1u64);
+    require_true(|cc|::find_operand_sorted(@ops[..], 0u16) == 0u64);
+    require_true(|cc|::find_operand_sorted(@ops[..], 1u16) == 1u64);
+    require_true(|cc|::find_operand_sorted(@ops[..], 9u16) == 2u64);
+    mutable sparse_ops: [|cc|::RegisterOperandConstraint; 2] = ops;
+    sparse_ops[0u64].operand = 2u16;
+    sparse_ops[1u64].operand = 5u16;
+    require_true(|cc|::find_operand_sorted(@sparse_ops[..], 2u16) == 0u64);
+    require_true(|cc|::find_operand_sorted(@sparse_ops[..], 5u16) == 1u64);
+    require_true(|cc|::find_operand_sorted(@sparse_ops[..], 0u16) == 2u64);
+
+    // Sorted `find_row_matching_sorted` picks the earliest matching row in catalog order.
+    let fixed_ops: [|cc|::RegisterOperandConstraint; 2] = [
+        |cc|::RegisterOperandConstraint {
+            operand: 0u16,
+            access: |cc|::OP_ACCESS_USE,
+            class_id: 0u16,
+            has_fixed_view: true,
+            fixed_view: 0u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        },
+        |cc|::RegisterOperandConstraint {
+            operand: 0u16,
+            access: |cc|::OP_ACCESS_DEF,
+            class_id: 0u16,
+            has_fixed_view: true,
+            fixed_view: 0u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        }
+    ];
+    let match_rows: [|cc|::RegisterInstructionConstraint; 3] = [
+        |cc|::RegisterInstructionConstraint {
+            id: 0u16,
+            key: |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 1u32),
+            operands: |rv|::slice_range(0u64, 1u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 0u64),
+            clobbers: |rv|::slice_range(0u64, 0u64)
+        },
+        |cc|::RegisterInstructionConstraint {
+            id: 1u16,
+            key: |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 2u32),
+            operands: |rv|::slice_range(0u64, 1u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 0u64),
+            clobbers: |rv|::slice_range(0u64, 0u64)
+        },
+        |cc|::RegisterInstructionConstraint {
+            id: 2u16,
+            key: |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 3u32),
+            operands: |rv|::slice_range(1u64, 1u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 0u64),
+            clobbers: |rv|::slice_range(0u64, 0u64)
+        }
+    ];
+    let unsorted_query_keys: [|cc|::RegisterConstraintKey; 3] = [
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 3u32),
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 2u32),
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 1u32)
+    ];
+    let query_views: [u16; 1] = [0u16];
+    let query_use_accesses: [u8; 1] = [|cc|::OP_ACCESS_USE];
+    let query_def_accesses: [u8; 1] = [|cc|::OP_ACCESS_DEF];
+    require_true(|cc|::find_row_matching_sorted(@match_rows[..], @fixed_ops[..], @unsorted_query_keys[..], @query_views[..], @query_use_accesses[..]) == 0u64);
+    require_true(|cc|::find_row_matching_sorted(@match_rows[..], @fixed_ops[..], @unsorted_query_keys[..], @query_views[..], @query_def_accesses[..]) == 2u64);
+    require_true(|cc|::find_row_matching_sorted(@match_rows[..], @fixed_ops[..], @unsorted_query_keys[0u64..0u64], @query_views[..], @query_use_accesses[..]) == 3u64);
 
     // Rejects def-clobber overlap.
     mutable bad_rows: [|cc|::RegisterInstructionConstraint; 2] = rows;
