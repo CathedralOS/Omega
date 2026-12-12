@@ -596,13 +596,35 @@ fn overlap_mask(chunk_offset: u32, offset: u32, length: u32, vector_bytes: u32) 
     (u64::MAX >> (64 - (end - start))) << (start - chunk_offset)
 }
 
+struct ChunkLiveBitset {
+    words: Vec<u64>,
+    words_per_block: usize,
+}
+
+impl ChunkLiveBitset {
+    #[inline]
+    fn empty() -> Self {
+        Self {
+            words: Vec::new(),
+            words_per_block: 0,
+        }
+    }
+
+    #[inline]
+    fn is_live(&self, block_index: usize, chunk_index: usize) -> bool {
+        let word_index = chunk_index >> 6;
+        let bit = 1u64 << (chunk_index & 63);
+        (self.words[block_index * self.words_per_block + word_index] & bit) != 0
+    }
+}
+
 fn compute_wide_chunk_liveness(
     vector_bytes: u32,
     function: &SelectedFunction,
     slot_sizes: &SlotMap<usize>,
     analysis: &WideSlotAnalysis,
     cfg: &CfgInfo,
-) -> (Vec<(LocalStorageSlotId, u32)>, Vec<bool>) {
+) -> (Vec<(LocalStorageSlotId, u32)>, ChunkLiveBitset) {
     let mut chunks: Vec<(LocalStorageSlotId, u32)> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -646,7 +668,7 @@ fn compute_wide_chunk_liveness(
     let m = chunks.len();
     let n = function.blocks.len();
     if m == 0 || n == 0 {
-        return (chunks, Vec::new());
+        return (chunks, ChunkLiveBitset::empty());
     }
     // `chunks` is sorted by `(slot, offset)`, so each slot's chunk indices form one contiguous range.
     let mut slot_chunk_ranges: Vec<(LocalStorageSlotId, usize, usize)> = Vec::new();
@@ -666,14 +688,23 @@ fn compute_wide_chunk_liveness(
             .map(|pos| slot_chunk_ranges[pos].1..slot_chunk_ranges[pos].2)
     };
 
-    let mut chunk_use = vec![false; n * m];
-    let mut chunk_kill = vec![false; n * m];
+    let words_per_block = m.div_ceil(64);
+    let mut chunk_use = vec![0u64; n * words_per_block];
+    let mut chunk_kill = vec![0u64; n * words_per_block];
+    let mut edge_read_bits = vec![0u64; n * words_per_block];
     let full_mask = u64::MAX >> (64 - vector_bytes);
     let mut written_mask = vec![0u64; m];
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
         written_mask.fill(0);
-        let row_base = b_idx * m;
+        let row_base = b_idx * words_per_block;
+        for &s in &analysis.structural_edge_read_slots[b_idx] {
+            if let Some(range) = chunk_range_for(s) {
+                for ci in range {
+                    edge_read_bits[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
+                }
+            }
+        }
         for inst in &block.instructions {
             if let Some((FrameStorageSlotId::Local(s), writes, byte_offset, width)) =
                 direct_frame_access(&inst.kind)
@@ -686,10 +717,10 @@ fn compute_wide_chunk_liveness(
                             if writes {
                                 written_mask[ci] |= mask;
                                 if written_mask[ci] == full_mask {
-                                    chunk_kill[row_base + ci] = true;
+                                    chunk_kill[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
                                 }
                             } else if (mask & !written_mask[ci]) != 0 {
-                                chunk_use[row_base + ci] = true;
+                                chunk_use[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
                             }
                         }
                     }
@@ -710,10 +741,10 @@ fn compute_wide_chunk_liveness(
                             if writes {
                                 written_mask[ci] |= mask;
                                 if written_mask[ci] == full_mask {
-                                    chunk_kill[row_base + ci] = true;
+                                    chunk_kill[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
                                 }
                             } else if (mask & !written_mask[ci]) != 0 {
-                                chunk_use[row_base + ci] = true;
+                                chunk_use[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
                             }
                         }
                     }
@@ -734,7 +765,7 @@ fn compute_wide_chunk_liveness(
                     {
                         for ci in range {
                             if written_mask[ci] != full_mask {
-                                chunk_use[row_base + ci] = true;
+                                chunk_use[row_base + (ci >> 6)] |= 1u64 << (ci & 63);
                             }
                         }
                     }
@@ -743,30 +774,24 @@ fn compute_wide_chunk_liveness(
         }
     }
 
-    let mut live_in = vec![false; n * m];
-    let mut out = vec![false; m];
+    let mut live_in = vec![0u64; n * words_per_block];
+    let mut out = vec![0u64; words_per_block];
     loop {
         let mut changed = false;
         for &b_idx in cfg.rpo.iter().rev() {
-            out.fill(false);
+            let row_base = b_idx * words_per_block;
+            out.copy_from_slice(&edge_read_bits[row_base..row_base + words_per_block]);
             for &(_, succ) in &cfg.succs[b_idx] {
-                let succ_base = succ * m;
-                for ci in 0..m {
-                    out[ci] |= live_in[succ_base + ci];
+                let succ_base = succ * words_per_block;
+                for word_index in 0..words_per_block {
+                    out[word_index] |= live_in[succ_base + word_index];
                 }
             }
-            for &s in &analysis.structural_edge_read_slots[b_idx] {
-                if let Some(range) = chunk_range_for(s) {
-                    for ci in range {
-                        out[ci] = true;
-                    }
-                }
-            }
-            let row_base = b_idx * m;
-            for ci in 0..m {
-                let next_in = chunk_use[row_base + ci] || (out[ci] && !chunk_kill[row_base + ci]);
-                if next_in != live_in[row_base + ci] {
-                    live_in[row_base + ci] = next_in;
+            for word_index in 0..words_per_block {
+                let next_in = chunk_use[row_base + word_index]
+                    | (out[word_index] & !chunk_kill[row_base + word_index]);
+                if next_in != live_in[row_base + word_index] {
+                    live_in[row_base + word_index] = next_in;
                     changed = true;
                 }
             }
@@ -776,7 +801,13 @@ fn compute_wide_chunk_liveness(
         }
     }
 
-    (chunks, live_in)
+    (
+        chunks,
+        ChunkLiveBitset {
+            words: live_in,
+            words_per_block,
+        },
+    )
 }
 
 #[derive(Clone)]
@@ -978,13 +1009,27 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
 
     let (chunks, chunk_live_in) =
         compute_wide_chunk_liveness(vector_bytes, function, slot_sizes, &analysis, &cfg);
-    let m = chunks.len();
 
+    let initial_next_vreg_id = *next_vreg_id;
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
     let mut block_vector_parameters: Vec<Vec<WideBlockParameter>> = vec![Vec::new(); n];
     let mut param_chunk_by_vreg: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> = Vec::new();
 
     if !chunks.is_empty() {
+        let mut max_existing_param_by_block: Vec<Option<usize>> = vec![None; n];
+        for r in &function.virtual_registers {
+            if let VirtualRegisterOrigin::BlockParameter {
+                block,
+                parameter_index,
+                ..
+            } = r.origin
+                && let Some(block_pos) = function.block_index(block)
+            {
+                let slot_entry = &mut max_existing_param_by_block[block_pos];
+                *slot_entry =
+                    Some(slot_entry.map_or(parameter_index, |prev| prev.max(parameter_index)));
+            }
+        }
         for b in 0..n {
             if !cfg.reachable[b]
                 || b == entry_idx
@@ -1034,28 +1079,19 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             let Some(base_len) = base_len.filter(|_| edges_ok) else {
                 continue;
             };
-            let existing_params_ok = function.virtual_registers.iter().all(|r| {
-                !matches!(
-                    r.origin,
-                    VirtualRegisterOrigin::BlockParameter {
-                        block,
-                        parameter_index,
-                        ..
-                    } if block == function.blocks[b].id && parameter_index >= base_len
-                )
-            });
+            let existing_params_ok =
+                max_existing_param_by_block[b].is_none_or(|max_idx| max_idx < base_len);
             if !existing_params_ok {
                 continue;
             }
 
             let written_on_entry = &analysis.structural_edge_written_slots[b];
             let mut param_idx = base_len;
-            let row_base = b * m;
             for (ci, &(slot, offset)) in chunks.iter().enumerate() {
                 if block_vector_parameters[b].len() >= MAX_WIDE_PARAMETERS_PER_BLOCK {
                     break;
                 }
-                if !chunk_live_in[row_base + ci] || sorted_set_contains(written_on_entry, slot) {
+                if !chunk_live_in.is_live(b, ci) || sorted_set_contains(written_on_entry, slot) {
                     continue;
                 }
                 let param_vreg = VirtualRegisterId(*next_vreg_id);
@@ -1092,25 +1128,27 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     }
 
     let mut const_gprs: StampMap<u64> = StampMap::new();
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
-                && inst.operands.len() == 1
-                && let Some(bits) = integer_value_to_u64(value)
-            {
-                let dst = inst.operands[0].virtual_register;
-                if !multi_def_vregs.contains(&dst) {
-                    const_gprs.insert(dst.0, bits);
-                }
-            } else if let SelectedInstructionKind::CopyI64 = inst.kind
-                && inst.operands.len() == 2
-            {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                if !multi_def_vregs.contains(&dst)
-                    && let Some(&value) = const_gprs.get(src.0)
+    if !use_zmm {
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                    && inst.operands.len() == 1
+                    && let Some(bits) = integer_value_to_u64(value)
                 {
-                    const_gprs.insert(dst.0, value);
+                    let dst = inst.operands[0].virtual_register;
+                    if !multi_def_vregs.contains(&dst) {
+                        const_gprs.insert(dst.0, bits);
+                    }
+                } else if let SelectedInstructionKind::CopyI64 = inst.kind
+                    && inst.operands.len() == 2
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !multi_def_vregs.contains(&dst)
+                        && let Some(&value) = const_gprs.get(src.0)
+                    {
+                        const_gprs.insert(dst.0, value);
+                    }
                 }
             }
         }
@@ -1119,6 +1157,9 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     let mut forwarded_state: Vec<Option<SavedVectorState<WORDS>>> = vec![None; n];
     let mut def_info: StampMap<(usize, bool)> = StampMap::new();
     let mut last_use: StampMap<usize> = StampMap::new();
+    let mut flush_offsets_scratch: Vec<u32> = Vec::new();
+    let mut pending_scratch: Vec<(LocalStorageSlotId, u32)> = Vec::new();
+    let mut inheriting_succs: Vec<usize> = Vec::new();
 
     for &block_idx in &cfg.rpo {
         let mut slot_vectors: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
@@ -1233,7 +1274,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             ));
         };
 
-        let flush_overlapping =
+        let mut flush_overlapping =
             |slot: LocalStorageSlotId,
              start: u32,
              len: u32,
@@ -1249,14 +1290,12 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 }
                 let end = start.saturating_add(len);
                 // `pending_flush` is already sorted by `(slot, offset)`.
-                let to_flush: Vec<u32> = pending_flush
-                    .iter()
-                    .filter_map(|&(s, off)| {
-                        (s == slot && off < end && start < off.saturating_add(vector_bytes))
-                            .then_some(off)
-                    })
-                    .collect();
-                for off in to_flush {
+                flush_offsets_scratch.clear();
+                flush_offsets_scratch.extend(pending_flush.iter().filter_map(|&(s, off)| {
+                    (s == slot && off < end && start < off.saturating_add(vector_bytes))
+                        .then_some(off)
+                }));
+                for &off in &flush_offsets_scratch {
                     flush_chunk(
                         slot,
                         off,
@@ -1554,19 +1593,18 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                             // Flush any partially overlapping pending chunks (not exact match).
                             if !pending_flush.is_empty() {
                                 let end = total_off.saturating_add(vector_bytes);
-                                let partial: Vec<u32> = pending_flush
-                                    .iter()
-                                    .filter_map(|&(s, off)| {
-                                        (s == slot
+                                pending_scratch.clear();
+                                pending_scratch.extend(pending_flush.iter().copied().filter(
+                                    |&(s, off)| {
+                                        s == slot
                                             && off != total_off
                                             && off < end
-                                            && total_off < off.saturating_add(vector_bytes))
-                                        .then_some(off)
-                                    })
-                                    .collect();
-                                for off in partial {
+                                            && total_off < off.saturating_add(vector_bytes)
+                                    },
+                                ));
+                                for &(flush_slot, off) in &pending_scratch {
                                     flush_chunk(
-                                        slot,
+                                        flush_slot,
                                         off,
                                         &mut out,
                                         &slot_vectors,
@@ -1896,21 +1934,24 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             {
                 // x86-64 has no callee-saved YMM registers and every call / VZeroUpper
                 // clobbers all YMM upper halves. Flush every pending promoted chunk to
-                // its stack slot before the call and drop all cached YMM registers so no
+                // its stack slot before the call and drop all tracked YMM registers so no
                 // wide vector live range crosses a call or VZeroUpper.
-                let pending_all: Vec<(LocalStorageSlotId, u32)> = pending_flush.clone();
-                for (slot, off) in pending_all {
-                    flush_chunk(
-                        slot,
-                        off,
-                        &mut out,
-                        &slot_vectors,
-                        &mut pending_flush,
-                        &mut local_addr,
-                        next_inst_id,
-                        next_vreg_id,
-                        &mut added_vregs,
-                    );
+                if !pending_flush.is_empty() {
+                    pending_scratch.clear();
+                    pending_scratch.extend_from_slice(&pending_flush);
+                    for &(slot, off) in &pending_scratch {
+                        flush_chunk(
+                            slot,
+                            off,
+                            &mut out,
+                            &slot_vectors,
+                            &mut pending_flush,
+                            &mut local_addr,
+                            next_inst_id,
+                            next_vreg_id,
+                            &mut added_vregs,
+                        );
+                    }
                 }
                 slot_vectors.clear();
                 slot_qwords.clear();
@@ -1965,10 +2006,12 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             out.push(inst);
         }
 
-        let inheriting_succs: Vec<usize> = cfg.succs[block_idx]
-            .iter()
-            .filter_map(|&(_, s)| (inherits_from_pred[s] == Some(block_idx)).then_some(s))
-            .collect();
+        inheriting_succs.clear();
+        inheriting_succs.extend(
+            cfg.succs[block_idx]
+                .iter()
+                .filter_map(|&(_, s)| (inherits_from_pred[s] == Some(block_idx)).then_some(s)),
+        );
         let all_succs_inherit = !cfg.succs[block_idx].is_empty()
             && inheriting_succs.len() == cfg.succs[block_idx].len();
 
@@ -1984,7 +2027,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             if inheriting_succs.len() == 1 {
                 forwarded_state[inheriting_succs[0]] = Some(saved);
             } else {
-                for target_idx in inheriting_succs {
+                for &target_idx in &inheriting_succs {
                     forwarded_state[target_idx] = Some(saved.clone());
                 }
             }
@@ -2045,44 +2088,47 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             // 2. Flush any pending BlockParameter chunks that may be observed in memory by an
             //    unpromoted non-inheriting successor or a `structural_bindings` edge read.
             //    `pending_flush` is already kept sorted by `(slot, offset)`.
-            let pending_list: Vec<(LocalStorageSlotId, u32)> = pending_flush.clone();
-            let edge_read_slots = &analysis.structural_edge_read_slots[block_idx];
-            for (slot, offset) in pending_list {
-                let mut needs_flush = sorted_set_contains(edge_read_slots, slot);
-                if !needs_flush {
-                    if let Ok(ci) = chunks.binary_search(&(slot, offset)) {
-                        for &(_, succ_idx) in &cfg.succs[block_idx] {
-                            if inherits_from_pred[succ_idx] == Some(block_idx) {
-                                continue;
+            if !pending_flush.is_empty() {
+                pending_scratch.clear();
+                pending_scratch.extend_from_slice(&pending_flush);
+                let edge_read_slots = &analysis.structural_edge_read_slots[block_idx];
+                for &(slot, offset) in &pending_scratch {
+                    let mut needs_flush = sorted_set_contains(edge_read_slots, slot);
+                    if !needs_flush {
+                        if let Ok(ci) = chunks.binary_search(&(slot, offset)) {
+                            for &(_, succ_idx) in &cfg.succs[block_idx] {
+                                if inherits_from_pred[succ_idx] == Some(block_idx) {
+                                    continue;
+                                }
+                                if chunk_live_in.is_live(succ_idx, ci)
+                                    && !block_vector_parameters[succ_idx]
+                                        .iter()
+                                        .any(|vp| vp.slot == slot && vp.offset == offset)
+                                {
+                                    needs_flush = true;
+                                    break;
+                                }
                             }
-                            if chunk_live_in[succ_idx * m + ci]
-                                && !block_vector_parameters[succ_idx]
-                                    .iter()
-                                    .any(|vp| vp.slot == slot && vp.offset == offset)
-                            {
-                                needs_flush = true;
-                                break;
-                            }
+                        } else if cfg.succs[block_idx]
+                            .iter()
+                            .any(|&(_, s)| inherits_from_pred[s] != Some(block_idx))
+                        {
+                            needs_flush = true;
                         }
-                    } else if cfg.succs[block_idx]
-                        .iter()
-                        .any(|&(_, s)| inherits_from_pred[s] != Some(block_idx))
-                    {
-                        needs_flush = true;
                     }
-                }
-                if needs_flush {
-                    flush_chunk(
-                        slot,
-                        offset,
-                        &mut out,
-                        &slot_vectors,
-                        &mut pending_flush,
-                        &mut local_addr,
-                        next_inst_id,
-                        next_vreg_id,
-                        &mut added_vregs,
-                    );
+                    if needs_flush {
+                        flush_chunk(
+                            slot,
+                            offset,
+                            &mut out,
+                            &slot_vectors,
+                            &mut pending_flush,
+                            &mut local_addr,
+                            next_inst_id,
+                            next_vreg_id,
+                            &mut added_vregs,
+                        );
+                    }
                 }
             }
 
@@ -2143,20 +2189,33 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                                 } else {
                                     !is_same_slot_param
                                 };
-                            let unsupported_origin = added_vregs
-                                .iter()
-                                .chain(function.virtual_registers.iter())
-                                .find(|r| r.id == raw_arg_vreg)
-                                .is_some_and(|r| {
-                                    r.scalar_type != vector_type
-                                        || !matches!(
-                                            r.origin,
-                                            VirtualRegisterOrigin::EntryParameter { .. }
-                                                | VirtualRegisterOrigin::BlockParameter { .. }
-                                                | VirtualRegisterOrigin::InstructionResult { .. }
-                                                | VirtualRegisterOrigin::InstructionScratch { .. }
-                                        )
+                            let found_vreg = raw_arg_vreg
+                                .0
+                                .checked_sub(initial_next_vreg_id)
+                                .and_then(|offset| added_vregs.get(offset as usize))
+                                .filter(|r| r.id == raw_arg_vreg)
+                                .or_else(|| {
+                                    function
+                                        .virtual_registers
+                                        .get(raw_arg_vreg.0 as usize)
+                                        .filter(|r| r.id == raw_arg_vreg)
+                                })
+                                .or_else(|| {
+                                    added_vregs
+                                        .iter()
+                                        .chain(function.virtual_registers.iter())
+                                        .find(|r| r.id == raw_arg_vreg)
                                 });
+                            let unsupported_origin = found_vreg.is_some_and(|r| {
+                                r.scalar_type != vector_type
+                                    || !matches!(
+                                        r.origin,
+                                        VirtualRegisterOrigin::EntryParameter { .. }
+                                            | VirtualRegisterOrigin::BlockParameter { .. }
+                                            | VirtualRegisterOrigin::InstructionResult { .. }
+                                            | VirtualRegisterOrigin::InstructionScratch { .. }
+                                    )
+                            });
                             let chosen = if dup_other_chunk
                                 || is_param_mismatch
                                 || is_ec_or_interferes
@@ -2249,7 +2308,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 if inheriting_succs.len() == 1 {
                     forwarded_state[inheriting_succs[0]] = Some(saved);
                 } else {
-                    for target_idx in inheriting_succs {
+                    for &target_idx in &inheriting_succs {
                         forwarded_state[target_idx] = Some(saved.clone());
                     }
                 }
