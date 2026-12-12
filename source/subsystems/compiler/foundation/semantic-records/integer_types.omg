@@ -665,3 +665,524 @@ public machine int_type_bitwise_not(
         }
     }
 }
+
+// Mirrors `IntegerType::minimum_value` for compact 64-bit carriers.
+public machine int_type_minimum_value(
+    integer_type: IntegerType
+) -> OptIntegerVal {
+    match integer_type.carrier == |sc|::INT_CARRIER_UNBOUNDED {
+        true ->
+            match integer_type.sign == |ic|::SIGN_UNSIGNED {
+                true -> some_val(int_val_u(0u64)),
+                false -> none_val()
+            },
+        false ->
+            match int_type_has_closed_bits(integer_type) && integer_type.width.bits >= 1u16 && integer_type.width.bits <= 64u16 {
+                false -> none_val(),
+                true -> closed_min(integer_type.sign, integer_type.width.bits as u64)
+            }
+    }
+
+    machine closed_min(
+        sign: u8,
+        width: u64
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        match sign == |ic|::SIGN_UNSIGNED {
+            true -> some_val(int_val_u(0u64)),
+            false ->
+                match width == 64u64 {
+                    true -> some_val(int_val_s(-9223372036854775808i64)),
+                    false -> {
+                        let limit: i64 = (1u64 << (width - 1u64)) as i64;
+                        some_val(int_val_s(0i64 - limit))
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `IntegerType::maximum_value` for compact 64-bit carriers.
+public machine int_type_maximum_value(
+    integer_type: IntegerType
+) -> OptIntegerVal {
+    match int_type_has_closed_bits(integer_type) && integer_type.width.bits >= 1u16 && integer_type.width.bits <= 64u16 {
+        false -> none_val(),
+        true -> closed_max(integer_type.sign, integer_type.width.bits as u64)
+    }
+
+    machine closed_max(
+        sign: u8,
+        width: u64
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        match sign == |ic|::SIGN_UNSIGNED {
+            true -> some_val(int_val_u(|br|::bit_width_mask_u64(width))),
+            false ->
+                match width == 64u64 {
+                    true -> some_val(int_val_s(9223372036854775807i64)),
+                    false -> {
+                        let max_magnitude: u64 = (1u64 << (width - 1u64)) - 1u64;
+                        some_val(int_val_s(max_magnitude as i64))
+                    }
+                }
+        }
+    }
+}
+
+machine bitwise_binary(
+    integer_type: IntegerType,
+    left: IntegerVal,
+    right: IntegerVal,
+    operation: u8
+) -> OptIntegerVal {
+    let valid: bool = int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) && int_type_has_closed_bits(integer_type)
+        && integer_type.width.bits >= 1u16 && integer_type.width.bits <= 64u16;
+    match valid {
+        false -> none_val(),
+        true -> apply(integer_type.sign, integer_type.width.bits as u64, left, right, operation)
+    }
+
+    machine combine_u64(
+        left_bits: u64,
+        right_bits: u64,
+        operation: u8
+    ) -> u64 {
+        match operation {
+            0u8 -> left_bits & right_bits,
+            1u8 -> left_bits | right_bits,
+            _ -> left_bits ^ right_bits
+        }
+    }
+
+    machine apply(
+        sign: u8,
+        width: u64,
+        left: IntegerVal,
+        right: IntegerVal,
+        operation: u8
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        let mask: u64 = |br|::bit_width_mask_u64(width);
+        match sign == |ic|::SIGN_UNSIGNED {
+            true -> some_val(int_val_u(combine_u64(left.unsigned_val, right.unsigned_val, operation) & mask)),
+            false -> {
+                let combined: u64 = combine_u64(i64_to_u64_bits(left.signed_val), i64_to_u64_bits(right.signed_val), operation) & mask;
+                some_val(int_val_s(sign_extend_u64(combined, width)))
+            }
+        }
+    }
+}
+
+public machine int_type_bitwise_and(
+    integer_type: IntegerType,
+    left: IntegerVal,
+    right: IntegerVal
+) -> OptIntegerVal {
+    bitwise_binary(integer_type, left, right, 0u8)
+}
+
+public machine int_type_bitwise_or(
+    integer_type: IntegerType,
+    left: IntegerVal,
+    right: IntegerVal
+) -> OptIntegerVal {
+    bitwise_binary(integer_type, left, right, 1u8)
+}
+
+public machine int_type_bitwise_xor(
+    integer_type: IntegerType,
+    left: IntegerVal,
+    right: IntegerVal
+) -> OptIntegerVal {
+    bitwise_binary(integer_type, left, right, 2u8)
+}
+
+// Mirrors `IntegerType::exact_sub`.
+public machine int_type_exact_sub(
+    integer_type: IntegerType,
+    left: IntegerVal,
+    right: IntegerVal
+) -> OptIntegerVal {
+    match int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) {
+        false -> none_val(),
+        true -> do_sub(integer_type, left, right)
+    }
+
+    machine do_sub(
+        integer_type: IntegerType,
+        left: IntegerVal,
+        right: IntegerVal
+    ) -> OptIntegerVal {
+        let candidate: OptIntegerVal = match integer_type.sign == |ic|::SIGN_UNSIGNED && !left.is_signed && !right.is_signed {
+            true ->
+                match left.unsigned_val >= right.unsigned_val {
+                    true -> some_val(int_val_u(left.unsigned_val - right.unsigned_val)),
+                    false -> none_val()
+                },
+            false ->
+                match integer_type.sign == |ic|::SIGN_SIGNED && left.is_signed && right.is_signed {
+                    true -> checked_sub_i64(left.signed_val, right.signed_val),
+                    false -> none_val()
+                }
+        };
+        match candidate.some && int_type_admits_val(integer_type, candidate.value) {
+            true -> candidate,
+            false -> none_val()
+        }
+    }
+
+    machine checked_sub_i64(
+        left_val: i64,
+        right_val: i64
+    ) -> OptIntegerVal {
+        match right_val >= 0i64 {
+            true ->
+                match left_val >= -9223372036854775808i64 + right_val {
+                    true -> some_val(int_val_s(left_val - right_val)),
+                    false -> none_val()
+                },
+            false ->
+                match left_val <= 9223372036854775807i64 + right_val {
+                    true -> some_val(int_val_s(left_val - right_val)),
+                    false -> none_val()
+                }
+        }
+    }
+}
+
+// Mirrors `IntegerType::saturating_add` for closed 1..=64-bit carriers.
+public machine int_type_saturating_add(
+    integer_type: IntegerType,
+    left: IntegerVal,
+    right: IntegerVal
+) -> OptIntegerVal {
+    let valid: bool = int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) && int_type_has_closed_bits(integer_type)
+        && integer_type.width.bits >= 1u16 && integer_type.width.bits <= 64u16;
+    match valid {
+        false -> none_val(),
+        true -> apply(integer_type, left, right)
+    }
+
+    machine apply(
+        integer_type: IntegerType,
+        left: IntegerVal,
+        right: IntegerVal
+    ) -> OptIntegerVal {
+        let min_opt: OptIntegerVal = int_type_minimum_value(integer_type);
+        let max_opt: OptIntegerVal = int_type_maximum_value(integer_type);
+        match min_opt.some && max_opt.some {
+            false -> none_val(),
+            true ->
+                match integer_type.sign == |ic|::SIGN_UNSIGNED {
+                    true -> {
+                        let max_u: u64 = max_opt.value.unsigned_val;
+                        match left.unsigned_val <= max_u && right.unsigned_val <= max_u - left.unsigned_val {
+                            true -> some_val(int_val_u(left.unsigned_val + right.unsigned_val)),
+                            false -> some_val(int_val_u(max_u))
+                        }
+                    },
+                    false -> {
+                        let min_s: i64 = min_opt.value.signed_val;
+                        let max_s: i64 = max_opt.value.signed_val;
+                        match right.signed_val >= 0i64 {
+                            true ->
+                                match right.signed_val <= max_s && left.signed_val <= max_s - right.signed_val {
+                                    true -> some_val(int_val_s(left.signed_val + right.signed_val)),
+                                    false -> some_val(int_val_s(max_s))
+                                },
+                            false ->
+                                match right.signed_val >= min_s && left.signed_val >= min_s - right.signed_val {
+                                    true -> some_val(int_val_s(left.signed_val + right.signed_val)),
+                                    false -> some_val(int_val_s(min_s))
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `IntegerType::saturating_sub` for closed 1..=64-bit carriers.
+public machine int_type_saturating_sub(
+    integer_type: IntegerType,
+    left: IntegerVal,
+    right: IntegerVal
+) -> OptIntegerVal {
+    let valid: bool = int_type_admits_val(integer_type, left) && int_type_admits_val(integer_type, right) && int_type_has_closed_bits(integer_type)
+        && integer_type.width.bits >= 1u16 && integer_type.width.bits <= 64u16;
+    match valid {
+        false -> none_val(),
+        true -> apply(integer_type, left, right)
+    }
+
+    machine apply(
+        integer_type: IntegerType,
+        left: IntegerVal,
+        right: IntegerVal
+    ) -> OptIntegerVal {
+        let min_opt: OptIntegerVal = int_type_minimum_value(integer_type);
+        let max_opt: OptIntegerVal = int_type_maximum_value(integer_type);
+        match min_opt.some && max_opt.some {
+            false -> none_val(),
+            true ->
+                match integer_type.sign == |ic|::SIGN_UNSIGNED {
+                    true ->
+                        match left.unsigned_val >= right.unsigned_val {
+                            true -> some_val(int_val_u(left.unsigned_val - right.unsigned_val)),
+                            false -> some_val(int_val_u(0u64))
+                        },
+                    false -> {
+                        let min_s: i64 = min_opt.value.signed_val;
+                        let max_s: i64 = max_opt.value.signed_val;
+                        match right.signed_val >= 0i64 {
+                            true ->
+                                match left.signed_val >= -9223372036854775808i64 + right.signed_val {
+                                    false -> some_val(int_val_s(min_s)),
+                                    true -> {
+                                        let diff: i64 = left.signed_val - right.signed_val;
+                                        match diff < min_s {
+                                            true -> some_val(int_val_s(min_s)),
+                                            false -> some_val(int_val_s(diff))
+                                        }
+                                    }
+                                },
+                            false ->
+                                match left.signed_val <= 9223372036854775807i64 + right.signed_val {
+                                    false -> some_val(int_val_s(max_s)),
+                                    true -> {
+                                        let diff: i64 = left.signed_val - right.signed_val;
+                                        match diff > max_s {
+                                            true -> some_val(int_val_s(max_s)),
+                                            false -> some_val(int_val_s(diff))
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine wrapping_shift_amount(
+    width: u64,
+    count: IntegerVal
+) -> u64
+    requires width >= 1u64 && width <= 64u64
+{
+    match count.is_signed {
+        false -> count.unsigned_val % width,
+        true ->
+            match count.signed_val >= 0i64 {
+                true -> (count.signed_val as u64) % width,
+                false ->
+                    match count.signed_val == -9223372036854775808i64 {
+                        true -> invert_rem(width, 9223372036854775808u64 % width),
+                        false -> invert_rem(width, ((0i64 - count.signed_val) as u64) % width)
+                    }
+            }
+    }
+
+    machine invert_rem(
+        width: u64,
+        rem: u64
+    ) -> u64
+        requires rem < width
+    {
+        match rem == 0u64 {
+            true -> 0u64,
+            false -> width - rem
+        }
+    }
+}
+
+// Mirrors `IntegerType::wrapping_shift_left` for closed 1..=64-bit carriers.
+public machine int_type_wrapping_shift_left(
+    value_type: IntegerType,
+    value: IntegerVal,
+    count_type: IntegerType,
+    count: IntegerVal
+) -> OptIntegerVal {
+    let valid: bool = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
+        && value_type.width.bits >= 1u16 && value_type.width.bits <= 64u16;
+    match valid {
+        false -> none_val(),
+        true -> apply(value_type.sign, value_type.width.bits as u64, value, count)
+    }
+
+    machine apply(
+        sign: u8,
+        width: u64,
+        value: IntegerVal,
+        count: IntegerVal
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        let shift: u64 = wrapping_shift_amount(width, count);
+        let mask: u64 = |br|::bit_width_mask_u64(width);
+        match sign == |ic|::SIGN_UNSIGNED {
+            true -> {
+                let shifted_u: u64 = match shift < 64u64 {
+                    true -> (value.unsigned_val <<% shift) & mask,
+                    false -> 0u64
+                };
+                some_val(int_val_u(shifted_u))
+            },
+            false -> {
+                let raw_bits: u64 = i64_to_u64_bits(value.signed_val);
+                let shifted_bits: u64 = match shift < 64u64 {
+                    true -> (raw_bits <<% shift) & mask,
+                    false -> 0u64
+                };
+                some_val(int_val_s(sign_extend_u64(shifted_bits, width)))
+            }
+        }
+    }
+}
+
+// Mirrors `IntegerType::wrapping_shift_right` for closed 1..=64-bit carriers.
+public machine int_type_wrapping_shift_right(
+    value_type: IntegerType,
+    value: IntegerVal,
+    count_type: IntegerType,
+    count: IntegerVal
+) -> OptIntegerVal {
+    let valid: bool = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
+        && value_type.width.bits >= 1u16 && value_type.width.bits <= 64u16;
+    match valid {
+        false -> none_val(),
+        true -> apply(value_type.sign, value_type.width.bits as u64, value, count)
+    }
+
+    machine apply(
+        sign: u8,
+        width: u64,
+        value: IntegerVal,
+        count: IntegerVal
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        let shift: u64 = wrapping_shift_amount(width, count);
+        match sign == |ic|::SIGN_UNSIGNED {
+            true ->
+                match shift < 64u64 {
+                    true -> some_val(int_val_u(value.unsigned_val >> shift)),
+                    false -> some_val(int_val_u(0u64))
+                },
+            false ->
+                match shift < 64u64 {
+                    true -> some_val(int_val_s(value.signed_val >> shift)),
+                    false -> none_val()
+                }
+        }
+    }
+}
+
+// Mirrors `IntegerType::exact_shift_right` for closed 1..=64-bit carriers.
+public machine int_type_exact_shift_right(
+    value_type: IntegerType,
+    value: IntegerVal,
+    count_type: IntegerType,
+    count: IntegerVal
+) -> OptIntegerVal {
+    let valid: bool = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
+        && value_type.width.bits >= 1u16 && value_type.width.bits <= 64u16;
+    match valid {
+        false -> none_val(),
+        true -> apply(value_type.sign, value_type.width.bits as u64, value, count)
+    }
+
+    machine apply(
+        sign: u8,
+        width: u64,
+        value: IntegerVal,
+        count: IntegerVal
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        let valid_count: bool = match count.is_signed {
+            false -> count.unsigned_val < width,
+            true -> count.signed_val >= 0i64 && (count.signed_val as u64) < width
+        };
+        match valid_count {
+            false -> none_val(),
+            true -> {
+                let shift: u64 = match count.is_signed {
+                    false -> count.unsigned_val,
+                    true -> count.signed_val as u64
+                };
+                match sign == |ic|::SIGN_UNSIGNED {
+                    true -> some_val(int_val_u(value.unsigned_val >> shift)),
+                    false -> some_val(int_val_s(value.signed_val >> shift))
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `IntegerType::exact_shift_left` for closed 1..=64-bit carriers.
+public machine int_type_exact_shift_left(
+    value_type: IntegerType,
+    value: IntegerVal,
+    count_type: IntegerType,
+    count: IntegerVal
+) -> OptIntegerVal {
+    let valid: bool = int_type_admits_val(value_type, value) && int_type_admits_val(count_type, count) && int_type_has_closed_bits(value_type)
+        && value_type.width.bits >= 1u16 && value_type.width.bits <= 64u16;
+    match valid {
+        false -> none_val(),
+        true -> apply(value_type, value_type.width.bits as u64, value, count)
+    }
+
+    machine apply(
+        value_type: IntegerType,
+        width: u64,
+        value: IntegerVal,
+        count: IntegerVal
+    ) -> OptIntegerVal
+        requires width >= 1u64 && width <= 64u64
+    {
+        let valid_count: bool = match count.is_signed {
+            false -> count.unsigned_val < width,
+            true -> count.signed_val >= 0i64 && (count.signed_val as u64) < width
+        };
+        match valid_count {
+            false -> none_val(),
+            true -> {
+                let shift: u64 = match count.is_signed {
+                    false -> count.unsigned_val,
+                    true -> count.signed_val as u64
+                };
+                let min_opt: OptIntegerVal = int_type_minimum_value(value_type);
+                let max_opt: OptIntegerVal = int_type_maximum_value(value_type);
+                match min_opt.some && max_opt.some {
+                    false -> none_val(),
+                    true ->
+                        match value_type.sign == |ic|::SIGN_UNSIGNED {
+                            true ->
+                                match value.unsigned_val <= (max_opt.value.unsigned_val >> shift) {
+                                    true -> some_val(int_val_u(value.unsigned_val <<% shift)),
+                                    false -> none_val()
+                                },
+                            false -> {
+                                let min_limit: i64 = min_opt.value.signed_val >> shift;
+                                let max_limit: i64 = max_opt.value.signed_val >> shift;
+                                match value.signed_val >= min_limit && value.signed_val <= max_limit {
+                                    false -> none_val(),
+                                    true -> {
+                                        let mask: u64 = |br|::bit_width_mask_u64(width);
+                                        let raw_bits: u64 = (i64_to_u64_bits(value.signed_val) <<% shift) & mask;
+                                        some_val(int_val_s(sign_extend_u64(raw_bits, width)))
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

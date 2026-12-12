@@ -1458,6 +1458,47 @@ machine check_int_types_arith_and_cmp()
     let w_sub: |it|::OptIntegerVal = |it|::int_type_wrapping_sub(i8_t.value, |it|::int_val_s(-128i64), |it|::int_val_s(1i64));
     require_true(w_sub.some && w_sub.value.signed_val == 127i64);
 
+    // Minimum/maximum bounds, bitwise binary ops, exact_sub, saturating add/sub, and shifts.
+    let i8_min: |it|::OptIntegerVal = |it|::int_type_minimum_value(i8_t.value);
+    let i8_max: |it|::OptIntegerVal = |it|::int_type_maximum_value(i8_t.value);
+    let u8_max: |it|::OptIntegerVal = |it|::int_type_maximum_value(u8_t.value);
+    require_true(i8_min.some && i8_min.value.signed_val == -128i64);
+    require_true(i8_max.some && i8_max.value.signed_val == 127i64);
+    require_true(u8_max.some && u8_max.value.unsigned_val == 255u64);
+
+    let b_and: |it|::OptIntegerVal = |it|::int_type_bitwise_and(u8_t.value, |it|::int_val_u(12u64), |it|::int_val_u(10u64));
+    let b_or: |it|::OptIntegerVal = |it|::int_type_bitwise_or(u8_t.value, |it|::int_val_u(12u64), |it|::int_val_u(3u64));
+    let b_xor: |it|::OptIntegerVal = |it|::int_type_bitwise_xor(i8_t.value, |it|::int_val_s(-1i64), |it|::int_val_s(-128i64));
+    require_true(b_and.some && b_and.value.unsigned_val == 8u64);
+    require_true(b_or.some && b_or.value.unsigned_val == 15u64);
+    require_true(b_xor.some && b_xor.value.signed_val == 127i64);
+
+    require_true(!|it|::int_type_exact_sub(u8_t.value, |it|::int_val_u(3u64), |it|::int_val_u(5u64)).some);
+    let e_sub: |it|::OptIntegerVal = |it|::int_type_exact_sub(i8_t.value, |it|::int_val_s(-100i64), |it|::int_val_s(28i64));
+    require_true(e_sub.some && e_sub.value.signed_val == -128i64);
+    require_true(!|it|::int_type_exact_sub(i8_t.value, |it|::int_val_s(-100i64), |it|::int_val_s(29i64)).some);
+
+    let s_add_u: |it|::OptIntegerVal = |it|::int_type_saturating_add(u8_t.value, |it|::int_val_u(250u64), |it|::int_val_u(20u64));
+    let s_add_i: |it|::OptIntegerVal = |it|::int_type_saturating_add(i8_t.value, |it|::int_val_s(-100i64), |it|::int_val_s(-50i64));
+    let s_sub_u: |it|::OptIntegerVal = |it|::int_type_saturating_sub(u8_t.value, |it|::int_val_u(5u64), |it|::int_val_u(20u64));
+    let s_sub_i: |it|::OptIntegerVal = |it|::int_type_saturating_sub(i8_t.value, |it|::int_val_s(100i64), |it|::int_val_s(-50i64));
+    require_true(s_add_u.some && s_add_u.value.unsigned_val == 255u64);
+    require_true(s_add_i.some && s_add_i.value.signed_val == -128i64);
+    require_true(s_sub_u.some && s_sub_u.value.unsigned_val == 0u64);
+    require_true(s_sub_i.some && s_sub_i.value.signed_val == 127i64);
+
+    let w_shl: |it|::OptIntegerVal = |it|::int_type_wrapping_shift_left(u8_t.value, |it|::int_val_u(1u64), u8_t.value, |it|::int_val_u(9u64));
+    let w_shr: |it|::OptIntegerVal = |it|::int_type_wrapping_shift_right(i8_t.value, |it|::int_val_s(-8i64), u8_t.value, |it|::int_val_u(1u64));
+    let e_shl_ok: |it|::OptIntegerVal = |it|::int_type_exact_shift_left(i8_t.value, |it|::int_val_s(-64i64), u8_t.value, |it|::int_val_u(1u64));
+    let e_shl_bad: |it|::OptIntegerVal = |it|::int_type_exact_shift_left(i8_t.value, |it|::int_val_s(-65i64), u8_t.value, |it|::int_val_u(1u64));
+    let e_shr_ok: |it|::OptIntegerVal = |it|::int_type_exact_shift_right(u8_t.value, |it|::int_val_u(64u64), u8_t.value, |it|::int_val_u(2u64));
+    require_true(w_shl.some && w_shl.value.unsigned_val == 2u64);
+    require_true(w_shr.some && w_shr.value.signed_val == -4i64);
+    require_true(e_shl_ok.some && e_shl_ok.value.signed_val == -128i64);
+    require_true(!e_shl_bad.some);
+    require_true(e_shr_ok.some && e_shr_ok.value.unsigned_val == 16u64);
+    require_true(!|it|::int_type_exact_shift_right(u8_t.value, |it|::int_val_u(64u64), u8_t.value, |it|::int_val_u(8u64)).some);
+
     // Bitwise NOT masks unsigned to width and preserves two's complement for signed.
     let not_u8: |it|::OptIntegerVal = |it|::int_type_bitwise_not(u8_t.value, |it|::int_val_u(15u64));
     require_true(not_u8.some && not_u8.value.unsigned_val == 240u64);

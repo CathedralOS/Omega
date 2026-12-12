@@ -2191,3 +2191,85 @@ fn clause_identity_validate_checks_projected_input_path_and_bounds() {
     };
     assert_eq!(valid_projected.validate(), Ok(()));
 }
+
+#[test]
+fn scalar_term_ord_and_integer_math_validate_handle_deep_trees_and_big_fast_paths() {
+    use crate::{PlaceId, ScalarReadProjection};
+
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let v1 = ValueId::new(1).unwrap();
+    let root = PlaceId::new(2).unwrap();
+
+    let mut deep_left = ScalarTerm::value(v1, ScalarType::Integer(u32_ty));
+    let mut deep_right = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(1)).unwrap();
+    for depth_index in 0..48u64 {
+        if depth_index % 3 == 0 {
+            deep_left = ScalarTerm::StructuralRead {
+                root,
+                path: vec![ScalarReadProjection::Index(Box::new(deep_left))],
+                scalar_type: ScalarType::Integer(u32_ty),
+            };
+            deep_right = ScalarTerm::StructuralRead {
+                root,
+                path: vec![ScalarReadProjection::Index(Box::new(deep_right))],
+                scalar_type: ScalarType::Integer(u32_ty),
+            };
+        } else {
+            deep_left = ScalarTerm::WrappingIntegerAdd {
+                scalar_type: u32_ty,
+                left: Box::new(deep_left),
+                right: Box::new(ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(1)).unwrap()),
+            };
+            deep_right = ScalarTerm::WrappingIntegerAdd {
+                scalar_type: u32_ty,
+                left: Box::new(deep_right),
+                right: Box::new(ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(1)).unwrap()),
+            };
+        }
+    }
+    let deep_left_copy = deep_left.clone();
+    assert_eq!(deep_left.cmp(&deep_left), std::cmp::Ordering::Equal);
+    assert_eq!(deep_left.cmp(&deep_left_copy), std::cmp::Ordering::Equal);
+    assert_eq!(deep_left.cmp(&deep_right), std::cmp::Ordering::Less);
+    assert_eq!(deep_right.cmp(&deep_left), std::cmp::Ordering::Greater);
+
+    let mut deep_math = IntegerMathTerm::MathValue {
+        source_type: u32_ty,
+        value: v1,
+    };
+    for _ in 0..48 {
+        deep_math = IntegerMathTerm::Add(
+            Box::new(deep_math),
+            Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+        );
+    }
+    assert_eq!(deep_math.validate(), Ok(()));
+
+    let invalid_deep = IntegerMathTerm::ShiftLeft {
+        value: Box::new(deep_math),
+        count: Box::new(IntegerMathTerm::Embed(Box::new(ScalarTerm::Boolean(true)))),
+    };
+    assert_eq!(
+        invalid_deep.validate(),
+        Err(PropositionError::IntegerMathEmbeddingNotInteger)
+    );
+
+    // BigInt wrap/saturate/div/rem fast paths and signed MIN / -1 edge cases.
+    let i8_min = bignum::BigInt::from_i64(-128);
+    let i8_max = bignum::BigInt::from_i64(127);
+    let neg_one = bignum::BigInt::from_i64(-1);
+    let in_range = bignum::BigInt::from_i64(42);
+    assert_eq!(i8_ty.wrap_big(&in_range), Some(in_range.clone()));
+    assert_eq!(i8_ty.saturate_big(&in_range), Some(in_range));
+    assert_eq!(i8_ty.exact_rem_big(&i8_min, &neg_one), None);
+    assert_eq!(
+        i8_ty.wrapping_div_big(&i8_min, &neg_one),
+        Some(i8_min.clone())
+    );
+    assert_eq!(
+        i8_ty.wrapping_rem_big(&i8_min, &neg_one),
+        Some(bignum::BigInt::zero())
+    );
+    assert_eq!(i8_ty.saturating_div_big(&i8_min, &neg_one), Some(i8_max));
+}

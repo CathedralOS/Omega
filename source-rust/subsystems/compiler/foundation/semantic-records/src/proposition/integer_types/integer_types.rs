@@ -1156,8 +1156,9 @@ impl IntegerType {
             return None;
         }
         if self.sign == IntegerSign::Signed
+            && i128::try_from(right).ok() == Some(-1)
+            && left.is_negative()
             && self.minimum_big().as_ref() == Some(left)
-            && *right == bignum::BigInt::from_i64(-1)
         {
             return None;
         }
@@ -1167,6 +1168,9 @@ impl IntegerType {
 
     pub fn wrap_big(self, value: &bignum::BigInt) -> Option<bignum::BigInt> {
         let bits = usize::from(self.bits()?);
+        if self.admits_big(value) {
+            return Some(value.clone());
+        }
         let modulus = bignum::BigInt::from_u64(1).shl_bits(bits);
         let (_, mut rem) = value.div_rem(&modulus)?;
         if rem.is_negative() {
@@ -1182,6 +1186,9 @@ impl IntegerType {
     }
 
     pub fn saturate_big(self, value: &bignum::BigInt) -> Option<bignum::BigInt> {
+        if self.bits().is_some() && self.admits_big(value) {
+            return Some(value.clone());
+        }
         let min = self.minimum_big()?;
         let max = self.maximum_big()?;
         Some(if value < &min {
@@ -1238,10 +1245,11 @@ impl IntegerType {
         if self.admits_big(&quotient) {
             Some(quotient)
         } else if self.sign == IntegerSign::Signed
-            && self.minimum_big().as_ref() == Some(left)
-            && *right == bignum::BigInt::from_i64(-1)
+            && i128::try_from(right).ok() == Some(-1)
+            && left.is_negative()
         {
-            self.minimum_big()
+            let minimum = self.minimum_big()?;
+            (&minimum == left).then_some(minimum)
         } else {
             None
         }
@@ -1256,8 +1264,9 @@ impl IntegerType {
             return None;
         }
         if self.sign == IntegerSign::Signed
+            && i128::try_from(right).ok() == Some(-1)
+            && left.is_negative()
             && self.minimum_big().as_ref() == Some(left)
-            && *right == bignum::BigInt::from_i64(-1)
         {
             return Some(bignum::BigInt::zero());
         }
@@ -1310,8 +1319,9 @@ impl IntegerType {
         if self.admits_big(&quotient) {
             Some(quotient)
         } else if self.sign == IntegerSign::Signed
+            && i128::try_from(right).ok() == Some(-1)
+            && left.is_negative()
             && self.minimum_big().as_ref() == Some(left)
-            && *right == bignum::BigInt::from_i64(-1)
         {
             self.maximum_big()
         } else {
@@ -1739,24 +1749,58 @@ impl IntegerMathTerm {
         })
     }
 
+    #[inline]
     pub fn validate(&self) -> Result<(), PropositionError> {
+        self.validate_bounded(32)
+    }
+
+    fn validate_bounded(&self, depth: u8) -> Result<(), PropositionError> {
+        if depth == 0 {
+            return self.validate_iterative();
+        }
+        match self {
+            Self::MathValue { .. } => Ok(()),
+            Self::Embed(term) => Self::validate_embed(term),
+            Self::IntegerLiteral(literal) => {
+                if literal.negative && literal.magnitude == 0 {
+                    return Err(PropositionError::NegativeZeroIntegerMathLiteral);
+                }
+                Ok(())
+            }
+            Self::Add(left, right)
+            | Self::Subtract(left, right)
+            | Self::Multiply(left, right)
+            | Self::Quotient(left, right)
+            | Self::Remainder(left, right) => {
+                left.validate_bounded(depth - 1)?;
+                right.validate_bounded(depth - 1)
+            }
+            Self::ShiftLeft { value, count } => {
+                value.validate_bounded(depth - 1)?;
+                count.validate_bounded(depth - 1)
+            }
+        }
+    }
+
+    fn validate_embed(term: &ScalarTerm) -> Result<(), PropositionError> {
+        term.validate()?;
+        if term.scalar_type().as_integer().is_none() {
+            return Err(PropositionError::IntegerMathEmbeddingNotInteger);
+        }
+        if matches!(term, ScalarTerm::Value { .. } | ScalarTerm::Integer { .. }) {
+            return Err(PropositionError::NonCanonicalIntegerMathEmbedding);
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn validate_iterative(&self) -> Result<(), PropositionError> {
         let mut pending = Vec::new();
         let mut next = Some(self);
         while let Some(term) = next.take().or_else(|| pending.pop()) {
             match term {
                 Self::MathValue { .. } => {}
-                Self::Embed(term) => {
-                    term.validate()?;
-                    if term.scalar_type().as_integer().is_none() {
-                        return Err(PropositionError::IntegerMathEmbeddingNotInteger);
-                    }
-                    if matches!(
-                        term.as_ref(),
-                        ScalarTerm::Value { .. } | ScalarTerm::Integer { .. }
-                    ) {
-                        return Err(PropositionError::NonCanonicalIntegerMathEmbedding);
-                    }
-                }
+                Self::Embed(term) => Self::validate_embed(term)?,
                 Self::IntegerLiteral(literal) => {
                     if literal.negative && literal.magnitude == 0 {
                         return Err(PropositionError::NegativeZeroIntegerMathLiteral);
@@ -1768,11 +1812,11 @@ impl IntegerMathTerm {
                 | Self::Quotient(left, right)
                 | Self::Remainder(left, right) => {
                     pending.push(right);
-                    pending.push(left);
+                    next = Some(left);
                 }
                 Self::ShiftLeft { value, count } => {
                     pending.push(count);
-                    pending.push(value);
+                    next = Some(value);
                 }
             }
         }
