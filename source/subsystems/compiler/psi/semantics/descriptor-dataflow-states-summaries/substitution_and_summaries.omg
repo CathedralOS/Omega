@@ -2,6 +2,85 @@
 // adoption depth/cache checks, parameter export access rules, and
 // selected-target native address retention from
 // `descriptors/dataflow/engine/{substitution.rs, summaries.rs}`.
+// Positions refer to the invocation's sorted, unique formal IDs.
+// A zeroed word starts with all 64 arguments unknown.
+public data BooleanWord [copy] {
+    known: u64;
+    true_values: u64;
+}
+
+public data BooleanInput [copy] {
+    case Unknown;
+    case KnownFalse;
+    case KnownTrue;
+}
+
+public machine record_boolean_input(
+    words: @mutable [BooleanWord],
+    position: u64,
+    value: bool
+)
+    requires position / 64u64 < words.length
+{
+    let index: u64 = position / 64u64;
+    let mask: u64 = 1u64 << (position % 64u64);
+    words[index].known = words[index].known | mask;
+    let previous: u64 = words[index].true_values;
+    words[index].true_values = match value {
+        true -> previous | mask,
+        false -> previous & (0xFFFF_FFFF_FFFF_FFFFu64 ^ mask)
+    };
+}
+
+// Only the owning machine can substitute its inputs. Trailing words with
+// no known arguments may be omitted.
+public machine call_boolean_input(
+    owner: u64,
+    machine_id: u64,
+    formals: @[u64],
+    words: @[BooleanWord],
+    formal: u64
+) -> BooleanInput {
+    transition owner == machine_id && owner != 0u64 && formal != 0u64 {
+        false -> BooleanInput::Unknown,
+        true -> lookup(formals, words, formal, 0u64, formals.length)
+    }
+
+    machine lookup(
+        formals: @[u64],
+        words: @[BooleanWord],
+        formal: u64,
+        start: u64,
+        span: u64
+    ) -> BooleanInput
+        requires start <= formals.length && span <= formals.length - start
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> BooleanInput::Unknown,
+            false -> {
+                let half: u64 = span / 2u64;
+                let remaining: u64 = span - 1u64;
+                transition half <= remaining && half < formals.length - start {
+                    false -> BooleanInput::Unknown,
+                    true -> {
+                        let position: u64 = start + half;
+                        let index: u64 = position / 64u64;
+                        let mask: u64 = 1u64 << (position % 64u64);
+                        transition {
+                            formals[position] < formal -> lookup(formals, words, formal, position + 1u64, remaining - half),
+                            formals[position] > formal -> lookup(formals, words, formal, start, half),
+                            index >= words.length || (words[index].known & mask) == 0u64 -> BooleanInput::Unknown,
+                            (words[index].true_values & mask) == 0u64 -> BooleanInput::KnownFalse,
+                            _ -> BooleanInput::KnownTrue
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Each result slot is represented as a `(path_id, origin_mask)` pair.
 public data ResultSlotMask [copy] {
     path_id: u64;

@@ -26,6 +26,7 @@ pub(crate) use state::{
     EffectObservations, InvocationStates, ResultObservations, State, States, StorageFrame,
     StorageResolution, UnobservedWrite,
 };
+use substitution::CallInputs;
 pub(crate) use summaries::Summary;
 use summaries::{direct_target_summary, selected_target_summary};
 pub(crate) use write_frames::{
@@ -193,18 +194,6 @@ impl<'a> DataflowSliceRows<'a> {
     }
 }
 
-/// Known scalar arguments belong only to this invocation. Nested calls share
-/// the same work allowance so a chain of helpers making two calls each
-/// cannot expand exponentially. Exhausting it retains all possible lenders.
-struct CallInputs<'a> {
-    machine: MachineId,
-    values: Vec<(
-        semantic_vocabulary::ValueId,
-        semantic_vocabulary::ScalarTerm,
-    )>,
-    remaining: &'a std::sync::atomic::AtomicUsize,
-}
-
 /// Flat table keyed by `MachineId`, keeping sorted order without tree nodes.
 pub(crate) struct MachineTable<T> {
     rows: Vec<(MachineId, T)>,
@@ -273,7 +262,7 @@ pub(crate) struct DescriptorDataflow<'a> {
     pub(crate) slot_kind: DescriptorSlotKind,
     pub(crate) follows_current_returns: bool,
     /// Exact Boolean inputs for a call whose possible returned loans depend on them.
-    call_inputs: Option<CallInputs<'a>>,
+    call_inputs: Option<&'a CallInputs<'a>>,
     pub(crate) machines: crate::module_analyses::DescriptorRowView<'a>,
     /// Present when `machines` is a caller's slice.
     slice_rows: Option<DataflowSliceRows<'a>>,
