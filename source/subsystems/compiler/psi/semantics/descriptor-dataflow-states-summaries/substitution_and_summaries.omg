@@ -8,48 +8,39 @@ public data ResultSlotMask [copy] {
     origin_mask: u64;
 }
 
-machine spec_narrow_loop(
-    declared: [ResultSlotMask; 4],
-    selected: [ResultSlotMask; 4],
-    len: u64,
-    idx: u64,
-    narrowed: bool
-) -> bool
-    requires len <= 4u64
-    requires idx <= len
-    terminates by len - idx
-{
-    transition (idx < len) {
-        false -> narrowed,
-        true -> {
-            let d: ResultSlotMask = declared[idx];
-            let s: ResultSlotMask = selected[idx];
-            let valid_subset: bool = d.path_id == s.path_id && s.origin_mask != 0u64 && (s.origin_mask & d.origin_mask) == s.origin_mask;
-            transition (valid_subset) {
-                false -> false,
-                true -> {
-                    let slot_narrowed: bool = s.origin_mask != d.origin_mask;
-                    spec_narrow_loop(declared, selected, len, idx + 1u64, narrowed || slot_narrowed)
+// A known Boolean must narrow at least one result slot. Later slots still
+// have to match their declared paths and retain a nonempty subset of origins.
+public machine specialization_narrows_result(
+    checked_unknown_count: u64,
+    declared: @[ResultSlotMask],
+    selected: @[ResultSlotMask]
+) -> bool {
+    transition checked_unknown_count == 0u64 && declared.length == selected.length {
+        false -> false,
+        true -> scan(declared, selected, 0u64, false)
+    }
+
+    machine scan(
+        declared: @[ResultSlotMask],
+        selected: @[ResultSlotMask],
+        index: u64,
+        narrowed: bool
+    ) -> bool
+        requires index <= declared.length && declared.length == selected.length
+        terminates by declared.length - index
+    {
+        transition index == declared.length {
+            true -> narrowed,
+            false -> {
+                let original: ResultSlotMask = declared[index];
+                let candidate: ResultSlotMask = selected[index];
+                transition {
+                    original.path_id != candidate.path_id || candidate.origin_mask == 0u64 -> false,
+                    (candidate.origin_mask & original.origin_mask) != candidate.origin_mask -> false,
+                    _ -> scan(declared, selected, index + 1u64, narrowed || candidate.origin_mask != original.origin_mask)
                 }
             }
         }
-    }
-}
-
-// Single-pass validation + strict-narrowing check mirroring `result_for_arguments`.
-public machine specialization_narrows_result(
-    checked_unknown_count: u64,
-    declared_len: u64,
-    selected_len: u64,
-    declared: [ResultSlotMask; 4],
-    selected: [ResultSlotMask; 4]
-) -> bool
-    requires declared_len <= 4u64
-    requires selected_len <= 4u64
-{
-    transition (checked_unknown_count != 0u64 || declared_len != selected_len) {
-        true -> false,
-        false -> spec_narrow_loop(declared, selected, declared_len, 0u64, false)
     }
 }
 
