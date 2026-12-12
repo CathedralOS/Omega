@@ -1,0 +1,69 @@
+use driver_dispatch_and_runtime.omg as dispatch_mod;
+
+public trait NativeDriverDispatchAndRuntimeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_produce_dispatch_and_containment_gates()
+    satisfies NativeDriverDispatchAndRuntimeTests::run
+    crashes? Trap
+{
+    require_true(|dispatch_mod|::should_check_saved_policy_source(|dispatch_mod|::ENGINE_NATIVE, false, true));
+    require_true(!|dispatch_mod|::should_check_saved_policy_source(|dispatch_mod|::ENGINE_PSI, false, true));
+    require_true(!|dispatch_mod|::should_check_saved_policy_source(|dispatch_mod|::ENGINE_NATIVE, true, true));
+    require_true(!|dispatch_mod|::should_check_saved_policy_source(|dispatch_mod|::ENGINE_NATIVE, false, false));
+
+    // Contained program calling components is refused regardless of engine
+    require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_PSI, true, false, 1u64, 0u64, false, false, true) == |dispatch_mod|::PRODUCE_REFUSE_CONTAINED_COMPONENTS);
+    // Contained Psi runtime succeeds without producer authorization
+    require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_PSI, true, false, 0u64, 0u64, false, false, true) == |dispatch_mod|::PRODUCE_ROUTE_RUNTIME_CONTAINED);
+    // Non-contained Psi runtime compiles native foreign adapters
+    require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_PSI, false, true, 0u64, 0u64, false, false, true) == |dispatch_mod|::PRODUCE_ROUTE_RUNTIME_NATIVE_ADAPTERS);
+    // Missing runtime provisions on Psi engine fails with missing entry
+    require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_PSI, false, true, 0u64, 0u64, false, false, false) == |dispatch_mod|::PRODUCE_REFUSE_MISSING_RUNTIME_ENTRY);
+    // Native emission requires producer authorization
+    require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_NATIVE, true, false, 0u64, 0u64, false, false, true) == |dispatch_mod|::PRODUCE_REFUSE_PRODUCER_AUTH_REQUIRED);
+    // Wasm cohort unsupported; Wasm single image routes to Wasm
+    require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_NATIVE, false, true, 0u64, 0u64, true, true, true) == |dispatch_mod|::PRODUCE_REFUSE_WASM_COHORT_UNSUPPORTED);
+    require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_NATIVE, false, true, 0u64, 0u64, true, false, true) == |dispatch_mod|::PRODUCE_ROUTE_WASM_IMAGE);
+    // Native cohort vs single image
+    require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_NATIVE, false, true, 0u64, 0u64, false, true, true) == |dispatch_mod|::PRODUCE_ROUTE_NATIVE_COHORT);
+    require_true(|dispatch_mod|::decide_produce_route(|dispatch_mod|::ENGINE_NATIVE, false, true, 0u64, 0u64, false, false, true) == |dispatch_mod|::PRODUCE_ROUTE_NATIVE_IMAGE);
+}
+
+public machine test_entry_admission_budget_and_image_request_policies()
+    satisfies NativeDriverDispatchAndRuntimeTests::run
+    crashes? Trap
+{
+    let budget: |dispatch_mod|::NativeOptimizationBudgetSpec = |dispatch_mod|::native_optimization_budget_spec();
+    require_true(budget.max_pass_traversals == 1000000u64 && budget.max_validation_steps == 64000000u64);
+    require_true(budget.max_rewrites == 100000u64 && budget.max_block_budget == 100000u64 && budget.max_total_work == 1000000u64);
+
+    require_true(|dispatch_mod|::decide_admit_realization_entry_action(true, false, false) == |dispatch_mod|::ADMIT_ENTRY_SHARED_LIBRARY_NONE);
+    require_true(|dispatch_mod|::decide_admit_realization_entry_action(false, false, false) == |dispatch_mod|::ADMIT_ENTRY_REFUSE_MISSING_ROOT);
+    require_true(|dispatch_mod|::decide_admit_realization_entry_action(false, true, false) == |dispatch_mod|::ADMIT_ENTRY_SETTLE_WITHOUT_RUNTIME);
+    require_true(|dispatch_mod|::decide_admit_realization_entry_action(false, true, true) == |dispatch_mod|::ADMIT_ENTRY_SETTLE_WITH_RUNTIME);
+
+    require_true(|dispatch_mod|::classify_image_request_mode(true, |dispatch_mod|::METADATA_ERR_SUBSYSTEM_MISMATCH) == |dispatch_mod|::IMAGE_REQ_FOREIGN_SHARED_LIBRARY);
+    require_true(|dispatch_mod|::classify_image_request_mode(false, |dispatch_mod|::METADATA_OK) == |dispatch_mod|::IMAGE_REQ_DIRECT_EXECUTABLE);
+    require_true(|dispatch_mod|::classify_image_request_mode(false, |dispatch_mod|::METADATA_ERR_MISSING_GUI_IDENTIFIER) == |dispatch_mod|::IMAGE_REQ_REFUSE_METADATA);
+
+    require_true(|dispatch_mod|::decide_runtime_adapter_action(true) == |dispatch_mod|::ADAPTER_ACTION_REFUSE_CONTAINED);
+    require_true(|dispatch_mod|::decide_runtime_adapter_action(false) == |dispatch_mod|::ADAPTER_ACTION_COMPILE_PIPELINE);
+}

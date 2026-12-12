@@ -212,7 +212,7 @@ fn produce_inner(
             .policy_source
             .admit_native_emission(artifact, execution.scope().reach().machines())?;
     }
-    if contained && (!exports.is_empty() || !request.suppliers.is_empty()) {
+    if contained_forbids_components(contained, exports.len(), request.suppliers.len()) {
         return Err(vec![
             Diagnostic::error(
                 "a program admitted for contained interpretation cannot call components",
@@ -275,15 +275,20 @@ fn produce_inner(
         },
     )?;
     let mut native_settlements = prepared.program_settlements();
-    native_settlements.extend(
+    let verified_component_exclusions: Vec<_> = if calls.is_empty() {
+        Vec::new()
+    } else {
+        native_settlements.reserve(calls.len());
+        native_settlements.extend(
+            calls
+                .iter()
+                .map(image::components::ComponentCall::settlement),
+        );
         calls
             .iter()
-            .map(image::components::ComponentCall::settlement),
-    );
-    let verified_component_exclusions: Vec<_> = calls
-        .iter()
-        .map(image::components::ComponentCall::verified_exclusion)
-        .collect();
+            .map(image::components::ComponentCall::verified_exclusion)
+            .collect()
+    };
     let mut admission = prepared.admission_request(
         &native_settlements,
         &request.terminal_authority_policy,
@@ -476,23 +481,13 @@ fn produce_wasm(
         realization.admitted.providers,
         selected_provider_plans,
     )?;
-    let file_name = match image_request {
+    let shared_file_name = match image_request {
         target::ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) => {
-            if shared.file_name.ends_with(".wasm") {
-                shared.file_name.clone()
-            } else {
-                format!("{}.wasm", shared.file_name)
-            }
+            Some(shared.file_name.as_str())
         }
-        _ => {
-            let base = proposal.application().name.as_deref().unwrap_or("program");
-            if base.ends_with(".wasm") {
-                base.to_owned()
-            } else {
-                format!("{base}.wasm")
-            }
-        }
+        _ => None,
     };
+    let file_name = wasm_output_file_name(shared_file_name, proposal.application().name.as_deref());
 
     let wasm_artifact =
         native_artifact::WasmNativeArtifact::from_emitted(native_artifact::WasmArtifactInput {
@@ -604,4 +599,49 @@ fn admit_realization<'execution>(
         entry_settlement,
         runtime_provisions,
     })
+}
+
+fn contained_forbids_components(
+    is_contained: bool,
+    export_count: usize,
+    supplier_count: usize,
+) -> bool {
+    is_contained && (export_count > 0 || supplier_count > 0)
+}
+
+fn wasm_output_file_name(shared_file_name: Option<&str>, application_name: Option<&str>) -> String {
+    let base = shared_file_name.or(application_name).unwrap_or("program");
+    if base.ends_with(".wasm") {
+        base.to_owned()
+    } else {
+        format!("{base}.wasm")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{contained_forbids_components, wasm_output_file_name};
+
+    #[test]
+    fn wasm_output_file_name_normalizes_extension_and_fallback() {
+        assert_eq!(
+            wasm_output_file_name(Some("libfoo.wasm"), Some("ignored")),
+            "libfoo.wasm"
+        );
+        assert_eq!(
+            wasm_output_file_name(Some("libfoo"), Some("ignored")),
+            "libfoo.wasm"
+        );
+        assert_eq!(wasm_output_file_name(None, Some("app.wasm")), "app.wasm");
+        assert_eq!(wasm_output_file_name(None, Some("app")), "app.wasm");
+        assert_eq!(wasm_output_file_name(None, None), "program.wasm");
+    }
+
+    #[test]
+    fn contained_mode_forbids_any_component_export_or_supplier() {
+        assert!(!contained_forbids_components(false, 2, 3));
+        assert!(!contained_forbids_components(true, 0, 0));
+        assert!(contained_forbids_components(true, 1, 0));
+        assert!(contained_forbids_components(true, 0, 1));
+    }
 }
