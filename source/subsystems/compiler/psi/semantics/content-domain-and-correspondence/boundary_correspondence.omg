@@ -34,25 +34,31 @@ public machine is_nonempty_strictly_sorted(
 machine bsearch_source_loop(
     sources: @[u64],
     lo: u64,
-    hi: u64,
-    target: u64,
-    fuel: u64
+    span: u64,
+    target: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= sources.length
-    terminates by fuel
+    requires lo <= sources.length
+    requires span <= sources.length - lo
+    terminates by span
 {
-    transition (lo >= hi || fuel == 0u64) {
+    transition (span == 0u64) {
         true -> 999u64,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let cur: u64 = sources[mid];
-            transition (cur == target) {
-                true -> mid,
-                false -> {
-                    transition (cur < target) {
-                        true -> bsearch_source_loop(sources, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> bsearch_source_loop(sources, lo, mid, target, fuel - 1u64)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition (half <= span_m1 && half < sources.length - lo) {
+                false -> 999u64,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u64 = sources[mid];
+                    transition (cur == target) {
+                        true -> mid,
+                        false -> {
+                            transition (cur < target) {
+                                true -> bsearch_source_loop(sources, mid + 1u64, span_m1 - half, target),
+                                false -> bsearch_source_loop(sources, lo, half, target)
+                            }
+                        }
                     }
                 }
             }
@@ -67,7 +73,7 @@ public machine find_substitution_source(
 ) -> u64
     requires len <= sources.length
 {
-    bsearch_source_loop(sources, 0u64, len, target, 16u64)
+    bsearch_source_loop(sources, 0u64, len, target)
 }
 
 public data SubstitutionTarget [copy] {

@@ -97,72 +97,62 @@ machine verify_edge_loop(
     copyable_roots_mask: u64,
     scheduled_roots_mask: u64,
     idx: u64,
-    matched: u64,
-    fuel: u64
+    matched: u64
 ) -> u64
-    terminates by fuel
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (fuel == 0u64) {
-        true -> SCHED_ERR_MISMATCH,
+    transition (idx < action_len && idx < 16u64) {
         false -> {
-            transition (idx < action_len && idx < 16u64) {
-                false -> {
-                    transition (matched == expected_len) {
-                        true -> SCHED_OK,
-                        false -> SCHED_ERR_MISMATCH
-                    }
-                },
+            transition (matched == expected_len) {
+                true -> SCHED_OK,
+                false -> SCHED_ERR_MISMATCH
+            }
+        },
+        true -> {
+            let act: CleanupActionRow = actions[idx];
+            transition (act.place < place_count) {
+                false -> SCHED_ERR_OUTSIDE_MACHINE,
                 true -> {
-                    let act: CleanupActionRow = actions[idx];
-                    transition (act.place < place_count) {
-                        false -> SCHED_ERR_OUTSIDE_MACHINE,
+                    let owned_ok: bool = mask_has(affine_roots_mask, act.place) || (act.kind == ACTION_RETIRE_HOME && mask_has(copyable_roots_mask, act.place));
+                    transition (owned_ok) {
+                        false -> SCHED_ERR_UNOWNED_DISPOSAL,
                         true -> {
-                            let owned_ok: bool = mask_has(affine_roots_mask, act.place) || (act.kind == ACTION_RETIRE_HOME && mask_has(
-                                copyable_roots_mask,
-                                act.place
-                            ));
-                            transition (owned_ok) {
-                                false -> SCHED_ERR_UNOWNED_DISPOSAL,
+                            transition (!mask_has(scheduled_roots_mask, act.place)) {
                                 true -> {
-                                    transition (!mask_has(scheduled_roots_mask, act.place)) {
+                                    verify_edge_loop(
+                                        actions,
+                                        action_len,
+                                        expected,
+                                        expected_len,
+                                        place_count,
+                                        affine_roots_mask,
+                                        copyable_roots_mask,
+                                        scheduled_roots_mask,
+                                        idx + 1u64,
+                                        matched
+                                    )
+                                },
+                                false -> {
+                                    transition (matched < expected_len && matched < 16u64) {
+                                        false -> SCHED_ERR_MISMATCH,
                                         true -> {
-                                            verify_edge_loop(
-                                                actions,
-                                                action_len,
-                                                expected,
-                                                expected_len,
-                                                place_count,
-                                                affine_roots_mask,
-                                                copyable_roots_mask,
-                                                scheduled_roots_mask,
-                                                idx + 1u64,
-                                                matched,
-                                                fuel - 1u64
-                                            )
-                                        },
-                                        false -> {
-                                            transition (matched < expected_len && matched < 16u64) {
+                                            let exp: CleanupActionRow = expected[matched];
+                                            transition (action_agrees(act, exp)) {
                                                 false -> SCHED_ERR_MISMATCH,
                                                 true -> {
-                                                    let exp: CleanupActionRow = expected[matched];
-                                                    transition (action_agrees(act, exp)) {
-                                                        false -> SCHED_ERR_MISMATCH,
-                                                        true -> {
-                                                            verify_edge_loop(
-                                                                actions,
-                                                                action_len,
-                                                                expected,
-                                                                expected_len,
-                                                                place_count,
-                                                                affine_roots_mask,
-                                                                copyable_roots_mask,
-                                                                scheduled_roots_mask,
-                                                                idx + 1u64,
-                                                                matched + 1u64,
-                                                                fuel - 1u64
-                                                            )
-                                                        }
-                                                    }
+                                                    verify_edge_loop(
+                                                        actions,
+                                                        action_len,
+                                                        expected,
+                                                        expected_len,
+                                                        place_count,
+                                                        affine_roots_mask,
+                                                        copyable_roots_mask,
+                                                        scheduled_roots_mask,
+                                                        idx + 1u64,
+                                                        matched + 1u64
+                                                    )
                                                 }
                                             }
                                         }
@@ -187,7 +177,7 @@ public machine verify_edge_schedule(
     copyable_roots_mask: u64,
     scheduled_roots_mask: u64
 ) -> u64 {
-    verify_edge_loop(actions, action_len, expected, expected_len, place_count, affine_roots_mask, copyable_roots_mask, scheduled_roots_mask, 0u64, 0u64, 17u64)
+    verify_edge_loop(actions, action_len, expected, expected_len, place_count, affine_roots_mask, copyable_roots_mask, scheduled_roots_mask, 0u64, 0u64)
 }
 
 public machine route_verify_with_claims(

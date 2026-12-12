@@ -691,6 +691,71 @@ machine escalate_bottoms_loop(
     }
 }
 
+machine popcount_mask_loop(
+    mask: u64,
+    bit: u64,
+    acc: u64
+) -> u64
+    requires bit <= 64u64 && acc <= bit
+    ensures result <= 64u64
+    terminates by 64u64 - bit
+{
+    match bit < 64u64 {
+        false -> acc,
+        true -> {
+            let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            popcount_mask_loop(mask, bit + 1u64, acc + inc)
+        }
+    }
+}
+
+machine solver_slots_rank_loop(
+    slots: @[QuerySlot],
+    queries_len: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires queries_len <= slots.length
+    requires queries_len <= 256u64
+    requires idx <= queries_len
+    requires acc <= 49408u64
+    ensures result <= 49408u64
+    terminates by queries_len - idx
+{
+    match idx < queries_len {
+        false -> acc,
+        true -> {
+            let v: Possibilities = slots[idx].value;
+            let d: u64 = popcount_mask_loop(v.descriptors_mask, 0u64, 0u64);
+            let i: u64 = popcount_mask_loop(v.inputs_mask, 0u64, 0u64);
+            let c: u64 = popcount_mask_loop(v.ceilings_mask, 0u64, 0u64);
+            let next_acc: u64 = acc +% 1u64 +% d +% i +% c;
+            let clamped: u64 = match next_acc <= 49408u64 {
+                true -> next_acc,
+                false -> 49408u64
+            };
+            solver_slots_rank_loop(slots, queries_len, idx + 1u64, clamped)
+        }
+    }
+}
+
+machine solver_lattice_rank(
+    slots: @[QuerySlot],
+    queries_len: u64,
+    requested_mask: u64
+) -> u64
+    requires queries_len <= slots.length
+    requires queries_len <= 256u64
+    ensures result <= 49472u64
+{
+    let s_rank: u64 = solver_slots_rank_loop(slots, queries_len, 0u64, 0u64);
+    let r_bits: u64 = popcount_mask_loop(requested_mask, 0u64, 0u64);
+    s_rank + r_bits
+}
+
 machine solve_fixed_point(
     defs: @[QueryDef],
     sources: @[SourceRow],
@@ -701,55 +766,118 @@ machine solve_fixed_point(
     lookup: @mutable [u64],
     queries_len: u64,
     requested_mask: u64,
-    fuel: u64
+    prev_rank: u64
 ) -> SolveResult
-    terminates by fuel
+    requires prev_rank <= 49472u64
+    terminates by 49472u64 - prev_rank
 {
-    match fuel == 0u64 {
-        true -> SolveResult {
-                status: SOLVE_CAPACITY_OR_INVALID,
+    let pass: PassResult = eval_pass_loop(
+        defs,
+        sources,
+        segs,
+        use_reached_inputs,
+        reached_inputs,
+        slots,
+        lookup,
+        queries_len,
+        0u64,
+        queries_len,
+        false,
+        requested_mask
+    );
+    match pass.status == SOLVE_OK {
+        false -> SolveResult {
+                status: pass.status,
                 value: empty_possibilities(),
-                requested_inputs_mask: requested_mask
+                requested_inputs_mask: pass.requested_mask
             },
-        false -> {
-            let pass: PassResult = eval_pass_loop(
-                defs,
-                sources,
-                segs,
-                use_reached_inputs,
-                reached_inputs,
-                slots,
-                lookup,
-                queries_len,
-                0u64,
-                queries_len,
-                false,
-                requested_mask
-            );
-            match pass.status == SOLVE_OK {
-                false -> SolveResult {
-                        status: pass.status,
-                        value: empty_possibilities(),
-                        requested_inputs_mask: pass.requested_mask
-                    },
+        true ->
+            match pass.changed || pass.queries_len != queries_len {
                 true ->
-                    match pass.changed || pass.queries_len != queries_len {
-                        true ->
-                            solve_fixed_point(
-                                defs,
-                                sources,
-                                segs,
-                                use_reached_inputs,
-                                reached_inputs,
-                                slots,
-                                lookup,
-                                pass.queries_len,
-                                pass.requested_mask,
-                                fuel - 1u64
-                            ),
-                        false ->
-                            match use_reached_inputs {
+                    match pass.queries_len <= slots.length && pass.queries_len <= 256u64 {
+                        false -> SolveResult {
+                                status: SOLVE_CAPACITY_OR_INVALID,
+                                value: empty_possibilities(),
+                                requested_inputs_mask: pass.requested_mask
+                            },
+                        true -> {
+                            let next_rank: u64 = solver_lattice_rank(@slots[..], pass.queries_len, pass.requested_mask);
+                            match next_rank > prev_rank && 49472u64 - next_rank < 49472u64 - prev_rank {
                                 true ->
+                                    solve_fixed_point(
+                                        defs,
+                                        sources,
+                                        segs,
+                                        use_reached_inputs,
+                                        reached_inputs,
+                                        slots,
+                                        lookup,
+                                        pass.queries_len,
+                                        pass.requested_mask,
+                                        next_rank
+                                    ),
+                                false ->
+                                    SolveResult {
+                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                        value: empty_possibilities(),
+                                        requested_inputs_mask: pass.requested_mask
+                                    }
+                            }
+                        }
+                    },
+                false ->
+                    match use_reached_inputs {
+                        true ->
+                            match slots.length > 0u64 {
+                                true -> SolveResult {
+                                        status: SOLVE_OK,
+                                        value: slots[0u64].value,
+                                        requested_inputs_mask: pass.requested_mask
+                                    },
+                                false ->
+                                    SolveResult {
+                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                        value: empty_possibilities(),
+                                        requested_inputs_mask: pass.requested_mask
+                                    }
+                            },
+                        false -> {
+                            let bottoms: bool = escalate_bottoms_loop(defs, slots, pass.queries_len, 0u64, false);
+                            match bottoms {
+                                true ->
+                                    match pass.queries_len <= slots.length && pass.queries_len <= 256u64 {
+                                        false ->
+                                            SolveResult {
+                                                status: SOLVE_CAPACITY_OR_INVALID,
+                                                value: empty_possibilities(),
+                                                requested_inputs_mask: pass.requested_mask
+                                            },
+                                        true -> {
+                                            let next_rank: u64 = solver_lattice_rank(@slots[..], pass.queries_len, pass.requested_mask);
+                                            match next_rank > prev_rank && 49472u64 - next_rank < 49472u64 - prev_rank {
+                                                true ->
+                                                    solve_fixed_point(
+                                                        defs,
+                                                        sources,
+                                                        segs,
+                                                        use_reached_inputs,
+                                                        reached_inputs,
+                                                        slots,
+                                                        lookup,
+                                                        pass.queries_len,
+                                                        pass.requested_mask,
+                                                        next_rank
+                                                    ),
+                                                false ->
+                                                    SolveResult {
+                                                        status: SOLVE_CAPACITY_OR_INVALID,
+                                                        value: empty_possibilities(),
+                                                        requested_inputs_mask: pass.requested_mask
+                                                    }
+                                            }
+                                        }
+                                    },
+                                false ->
                                     match slots.length > 0u64 {
                                         true -> SolveResult {
                                                 status: SOLVE_OK,
@@ -762,43 +890,11 @@ machine solve_fixed_point(
                                                 value: empty_possibilities(),
                                                 requested_inputs_mask: pass.requested_mask
                                             }
-                                    },
-                                false -> {
-                                    let bottoms: bool = escalate_bottoms_loop(defs, slots, pass.queries_len, 0u64, false);
-                                    match bottoms {
-                                        true ->
-                                            solve_fixed_point(
-                                                defs,
-                                                sources,
-                                                segs,
-                                                use_reached_inputs,
-                                                reached_inputs,
-                                                slots,
-                                                lookup,
-                                                pass.queries_len,
-                                                pass.requested_mask,
-                                                fuel - 1u64
-                                            ),
-                                        false ->
-                                            match slots.length > 0u64 {
-                                                true -> SolveResult {
-                                                        status: SOLVE_OK,
-                                                        value: slots[0u64].value,
-                                                        requested_inputs_mask: pass.requested_mask
-                                                    },
-                                                false ->
-                                                    SolveResult {
-                                                        status: SOLVE_CAPACITY_OR_INVALID,
-                                                        value: empty_possibilities(),
-                                                        requested_inputs_mask: pass.requested_mask
-                                                    }
-                                            }
                                     }
-                                }
                             }
+                        }
                     }
             }
-        }
     }
 }
 
@@ -813,13 +909,20 @@ public machine resolve_callable_value(
     let empty_inputs: [Possibilities; 1] = [empty_possibilities()];
     ordinal_table_clear(lookup);
     let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
-    match init.status == SOLVE_OK {
-        false -> SolveResult {
-                status: init.status,
+    match init.status == SOLVE_OK && init.queries_len <= slots.length && init.queries_len <= 256u64 {
+        false ->
+            SolveResult {
+                status: match init.status == SOLVE_OK {
+                    true -> SOLVE_CAPACITY_OR_INVALID,
+                    false -> init.status
+                },
                 value: empty_possibilities(),
                 requested_inputs_mask: 0u64
             },
-        true -> solve_fixed_point(defs, sources, segs, false, @empty_inputs[..], slots, lookup, init.queries_len, 0u64, 64u64)
+        true -> {
+            let init_rank: u64 = solver_lattice_rank(@slots[..], init.queries_len, 0u64);
+            solve_fixed_point(defs, sources, segs, false, @empty_inputs[..], slots, lookup, init.queries_len, 0u64, init_rank)
+        }
     }
 }
 
@@ -834,13 +937,20 @@ public machine resolve_reached_value(
 ) -> SolveResult {
     ordinal_table_clear(lookup);
     let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
-    match init.status == SOLVE_OK {
-        false -> SolveResult {
-                status: init.status,
+    match init.status == SOLVE_OK && init.queries_len <= slots.length && init.queries_len <= 256u64 {
+        false ->
+            SolveResult {
+                status: match init.status == SOLVE_OK {
+                    true -> SOLVE_CAPACITY_OR_INVALID,
+                    false -> init.status
+                },
                 value: empty_possibilities(),
                 requested_inputs_mask: 0u64
             },
-        true -> solve_fixed_point(defs, sources, segs, true, reached_inputs, slots, lookup, init.queries_len, 0u64, 64u64)
+        true -> {
+            let init_rank: u64 = solver_lattice_rank(@slots[..], init.queries_len, 0u64);
+            solve_fixed_point(defs, sources, segs, true, reached_inputs, slots, lookup, init.queries_len, 0u64, init_rank)
+        }
     }
 }
 

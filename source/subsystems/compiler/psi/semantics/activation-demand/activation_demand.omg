@@ -367,47 +367,56 @@ machine demand_dfs_loop(
     seen: @mutable [bool],
     queue: @mutable [u64],
     queue_len: @mutable [u64],
+    q_len: u64,
+    rem_unseen: u64,
     children_scratch: @mutable [u64],
     out_frames: @mutable [u64],
     out_frame_len: @mutable [u64],
     out_crossings: @mutable [u64],
     out_crossing_len: @mutable [u64],
-    fuel: u64
+    steps: u64,
+    max_steps: u64
 ) -> u64
-    terminates by fuel
+    requires queue.length <= 4096u64
+    requires q_len <= queue.length
+    requires rem_unseen <= 4096u64
+    terminates by 4097u64 * rem_unseen + q_len
 {
-    match queue_len.length == 0u64 || queue_len[0u64] == 0u64 {
+    match queue_len.length == 0u64 || q_len == 0u64 {
         true -> DEMAND_OK,
         false ->
-            match fuel == 0u64 {
+            match steps >= max_steps {
                 true -> DEMAND_ERR_CAPACITY,
                 false -> {
-                    let top: u64 = queue_len[0u64] - 1u64;
+                    let top: u64 = q_len - 1u64;
                     queue_len[0u64] = top;
-                    match top < queue.length {
-                        false -> DEMAND_ERR_CAPACITY,
-                        true -> {
-                            let id: u64 = queue[top];
-                            match id < machines.length && id < seen.length {
-                                false -> DEMAND_ERR_NO_DECL,
+                    let id: u64 = queue[top];
+                    match id < machines.length && id < seen.length {
+                        false -> DEMAND_ERR_NO_DECL,
+                        true ->
+                            match seen[id] {
                                 true ->
-                                    match seen[id] {
-                                        true ->
-                                            demand_dfs_loop(
-                                                machines,
-                                                calls,
-                                                descs,
-                                                crossings,
-                                                seen,
-                                                queue,
-                                                queue_len,
-                                                children_scratch,
-                                                out_frames,
-                                                out_frame_len,
-                                                out_crossings,
-                                                out_crossing_len,
-                                                fuel - 1u64
-                                            ),
+                                    demand_dfs_loop(
+                                        machines,
+                                        calls,
+                                        descs,
+                                        crossings,
+                                        seen,
+                                        queue,
+                                        queue_len,
+                                        top,
+                                        rem_unseen,
+                                        children_scratch,
+                                        out_frames,
+                                        out_frame_len,
+                                        out_crossings,
+                                        out_crossing_len,
+                                        steps +% 1u64,
+                                        max_steps
+                                    ),
+                                false ->
+                                    match rem_unseen == 0u64 {
+                                        true -> DEMAND_ERR_CAPACITY,
                                         false -> {
                                             seen[id] = true;
                                             let m: FrameMachineRow = machines[id];
@@ -450,8 +459,13 @@ machine demand_dfs_loop(
                                                                                 queue,
                                                                                 queue_len
                                                                             );
-                                                                            match s_push == DEMAND_OK {
-                                                                                false -> s_push,
+                                                                            let next_q_len: u64 = queue_len[0u64];
+                                                                            match s_push == DEMAND_OK && next_q_len <= queue.length && 4097u64 * (rem_unseen - 1u64) + next_q_len < 4097u64 * rem_unseen + q_len {
+                                                                                false ->
+                                                                                    match s_push == DEMAND_OK {
+                                                                                        true -> DEMAND_ERR_CAPACITY,
+                                                                                        false -> s_push
+                                                                                    },
                                                                                 true ->
                                                                                     demand_dfs_loop(
                                                                                         machines,
@@ -461,12 +475,15 @@ machine demand_dfs_loop(
                                                                                         seen,
                                                                                         queue,
                                                                                         queue_len,
+                                                                                        next_q_len,
+                                                                                        rem_unseen - 1u64,
                                                                                         children_scratch,
                                                                                         out_frames,
                                                                                         out_frame_len,
                                                                                         out_crossings,
                                                                                         out_crossing_len,
-                                                                                        fuel - 1u64
+                                                                                        steps +% 1u64,
+                                                                                        max_steps
                                                                                     )
                                                                             }
                                                                         }
@@ -479,7 +496,6 @@ machine demand_dfs_loop(
                                         }
                                     }
                             }
-                        }
                     }
                 }
             }
@@ -499,7 +515,7 @@ public machine project_caller_demand(
     out_crossings: @mutable [u64],
     fuel: u64
 ) -> DemandResult {
-    match queue.length > 0u64 {
+    match queue.length > 0u64 && queue.length <= 4096u64 && seen.length <= 4096u64 {
         false -> DemandResult {
                 status: DEMAND_ERR_CAPACITY,
                 frame_count: 0u64,
@@ -510,6 +526,7 @@ public machine project_caller_demand(
             mutable qlen: [u64; 1] = [1u64];
             mutable flen: [u64; 1] = [0u64];
             mutable crlen: [u64; 1] = [0u64];
+            let slen: u64 = seen.length;
             let st: u64 = demand_dfs_loop(
                 machines,
                 calls,
@@ -518,11 +535,14 @@ public machine project_caller_demand(
                 seen,
                 queue,
                 @mutable qlen[..],
+                1u64,
+                slen,
                 children_scratch,
                 out_frames,
                 @mutable flen[..],
                 out_crossings,
                 @mutable crlen[..],
+                0u64,
                 fuel
             );
             match st == DEMAND_OK {

@@ -472,14 +472,17 @@ machine storage_names_loop(
     pending_count: u64,
     behind: @mutable [BlockPlacePair],
     behind_count: u64,
-    fuel: u64
+    steps: u64,
+    max_steps: u64
 ) -> u64
+    requires pending.length <= 4096u64
+    requires behind.length <= 4096u64
     requires pending_count <= pending.length
     requires behind_count <= behind.length
     ensures result <= behind.length
-    terminates by fuel
+    terminates by 4097u64 * (behind.length - behind_count) + pending_count
 {
-    match pending_count == 0u64 || fuel == 0u64 {
+    match pending_count == 0u64 || steps >= max_steps {
         true -> behind_count,
         false -> {
             let next_pending_count: u64 = pending_count - 1u64;
@@ -487,11 +490,14 @@ machine storage_names_loop(
             match behind_count > 0u64 && pair_lt(behind[behind_count - 1u64], cur) {
                 true ->
                     match behind_count < behind.length {
-                        false -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, fuel - 1u64),
+                        false -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, steps +% 1u64, max_steps),
                         true -> {
                             behind[behind_count] = cur;
                             let pushed: u64 = enqueue_preds_loop(places, forwards, edges, 0u64, cur.block_id, cur.place_id, pending, next_pending_count);
-                            storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, fuel - 1u64)
+                            match pushed <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + pushed < 4097u64 * (behind.length - behind_count) + pending_count {
+                                true -> storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, steps +% 1u64, max_steps),
+                                false -> behind_count + 1u64
+                            }
                         }
                     },
                 false -> {
@@ -501,12 +507,15 @@ machine storage_names_loop(
                         false -> false
                     };
                     match exists || behind_count == behind.length || pos > behind_count {
-                        true -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, fuel - 1u64),
+                        true -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, steps +% 1u64, max_steps),
                         false -> {
                             pair_shift_right(behind, pos, behind_count);
                             behind[pos] = cur;
                             let pushed: u64 = enqueue_preds_loop(places, forwards, edges, 0u64, cur.block_id, cur.place_id, pending, next_pending_count);
-                            storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, fuel - 1u64)
+                            match pushed <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + pushed < 4097u64 * (behind.length - behind_count) + pending_count {
+                                true -> storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, steps +% 1u64, max_steps),
+                                false -> behind_count + 1u64
+                            }
                         }
                     }
                 }
@@ -556,11 +565,11 @@ public machine collect_storage_names(
                     1u64
                 },
                 false -> {
-                    transition (pending.length == 0u64) {
+                    transition (pending.length == 0u64 || pending.length > 4096u64 || behind.length > 4096u64) {
                         true -> 0u64,
                         false -> {
                             pending[0u64] = BlockPlacePair { block_id: block_id, place_id: root_place };
-                            storage_names_loop(places, forwards, edges, pending, 1u64, behind, 0u64, fuel)
+                            storage_names_loop(places, forwards, edges, pending, 1u64, behind, 0u64, 0u64, fuel)
                         }
                     }
                 }

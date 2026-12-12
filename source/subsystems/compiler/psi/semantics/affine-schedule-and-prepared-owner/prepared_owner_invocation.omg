@@ -179,25 +179,20 @@ machine debt_mask_loop(
     transfer_kind: u64,
     formal_count: u64,
     pos: u64,
-    acc: u64,
-    fuel: u64
+    acc: u64
 ) -> u64
-    terminates by fuel
+    requires pos <= 8u64
+    terminates by 8u64 - pos
 {
-    transition (fuel == 0u64) {
-        true -> acc,
-        false -> {
-            transition (pos < formal_count && pos < 8u64) {
-                false -> acc,
+    transition (pos < formal_count && pos < 8u64) {
+        false -> acc,
+        true -> {
+            transition (retains_lifetime_debt(transfer_kind, pos)) {
                 true -> {
-                    transition (retains_lifetime_debt(transfer_kind, pos)) {
-                        true -> {
-                            debt_mask_loop(transfer_kind, formal_count, pos + 1u64, acc | (1u64 << pos), fuel - 1u64)
-                        },
-                        false -> {
-                            debt_mask_loop(transfer_kind, formal_count, pos + 1u64, acc, fuel - 1u64)
-                        }
-                    }
+                    debt_mask_loop(transfer_kind, formal_count, pos + 1u64, acc | (1u64 << pos))
+                },
+                false -> {
+                    debt_mask_loop(transfer_kind, formal_count, pos + 1u64, acc)
                 }
             }
         }
@@ -262,7 +257,7 @@ public machine plan_prepared_owner_invocation(
             let hidden_len: u64 = select_u64(xfer == XFER_RESUME_LEASE, 1u64, 3u64);
             let target_kind: u64 = select_u64(xfer == XFER_PREPARE && worker_has_result_inventory, TARGET_PREPARE_WORKER, TARGET_PUBLIC);
             let acc_kind: u64 = classify_access(xfer, step_has_rejected);
-            let debts: u64 = debt_mask_loop(xfer, formal_count, 0u64, 0u64, 9u64);
+            let debts: u64 = debt_mask_loop(xfer, formal_count, 0u64, 0u64);
             PreparedOwnerPlan {
                 valid: true,
                 transfer_kind: xfer,
