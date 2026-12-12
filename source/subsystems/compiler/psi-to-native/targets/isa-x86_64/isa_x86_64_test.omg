@@ -19,6 +19,7 @@ use system_registers.omg as sr;
 use packed_simd.omg as ps;
 use packed_width_changes.omg as pwc;
 use packed_planar_u8.omg as ppu;
+use packed_avx2_vector256.omg as pa256;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -1039,4 +1040,115 @@ machine test_packed_planar_u8(
     assert_true(i4_8.ok && i4_8.next_len == 25u64);
     let i4_16: |sfe|::AppendResult = |ppu|::encode_interleave4_regs_to_mem(false, 7u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
     assert_true(i4_16.ok && i4_16.next_len == 51u64);
+}
+
+machine test_packed_avx2_vector256(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    // Load/store 256, zero materialize, self-copy elision vs copy.
+    let load256: |sfe|::AppendResult = |pa256|::encode_avx2_load_store_256(true, 7u8, 2u8, 32i32, @mutable bufs.sel_buf[..]);
+    assert_true(load256.ok && load256.next_len == 5u64 && bufs.sel_buf[2u64] == 16u8 && bufs.sel_buf[4u64] == 32u8);
+    let store256: |sfe|::AppendResult = |pa256|::encode_avx2_load_store_256(false, 7u8, 2u8, 0i32, @mutable bufs.sel_buf[..]);
+    assert_true(store256.ok && store256.next_len == 4u64 && bufs.sel_buf[2u64] == 17u8);
+    let zero256: |sfe|::AppendResult = |pa256|::encode_avx2_zero_or_copy_256(true, 0u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(zero256.ok && zero256.next_len == 4u64 && bufs.sel_buf[2u64] == 239u8);
+    let copy_same: |sfe|::AppendResult = |pa256|::encode_avx2_zero_or_copy_256(false, 3u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(copy_same.ok && copy_same.next_len == 0u64);
+    let copy_diff: |sfe|::AppendResult = |pa256|::encode_avx2_zero_or_copy_256(false, 1u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(copy_diff.ok && copy_diff.next_len == 4u64 && bufs.sel_buf[2u64] == 40u8);
+
+    // Broadcast GPR (valid 1/2/4/8, invalid 3) and broadcast loads (64b vs 128b).
+    let bc4: |sfe|::AppendResult = |pa256|::encode_avx2_broadcast_gpr_256(4u8, 7u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(bc4.ok && bc4.next_len == 10u64 && bufs.sel_buf[3u64] == 110u8 && bufs.sel_buf[8u64] == 88u8);
+    assert_true(!|pa256|::encode_avx2_broadcast_gpr_256(3u8, 7u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    let bcl128: |sfe|::AppendResult = |pa256|::encode_avx2_broadcast_load_256(true, 6u8, 4u8, 16i32, @mutable bufs.sel_buf[..]);
+    assert_true(bcl128.ok && bcl128.next_len == 6u64 && bufs.sel_buf[3u64] == 90u8 && bufs.sel_buf[5u64] == 16u8);
+
+    // Lane transforms: ExtractLow self-elision, ExtractHigh, BlendHalves (0xf0), WidenLowInLanes (2 insns).
+    let ext_lo_same: |sfe|::AppendResult = |pa256|::encode_avx2_lane_transform(
+        |pa256|::Avx2LaneTransformKind::ExtractLow128,
+        2u8,
+        0u8,
+        2u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(ext_lo_same.ok && ext_lo_same.next_len == 0u64);
+    let blend: |sfe|::AppendResult = |pa256|::encode_avx2_lane_transform(
+        |pa256|::Avx2LaneTransformKind::BlendHalvesI256,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(blend.ok && blend.next_len == 6u64 && bufs.sel_buf[3u64] == 2u8 && bufs.sel_buf[5u64] == 240u8);
+    let widen_lo: |sfe|::AppendResult = |pa256|::encode_avx2_lane_transform(
+        |pa256|::Avx2LaneTransformKind::WidenLowInLanesU8x32,
+        2u8,
+        0u8,
+        3u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(widen_lo.ok && widen_lo.next_len == 9u64 && bufs.sel_buf[2u64] == 96u8 && bufs.sel_buf[8u64] == 8u8);
+
+    // Binary forms: AlignRight bounds check, PermuteVarI32x8 (vvvv=right, rm=left), AddI32x8.
+    assert_true(!|pa256|::encode_avx2_binary_reg(|pa256|::Avx2BinaryRegKind::AlignRightBytesU8x32, 1u8, 2u8, 3u8, 16u8, @mutable bufs.sel_buf[..]).ok);
+    let align_ok: |sfe|::AppendResult = |pa256|::encode_avx2_binary_reg(
+        |pa256|::Avx2BinaryRegKind::AlignRightBytesU8x32,
+        1u8,
+        2u8,
+        3u8,
+        7u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(align_ok.ok && align_ok.next_len == 6u64 && bufs.sel_buf[5u64] == 7u8);
+    let permd: |sfe|::AppendResult = |pa256|::encode_avx2_binary_reg(|pa256|::Avx2BinaryRegKind::PermuteVarI32x8, 1u8, 2u8, 3u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(permd.ok && permd.next_len == 5u64 && bufs.sel_buf[3u64] == 54u8);
+
+    // Composite sequences: AbsDiffI16x16 (3 insns), MulHighRoundScaleI16x16 (5 insns), Pack+Vpermq (2 insns).
+    let abs_diff: |sfe|::AppendResult = |pa256|::encode_avx2_abs_diff_i16x16(0u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(abs_diff.ok && abs_diff.next_len == 12u64 && bufs.sel_buf[2u64] == 238u8 && bufs.sel_buf[10u64] == 249u8);
+    let mul_hrs: |sfe|::AppendResult = |pa256|::encode_avx2_mul_high_round_scale_i16x16(0u8, 1u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(mul_hrs.ok && mul_hrs.next_len == 22u64 && bufs.sel_buf[3u64] == 11u8 && bufs.sel_buf[13u64] == 15u8);
+    let pack_lin: |sfe|::AppendResult = |pa256|::encode_avx2_pack_or_narrow_linear(false, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(pack_lin.ok && pack_lin.next_len == 10u64 && bufs.sel_buf[2u64] == 107u8 && bufs.sel_buf[9u64] == 216u8);
+
+    // Unary shift/widen/convert forms + shift-immediate bounds rejection via VEX encoder.
+    let cvt_ps2ph: |sfe|::AppendResult = |pa256|::encode_avx2_unary_shift_widen_or_convert(
+        |pa256|::Avx2UnaryShiftWidenConvertKind::ConvertF32x8ToF16x8,
+        2u8,
+        3u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(cvt_ps2ph.ok && cvt_ps2ph.next_len == 6u64 && bufs.sel_buf[3u64] == 29u8 && bufs.sel_buf[5u64] == 0u8);
+    assert_true(!|pa256|::encode_avx2_unary_shift_widen_or_convert(
+        |pa256|::Avx2UnaryShiftWidenConvertKind::ShiftRightArithmeticI16x16,
+        2u8,
+        3u8,
+        16u8,
+        @mutable bufs.sel_buf[..]
+    ).ok);
+
+    // Software AVX2 byte dot (12 insns: signed ends with vpsubd+vpaddd, unsigned with vpaddd+vpaddd) and VNNI VEX dot (8 insns).
+    let sdot_sw: |sfe|::AppendResult = |pa256|::encode_avx2_byte_dot_software(true, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, @mutable bufs.sel_buf[..]);
+    assert_true(sdot_sw.ok && sdot_sw.next_len == 52u64 && bufs.sel_buf[46u64] == 250u8 && bufs.sel_buf[50u64] == 254u8);
+    let usdot_sw: |sfe|::AppendResult = |pa256|::encode_avx2_byte_dot_software(false, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, @mutable bufs.sel_buf[..]);
+    assert_true(usdot_sw.ok && usdot_sw.next_len == 52u64 && bufs.sel_buf[46u64] == 254u8 && bufs.sel_buf[50u64] == 254u8);
+    let sdot_vnni: |sfe|::AppendResult = |pa256|::encode_avx_vnni_signed_byte_dot_vex(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, @mutable bufs.sel_buf[..]);
+    assert_true(sdot_vnni.ok && sdot_vnni.next_len == 35u64 && bufs.sel_buf[3u64] == 8u8 && bufs.sel_buf[33u64] == 80u8);
+
+    // Saturating f32x8 -> i32x8 (11 insns when src==ymm0 vs 12 insns when src!=ymm0).
+    let sat0: |sfe|::AppendResult = |pa256|::encode_avx2_saturating_f32x8_to_i32x8(0u8, 4u8, @mutable bufs.sel_buf[..]);
+    assert_true(sat0.ok && sat0.next_len == 50u64);
+    let sat5: |sfe|::AppendResult = |pa256|::encode_avx2_saturating_f32x8_to_i32x8(5u8, 4u8, @mutable bufs.sel_buf[..]);
+    assert_true(sat5.ok && sat5.next_len == 54u64 && bufs.sel_buf[2u64] == 40u8);
+
+    // IEEE minNum / maxNum f32x8: in-place (l=0, r=1 => 10 insns) vs swapped (l=1, r=0 => 3+10=13 insns).
+    let min_in_place: |sfe|::AppendResult = |pa256|::encode_avx2_minmax_f32x8(false, 0u8, 1u8, 4u8, @mutable bufs.sel_buf[..]);
+    assert_true(min_in_place.ok && min_in_place.next_len == 42u64 && bufs.sel_buf[2u64] == 93u8);
+    let max_swapped: |sfe|::AppendResult = |pa256|::encode_avx2_minmax_f32x8(true, 1u8, 0u8, 4u8, @mutable bufs.sel_buf[..]);
+    assert_true(max_swapped.ok && max_swapped.next_len == 54u64 && bufs.sel_buf[2u64] == 40u8 && bufs.sel_buf[14u64] == 95u8);
 }

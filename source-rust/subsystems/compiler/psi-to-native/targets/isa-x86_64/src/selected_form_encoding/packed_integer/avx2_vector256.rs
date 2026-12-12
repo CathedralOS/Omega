@@ -77,6 +77,66 @@ pub(super) fn ymm_high_units(
     Ok(register_model::sorted_units(units))
 }
 
+fn ymm0_to_3_units(
+    physical: &ValidatedPhysicalRegisterModel,
+) -> Result<Vec<RegisterUnitId>, Error> {
+    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
+        static CANONICAL_YMM0_TO_3_UNITS: std::sync::OnceLock<Vec<RegisterUnitId>> =
+            std::sync::OnceLock::new();
+        let units = CANONICAL_YMM0_TO_3_UNITS.get_or_init(|| {
+            let mut out = Vec::with_capacity(8);
+            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .expect("canonical x86-64 ymm view");
+                out.extend(view.units.iter().copied());
+            }
+            register_model::sorted_units(out)
+        });
+        return Ok(units.clone());
+    }
+    let mut clobbers = Vec::with_capacity(8);
+    for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
+        let view = physical
+            .model()
+            .view_named(name)
+            .ok_or(Error::NonCanonicalPhysicalModel)?;
+        clobbers.extend(view.units.iter().copied());
+    }
+    Ok(register_model::sorted_units(clobbers))
+}
+
+fn xmm0_to_1_units(
+    physical: &ValidatedPhysicalRegisterModel,
+) -> Result<Vec<RegisterUnitId>, Error> {
+    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
+        static CANONICAL_XMM0_TO_1_UNITS: std::sync::OnceLock<Vec<RegisterUnitId>> =
+            std::sync::OnceLock::new();
+        let units = CANONICAL_XMM0_TO_1_UNITS.get_or_init(|| {
+            let mut out = Vec::with_capacity(2);
+            for name in ["xmm0", "xmm1"] {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .expect("canonical x86-64 xmm view");
+                out.extend(view.units.iter().copied());
+            }
+            register_model::sorted_units(out)
+        });
+        return Ok(units.clone());
+    }
+    let mut clobbers = Vec::with_capacity(2);
+    for name in ["xmm0", "xmm1"] {
+        let view = physical
+            .model()
+            .view_named(name)
+            .ok_or(Error::NonCanonicalPhysicalModel)?;
+        clobbers.extend(view.units.iter().copied());
+    }
+    Ok(register_model::sorted_units(clobbers))
+}
+
 pub(super) fn handles(kind: Kind) -> bool {
     matches!(
         kind,
@@ -760,6 +820,9 @@ fn spec(
             let &[lhs_id, rhs_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
+            if matches!(kind, Kind::PackedAlignRightBytesU8x32Reg { count } if count >= 16) {
+                return Err(Error::EncodedFormMismatch);
+            }
             let left_ymm = resolve_ymm(physical, lhs_id)?;
             let right_ymm = resolve_ymm(physical, rhs_id)?;
             let destination_ymm = resolve_ymm(physical, dst_id)?;
@@ -804,17 +867,12 @@ fn spec(
                     left_ymm,
                     right_ymm,
                 },
-                Kind::PackedAlignRightBytesU8x32Reg { count } => {
-                    if count >= 16 {
-                        return Err(Error::EncodedFormMismatch);
-                    }
-                    Insn::VpalignrYmm {
-                        destination_ymm,
-                        left_ymm,
-                        right_ymm,
-                        count,
-                    }
-                }
+                Kind::PackedAlignRightBytesU8x32Reg { count } => Insn::VpalignrYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                    count,
+                },
                 Kind::PackedPermute2x128I16x16Reg { imm } => Insn::Vperm2i128Ymm {
                     destination_ymm,
                     left_ymm,
@@ -1014,21 +1072,13 @@ fn spec(
                     right_ymm: destination_ymm,
                 },
             ];
-            let mut clobbers = Vec::with_capacity(8);
-            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
-                let view = physical
-                    .model()
-                    .view_named(name)
-                    .ok_or(Error::NonCanonicalPhysicalModel)?;
-                clobbers.extend(view.units.iter().copied());
-            }
             Ok(Vector256Spec {
                 instructions: insns,
                 reads: vec![lhs_id, rhs_id],
                 writes: vec![dst_id],
                 ext_reads: vec![0, 1],
                 ext_writes: vec![2],
-                clobbers: register_model::sorted_units(clobbers),
+                clobbers: ymm0_to_3_units(physical)?,
                 memory: MemEff::NoneV1,
                 trap: Trap::NeverV1,
             })
@@ -1077,21 +1127,13 @@ fn spec(
                     right_ymm: scratch,
                 },
             ];
-            let mut clobbers = Vec::with_capacity(8);
-            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
-                let view = physical
-                    .model()
-                    .view_named(name)
-                    .ok_or(Error::NonCanonicalPhysicalModel)?;
-                clobbers.extend(view.units.iter().copied());
-            }
             Ok(Vector256Spec {
                 instructions: insns,
                 reads: vec![lhs_id, rhs_id],
                 writes: vec![dst_id],
                 ext_reads: vec![0, 1],
                 ext_writes: vec![2],
-                clobbers: register_model::sorted_units(clobbers),
+                clobbers: ymm0_to_3_units(physical)?,
                 memory: MemEff::NoneV1,
                 trap: Trap::NeverV1,
             })
@@ -1106,6 +1148,9 @@ fn spec(
             let &[lhs_id, rhs_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
+            if matches!(kind, Kind::PackedAlignRightBytesU8x32Reg { count } if count >= 16) {
+                return Err(Error::EncodedFormMismatch);
+            }
             let left_ymm = resolve_ymm(physical, lhs_id)?;
             let right_ymm = resolve_ymm(physical, rhs_id)?;
             let destination_ymm = resolve_ymm(physical, dst_id)?;
@@ -1296,7 +1341,20 @@ fn spec(
             }
             // Each adjacent pair fits i16, even 2 * 128 * -128. The high-bit
             // contribution is negative only when the left input is signed.
-            let mut instructions = vec![
+            let combine = if signed {
+                Insn::VpsubdYmm {
+                    destination_ymm: first_scratch,
+                    left_ymm: first_scratch,
+                    right_ymm: second_scratch,
+                }
+            } else {
+                Insn::VpadddYmm {
+                    destination_ymm: first_scratch,
+                    left_ymm: first_scratch,
+                    right_ymm: second_scratch,
+                }
+            };
+            let instructions = vec![
                 Insn::VpcmpeqwYmm {
                     destination_ymm: destination,
                     left_ymm: destination,
@@ -1347,25 +1405,13 @@ fn spec(
                     left_ymm: second_scratch,
                     right_ymm: destination,
                 },
-            ];
-            instructions.push(if signed {
-                Insn::VpsubdYmm {
-                    destination_ymm: first_scratch,
-                    left_ymm: first_scratch,
-                    right_ymm: second_scratch,
-                }
-            } else {
+                combine,
                 Insn::VpadddYmm {
-                    destination_ymm: first_scratch,
-                    left_ymm: first_scratch,
-                    right_ymm: second_scratch,
-                }
-            });
-            instructions.push(Insn::VpadddYmm {
-                destination_ymm: destination,
-                left_ymm: accumulator,
-                right_ymm: first_scratch,
-            });
+                    destination_ymm: destination,
+                    left_ymm: accumulator,
+                    right_ymm: first_scratch,
+                },
+            ];
             Ok(pure(
                 instructions,
                 vec![left_register, right_register, accumulator_register],
@@ -1474,7 +1520,7 @@ fn spec(
             };
             let s = resolve_ymm(physical, src_id)?;
             let d = resolve_ymm(physical, dst_id)?;
-            let mut insns = Vec::with_capacity(12);
+            let mut insns = Vec::with_capacity(if s != 0 { 12 } else { 11 });
             if s != 0 {
                 insns.push(Insn::VmovapsYmmReg {
                     destination_ymm: 0,
@@ -1540,21 +1586,13 @@ fn spec(
                     right_ymm: 2,
                 },
             ]);
-            let mut clobbers = Vec::with_capacity(8);
-            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
-                let view = physical
-                    .model()
-                    .view_named(name)
-                    .ok_or(Error::NonCanonicalPhysicalModel)?;
-                clobbers.extend(view.units.iter().copied());
-            }
             Ok(Vector256Spec {
                 instructions: insns,
                 reads: vec![src_id],
                 writes: vec![dst_id],
                 ext_reads: vec![0],
                 ext_writes: vec![1],
-                clobbers: register_model::sorted_units(clobbers),
+                clobbers: ymm0_to_3_units(physical)?,
                 memory: MemEff::NoneV1,
                 trap: Trap::NeverV1,
             })
@@ -1572,7 +1610,14 @@ fn spec(
             let l = resolve_ymm(physical, lhs_id)?;
             let r = resolve_ymm(physical, rhs_id)?;
             let d = resolve_ymm(physical, dst_id)?;
-            let mut insns = Vec::with_capacity(13);
+            let prefix_len = if l == 1 && r == 0 {
+                3
+            } else if r == 0 {
+                1 + usize::from(l != 0)
+            } else {
+                usize::from(l != 0) + usize::from(r != 1)
+            };
+            let mut insns = Vec::with_capacity(prefix_len + 10);
             if l == 1 && r == 0 {
                 insns.push(Insn::VmovapsYmmReg {
                     destination_ymm: 2,
@@ -1707,21 +1752,13 @@ fn spec(
                     },
                 ]);
             }
-            let mut clobbers = Vec::with_capacity(8);
-            for name in ["ymm0", "ymm1", "ymm2", "ymm3"] {
-                let view = physical
-                    .model()
-                    .view_named(name)
-                    .ok_or(Error::NonCanonicalPhysicalModel)?;
-                clobbers.extend(view.units.iter().copied());
-            }
             Ok(Vector256Spec {
                 instructions: insns,
                 reads: vec![lhs_id, rhs_id],
                 writes: vec![dst_id],
                 ext_reads: vec![0, 1],
                 ext_writes: vec![2],
-                clobbers: register_model::sorted_units(clobbers),
+                clobbers: ymm0_to_3_units(physical)?,
                 memory: MemEff::NoneV1,
                 trap: Trap::NeverV1,
             })
@@ -1755,21 +1792,13 @@ fn spec(
                     right_xmm: dst,
                 },
             ];
-            let mut clobbers = Vec::with_capacity(2);
-            for name in ["xmm0", "xmm1"] {
-                let view = physical
-                    .model()
-                    .view_named(name)
-                    .ok_or(Error::NonCanonicalPhysicalModel)?;
-                clobbers.extend(view.units.iter().copied());
-            }
             Ok(Vector256Spec {
                 instructions: insns,
                 reads: vec![src_id],
                 writes: vec![dst_id],
                 ext_reads: vec![0],
                 ext_writes: vec![1],
-                clobbers: register_model::sorted_units(clobbers),
+                clobbers: xmm0_to_1_units(physical)?,
                 memory: MemEff::NoneV1,
                 trap: Trap::NeverV1,
             })
