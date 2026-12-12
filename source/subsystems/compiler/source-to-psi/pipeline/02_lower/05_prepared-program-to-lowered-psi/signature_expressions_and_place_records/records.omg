@@ -1,0 +1,363 @@
+// Stage 05 storage record definition registration, constant-input owner merging,
+// authored-order field/erased ID minting, erased-lifetime detection, and clause-frame
+// fast paths.
+// Port of `read/storage/places/records.rs`.
+
+public machine rec_ok(
+) -> u64 {
+    0u64
+}
+
+public machine rec_foreign(
+) -> u64 {
+    1u64
+}
+
+public machine rec_reject(
+) -> u64 {
+    2u64
+}
+
+public data OwnerMergeResult [copy] {
+    status: u64;
+    has_owner: bool;
+    owner: u64;
+}
+
+public data ChildOwnerEntry [copy] {
+    is_record: bool;
+    has_owner: bool;
+    owner: u64;
+}
+
+public data ErasedFieldInput [copy] {
+    case_valid: bool;
+    case_idx: u64;
+    position: u64;
+    symbol: u64;
+}
+
+public data MintedFieldRow [copy] {
+    field_id: u64;
+    is_erased: bool;
+    source_symbol: u64;
+}
+
+public data MintResult [copy] {
+    status: u64;
+    declared_count: u64;
+    erased_count: u64;
+    next_field_id: u64;
+}
+
+public data RecordClauseWorkPlan [copy] {
+    fact_count: u64;
+    field_count: u64;
+    record_field_count: u64;
+    case_count: u64;
+    non_empty_case_count: u64;
+    has_application: bool;
+}
+
+public data RecordClauseWorkStats [copy] {
+    clause_frames_allocated: u64;
+    subject_scopes_entered: u64;
+    member_type_scans: u64;
+    case_enclosing_pushes: u64;
+}
+
+public machine merge_constant_owner(
+    has_left: bool,
+    left: u64,
+    has_right: bool,
+    right: u64
+) -> OwnerMergeResult {
+    match has_left && has_right {
+        true ->
+            match left == right {
+                true -> OwnerMergeResult { status: rec_ok(), has_owner: true, owner: left },
+                false -> OwnerMergeResult { status: rec_foreign(), has_owner: false, owner: 0u64 }
+            },
+        false ->
+            match has_left {
+                true -> OwnerMergeResult { status: rec_ok(), has_owner: true, owner: left },
+                false ->
+                    match has_right {
+                        true -> OwnerMergeResult { status: rec_ok(), has_owner: true, owner: right },
+                        false -> OwnerMergeResult { status: rec_ok(), has_owner: false, owner: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine merge_children_owners_loop(
+    children: @[ChildOwnerEntry; 8],
+    count: u64,
+    index: u64,
+    has_owner: bool,
+    owner: u64
+) -> OwnerMergeResult
+    terminates?
+{
+    match index >= count || index >= 8u64 {
+        true -> OwnerMergeResult { status: rec_ok(), has_owner: has_owner, owner: owner },
+        false -> {
+            let child: ChildOwnerEntry = children[index];
+            match !child.is_record {
+                true -> merge_children_owners_loop(children, count, index + 1u64, has_owner, owner),
+                false -> {
+                    let merged: OwnerMergeResult = merge_constant_owner(has_owner, owner, child.has_owner, child.owner);
+                    match merged.status != rec_ok() {
+                        true -> merged,
+                        false -> merge_children_owners_loop(children, count, index + 1u64, merged.has_owner, merged.owner)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine mint_fields_in_authored_order_loop(
+    declared_symbols: @[u64; 8],
+    declared_total: u64,
+    decl_cursor: u64,
+    erased: @[ErasedFieldInput; 8],
+    erased_total: u64,
+    erased_cursor: u64,
+    case_valid: bool,
+    case_idx: u64,
+    position: u64,
+    next_id: @mutable u64,
+    out_rows: @mutable [MintedFieldRow; 16],
+    out_count: @mutable u64,
+    minted_declared: @mutable u64,
+    minted_erased: @mutable u64
+) -> u64
+    terminates?
+{
+    match position >= 16u64 {
+        true -> rec_foreign(),
+        false -> {
+            let take_erased: bool = match (erased_cursor < erased_total) && (erased_cursor < 8u64) {
+                true -> {
+                    let e: ErasedFieldInput = erased[erased_cursor];
+                    (e.case_valid == case_valid) && (!case_valid || (e.case_idx == case_idx)) && (e.position == position)
+                },
+                false -> false
+            };
+            match take_erased && (erased_cursor < 8u64) {
+                true -> {
+                    let id: u64 = $next_id;
+                    let cur_out: u64 = $out_count;
+                    match (id < 1000000u64) && (cur_out < 16u64) {
+                        true -> {
+                            $next_id = id + 1u64;
+                            out_rows[cur_out] = MintedFieldRow {
+                                field_id: id,
+                                is_erased: true,
+                                source_symbol: erased[erased_cursor].symbol
+                            };
+                            $out_count = cur_out + 1u64;
+                            let cur_e: u64 = $minted_erased;
+                            match cur_e < 16u64 {
+                                true -> {
+                                    $minted_erased = cur_e + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            mint_fields_in_authored_order_loop(
+                                declared_symbols,
+                                declared_total,
+                                decl_cursor,
+                                erased,
+                                erased_total,
+                                erased_cursor + 1u64,
+                                case_valid,
+                                case_idx,
+                                position + 1u64,
+                                next_id,
+                                out_rows,
+                                out_count,
+                                minted_declared,
+                                minted_erased
+                            )
+                        },
+                        false -> rec_foreign()
+                    }
+                },
+                false ->
+                    match (decl_cursor < declared_total) && (decl_cursor < 8u64) {
+                        true -> {
+                            let id: u64 = $next_id;
+                            let cur_out: u64 = $out_count;
+                            match (id < 1000000u64) && (cur_out < 16u64) {
+                                true -> {
+                                    $next_id = id + 1u64;
+                                    out_rows[cur_out] = MintedFieldRow {
+                                        field_id: id,
+                                        is_erased: false,
+                                        source_symbol: declared_symbols[decl_cursor]
+                                    };
+                                    $out_count = cur_out + 1u64;
+                                    let cur_d: u64 = $minted_declared;
+                                    match cur_d < 16u64 {
+                                        true -> {
+                                            $minted_declared = cur_d + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    mint_fields_in_authored_order_loop(
+                                        declared_symbols,
+                                        declared_total,
+                                        decl_cursor + 1u64,
+                                        erased,
+                                        erased_total,
+                                        erased_cursor,
+                                        case_valid,
+                                        case_idx,
+                                        position + 1u64,
+                                        next_id,
+                                        out_rows,
+                                        out_count,
+                                        minted_declared,
+                                        minted_erased
+                                    )
+                                },
+                                false -> rec_foreign()
+                            }
+                        },
+                        false ->
+                            match erased_cursor < erased_total {
+                                // Leftover erased field outside authored order -> ForeignIdentity.
+                                true -> rec_foreign(),
+                                false -> rec_ok()
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine mint_record_fields(
+    declared_symbols: @[u64; 8],
+    declared_total: u64,
+    erased: @[ErasedFieldInput; 8],
+    erased_total: u64,
+    start_field_id: u64,
+    out_rows: @mutable [MintedFieldRow; 16]
+) -> MintResult
+    terminates?
+{
+    mutable next_id: u64 = start_field_id;
+    mutable out_count: u64 = 0u64;
+    mutable minted_declared: u64 = 0u64;
+    mutable minted_erased: u64 = 0u64;
+    let status: u64 = mint_fields_in_authored_order_loop(
+        declared_symbols,
+        declared_total,
+        0u64,
+        erased,
+        erased_total,
+        0u64,
+        false,
+        0u64,
+        0u64,
+        @mutable next_id,
+        out_rows,
+        @mutable out_count,
+        @mutable minted_declared,
+        @mutable minted_erased
+    );
+    MintResult {
+        status: status,
+        declared_count: minted_declared,
+        erased_count: minted_erased,
+        next_field_id: next_id
+    }
+}
+
+public machine slice_contains_u64_loop(
+    items: @[u64; 8],
+    count: u64,
+    index: u64,
+    needle: u64
+) -> bool
+    terminates?
+{
+    match index >= count || index >= 8u64 {
+        true -> false,
+        false ->
+            match items[index] == needle {
+                true -> true,
+                false -> slice_contains_u64_loop(items, count, index + 1u64, needle)
+            }
+    }
+}
+
+public machine has_erased_lifetimes_loop(
+    own_regions: @[u64; 8],
+    own_count: u64,
+    index: u64,
+    used_regions: @[u64; 8],
+    used_count: u64
+) -> bool
+    terminates?
+{
+    match index >= own_count || index >= 8u64 {
+        true -> false,
+        false ->
+            match !slice_contains_u64_loop(used_regions, used_count, 0u64, own_regions[index]) {
+                true -> true,
+                false -> has_erased_lifetimes_loop(own_regions, own_count, index + 1u64, used_regions, used_count)
+            }
+    }
+}
+
+public machine detect_erased_lifetimes(
+    own_regions: @[u64; 8],
+    own_count: u64,
+    used_regions: @[u64; 8],
+    used_count: u64
+) -> bool
+    terminates?
+{
+    match own_count == 0u64 {
+        true -> false,
+        false -> has_erased_lifetimes_loop(own_regions, own_count, 0u64, used_regions, used_count)
+    }
+}
+
+public machine plan_record_clause_work(
+    plan: RecordClauseWorkPlan
+) -> RecordClauseWorkStats {
+    // Fast paths: skip clause_frame & with_subject_clause_calls when facts/fields/cases are empty,
+    // skip member_field_types scan when no field is a Record, and skip unit sum variants.
+    let clause_frames: u64 = match (plan.fact_count > 0u64) && plan.has_application {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let s1: u64 = match plan.fact_count > 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let s2: u64 = match plan.field_count > 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let s3: u64 = match (plan.case_count > 0u64) && (plan.non_empty_case_count > 0u64) {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let member_scans: u64 = match plan.record_field_count > 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    RecordClauseWorkStats {
+        clause_frames_allocated: clause_frames,
+        subject_scopes_entered: s1 + s2 + s3,
+        member_type_scans: member_scans,
+        case_enclosing_pushes: plan.non_empty_case_count
+    }
+}

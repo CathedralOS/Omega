@@ -1,0 +1,8 @@
+use signature_expressions_and_place_records_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_signature_expressions_and_place_records" };
+    _ = builder.tests.group::<|tests|::Stage05SignatureExpressionsAndRecordsTests::run>();
+}
