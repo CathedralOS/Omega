@@ -200,6 +200,41 @@ public machine test_cold_headroom_selection_and_remat_classification()
     };
     require_ok(|sel|::is_preemptive_remat_eligible(incoming_cand_ok));
     require_ok(!|sel|::is_preemptive_remat_eligible(incoming_cand_over));
+
+    // Incoming frame addresses and byte-literal image addresses (#13608) classify
+    // as REMAT_CHEAP_FRAME_ADDRESS on x86-64 (limit 8) and REMAT_FRAME_ADDRESS on AArch64 (limit 3).
+    let incoming_address_x86_kind: u8 = |sel|::classify_rematerializable_kind(|sel|::DEF_KIND_INCOMING_FRAME_ADDRESS, true, 0u64, 8u64);
+    let incoming_address_arm_kind: u8 = |sel|::classify_rematerializable_kind(|sel|::DEF_KIND_INCOMING_FRAME_ADDRESS, false, 0u64, 8u64);
+    let byte_literal_x86_kind: u8 = |sel|::classify_rematerializable_kind(|sel|::DEF_KIND_BYTE_LITERAL_IMAGE_ADDRESS, true, 0u64, 1u64);
+    let byte_literal_arm_kind: u8 = |sel|::classify_rematerializable_kind(|sel|::DEF_KIND_BYTE_LITERAL_IMAGE_ADDRESS, false, 0u64, 1u64);
+    require_ok(incoming_address_x86_kind == |sel|::REMAT_CHEAP_FRAME_ADDRESS);
+    require_ok(incoming_address_arm_kind == |sel|::REMAT_FRAME_ADDRESS);
+    require_ok(byte_literal_x86_kind == |sel|::REMAT_CHEAP_FRAME_ADDRESS);
+    require_ok(byte_literal_arm_kind == |sel|::REMAT_FRAME_ADDRESS);
+    let byte_literal_x86_candidate: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 11u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 40u64,
+        is_member: false,
+        neighbor_degree: 6u64,
+        occurrences: 8u32,
+        remat_kind: byte_literal_x86_kind
+    };
+    let byte_literal_arm_candidate: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 12u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 40u64,
+        is_member: false,
+        neighbor_degree: 6u64,
+        occurrences: 4u32,
+        remat_kind: byte_literal_arm_kind
+    };
+    require_ok(|sel|::is_preemptive_remat_eligible(byte_literal_x86_candidate));
+    require_ok(!|sel|::is_preemptive_remat_eligible(byte_literal_arm_candidate));
 }
 
 public machine test_dense_attempt_progression_and_roster_removal()
