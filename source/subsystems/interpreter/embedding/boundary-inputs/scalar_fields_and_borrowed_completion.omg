@@ -77,6 +77,62 @@ machine binary_search_type_requirement_loop(
     }
 }
 
+machine probe_type_requirement_at(
+    sorted_table: @[TypeRequirementEntry],
+    count: u64,
+    probe_index: u64,
+    target_type_id: u64
+) -> TypeRequirementLookup
+    requires count <= sorted_table.length
+    requires probe_index < count
+{
+    let entry: TypeRequirementEntry = sorted_table[probe_index];
+    match entry.structural_type_id == target_type_id {
+        true -> TypeRequirementLookup { found: true, requires_contents: entry.requires_contents },
+        false -> binary_search_type_requirement_loop(sorted_table, count, target_type_id, 0u64, count)
+    }
+}
+
+machine lookup_type_requirement(
+    sorted_table: @[TypeRequirementEntry],
+    count: u64,
+    target_type_id: u64
+) -> TypeRequirementLookup
+    requires count <= sorted_table.length
+{
+    let missing: TypeRequirementLookup = TypeRequirementLookup { found: false, requires_contents: true };
+    match count == 0u64 {
+        true -> missing,
+        false -> {
+            let first: TypeRequirementEntry = sorted_table[0u64];
+            match target_type_id < first.structural_type_id {
+                true -> missing,
+                false ->
+                    match target_type_id == first.structural_type_id {
+                        true -> TypeRequirementLookup { found: true, requires_contents: first.requires_contents },
+                        false -> {
+                            let last: TypeRequirementEntry = sorted_table[count - 1u64];
+                            match target_type_id > last.structural_type_id {
+                                true -> missing,
+                                false ->
+                                    match target_type_id == last.structural_type_id {
+                                        true -> TypeRequirementLookup { found: true, requires_contents: last.requires_contents },
+                                        false -> {
+                                            let offset: u64 = target_type_id - first.structural_type_id;
+                                            match offset < count {
+                                                true -> probe_type_requirement_at(sorted_table, count, offset, target_type_id),
+                                                false -> binary_search_type_requirement_loop(sorted_table, count, target_type_id, 0u64, count)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine fixed_array_requires_element_walk(
     sorted_table: @[TypeRequirementEntry],
     table_count: u64,
@@ -88,7 +144,7 @@ public machine fixed_array_requires_element_walk(
     match array_length == 0u64 {
         true -> false,
         false -> {
-            let lookup: TypeRequirementLookup = binary_search_type_requirement_loop(sorted_table, table_count, element_type_id, 0u64, table_count);
+            let lookup: TypeRequirementLookup = lookup_type_requirement(sorted_table, table_count, element_type_id);
             match lookup.found {
                 true -> lookup.requires_contents,
                 false -> true
@@ -224,8 +280,41 @@ public machine extract_contiguous_byte_array_elements(
     requires value_count <= sorted_values.length
     requires array_length <= output_bytes.length
 {
-    let start_index: u64 = lower_bound_parent_key_loop(sorted_values, value_count, target_parent_key, 0u64, value_count);
-    extract_contiguous_bytes_loop(sorted_values, value_count, start_index, target_parent_key, 0u64, array_length, output_bytes)
+    match array_length == 0u64 {
+        true -> COMPLETION_STATUS_OK,
+        false ->
+            match value_count == 0u64 {
+                true -> COMPLETION_STATUS_MISSING_BYTE_ELEMENT,
+                false -> {
+                    let first_key: u64 = sorted_values[0u64].parent_path_key;
+                    match target_parent_key < first_key {
+                        true -> COMPLETION_STATUS_MISSING_BYTE_ELEMENT,
+                        false ->
+                            match target_parent_key == first_key {
+                                true -> extract_contiguous_bytes_loop(sorted_values, value_count, 0u64, target_parent_key, 0u64, array_length, output_bytes),
+                                false -> {
+                                    let last_key: u64 = sorted_values[value_count - 1u64].parent_path_key;
+                                    match target_parent_key > last_key {
+                                        true -> COMPLETION_STATUS_MISSING_BYTE_ELEMENT,
+                                        false -> {
+                                            let start_index: u64 = lower_bound_parent_key_loop(sorted_values, value_count, target_parent_key, 0u64, value_count);
+                                            extract_contiguous_bytes_loop(
+                                                sorted_values,
+                                                value_count,
+                                                start_index,
+                                                target_parent_key,
+                                                0u64,
+                                                array_length,
+                                                output_bytes
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
 }
 
 // Reference-result capture and region admission (mirrors `reference_result.rs`).
