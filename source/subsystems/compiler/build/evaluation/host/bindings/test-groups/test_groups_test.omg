@@ -127,6 +127,24 @@ public machine test_engine_config_decoding_and_sorted_upsert()
         |test_groups|::ENGINE_POLICY_DISABLED
     );
     require_true(r3.updated_count == 2u64 && !r3.inserted_new);
+    let r4: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(
+        @mutable rows[..],
+        2u64,
+        9u64,
+        true,
+        |test_groups|::ENGINE_POLICY_REQUIRED
+    );
+    require_true(r4.updated_count == 3u64 && r4.inserted_new);
+    let r5: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(
+        @mutable rows[..],
+        3u64,
+        3u64,
+        false,
+        |test_groups|::ENGINE_POLICY_REQUIRED
+    );
+    require_true(r5.updated_count == 4u64 && r5.inserted_new);
     require_true(rows[0u64].target_code == 2u64 && rows[0u64].psi_policy == |test_groups|::ENGINE_POLICY_DISABLED);
-    require_true(rows[1u64].target_code == 5u64 && rows[1u64].psi_policy == |test_groups|::ENGINE_POLICY_DISABLED && rows[1u64].native_policy == |test_groups|::ENGINE_POLICY_REQUIRED);
+    require_true(rows[1u64].target_code == 3u64 && rows[1u64].psi_policy == |test_groups|::ENGINE_POLICY_REQUIRED);
+    require_true(rows[2u64].target_code == 5u64 && rows[2u64].psi_policy == |test_groups|::ENGINE_POLICY_DISABLED && rows[2u64].native_policy == |test_groups|::ENGINE_POLICY_REQUIRED);
+    require_true(rows[3u64].target_code == 9u64 && rows[3u64].native_policy == |test_groups|::ENGINE_POLICY_REQUIRED);
 }

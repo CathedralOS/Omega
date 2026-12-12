@@ -16,6 +16,19 @@ pub(super) struct TestFixture {
 }
 
 fn upsert_sorted<T>(entries: &mut Vec<(Vec<u8>, T)>, path: &[u8], value: T) {
+    if let Some((last_path, last_value)) = entries.last_mut() {
+        match last_path.as_slice().cmp(path) {
+            std::cmp::Ordering::Less => {
+                entries.push((path.to_vec(), value));
+                return;
+            }
+            std::cmp::Ordering::Equal => {
+                *last_value = value;
+                return;
+            }
+            std::cmp::Ordering::Greater => {}
+        }
+    }
     match entries.binary_search_by(|(existing, _)| existing.as_slice().cmp(path)) {
         Ok(index) => entries[index].1 = value,
         Err(index) => entries.insert(index, (path.to_vec(), value)),

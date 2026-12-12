@@ -93,9 +93,13 @@ impl WorkspaceCatalogs {
             let member = &members[index];
             let text = std::str::from_utf8(&member.path)
                 .map_err(|_| "workspace member path must be UTF-8")?;
-            match unique.binary_search(&text) {
-                Ok(_) => return Err(format!("Build repeated workspace member `{text}`")),
-                Err(slot) => unique.insert(slot, text),
+            if unique.last().is_some_and(|last| *last < text) {
+                unique.push(text);
+            } else {
+                match unique.binary_search(&text) {
+                    Ok(_) => return Err(format!("Build repeated workspace member `{text}`")),
+                    Err(slot) => unique.insert(slot, text),
+                }
             }
             selected.push(WorkspaceMemberPath::parse(text).map_err(|error| error.to_string())?);
             next = member.prior;
