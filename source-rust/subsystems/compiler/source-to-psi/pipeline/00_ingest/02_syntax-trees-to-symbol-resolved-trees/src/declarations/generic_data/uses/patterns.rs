@@ -77,7 +77,11 @@ pub(in crate::declarations::generic_data) fn relabel_closed_sum_memberships_from
             collect_statement_expression_handles(syntax, *statement, &mut reachable);
         }
         let mut reachable = reachable.into_iter().collect::<Vec<_>>();
-        reachable.sort_unstable_by_key(|handle| (handle.generation(), handle.arena_index()));
+        if reachable.len() > 1
+            && !reachable.is_sorted_by_key(|handle| (handle.generation(), handle.arena_index()))
+        {
+            reachable.sort_unstable_by_key(|handle| (handle.generation(), handle.arena_index()));
+        }
         for expression in reachable.iter().copied() {
             if let ExpressionNode::Match(dispatch) =
                 syntax.expressions.expression(expression).clone()

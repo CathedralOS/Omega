@@ -3,8 +3,7 @@ use statement_selections.omg as ss;
 
 public trait Stage02AuthoredSelectionLedgerTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u8(
@@ -56,7 +55,6 @@ machine assert_equal_u32(
 public machine test_copy_target_reconciliation_and_earlier_symbol_selection()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
-    terminates?
 {
     mutable custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 3];
     // Symbols 0 and 1 share declaration source 42 and symbol kind 3 (copies of same declaration).
@@ -123,7 +121,6 @@ public machine test_copy_target_reconciliation_and_earlier_symbol_selection()
 public machine test_expression_candidate_grouping_and_position_conflict_refusal()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
-    terminates?
 {
     mutable custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 1];
     custody[0u64] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
@@ -195,7 +192,6 @@ public machine test_expression_candidate_grouping_and_position_conflict_refusal(
 public machine test_trait_operation_record_diamond_inheritance_and_qualification()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
-    terminates?
 {
     // Diamond: Child(0) -> Left(1), Right(2) -> Root(3).
     // Root(3) declares `shared` (member_symbol 10, hash 500) -> deduplicated once!
@@ -306,7 +302,6 @@ public machine test_trait_operation_record_diamond_inheritance_and_qualification
 public machine test_normalized_static_operand_finalization_and_custody_refusal()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
-    terminates?
 {
     mutable occurrences: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 1];
     occurrences[0u64] = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
@@ -356,7 +351,6 @@ public machine test_normalized_static_operand_finalization_and_custody_refusal()
 public machine test_statement_call_and_cohort_gating()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(5u32, 5u32, true, false), true);
     assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(2u32, 5u32, true, true), true);
@@ -381,7 +375,6 @@ public machine test_statement_call_and_cohort_gating()
 public machine test_existing_occurrence_reclassification_and_conflicts()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|ss|::ExistingSelectionEntry; 3];
     // Entry 0: old unselected cohort call symbol 10 at span 100.
@@ -475,7 +468,6 @@ public machine test_existing_occurrence_reclassification_and_conflicts()
 public machine test_unique_occurrence_append()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
-    terminates?
 {
     mutable buf: [u32; 4];
     buf[0u64] = 0u32;
