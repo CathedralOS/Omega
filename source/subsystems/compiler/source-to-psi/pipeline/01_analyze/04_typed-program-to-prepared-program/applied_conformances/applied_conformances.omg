@@ -1,0 +1,189 @@
+// Stage 04 applied generic conformance root discovery, eligibility filtering,
+// and realizing-member copy deduplication mirroring
+// `passes/specialization/conformances/applied_conformances.rs`.
+
+public const TYPE_REF_NAMED: u8 = 0u8;
+public const TYPE_REF_GENERIC: u8 = 1u8;
+public const TYPE_REF_CONST_EXPRESSION: u8 = 2u8;
+public const TYPE_REF_OTHER: u8 = 3u8;
+
+public data TypeRefSummary [copy] {
+    kind: u8;
+    base_symbol_valid: bool;
+    is_conformance_symbol: bool;
+    const_expr_is_name_with_static_app: bool;
+}
+
+public data ConformanceEligibility [copy] {
+    argument_lifetime_count: u64;
+    argument_count: u64;
+    template_type_parameter_count: u64;
+    template_lifetime_parameter_count: u64;
+}
+
+public data OwnerArgumentSpan [copy] {
+    owner_symbol: u64;
+    argument_start: u64;
+    argument_count: u64;
+}
+
+public data CandidateConformanceRoot [copy] {
+    owner_symbol: u64;
+    occurrence_index: u64;
+}
+
+public data CopiedMemberRecord [copy] {
+    original_machine: u64;
+    closed_machine: u64;
+    closed_state: u64;
+}
+
+public data CopiedMemberLookup [copy] {
+    found: bool;
+    closed_machine: u64;
+    closed_state: u64;
+}
+
+// Mirrors `is_candidate_conformance_occurrence`.
+public machine is_candidate_conformance_occurrence(
+    type_refs: @[TypeRefSummary],
+    occurrence_index: u64
+) -> bool {
+    match occurrence_index < type_refs.length {
+        false -> false,
+        true -> {
+            let entry: TypeRefSummary = type_refs[occurrence_index];
+            match {
+                entry.kind == TYPE_REF_GENERIC -> entry.base_symbol_valid && entry.is_conformance_symbol,
+                entry.kind == TYPE_REF_CONST_EXPRESSION -> entry.const_expr_is_name_with_static_app,
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors the early eligibility check in `close_type_reference` and `close_static_arguments`
+// run before converting type arguments or binding operands.
+public machine is_eligible_applied_conformance(
+    eligibility: ConformanceEligibility
+) -> bool {
+    eligibility.argument_lifetime_count == 0u64 && eligibility.template_type_parameter_count > 0u64 && eligibility.template_lifetime_parameter_count == 0u64
+        && eligibility.template_type_parameter_count == eligibility.argument_count
+}
+
+machine collect_span_roots_loop(
+    owner_symbol: u64,
+    argument_indices: @[u64],
+    argument_start: u64,
+    argument_count: u64,
+    offset: u64,
+    type_refs: @[TypeRefSummary],
+    output_roots: @mutable [CandidateConformanceRoot],
+    written_count: u64
+) -> u64
+    requires argument_start <= argument_indices.length, argument_count <= argument_indices.length - argument_start, offset <= argument_count, written_count <= output_roots.length
+    ensures result <= output_roots.length
+    terminates by argument_count - offset
+{
+    transition offset < argument_count {
+        false -> written_count,
+        true -> {
+            let occurrence_index: u64 = argument_indices[argument_start + offset];
+            let next_written: u64 = match is_candidate_conformance_occurrence(type_refs, occurrence_index) && written_count < output_roots.length {
+                false -> written_count,
+                true -> {
+                    output_roots[written_count] = CandidateConformanceRoot {
+                        owner_symbol: owner_symbol,
+                        occurrence_index: occurrence_index
+                    };
+                    written_count + 1u64
+                }
+            };
+            collect_span_roots_loop(owner_symbol, argument_indices, argument_start, argument_count, offset + 1u64, type_refs, output_roots, next_written)
+        }
+    }
+}
+
+machine collect_all_spans_loop(
+    spans: @[OwnerArgumentSpan],
+    span_index: u64,
+    argument_indices: @[u64],
+    type_refs: @[TypeRefSummary],
+    output_roots: @mutable [CandidateConformanceRoot],
+    written_count: u64
+) -> u64
+    requires span_index <= spans.length, written_count <= output_roots.length
+    ensures result <= output_roots.length
+    terminates by spans.length - span_index
+{
+    transition span_index < spans.length {
+        false -> written_count,
+        true -> {
+            let span: OwnerArgumentSpan = spans[span_index];
+            let next_written: u64 = match span.argument_start <= argument_indices.length && span.argument_count <= argument_indices.length - span.argument_start {
+                false -> written_count,
+                true ->
+                    collect_span_roots_loop(
+                        span.owner_symbol,
+                        argument_indices,
+                        span.argument_start,
+                        span.argument_count,
+                        0u64,
+                        type_refs,
+                        output_roots,
+                        written_count
+                    )
+            };
+            collect_all_spans_loop(spans, span_index + 1u64, argument_indices, type_refs, output_roots, next_written)
+        }
+    }
+}
+
+// Mirrors `close_declared_applications` root collection across trait requirements,
+// trait refinements, and conformance argument lists.
+public machine collect_declared_application_roots(
+    spans: @[OwnerArgumentSpan],
+    argument_indices: @[u64],
+    type_refs: @[TypeRefSummary],
+    output_roots: @mutable [CandidateConformanceRoot]
+) -> u64
+    ensures result <= output_roots.length
+{
+    collect_all_spans_loop(spans, 0u64, argument_indices, type_refs, output_roots, 0u64)
+}
+
+machine lookup_copied_member_loop(
+    records: @[CopiedMemberRecord],
+    record_index: u64,
+    record_count: u64,
+    original_machine: u64
+) -> CopiedMemberLookup
+    requires record_index <= record_count, record_count <= records.length
+    terminates by record_count - record_index
+{
+    transition record_index < record_count {
+        false -> CopiedMemberLookup { found: false, closed_machine: 0u64, closed_state: 0u64 },
+        true -> {
+            let entry: CopiedMemberRecord = records[record_index];
+            match entry.original_machine == original_machine {
+                true -> CopiedMemberLookup {
+                        found: true,
+                        closed_machine: entry.closed_machine,
+                        closed_state: entry.closed_state
+                    },
+                false -> lookup_copied_member_loop(records, record_index + 1u64, record_count, original_machine)
+            }
+        }
+    }
+}
+
+// Mirrors `copied_members` deduplication in `specialize_conformance`.
+public machine lookup_copied_member(
+    records: @[CopiedMemberRecord],
+    record_count: u64,
+    original_machine: u64
+) -> CopiedMemberLookup
+    requires record_count <= records.length
+{
+    lookup_copied_member_loop(records, 0u64, record_count, original_machine)
+}
