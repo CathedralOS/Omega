@@ -3,7 +3,6 @@
 //! geometry for that application and target.
 
 use checked_program_to_psi as production;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::source_state::layout_storage::LayoutStorageArguments;
@@ -553,11 +552,12 @@ impl<'scope> Layouts<'scope> {
         holders.dedup_by_key(|symbol| sym_key(*symbol));
 
         let mut plans = Vec::new();
+        let mut seen: Vec<(u32, u32)> = Vec::new();
         for demand in &self.demands {
             let policy_roots = collect_type_symbol_dependencies(typed, demand.storage.policy);
             if !holders.is_empty() {
                 let mut pending = policy_roots;
-                let mut seen = BTreeSet::new();
+                seen.clear();
                 let mut depends_on_non_layout = false;
                 while let Some(symbol) = pending.pop() {
                     if !typed.symbols.symbols().nodes().is_valid(symbol) {
@@ -569,10 +569,11 @@ impl<'scope> Layouts<'scope> {
                         depends_on_non_layout = true;
                         break;
                     }
-                    if seen.insert(k)
-                        && let Some((edges, _)) = dependencies.dependencies_of(typed, symbol)
-                    {
-                        pending.extend(edges.iter().copied());
+                    if let Err(pos) = seen.binary_search(&k) {
+                        seen.insert(pos, k);
+                        if let Some((edges, _)) = dependencies.dependencies_of(typed, symbol) {
+                            pending.extend(edges.iter().copied());
+                        }
                     }
                 }
                 if depends_on_non_layout {

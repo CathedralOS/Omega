@@ -6,8 +6,6 @@
 //! Signature-only mentions of record domains and unreferenced default provider
 //! bodies never trigger compile-time `AccessPolicy::plan` evaluation.
 
-use std::collections::BTreeSet;
-
 use arena::Handle;
 use language_core::core_vocabulary::CoreVocabulary;
 use language_core::sealed_intrinsics::SealedIntrinsic;
@@ -28,6 +26,29 @@ use crate::source_state::static_applications::{
     StaticMachineApplicationHandle, StaticMachineBindingValue,
 };
 use crate::source_state::types::{TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode};
+
+#[derive(Default)]
+struct FlatKeySet {
+    keys: Vec<(u32, u32)>,
+}
+
+impl FlatKeySet {
+    #[inline]
+    fn insert(&mut self, key: (u32, u32)) -> bool {
+        match self.keys.binary_search(&key) {
+            Ok(_) => false,
+            Err(pos) => {
+                self.keys.insert(pos, key);
+                true
+            }
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.keys.clear();
+    }
+}
 
 pub(super) struct CandidateDomain {
     pub handle: Handle<DomainDefinition>,
@@ -62,7 +83,7 @@ fn is_scalar_domain(
     type_aliases: &[(SymbolHandle, TypeReferenceHandle)],
     target_type: TypeReferenceHandle,
 ) -> bool {
-    let mut visited = BTreeSet::new();
+    let mut visited = FlatKeySet::default();
     let mut pending = vec![target_type];
     while let Some(ty) = pending.pop() {
         if !ty.is_valid() {
@@ -256,7 +277,7 @@ impl<'a> DomainDemandCollector<'a> {
         only_scalar_or_layout_storage: bool,
         unwrap_reference: bool,
     ) {
-        let mut visited = BTreeSet::new();
+        let mut visited = FlatKeySet::default();
         let mut pending = vec![root_ty];
         while let Some(ty) = pending.pop() {
             if !ty.is_valid() {
@@ -426,8 +447,8 @@ impl<'a> DomainDemandCollector<'a> {
     /// nested `DataDefinition` / `FixedArray` / `Slice` fields checked by
     /// `Psi 05`'s `zero_needs_field_construction`.
     fn scan_zeroed_type_domains(&mut self, root_ty: TypeReferenceHandle) {
-        let mut visited_types = BTreeSet::new();
-        let mut visited_data = BTreeSet::new();
+        let mut visited_types = FlatKeySet::default();
+        let mut visited_data = FlatKeySet::default();
         let mut pending = vec![root_ty];
         while let Some(ty) = pending.pop() {
             if !ty.is_valid() {
@@ -601,7 +622,7 @@ impl<'a> DomainDemandCollector<'a> {
         expr: ExpressionHandle,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut BTreeSet<(u32, u32)>,
+        seen_exprs: &mut FlatKeySet,
     ) {
         if !expr.is_valid() {
             return;
@@ -767,7 +788,7 @@ impl<'a> DomainDemandCollector<'a> {
         destructure: &TableDestructurePattern,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut BTreeSet<(u32, u32)>,
+        seen_exprs: &mut FlatKeySet,
     ) {
         let fields = self
             .program
@@ -796,7 +817,7 @@ impl<'a> DomainDemandCollector<'a> {
         match_expr: &TableMatchExpression,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut BTreeSet<(u32, u32)>,
+        seen_exprs: &mut FlatKeySet,
     ) {
         for subject in self
             .program
@@ -829,7 +850,7 @@ impl<'a> DomainDemandCollector<'a> {
         stmt: &StatementNode,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut BTreeSet<(u32, u32)>,
+        seen_exprs: &mut FlatKeySet,
     ) {
         match stmt {
             StatementNode::LocalData(local) => {
@@ -921,7 +942,7 @@ impl<'a> DomainDemandCollector<'a> {
         local: &TableLocalData,
         locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
         params: Option<arena::RootRows<'_, StateParameter>>,
-        seen_exprs: &mut BTreeSet<(u32, u32)>,
+        seen_exprs: &mut FlatKeySet,
     ) {
         if local.symbol.is_valid() && local.type_reference.is_valid() {
             locals.push((local.symbol, local.type_reference));
@@ -942,7 +963,12 @@ impl<'a> DomainDemandCollector<'a> {
         }
     }
 
-    fn scan_declaration(&mut self, decl: SymbolHandle) {
+    fn scan_declaration(
+        &mut self,
+        decl: SymbolHandle,
+        locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+        seen_exprs: &mut FlatKeySet,
+    ) {
         if let Some(machine) = self
             .program
             .machine_by_symbol(decl)
@@ -956,8 +982,8 @@ impl<'a> DomainDemandCollector<'a> {
             {
                 self.demand_proof_facts(contract.facts);
             }
-            let mut locals = Vec::new();
-            let mut seen_exprs = BTreeSet::new();
+            locals.clear();
+            seen_exprs.clear();
             for state in self.program.machine_states(machine) {
                 let params = self.program.state_parameters(state);
                 for param in params.iter() {
@@ -977,21 +1003,21 @@ impl<'a> DomainDemandCollector<'a> {
                     .statement_table
                     .statements(state.statement_nodes)
                 {
-                    self.scan_statement(stmt, &mut locals, Some(params), &mut seen_exprs);
+                    self.scan_statement(stmt, locals, Some(params), seen_exprs);
                 }
             }
             return;
         }
         if let Some(constant) = self.program.const_declaration_by_symbol(decl) {
             self.scan_type_domains(constant.declared_type, true, false);
-            let mut locals = Vec::new();
-            let mut seen_exprs = BTreeSet::new();
+            locals.clear();
+            seen_exprs.clear();
             for expr in [
                 constant.authored_initializer,
                 constant.materialized_initializer,
                 constant.evaluation_expression,
             ] {
-                self.scan_expression(expr, &mut locals, None, &mut seen_exprs);
+                self.scan_expression(expr, locals, None, seen_exprs);
             }
             return;
         }
@@ -1051,14 +1077,14 @@ impl<'a> DomainDemandCollector<'a> {
                 self.scan_type_domains(param.type_reference, true, false);
             }
             self.scan_type_domains(measure.return_type, true, false);
-            let mut locals = Vec::new();
-            let mut seen_exprs = BTreeSet::new();
+            locals.clear();
+            seen_exprs.clear();
             for &expr in self
                 .program
                 .expression_table
                 .expression_handles(measure.body)
             {
-                self.scan_expression(expr, &mut locals, None, &mut seen_exprs);
+                self.scan_expression(expr, locals, None, seen_exprs);
             }
             return;
         }
@@ -1105,8 +1131,8 @@ impl<'a> DomainDemandCollector<'a> {
     /// does: every domain constraint on the parameter type, unwrapped references,
     /// and checked-shape data fields triggers `DomainIssuance::Planned` checks.
     fn scan_logical_input_type(&mut self, root_ty: TypeReferenceHandle) {
-        let mut visited_types = BTreeSet::new();
-        let mut visited_data = BTreeSet::new();
+        let mut visited_types = FlatKeySet::default();
+        let mut visited_data = FlatKeySet::default();
         let mut pending = vec![root_ty];
         while let Some(ty) = pending.pop() {
             if !ty.is_valid() {
@@ -1246,7 +1272,7 @@ pub(super) fn demanded_policy_domains(
     // Explicit metadata includes the effective issuance of inherited and alias
     // constituents, even when no executable access uses their policies.
     let mut described = request.declaration_metadata.to_vec();
-    let mut seen = BTreeSet::new();
+    let mut seen = FlatKeySet::default();
     while let Some(symbol) = described.pop() {
         let Some(domain) = program.domain_definition(symbol) else {
             continue;
@@ -1411,7 +1437,9 @@ pub(super) fn demanded_policy_domains(
     }
 
     let mut visited = vec![false; dependencies.len()];
-    let mut seen_unindexed = BTreeSet::new();
+    let mut seen_unindexed = FlatKeySet::default();
+    let mut decl_locals = Vec::new();
+    let mut decl_seen_exprs = FlatKeySet::default();
     collector.pending_roots = initial;
 
     while let Some(symbol) = collector.pending_roots.pop() {
@@ -1477,7 +1505,7 @@ pub(super) fn demanded_policy_domains(
                 .map(|(_, instance)| *instance),
         );
 
-        collector.scan_declaration(symbol);
+        collector.scan_declaration(symbol, &mut decl_locals, &mut decl_seen_exprs);
     }
 
     Ok(collector
