@@ -1,3 +1,4 @@
+use super::primitive_place::static_projection_tip;
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use terminal_psi::{
     StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
@@ -56,8 +57,8 @@ pub fn structural_claim_paths_may_overlap<'types>(
     left: &[StructuralPathSegment],
     right: &[StructuralPathSegment],
 ) -> Option<bool> {
-    crate::canonical_static_projection(declarations.clone(), root, left)?;
-    crate::canonical_static_projection(declarations, root, right)?;
+    static_projection_tip(declarations.clone(), root, left)?;
+    static_projection_tip(declarations, root, right)?;
     Some(left.starts_with(right) || right.starts_with(left))
 }
 
@@ -85,10 +86,9 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
         }
     }
     let lookup = SortedUniqueDeclarations(&declarations);
-    crate::canonical_static_projection(lookup, root, &[])
-        .ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
+    static_projection_tip(lookup, root, &[]).ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
     for binding in catalogue {
-        crate::canonical_static_projection(lookup, root, &binding.path)
+        static_projection_tip(lookup, root, &binding.path)
             .ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
     }
     // A prefix immediately precedes its first descendant in sorted order.
