@@ -855,31 +855,40 @@ fn backward_live_positions(
     preds: &DenseTable<Vec<BlockId>>,
     term_pos: &DenseTable<u32>,
 ) -> Vec<DescriptorPosition> {
-    let mut visited = std::collections::BTreeSet::new();
+    let mut visited: Vec<DescriptorPosition> = Vec::new();
     let mut stack = Vec::new();
     for &u in uses {
-        if u != origin && visited.insert(u) {
+        if u != origin
+            && let Err(pos) = visited.binary_search(&u)
+        {
+            visited.insert(pos, u);
             stack.push(u);
         }
     }
     while let Some((block, pos)) = stack.pop() {
         if pos > 0 {
             let prev = (block, pos - 1);
-            if prev != origin && visited.insert(prev) {
+            if prev != origin
+                && let Err(ins) = visited.binary_search(&prev)
+            {
+                visited.insert(ins, prev);
                 stack.push(prev);
             }
         } else if let Some(pred_blocks) = preds.get(block.get()) {
             for &pred in pred_blocks {
                 if let Some(&pred_term) = term_pos.get(pred.get()) {
                     let prev = (pred, pred_term);
-                    if prev != origin && visited.insert(prev) {
+                    if prev != origin
+                        && let Err(ins) = visited.binary_search(&prev)
+                    {
+                        visited.insert(ins, prev);
                         stack.push(prev);
                     }
                 }
             }
         }
     }
-    visited.into_iter().collect()
+    visited
 }
 
 impl<'a> super::super::Storage<'a> {

@@ -246,7 +246,7 @@ pub(crate) fn expand_domain_reference(
         &mut Vec::new(),
     )?;
     if members.len() > 1 {
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = Vec::with_capacity(members.len());
         members.retain(|member| {
             if !member.symbol.is_valid() {
                 return true;
@@ -258,7 +258,13 @@ pub(crate) fn expand_domain_reference(
                     .carrier
                     .map(|carrier| (carrier.arena_index(), carrier.generation())),
             );
-            seen.insert(key)
+            match seen.binary_search(&key) {
+                Ok(_) => false,
+                Err(pos) => {
+                    seen.insert(pos, key);
+                    true
+                }
+            }
         });
     }
     Ok(members)

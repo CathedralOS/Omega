@@ -134,7 +134,7 @@ enum SmallVisited<H: HandleOrder> {
         entries: [(H, u64); SMALL_VISITED_LIMIT],
         len: usize,
     },
-    Overflow(std::collections::BTreeSet<((u32, u32), u64)>),
+    Overflow(Vec<((u32, u32), u64)>),
 }
 
 impl<H: HandleOrder> SmallVisited<H> {
@@ -158,15 +158,23 @@ impl<H: HandleOrder> SmallVisited<H> {
                     *len += 1;
                     return true;
                 }
-                let mut overflow = std::collections::BTreeSet::new();
+                let mut overflow = Vec::with_capacity(*len + 1);
                 for &(existing_handle, existing_mask) in &entries[..*len] {
-                    overflow.insert((existing_handle.order_key(), existing_mask));
+                    overflow.push((existing_handle.order_key(), existing_mask));
                 }
-                overflow.insert(key);
+                overflow.push(key);
+                overflow.sort_unstable();
+                overflow.dedup();
                 *self = Self::Overflow(overflow);
                 true
             }
-            Self::Overflow(overflow) => overflow.insert(key),
+            Self::Overflow(overflow) => match overflow.binary_search(&key) {
+                Ok(_) => false,
+                Err(pos) => {
+                    overflow.insert(pos, key);
+                    true
+                }
+            },
         }
     }
 }
