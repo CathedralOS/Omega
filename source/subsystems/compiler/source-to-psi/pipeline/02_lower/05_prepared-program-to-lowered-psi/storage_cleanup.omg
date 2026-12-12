@@ -26,34 +26,86 @@ public machine write_referent(
         prog,
         ir.places[pid].type_id
     ) == |psi|::TY_BORROW_MUT && !refills_loan(ir, pid, copy_kind);
-    let displaced: u64 = match replace && pid < |psi|::MAX_PLACES {
-        true -> {
-            let old: u64 = |lcor|::emit_val_inst_local(|psi|::OP_DEREF_READ, ty, pid, 0, 0, pos, ir);
-            let read: u64 = ir.inst_count;
-            match old > 0 && read < |psi|::MAX_INSTS {
-                true -> {
-                    ir.inst_acc_op[read] = |psi|::ACC_OP_TAKE;
-                },
-                _ -> {
-                }
-            };
-            let shape: |mcor|::ResolvedType = |mcor|::ResolvedType {
+    let shape: |mcor|::ResolvedType = match replace && pid < |psi|::MAX_PLACES {
+        true ->
+            |mcor|::ResolvedType {
                 type_id: ty,
                 elem_type: ir.places[pid].elem_type,
                 array_len: ir.places[pid].field_count,
                 copy_kind: copy_kind,
                 ok: ir.borrowed_array_params[pid]
-            };
-            capture_displaced(src, prog, old, ty, shape, pos, ir)
-        },
+            },
+        _ -> |mcor|::ResolvedType { ok: false, .. }
+    };
+    let op: u8 = match replace {
+        true -> |psi|::ACC_OP_TAKE,
+        _ -> |psi|::ACC_OP_WRITE
+    };
+    let result: Replacement = write_value(src, prog, pid, ty, shape, rhs, |psi|::FIELD_WHOLE, op, pos, ir);
+    result.ok && (!replace || |lcst|::cleanup_moved_value(src, prog, result.displaced, cleanup, pos, ir))
+}
+
+public data Replacement [copy] {
+    ok: bool;
+    displaced: u64;
+}
+
+// A swap returns the displaced value and an ordinary replacement consumes
+// it in cleanup. Both must snapshot aggregates before the write, then read
+// the saved storage after restoration so its field facts reach the consumer.
+public machine write_value(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    pid: u64,
+    ty: u16,
+    shape: |mcor|::ResolvedType,
+    rhs: u64,
+    field: u64,
+    op: u8,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> Replacement
+    terminates?
+{
+    let exchange: bool = op == |psi|::ACC_OP_SWAP || op == |psi|::ACC_OP_TAKE;
+    let old: u64 = match exchange {
+        true -> |lcor|::emit_val_inst_local(|psi|::OP_DEREF_READ, ty, pid, 0, 0, pos, ir),
         _ -> 0
     };
-    transition !replace || displaced > 0 {
-        true -> {
-            let write: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_WRITE, type_id: ty, dst: pid, arg0: rhs, src_tok: pos,.. }, pos);
-            write > 0 && (!replace || |lcst|::cleanup_moved_value(src, prog, displaced, cleanup, pos, ir))
+    let read: u64 = ir.inst_count;
+    match {
+        old > 0 && op == |psi|::ACC_OP_SWAP -> |lcor|::stamp_inst_field(ir, read, field, op),
+        old > 0 && read < |psi|::MAX_INSTS -> {
+            ir.inst_acc_op[read] = op;
         },
-        _ -> false
+        _ -> {
+        }
+    };
+    let carrier: u16 = |psi|::strip_domains(prog, ty);
+    let aggregate: bool = exchange && (|psi|::is_data_type(carrier) || |psi|::is_layout_storage_type(carrier) || carrier == |psi|::TY_ARRAY);
+    let saved: u64 = match aggregate && old > 0 {
+        true -> capture_aggregate(src, prog, old, ty, carrier, shape, pos, ir),
+        _ -> 0
+    };
+    let write: u64 = match (!exchange || old > 0) && (!aggregate || saved > 0) {
+        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_WRITE, type_id: ty, dst: pid, arg0: rhs, src_tok: pos,.. }, pos),
+        _ -> 0
+    };
+    match field != |psi|::FIELD_WHOLE {
+        true -> |lcor|::stamp_inst_field(ir, write, field, op),
+        _ -> {
+        }
+    };
+    let displaced: u64 = match {
+        write == 0 -> 0,
+        !aggregate -> old,
+        saved > 0 && saved < |psi|::MAX_PLACES && ir.places[saved].copy_kind == |arena|::COPY_COPY ->
+            |lcor|::emit_val_inst_local(|psi|::OP_READ, ty, saved, 0, 0, pos, ir),
+        _ -> |lcor|::emit_val_inst_local(|psi|::OP_MOVE, ty, saved, |psi|::FIELD_WHOLE, 0, pos, ir)
+    };
+    Replacement {
+        ok: write > 0 && (!exchange || displaced > 0),
+        displaced: displaced
     }
 }
 
@@ -134,26 +186,6 @@ machine refills_loan(
     }
 }
 
-// Aggregate reads can alias the destination. Materialize the displaced
-// value with its actual layout before either a swap or a replacement.
-public machine capture_displaced(
-    source: @[u8],
-    program: @|pops|::ProgramArena,
-    value: u64,
-    ty: u16,
-    shape: |mcor|::ResolvedType,
-    pos: u64,
-    ir: @mutable |psi|::TerminalMachine
-) -> u64
-    terminates?
-{
-    let carrier: u16 = |psi|::strip_domains(program, ty);
-    transition value > 0 && (|psi|::is_data_type(carrier) || |psi|::is_layout_storage_type(carrier) || carrier == |psi|::TY_ARRAY) {
-        true -> capture_aggregate(source, program, value, ty, carrier, shape, pos, ir),
-        _ -> value
-    }
-}
-
 machine capture_aggregate(
     source: @[u8],
     program: @|pops|::ProgramArena,
@@ -207,9 +239,8 @@ machine capture_aggregate(
         },
         position
     ) > 0;
-    transition {
-        !stored -> 0,
-        copy_kind == |arena|::COPY_COPY -> |lcor|::emit_val_inst_local(|psi|::OP_READ, value_type, temporary, 0, 0, position, ir),
-        _ -> |lcor|::emit_val_inst_local(|psi|::OP_MOVE, value_type, temporary, |psi|::FIELD_WHOLE, 0, position, ir)
+    transition stored {
+        true -> temporary,
+        _ -> 0
     }
 }

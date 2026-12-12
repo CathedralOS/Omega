@@ -2921,6 +2921,16 @@ machine lower_displaced_storage(
     let replace: @[u8] = "data G [linear] dropped by rel { id:u64; } machine rel(g:G){ let G{id}=g; } machine replace(v:@mutable G) { $v = G { id:9 }; }";
     require_true(|index|::scan_file(replace, ts, prog) && lower_plain(replace, prog, mono, 3, ts, ir));
     require_true(repaired_before_cleanup(ir, 1) && |chk|::check_machine(prog, ir, @mutable cs));
+
+    // Cleanup must see the old owner's facts, even when the replacement
+    // would itself prove (or disprove) the same precondition.
+    let correct: @[u8] = "data G [linear] dropped by rel {id:u64;} machine rel(g:G) requires g.id == 2u64 {let G{id}=g;} machine replace(v:@mutable G) requires v.id == 2u64 { $v = G {id:9u64}; }";
+    require_true(|index|::scan_file(correct, ts, prog) && lower_plain(correct, prog, mono, 3, ts, ir));
+    require_true(|chk|::check_machine(prog, ir, @mutable cs));
+    let wrong: @[u8] = "data G [linear] dropped by rel {id:u64;} machine rel(g:G) requires g.id == 2u64 {let G{id}=g;} machine replace(v:@mutable G) requires v.id == 9u64 { $v = G {id:2u64}; }";
+    require_true(|index|::scan_file(wrong, ts, prog) && lower_plain(wrong, prog, mono, 3, ts, ir));
+    require_true(!|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_CALL_PRECOND);
+
     let unowned: @[u8] = "data G [linear] { id:u64; } machine replace(v:@mutable G) { $v = G { id:9 }; }";
     require_true(|index|::scan_file(unowned, ts, prog) && lower_plain(unowned, prog, mono, 2, ts, ir));
     require_true(!|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_LINEAR_UNCONSUMED);
@@ -2965,8 +2975,8 @@ machine lower_displaced_storage(
                     true -> {
                         let read: |psi|::Inst = ir.insts[i];
                         let save: |psi|::Inst = ir.insts[i + 1];
-                        let take: |psi|::Inst = ir.insts[i + 2];
-                        let write: |psi|::Inst = ir.insts[i + 3];
+                        let write: |psi|::Inst = ir.insts[i + 2];
+                        let take: |psi|::Inst = ir.insts[i + 3];
                         let call: |psi|::Inst = ir.insts[i + 4];
                         save.op == |psi|::OP_STORE && save.arg0 == read.dst && take.op == |psi|::OP_MOVE && take.arg0 == save.dst && write.op == |psi|::OP_DEREF_WRITE
                             && write.dst == read.arg0 && call.op == |psi|::OP_CALL && call.arg0 == 2 && call.imm == 1 && call.arg1 > 0 && call.arg1 < |psi|::MAX_CALL_ARGS

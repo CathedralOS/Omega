@@ -6689,56 +6689,25 @@ public machine lower_layout_acc_tf(
             true -> vty,
             _ -> rhs.type_id
         };
-        let old_v: u64 = match aop == |psi|::ACC_OP_SWAP && rhs.val_id > 0 {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_DEREF_READ, out_ty, apid, 0, 0, pos, ir),
-            _ -> 0
-        };
-        let siid: u64 = ir.inst_count;
-        match old_v > 0 {
-            true -> |lcor|::stamp_inst_field(ir, siid, fidx, aop),
-            _ -> {
-            }
-        };
-        let displaced: u64 = |storage|::capture_displaced(src, prog, old_v, out_ty, value_shape, pos, ir);
         let ok_rp: bool = rhs.val_id > 0 && rhs.next_tok < 4095 && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_RPAREN;
-        let wiid: u64 = match ok_rp && (aop != |psi|::ACC_OP_SWAP || displaced > 0) {
-            true ->
-                |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_DEREF_WRITE,
-                        type_id: out_ty,
-                        dst: apid,
-                        arg0: rhs.val_id,
-                        arg1: 0,
-                        imm: 0,
-                        src_tok: pos
-                    },
-                    pos
-                ),
-            _ -> 0
+        let result: |storage|::Replacement = match ok_rp {
+            true -> |storage|::write_value(src, prog, apid, out_ty, value_shape, rhs.val_id, fidx, aop, pos, ir),
+            _ -> |storage|::Replacement { ok: false, .. }
         };
-        |lcor|::stamp_inst_field(ir, wiid, fidx, aop);
-        let ret_v: u64 = match aop == |psi|::ACC_OP_SWAP {
-            true -> displaced,
-            _ ->
-                match wiid > 0 {
-                    true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_UNIT, 0, 0, 0, pos, ir),
-                    _ -> 0
-                }
+        let ret_v: u64 = match {
+            !result.ok -> 0,
+            aop == |psi|::ACC_OP_SWAP -> result.displaced,
+            _ -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_UNIT, 0, 0, 0, pos, ir)
         };
         let ret_ty: u16 = match aop == |psi|::ACC_OP_SWAP {
             true -> out_ty,
             _ -> |psi|::TY_UNIT
         };
-        transition wiid > 0 && ret_v > 0 {
+        transition ret_v > 0 {
             true -> |lcor|::ExprResult { val_id: ret_v, type_id: ret_ty, next_tok: rhs.next_tok + 1 },
             _ -> |lcor|::err_expr_d(ir, 165, pos)
         }
     }
-    // A dereferenced aggregate can still refer to the accessor's storage.
-    // Materialize the displaced value before the replacement writes there.
-
 }
 
 // True if a call expression starting at `vi` is followed (after its matching `)`) by an infix operator.
