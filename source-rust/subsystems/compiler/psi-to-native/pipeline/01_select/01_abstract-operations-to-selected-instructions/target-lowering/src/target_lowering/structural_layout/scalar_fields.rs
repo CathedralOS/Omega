@@ -1,5 +1,6 @@
 use super::LoweringError;
 use super::structural_sum_layout;
+use crate::target_lowering::structural_type_lookup::StructuralLayoutsDeclarations;
 use calling_conventions::terminal_layout::StructuralLayouts;
 use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
 use terminal_psi::{StructuralFieldType, StructuralTypeShape};
@@ -21,7 +22,7 @@ pub(crate) fn static_atomic_geometry(
     }
     if let Some((terminal_psi::StructuralPathSegment::Field(_), prefix)) = path.split_last() {
         let field = terminal_semantics::runtime_structural_field(
-            declarations.values().copied(),
+            StructuralLayoutsDeclarations::new(declarations),
             root,
             path,
         )
@@ -47,7 +48,7 @@ pub(crate) fn static_field_geometry(
 ) -> Result<(u32, u32), LoweringError> {
     let invalid = || LoweringError::UnknownStructuralType(root);
     let (_, declaration) = terminal_semantics::static_field_projection(
-        declarations.values().copied(),
+        StructuralLayoutsDeclarations::new(declarations),
         root,
         path,
         field,

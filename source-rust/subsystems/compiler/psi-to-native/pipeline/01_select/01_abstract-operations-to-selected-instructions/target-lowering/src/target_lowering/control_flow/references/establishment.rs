@@ -258,7 +258,7 @@ pub(crate) fn establish(
         Some(storage) => {
             reference_source_type(function, live, types, source).is_some_and(|actual| {
                 terminal_semantics::reference_storage_source_compatible(
-                    types.values().copied(),
+                    types.declarations(),
                     actual,
                     result.structural_type,
                     storage.stored_scalar,
@@ -274,7 +274,7 @@ pub(crate) fn establish(
         }
         None => source_contract(function, live, source.place).is_some_and(|root| {
             terminal_semantics::reference_source_projection_compatible(
-                types.values().copied(),
+                types.declarations(),
                 root,
                 &source.path,
                 result.structural_type,

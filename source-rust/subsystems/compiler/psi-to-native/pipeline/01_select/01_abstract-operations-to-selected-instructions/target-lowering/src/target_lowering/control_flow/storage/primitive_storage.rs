@@ -69,11 +69,10 @@ pub(crate) fn byte_field_observation(
     observation: terminal_semantics::SequenceFieldObservation,
 ) -> Result<terminal_psi::StructuralArgument, LoweringError> {
     let (structural_type, access) = field_root(function, types, prepared, live, source)?;
-    let selected =
-        projected_field_declaration(types.values().copied(), structural_type, path, field)
-            .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+    let selected = projected_field_declaration(types.declarations(), structural_type, path, field)
+        .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
     if !terminal_semantics::sequence_field_allows_observation(
-        types.values().copied(),
+        types.declarations(),
         &selected.field_type,
         observation,
     ) {
@@ -358,14 +357,14 @@ pub(crate) fn lower(
                     (source.structural_type, source.access)
                 };
             let access = terminal_semantics::observed_field_backing_access(
-                types.values().copied(),
+                types.declarations(),
                 structural_type,
                 path,
                 access,
             )
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
             let declaration =
-                observed_field_declaration(types.values().copied(), structural_type, path, field)
+                observed_field_declaration(types.declarations(), structural_type, path, field)
                     .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
             if matches!(
                 declaration.field_type,
@@ -384,7 +383,7 @@ pub(crate) fn lower(
                 _ => (path.as_slice(), None),
             };
             let mut runtime_path = terminal_semantics::canonical_structural_storage_path(
-                types.values().copied(),
+                types.declarations(),
                 structural_type,
                 carrier_path,
             )

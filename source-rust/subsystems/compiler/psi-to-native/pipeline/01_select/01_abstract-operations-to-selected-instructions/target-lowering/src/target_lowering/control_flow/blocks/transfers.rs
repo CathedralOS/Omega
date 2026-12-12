@@ -203,7 +203,7 @@ fn address_join_argument(
         .then(|| home.structural_type())
     } else if let Some(source) = function.structural_parameter(argument.place) {
         (structural_storage_queries::address_joins::loan_access_permitted(
-            structural_types.values().copied(),
+            structural_types.declarations(),
             source.structural_type,
             &argument.path,
             source.access,
@@ -217,7 +217,7 @@ fn address_join_argument(
             .block_structural_parameter(argument.place)
             .filter(|source| {
                 structural_storage_queries::address_joins::loan_access_permitted(
-                    structural_types.values().copied(),
+                    structural_types.declarations(),
                     source.structural_type,
                     &argument.path,
                     source.access,
@@ -242,7 +242,7 @@ fn address_join_argument(
     };
     root_type.and_then(|root| {
         structural_storage_queries::address_joins::borrowed_referent_type(
-            structural_types.values().copied(),
+            structural_types.declarations(),
             root,
             &argument.path,
             argument.access,

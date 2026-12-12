@@ -11,13 +11,13 @@ pub use fixed_byte_view::{
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{
     ByteSequenceCarrier, StructuralAccess, StructuralArgument, StructuralParameterDeclaration,
-    StructuralTypeDeclaration, StructuralTypeShape,
+    StructuralTypeShape,
 };
 
-use crate::runtime_structural_field;
+use crate::{StructuralDeclarations, runtime_structural_field};
 
 pub fn boundary_buffer_capacity<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl StructuralDeclarations<'types>,
     root_type: StructuralTypeId,
     argument: &StructuralArgument,
     expected: &StructuralParameterDeclaration,
@@ -32,7 +32,7 @@ pub fn boundary_buffer_capacity<'types>(
 }
 
 pub fn shared_boundary_buffer_capacity<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl StructuralDeclarations<'types>,
     root_type: StructuralTypeId,
     argument: &StructuralArgument,
     expected: &StructuralParameterDeclaration,
@@ -47,7 +47,7 @@ pub fn shared_boundary_buffer_capacity<'types>(
 }
 
 pub fn stored_view_field_presentation<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl StructuralDeclarations<'types>,
     root_type: StructuralTypeId,
     argument: &StructuralArgument,
     expected: &StructuralParameterDeclaration,
@@ -59,9 +59,8 @@ pub fn stored_view_field_presentation<'types>(
             argument.path.last(),
             Some(terminal_psi::StructuralPathSegment::Field(_))
         )
-        || !types.clone().any(|declaration| {
-            declaration.id == expected.structural_type
-                && declaration.shape.is_shared_readable_byte_view()
+        || !types.any_with_id(expected.structural_type, |declaration| {
+            declaration.shape.is_shared_readable_byte_view()
         })
     {
         return None;
@@ -75,7 +74,7 @@ pub fn stored_view_field_presentation<'types>(
 }
 
 fn inline_byte_field_capacity<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl StructuralDeclarations<'types>,
     root_type: StructuralTypeId,
     argument: &StructuralArgument,
     expected: &StructuralParameterDeclaration,
@@ -89,39 +88,31 @@ fn inline_byte_field_capacity<'types>(
         return None;
     }
     if access == StructuralAccess::SharedBorrow && argument.path.is_empty() {
-        let mut expected_ok = false;
-        let mut capacity = None;
-        for declaration in types {
-            if declaration.id == expected.structural_type
-                && matches!(
-                    declaration.shape,
-                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
-                )
-            {
-                expected_ok = true;
-            }
-            if declaration.id == root_type
-                && let StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
-                    capacity: cap,
-                }) = declaration.shape
-            {
-                capacity = Some(cap);
-            }
-            if expected_ok && capacity.is_some() {
-                return capacity;
-            }
+        if !types.any_with_id(expected.structural_type, |declaration| {
+            matches!(
+                declaration.shape,
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+            )
+        }) {
+            return None;
         }
-        return None;
+        return types
+            .find_declaration(root_type)
+            .and_then(|declaration| match declaration.shape {
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                    capacity,
+                }) => Some(capacity),
+                _ => None,
+            });
     }
     if !matches!(
         argument.path.last(),
         Some(terminal_psi::StructuralPathSegment::Field(_))
-    ) || !types.clone().any(|declaration| {
-        declaration.id == expected.structural_type
-            && matches!(
-                declaration.shape,
-                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
-            )
+    ) || !types.any_with_id(expected.structural_type, |declaration| {
+        matches!(
+            declaration.shape,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+        )
     }) {
         return None;
     }

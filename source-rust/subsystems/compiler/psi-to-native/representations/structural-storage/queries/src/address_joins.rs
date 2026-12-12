@@ -99,7 +99,7 @@ pub fn is_address_projection(path: &[PathSegment]) -> bool {
 }
 
 pub fn loan_access_permitted<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl terminal_semantics::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[PathSegment],
     source: StructuralAccess,
@@ -118,7 +118,7 @@ pub fn loan_access_permitted<'a>(
             return false;
         }
         let Some(reference) = referent_type(declarations.clone(), root, &path[..position])
-            .and_then(|identity| unique_structural_type(declarations.clone(), identity))
+            .and_then(|identity| declarations.unique(identity))
         else {
             return false;
         };
@@ -158,7 +158,7 @@ pub fn loan_access_permitted<'a>(
 }
 
 pub fn borrowed_referent_type<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl terminal_semantics::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[PathSegment],
     access: StructuralAccess,
@@ -169,7 +169,7 @@ pub fn borrowed_referent_type<'a>(
 }
 
 fn borrowed_address_access<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl terminal_semantics::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[PathSegment],
     access: StructuralAccess,
@@ -182,7 +182,7 @@ fn borrowed_address_access<'a>(
             continue;
         }
         let reference = referent_type(declarations.clone(), root, &path[..position])?;
-        let declaration = unique_structural_type(declarations.clone(), reference)?;
+        let declaration = declarations.unique(reference)?;
         let StructuralTypeShape::Reference {
             access: permission, ..
         } = declaration.shape
@@ -204,7 +204,7 @@ fn borrowed_address_access<'a>(
 }
 
 pub fn referent_type<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl terminal_semantics::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[PathSegment],
 ) -> Option<StructuralTypeId> {

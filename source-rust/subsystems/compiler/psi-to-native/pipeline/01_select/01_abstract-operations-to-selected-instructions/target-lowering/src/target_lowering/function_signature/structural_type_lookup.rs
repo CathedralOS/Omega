@@ -30,6 +30,69 @@ pub(crate) struct LayoutsDeclarations<'a, 'b> {
     leaf_types: &'b [&'a StructuralTypeDeclaration],
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct StructuralLayoutsDeclarations<'a, 'b> {
+    layouts: &'b StructuralLayouts<'a>,
+}
+
+impl<'a, 'b> StructuralLayoutsDeclarations<'a, 'b> {
+    pub(crate) const fn new(layouts: &'b StructuralLayouts<'a>) -> Self {
+        Self { layouts }
+    }
+}
+
+impl<'a> terminal_semantics::StructuralDeclarations<'a> for StructuralLayoutsDeclarations<'a, '_> {
+    fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.layouts.get(id).copied()
+    }
+
+    fn any_with_id(
+        &self,
+        id: StructuralTypeId,
+        predicate: impl Fn(&StructuralTypeDeclaration) -> bool,
+    ) -> bool {
+        self.layouts.get(id).copied().is_some_and(predicate)
+    }
+
+    fn unique(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+        self.layouts.get(id).copied()
+    }
+
+    fn representation_view(
+        &self,
+        view: StructuralTypeId,
+        stored: Option<ScalarType>,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        let declaration = self.layouts.get(view).copied()?;
+        terminal_semantics::representation_view_declaration(
+            std::iter::once(declaration),
+            view,
+            stored,
+        )
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &StructuralFieldDeclaration,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        if field.relevance.is_erased() {
+            return None;
+        }
+        let carrier = self.layouts.get(field.inline_carrier?).copied()?;
+        terminal_semantics::inline_carrier_declaration(std::iter::once(carrier), field)
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &StructuralFieldType,
+    ) -> Option<&'a StructuralTypeDeclaration> {
+        if let StructuralFieldType::Structural(id) = field_type {
+            return self.layouts.get(*id).copied();
+        }
+        field_type.leaf_declaration(self.layouts.values().copied())
+    }
+}
+
 impl<'a> terminal_semantics::StructuralDeclarations<'a> for LayoutsDeclarations<'a, '_> {
     fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         self.layouts.get(id).copied()

@@ -211,7 +211,7 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
                         )
                         && let Some(capacity) =
                             terminal_semantics::shared_boundary_buffer_capacity(
-                                structural_types.values().copied(),
+                                structural_types.declarations(),
                                 root.structural_type,
                                 argument,
                                 parameter,

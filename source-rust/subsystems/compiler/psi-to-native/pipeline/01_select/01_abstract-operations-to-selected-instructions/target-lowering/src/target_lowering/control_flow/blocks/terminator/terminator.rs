@@ -32,7 +32,7 @@ fn disposable_view_carrier(
         ) || result.is_some_and(|result| {
             !result.claims.is_empty()
                 || !terminal_semantics::view_descriptor_projected_qualifications(
-                    types.values().copied(),
+                    types.declarations(),
                     structural_type,
                     &result.projected_qualifications,
                 )

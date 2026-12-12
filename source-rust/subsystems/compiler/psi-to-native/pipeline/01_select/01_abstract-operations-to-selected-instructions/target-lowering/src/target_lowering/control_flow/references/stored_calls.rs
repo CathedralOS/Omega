@@ -651,7 +651,7 @@ pub(crate) fn stage(
                     path.push(StructuralPathSegment::Referent);
                     if !access_covers(supplied.access, formal.access)
                         || !structural_storage_queries::address_joins::loan_access_permitted(
-                            types.values().copied(),
+                            types.declarations(),
                             parameter.structural_type,
                             &path,
                             formal.access,

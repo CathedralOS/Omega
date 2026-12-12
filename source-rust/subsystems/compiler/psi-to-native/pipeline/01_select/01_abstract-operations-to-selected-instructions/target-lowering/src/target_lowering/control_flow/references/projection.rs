@@ -35,7 +35,7 @@ pub(crate) fn referent_projection(
         };
     if multiplicity == StructuralMultiplicity::Linear
         || !terminal_semantics::reference_source_projection_accessible(
-            types.values().copied(),
+            types.declarations(),
             root_type,
             multiplicity,
             access,
@@ -288,9 +288,9 @@ pub(crate) fn leaf_type(
     current: StructuralTypeId,
     fields: &[StructuralPathSegment],
 ) -> Option<StructuralTypeId> {
-    terminal_semantics::runtime_structural_path_tip(types.values().copied(), current, fields)
+    terminal_semantics::runtime_structural_path_tip(types.declarations(), current, fields)
         .map(|declaration| declaration.id)
-        .or_else(|| primitive_projection_declaration(types.values().copied(), current, fields))
+        .or_else(|| primitive_projection_declaration(types.declarations(), current, fields))
 }
 
 pub(super) fn source_contract(
@@ -334,7 +334,7 @@ pub(crate) fn direct_storage_type(
     }
     if source.access == StructuralAccess::SharedBorrow
         && let Some(observed) = terminal_semantics::borrowed_primitive_projection_declaration(
-            types.values().copied(),
+            types.declarations(),
             structural_type,
             &source.path,
             None,

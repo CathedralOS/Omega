@@ -56,7 +56,7 @@ fn local_storage_regions(
             let root = source_contract(function, live, carrier)
                 .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
             let selected = terminal_semantics::stored_descriptor_paths(
-                types.values().copied(),
+                types.declarations(),
                 root,
                 &prefix,
                 budget,
@@ -164,7 +164,7 @@ pub(crate) fn copied_leaves(
         abstract_operations::StructuralCopyPath::Ordinary(path) => std::borrow::Cow::Borrowed(path),
         abstract_operations::StructuralCopyPath::Case(path) => std::borrow::Cow::Owned(
             terminal_semantics::canonical_structural_storage_path(
-                types.values().copied(),
+                types.declarations(),
                 source_type,
                 path,
             )
@@ -214,7 +214,7 @@ pub(crate) fn copied_leaves(
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
         let selected = terminal_semantics::StructuralStorageSelection::new(
-            types.values().copied(),
+            types.declarations(),
             root,
             &prefix,
         );

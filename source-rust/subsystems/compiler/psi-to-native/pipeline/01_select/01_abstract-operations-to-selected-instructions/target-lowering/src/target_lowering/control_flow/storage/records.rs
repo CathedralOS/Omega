@@ -8,7 +8,6 @@ use terminal_psi::{
     StructuralAccess, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
     StructuralTypeShape,
 };
-use terminal_semantics::inline_carrier_declaration;
 
 pub(crate) fn establish(
     operation: &AbstractOperation,
@@ -235,7 +234,10 @@ pub(crate) fn establish(
                 let nested = match field_type {
                     _ if atomic.is_some() => field_declaration
                         .and_then(|field| {
-                            inline_carrier_declaration(types.values().copied(), field)
+                            terminal_semantics::StructuralDeclarations::inline_carrier(
+                                &types.declarations(),
+                                field,
+                            )
                         })
                         .filter(|carrier| {
                             matches!(carrier.shape, StructuralTypeShape::AtomicCell(cell)
@@ -261,11 +263,14 @@ pub(crate) fn establish(
                             .structural_observation_type(function, argument.place)
                             .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
                         let expected = field_declaration.and_then(|field| {
-                            inline_carrier_declaration(types.values().copied(), field)
+                            terminal_semantics::StructuralDeclarations::inline_carrier(
+                                &types.declarations(),
+                                field,
+                            )
                         });
                         if expected.is_none_or(|declaration| {
                             terminal_semantics::borrowed_referent_presentation(
-                                types.values().copied(),
+                                types.declarations(),
                                 nested,
                                 declaration.id,
                             ) != Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
