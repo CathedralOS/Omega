@@ -55,8 +55,8 @@ pub(in crate::encoding::recovery) fn disposition(
     let classes = reader.sequence(1, |reader| {
         let tag = reader.byte()?;
         let class = TerminalAuthorityClass::ALL
-            .into_iter()
-            .find(|class| class.canonical_tag() == tag)
+            .get(usize::from(tag))
+            .copied()
             .ok_or(Error::InvalidTag)?;
         if previous.is_some_and(|prior| prior >= class) {
             return Err(Error::NonCanonicalEncoding);

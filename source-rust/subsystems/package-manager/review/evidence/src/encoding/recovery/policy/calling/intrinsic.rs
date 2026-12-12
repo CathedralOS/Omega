@@ -49,8 +49,8 @@ pub(in crate::encoding::recovery) fn execution(
             let operation_code = reader.byte()?;
             Execution::StaticInterrupt(
                 StaticInterruptOperation::ALL
-                    .into_iter()
-                    .find(|operation| operation.code() == operation_code)
+                    .get(usize::from(operation_code))
+                    .copied()
                     .ok_or(Error::InvalidTag)?,
             )
         }
