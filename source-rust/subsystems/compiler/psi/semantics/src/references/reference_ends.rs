@@ -676,45 +676,60 @@ fn candidates_with(
     {
         use crate::descriptor_results::DescriptorInvocationTarget;
 
-        // Condense the active call graph into Tarjan SCCs and schedule
-        // them through a lock-free `worker_budget::scope` DAG so every SCC starts
-        // immediately when its last callee finishes, without wave barriers.
-        let mut callees: Vec<Vec<usize>> = vec![Vec::new(); n];
+        // Condense the active call graph into Tarjan SCCs using flat CSR arrays
+        // and schedule them through a lock-free `worker_budget::scope` DAG so
+        // every SCC starts immediately when its last callee finishes.
+        let mut callee_offsets: Vec<usize> = Vec::with_capacity(n + 1);
+        let mut callee_slots: Vec<usize> = Vec::new();
+        callee_offsets.push(0);
         for (slot, machine) in module.machines.iter().enumerate() {
-            if !needs_analysis[slot] {
-                continue;
-            }
-            let Some(prepared) = graph.machine(machine.id) else {
-                continue;
-            };
-            let row_callees = &mut callees[slot];
-            let mut add_callee = |target: MachineId| {
-                if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize)
-                    && callee_slot != slot
-                    && needs_analysis[callee_slot]
-                {
-                    row_callees.push(callee_slot);
-                }
-            };
-            for (_, call) in prepared.known_invocations() {
-                match &call.target {
-                    DescriptorInvocationTarget::Machine(id) => add_callee(*id),
-                    DescriptorInvocationTarget::Public {
-                        effects_machine,
-                        realizations,
-                        ..
-                    } => {
-                        effects_machine
-                            .iter()
-                            .chain(realizations)
-                            .copied()
-                            .for_each(&mut add_callee);
+            let row_start = callee_slots.len();
+            if needs_analysis[slot]
+                && let Some(prepared) = graph.machine(machine.id)
+            {
+                let mut add_callee = |target: MachineId| {
+                    if let Some(&Some(callee_slot)) = slot_by_id.get(target.get() as usize)
+                        && callee_slot != slot
+                        && needs_analysis[callee_slot]
+                    {
+                        callee_slots.push(callee_slot);
                     }
-                    DescriptorInvocationTarget::Provider { .. }
-                    | DescriptorInvocationTarget::PrepareWorker { .. } => {}
+                };
+                for (_, call) in prepared.known_invocations() {
+                    match &call.target {
+                        DescriptorInvocationTarget::Machine(id) => add_callee(*id),
+                        DescriptorInvocationTarget::Public {
+                            effects_machine,
+                            realizations,
+                            ..
+                        } => {
+                            effects_machine
+                                .iter()
+                                .chain(realizations)
+                                .copied()
+                                .for_each(&mut add_callee);
+                        }
+                        DescriptorInvocationTarget::Provider { .. }
+                        | DescriptorInvocationTarget::PrepareWorker { .. } => {}
+                    }
+                }
+                let row_len = callee_slots.len() - row_start;
+                if row_len > 1 {
+                    let row_slice = &mut callee_slots[row_start..];
+                    if !row_slice.is_sorted() {
+                        row_slice.sort_unstable();
+                    }
+                    let mut write_offset = 1usize;
+                    for read_offset in 1..row_slice.len() {
+                        if row_slice[read_offset] != row_slice[write_offset - 1] {
+                            row_slice[write_offset] = row_slice[read_offset];
+                            write_offset += 1;
+                        }
+                    }
+                    callee_slots.truncate(row_start + write_offset);
                 }
             }
-            sort_dedup_if_needed(row_callees);
+            callee_offsets.push(callee_slots.len());
         }
 
         let mut index_of = vec![u32::MAX; n];
@@ -723,7 +738,9 @@ fn candidates_with(
         let mut tarjan_stack = Vec::new();
         let mut call_stack: Vec<(usize, usize)> = Vec::new();
         let mut scc_of = vec![usize::MAX; n];
-        let mut sccs: Vec<Vec<usize>> = Vec::new();
+        let mut scc_offsets: Vec<usize> = Vec::with_capacity(active_count + 1);
+        let mut scc_members: Vec<usize> = Vec::with_capacity(active_count);
+        scc_offsets.push(0);
         let mut next_index = 0u32;
         for start in 0..n {
             if !needs_analysis[start] || index_of[start] != u32::MAX {
@@ -734,19 +751,20 @@ fn candidates_with(
             next_index += 1;
             tarjan_stack.push(start);
             on_stack[start] = true;
-            call_stack.push((start, 0));
-            while let Some((v, edge_pos)) = call_stack.last_mut() {
+            call_stack.push((start, callee_offsets[start]));
+            while let Some((v, edge_cursor)) = call_stack.last_mut() {
                 let v = *v;
-                if *edge_pos < callees[v].len() {
-                    let w = callees[v][*edge_pos];
-                    *edge_pos += 1;
+                let edge_end = callee_offsets[v + 1];
+                if *edge_cursor < edge_end {
+                    let w = callee_slots[*edge_cursor];
+                    *edge_cursor += 1;
                     if index_of[w] == u32::MAX {
                         index_of[w] = next_index;
                         lowlink[w] = next_index;
                         next_index += 1;
                         tarjan_stack.push(w);
                         on_stack[w] = true;
-                        call_stack.push((w, 0));
+                        call_stack.push((w, callee_offsets[w]));
                     } else if on_stack[w] {
                         lowlink[v] = lowlink[v].min(index_of[w]);
                     }
@@ -756,32 +774,36 @@ fn candidates_with(
                         lowlink[parent] = lowlink[parent].min(lowlink[v]);
                     }
                     if lowlink[v] == index_of[v] {
-                        let scc_id = sccs.len();
-                        let mut members = Vec::new();
+                        let scc_id = scc_offsets.len() - 1;
+                        let member_start = scc_members.len();
                         while let Some(member) = tarjan_stack.pop() {
                             on_stack[member] = false;
                             scc_of[member] = scc_id;
-                            members.push(member);
+                            scc_members.push(member);
                             if member == v {
                                 break;
                             }
                         }
-                        if !members.is_sorted() {
-                            members.sort_unstable();
+                        if scc_members.len() - member_start > 1
+                            && !scc_members[member_start..].is_sorted()
+                        {
+                            scc_members[member_start..].sort_unstable();
                         }
-                        sccs.push(members);
+                        scc_offsets.push(scc_members.len());
                     }
                 }
             }
         }
 
-        let scc_count = sccs.len();
-        let mut scc_callers: Vec<Vec<usize>> = vec![Vec::new(); scc_count];
+        let scc_count = scc_offsets.len() - 1;
+        let mut scc_caller_counts = vec![0usize; scc_count];
+        let mut raw_scc_edges: Vec<(usize, usize)> = Vec::new();
         let mut remaining_callees = vec![0usize; scc_count];
-        for (scc_id, members) in sccs.iter().enumerate() {
-            let mut deps = Vec::new();
-            for &slot in members {
-                for &callee_slot in &callees[slot] {
+        let mut deps: Vec<usize> = Vec::new();
+        for scc_id in 0..scc_count {
+            deps.clear();
+            for &slot in &scc_members[scc_offsets[scc_id]..scc_offsets[scc_id + 1]] {
+                for &callee_slot in &callee_slots[callee_offsets[slot]..callee_offsets[slot + 1]] {
                     let dep_scc = scc_of[callee_slot];
                     if dep_scc != scc_id {
                         deps.push(dep_scc);
@@ -790,9 +812,32 @@ fn candidates_with(
             }
             sort_dedup_if_needed(&mut deps);
             remaining_callees[scc_id] = deps.len();
-            for dep_scc in deps {
-                scc_callers[dep_scc].push(scc_id);
+            for &dep_scc in &deps {
+                scc_caller_counts[dep_scc] += 1;
+                raw_scc_edges.push((dep_scc, scc_id));
             }
+        }
+        let mut scc_caller_offsets = Vec::with_capacity(scc_count + 1);
+        let mut caller_cursor = 0usize;
+        for &count in &scc_caller_counts {
+            scc_caller_offsets.push(caller_cursor);
+            caller_cursor += count;
+        }
+        scc_caller_offsets.push(caller_cursor);
+        let mut scc_caller_ids = vec![0usize; caller_cursor];
+        let mut caller_write = scc_caller_offsets[..scc_count].to_vec();
+        for (dep_scc, scc_id) in raw_scc_edges {
+            let dst = caller_write[dep_scc];
+            scc_caller_ids[dst] = scc_id;
+            caller_write[dep_scc] = dst + 1;
+        }
+
+        #[derive(Clone, Copy)]
+        struct CsrSccDag<'scope> {
+            scc_offsets: &'scope [usize],
+            scc_members: &'scope [usize],
+            caller_offsets: &'scope [usize],
+            caller_ids: &'scope [usize],
         }
 
         type PreparedFlow = std::sync::Arc<
@@ -819,8 +864,7 @@ fn candidates_with(
             module: &'scope TerminalModule,
             has_caller: &'scope [bool],
             fresh_analysis: &'scope F,
-            sccs: &'scope [Vec<usize>],
-            scc_callers: &'scope [Vec<usize>],
+            dag: CsrSccDag<'scope>,
             remaining: &'scope [std::sync::atomic::AtomicUsize],
             slot_flows: &'scope [std::sync::OnceLock<Result<PreparedFlow, Error>>],
         ) where
@@ -830,7 +874,9 @@ fn candidates_with(
             let mut analysis = fresh_analysis();
             let mut current = start_scc;
             loop {
-                for &slot in &sccs[current] {
+                for &slot in
+                    &dag.scc_members[dag.scc_offsets[current]..dag.scc_offsets[current + 1]]
+                {
                     let machine = &module.machines[slot];
                     let res = analysis
                         .flow_arc(machine.id)
@@ -843,7 +889,9 @@ fn candidates_with(
                     let _ = slot_flows[slot].set(res);
                 }
                 let mut next_inline = None;
-                for &caller_scc in &scc_callers[current] {
+                for &caller_scc in
+                    &dag.caller_ids[dag.caller_offsets[current]..dag.caller_offsets[current + 1]]
+                {
                     if remaining[caller_scc].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1
                     {
                         if next_inline.is_none() {
@@ -856,8 +904,7 @@ fn candidates_with(
                                     module,
                                     has_caller,
                                     fresh_analysis,
-                                    sccs,
-                                    scc_callers,
+                                    dag,
                                     remaining,
                                     slot_flows,
                                 );
@@ -874,8 +921,12 @@ fn candidates_with(
 
         let has_caller_ref: &[_] = &has_caller;
         let fresh_ref = &fresh_analysis;
-        let sccs_ref: &[_] = &sccs;
-        let scc_callers_ref: &[_] = &scc_callers;
+        let dag = CsrSccDag {
+            scc_offsets: &scc_offsets,
+            scc_members: &scc_members,
+            caller_offsets: &scc_caller_offsets,
+            caller_ids: &scc_caller_ids,
+        };
         let remaining_ref: &[_] = &remaining;
         let slot_flows_ref: &[_] = &slot_flows;
 
@@ -888,8 +939,7 @@ fn candidates_with(
                         module,
                         has_caller_ref,
                         fresh_ref,
-                        sccs_ref,
-                        scc_callers_ref,
+                        dag,
                         remaining_ref,
                         slot_flows_ref,
                     );
@@ -1707,7 +1757,9 @@ fn machine_candidates(
         Vec<SlotSymmetryGroup<'_>>,
     )> = Vec::new();
     let positions = predecessors.positions();
-    let mut dead_by_pos: Vec<Vec<DescriptorLocation>> = vec![Vec::new(); positions.len()];
+    let mut raw_dead_by_pos: Vec<(u32, DescriptorLocation)> = Vec::new();
+    let mut has_dead_or_dep = vec![false; positions.len()];
+    let mut any_dead_or_dep = false;
     let mut overflow_dead: Vec<(DescriptorPosition, DescriptorLocation)> = Vec::new();
     let mut live: PositionMap<Vec<DescriptorLocation>> = PositionMap::new(positions.len());
     let mut lifetimes = Vec::new();
@@ -2310,7 +2362,11 @@ fn machine_candidates(
             if lifetime.live.contains(&at) {
                 live_entries.push((at, locations));
             } else if let Some(pos_idx) = predecessors.position_index(at) {
-                dead_by_pos[pos_idx as usize].extend(locations);
+                has_dead_or_dep[pos_idx as usize] = true;
+                any_dead_or_dep = true;
+                for loc in locations {
+                    raw_dead_by_pos.push((pos_idx, loc));
+                }
             } else {
                 for loc in locations {
                     overflow_dead.push((at, loc));
@@ -2331,10 +2387,14 @@ fn machine_candidates(
             if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
                 continue;
             }
-            let bucket = &mut dead_by_pos[pos_idx as usize];
+            let before_len = raw_dead_by_pos.len();
             set.for_each_bit(|id| {
-                bucket.push(lifetime.authorized.locs[id as usize].clone());
+                raw_dead_by_pos.push((pos_idx, lifetime.authorized.locs[id as usize].clone()));
             });
+            if raw_dead_by_pos.len() > before_len {
+                has_dead_or_dep[pos_idx as usize] = true;
+                any_dead_or_dep = true;
+            }
         }
         for &(at, ref set) in &lifetime.authorized.overflow {
             set.for_each_bit(|id| {
@@ -2352,13 +2412,17 @@ fn machine_candidates(
             if live_cursor < live_pos.len() && live_pos[live_cursor] == pos_idx {
                 continue;
             }
-            let bucket = &mut dead_by_pos[pos_idx as usize];
+            let before_len = raw_dead_by_pos.len();
             set.for_each_bit(|id| {
                 let loc = &sym.rep.authorized.locs[id as usize];
                 sym.expansion
-                    .for_each_expanded(loc, |expanded| bucket.push(expanded));
-                bucket.push(loc.clone());
+                    .for_each_expanded(loc, |expanded| raw_dead_by_pos.push((pos_idx, expanded)));
+                raw_dead_by_pos.push((pos_idx, loc.clone()));
             });
+            if raw_dead_by_pos.len() > before_len {
+                has_dead_or_dep[pos_idx as usize] = true;
+                any_dead_or_dep = true;
+            }
         }
         for &(at, ref set) in &sym.rep.authorized.overflow {
             set.for_each_bit(|id| {
@@ -2383,10 +2447,8 @@ fn machine_candidates(
             }
         }
     }
-    let mut has_dead_or_dep = vec![false; positions.len()];
-    let mut any_dead_or_dep = false;
-    for (idx, bucket) in dead_by_pos.iter().enumerate() {
-        if !bucket.is_empty() || !dependencies.by_pos[idx].is_empty() {
+    for (idx, dep_bucket) in dependencies.by_pos.iter().enumerate() {
+        if !dep_bucket.is_empty() {
             has_dead_or_dep[idx] = true;
             any_dead_or_dep = true;
         }
@@ -2480,10 +2542,15 @@ fn machine_candidates(
         }
     }
     let mut dead_entries: Vec<(DescriptorPosition, Vec<DescriptorLocation>)> = Vec::new();
-    for (idx, mut locs) in dead_by_pos.into_iter().enumerate() {
-        if !locs.is_empty() {
-            sort_dedup_if_needed(&mut locs);
-            dead_entries.push((positions[idx], locs));
+    if !raw_dead_by_pos.is_empty() {
+        sort_dedup_if_needed(&mut raw_dead_by_pos);
+        let mut iter = raw_dead_by_pos.into_iter().peekable();
+        while let Some(&(pos_idx, _)) = iter.peek() {
+            let mut locs = Vec::new();
+            while let Some((_, loc)) = iter.next_if(|(p, _)| *p == pos_idx) {
+                locs.push(loc);
+            }
+            dead_entries.push((positions[pos_idx as usize], locs));
         }
     }
     if !overflow_dead_grouped.is_empty() {

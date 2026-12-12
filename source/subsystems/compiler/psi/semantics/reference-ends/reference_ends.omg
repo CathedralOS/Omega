@@ -1556,3 +1556,192 @@ public machine candidates_upsert_position(
         }
     }
 }
+
+public data SccDependencyEdge [copy] {
+    callee_scc: u32;
+    caller_scc: u32;
+}
+
+public const NO_CALLER_SCC: u32 = 4294967295u32;
+
+// 1:1 port of flat CSR `scc_callers` + `remaining_callees` DAG construction in
+// `reference_ends.rs`: deduplicates inter-SCC edges grouped by `caller_scc`,
+// records per-caller dependency counts, and scatters reverse caller lists into CSR.
+public machine build_scc_caller_dag_csr(
+    scc_count: u64,
+    edges: @[SccDependencyEdge],
+    last_caller_seen: @mutable [u32],
+    remaining_callees_out: @mutable [u64],
+    caller_counts_and_cursors: @mutable [u64],
+    caller_offsets_out: @mutable [u64],
+    caller_ids_out: @mutable [u32]
+) -> u64
+    requires scc_count <= 4096u64
+        && scc_count <= last_caller_seen.length
+        && scc_count <= remaining_callees_out.length
+        && scc_count <= caller_counts_and_cursors.length
+        && scc_count < caller_offsets_out.length
+        && edges.length <= caller_ids_out.length
+        && edges.length <= 1048576u64
+{
+    zero_scc_buffers(scc_count, last_caller_seen, remaining_callees_out, caller_counts_and_cursors, 0u64);
+    let unique_edges: u64 = count_scc_edges(scc_count, edges, last_caller_seen, remaining_callees_out, caller_counts_and_cursors, 0u64, 0u64);
+    prefix_sum_caller_offsets(scc_count, caller_counts_and_cursors, caller_offsets_out, 0u64, 0u64);
+    reset_last_caller(scc_count, last_caller_seen, 0u64);
+    scatter_scc_callers(scc_count, edges, last_caller_seen, caller_counts_and_cursors, caller_ids_out, 0u64);
+    unique_edges
+
+    machine zero_scc_buffers(
+        scc_count: u64,
+        last_caller: @mutable [u32],
+        rem_callees: @mutable [u64],
+        caller_counts: @mutable [u64],
+        scc_index: u64
+    )
+        requires scc_count <= last_caller.length && scc_count <= rem_callees.length && scc_count <= caller_counts.length && scc_index <= scc_count
+        terminates by scc_count - scc_index
+    {
+        transition scc_index < scc_count {
+            false -> {
+            },
+            true -> {
+                last_caller[scc_index] = NO_CALLER_SCC;
+                rem_callees[scc_index] = 0u64;
+                caller_counts[scc_index] = 0u64;
+                zero_scc_buffers(scc_count, last_caller, rem_callees, caller_counts, scc_index + 1u64)
+            }
+        }
+    }
+
+    machine reset_last_caller(
+        scc_count: u64,
+        last_caller: @mutable [u32],
+        scc_index: u64
+    )
+        requires scc_count <= last_caller.length && scc_index <= scc_count
+        terminates by scc_count - scc_index
+    {
+        transition scc_index < scc_count {
+            false -> {
+            },
+            true -> {
+                last_caller[scc_index] = NO_CALLER_SCC;
+                reset_last_caller(scc_count, last_caller, scc_index + 1u64)
+            }
+        }
+    }
+
+    machine count_scc_edges(
+        scc_count: u64,
+        edges: @[SccDependencyEdge],
+        last_caller: @mutable [u32],
+        rem_callees: @mutable [u64],
+        caller_counts: @mutable [u64],
+        edge_index: u64,
+        unique_count: u64
+    ) -> u64
+        requires scc_count <= last_caller.length
+            && scc_count <= rem_callees.length
+            && scc_count <= caller_counts.length
+            && edge_index <= edges.length
+            && edges.length <= 1048576u64
+            && unique_count <= edge_index
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> unique_count,
+            true -> {
+                let edge: SccDependencyEdge = edges[edge_index];
+                let callee_index: u64 = edge.callee_scc as u64;
+                let caller_index: u64 = edge.caller_scc as u64;
+                match callee_index < scc_count && caller_index < scc_count && callee_index != caller_index && last_caller[callee_index] != edge.caller_scc {
+                    false -> count_scc_edges(scc_count, edges, last_caller, rem_callees, caller_counts, edge_index + 1u64, unique_count),
+                    true -> {
+                        last_caller[callee_index] = edge.caller_scc;
+                        match rem_callees[caller_index] < 1048576u64 {
+                            true -> {
+                                rem_callees[caller_index] = rem_callees[caller_index] + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                        match caller_counts[callee_index] < 1048576u64 {
+                            true -> {
+                                caller_counts[callee_index] = caller_counts[callee_index] + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                        count_scc_edges(scc_count, edges, last_caller, rem_callees, caller_counts, edge_index + 1u64, unique_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_caller_offsets(
+        scc_count: u64,
+        cursors: @mutable [u64],
+        offsets_out: @mutable [u64],
+        scc_index: u64,
+        running_offset: u64
+    )
+        requires scc_count < offsets_out.length && scc_count <= cursors.length && scc_index <= scc_count && running_offset <= 1048576u64
+        terminates by scc_count - scc_index
+    {
+        transition scc_index < scc_count {
+            false -> {
+                offsets_out[scc_count] = running_offset;
+            },
+            true -> {
+                let degree: u64 = cursors[scc_index];
+                offsets_out[scc_index] = running_offset;
+                cursors[scc_index] = running_offset;
+                let next_offset: u64 = match degree <= 1048576u64 - running_offset {
+                    true -> running_offset + degree,
+                    false -> 1048576u64
+                };
+                prefix_sum_caller_offsets(scc_count, cursors, offsets_out, scc_index + 1u64, next_offset)
+            }
+        }
+    }
+
+    machine scatter_scc_callers(
+        scc_count: u64,
+        edges: @[SccDependencyEdge],
+        last_caller: @mutable [u32],
+        cursors: @mutable [u64],
+        caller_ids_out: @mutable [u32],
+        edge_index: u64
+    )
+        requires scc_count <= last_caller.length && scc_count <= cursors.length && edge_index <= edges.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> {
+            },
+            true -> {
+                let edge: SccDependencyEdge = edges[edge_index];
+                let callee_index: u64 = edge.callee_scc as u64;
+                let caller_index: u64 = edge.caller_scc as u64;
+                match callee_index < scc_count && caller_index < scc_count && callee_index != caller_index && last_caller[callee_index] != edge.caller_scc {
+                    false -> {
+                    },
+                    true -> {
+                        last_caller[callee_index] = edge.caller_scc;
+                        let write_slot: u64 = cursors[callee_index];
+                        match write_slot < caller_ids_out.length {
+                            true -> {
+                                caller_ids_out[write_slot] = edge.caller_scc;
+                                cursors[callee_index] = write_slot + 1u64;
+                            },
+                            false -> {
+                            }
+                        };
+                    }
+                };
+                scatter_scc_callers(scc_count, edges, last_caller, cursors, caller_ids_out, edge_index + 1u64)
+            }
+        }
+    }
+}
