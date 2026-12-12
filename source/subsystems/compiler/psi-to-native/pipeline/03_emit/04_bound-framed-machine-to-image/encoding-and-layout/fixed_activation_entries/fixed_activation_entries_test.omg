@@ -1,0 +1,130 @@
+use fixed_activation_entries.omg as fae;
+
+public trait FixedActivationEntriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_x86_64_and_aarch64_fixed_activation_encoders()
+    satisfies FixedActivationEntriesTests::run
+    crashes? Trap
+{
+    // 1. x86-64 SysV & Win64 phase guards, forward patch, and volatile Win64 copy.
+    mutable xbuf: |fae|::CodeBuf = |fae|::empty_code_buf();
+    |fae|::emit_x86_expect_phase(@mutable xbuf, false, 0x10u32, |fae|::PHASE_READY);
+    assert_true(xbuf.ok && xbuf.len == 11u64);
+    assert_true(xbuf.bytes[0u64] == 0x80u8 && xbuf.bytes[1u64] == 0xbfu8 && xbuf.bytes[2u64] == 0x10u8);
+    assert_true(xbuf.bytes[7u64] == 0x74u8 && xbuf.bytes[8u64] == 2u8 && xbuf.bytes[9u64] == 0x0fu8 && xbuf.bytes[10u64] == 0x0bu8);
+
+    |fae|::emit_x86_set_phase(@mutable xbuf, true, 0x18u32, |fae|::PHASE_RUNNING);
+    assert_true(xbuf.ok && xbuf.len == 18u64);
+    assert_true(xbuf.bytes[11u64] == 0xc6u8 && xbuf.bytes[12u64] == 0x81u8 && xbuf.bytes[17u64] == |fae|::PHASE_RUNNING);
+
+    let patch_site: u64 = xbuf.len;
+    |fae|::push_u32_le(@mutable xbuf, 0u32);
+    |fae|::emit_win64_copy_bytes(@mutable xbuf);
+    let target_site: u64 = xbuf.len;
+    assert_true(target_site == 44u64);
+    assert_true(|fae|::patch_x86_forward(@mutable xbuf, patch_site, target_site));
+    assert_true(|fae|::read_u32_le(xbuf, patch_site) == 22u32);
+    assert_true(!|fae|::patch_x86_forward(@mutable xbuf, patch_site, patch_site));
+
+    // 2. AArch64 mov_imm64, mem_u64, expect_phase, and branch19/branch26 patching.
+    mutable abuf: |fae|::CodeBuf = |fae|::empty_code_buf();
+    |fae|::emit_aarch64_mov_imm64(@mutable abuf, 11u32, 0x0001000000020003u64);
+    assert_true(abuf.ok && abuf.len == 12u64);
+    assert_true(|fae|::read_u32_le(abuf, 0u64) == (0xd2800000u32 | (0x0003u32 << 5u32) | 11u32));
+    assert_true(|fae|::read_u32_le(abuf, 4u64) == (0xf2800000u32 | (1u32 << 21u32) | (0x0002u32 << 5u32) | 11u32));
+    assert_true(|fae|::read_u32_le(abuf, 8u64) == (0xf2800000u32 | (3u32 << 21u32) | (0x0001u32 << 5u32) | 11u32));
+
+    // Zero immediate emits single movz at hw=3.
+    mutable zbuf: |fae|::CodeBuf = |fae|::empty_code_buf();
+    |fae|::emit_aarch64_mov_imm64(@mutable zbuf, 0u32, 0u64);
+    assert_true(zbuf.ok && zbuf.len == 4u64 && |fae|::read_u32_le(zbuf, 0u64) == 0xd2e00000u32);
+
+    // Aligned ldr/str succeed; unaligned or out-of-range offsets fail closed.
+    assert_true(|fae|::emit_aarch64_mem_u64(@mutable abuf, 9u32, 0u32, 24u32, true, false));
+    assert_true(!|fae|::emit_aarch64_mem_u64(@mutable abuf, 9u32, 0u32, 20u32, true, false));
+    assert_true(|fae|::emit_aarch64_mem_u64(@mutable abuf, 8u32, 0u32, 64u32, false, true));
+    assert_true(|fae|::emit_aarch64_expect_phase(@mutable abuf, 0u32, 16u32, |fae|::PHASE_PARKED));
+
+    // Forward and backward branch19 / branch26 patching.
+    let b19_site: u64 = abuf.len;
+    |fae|::push_u32_le(@mutable abuf, 0x54000000u32 | |fae|::AARCH64_COND_NE);
+    let b26_site: u64 = abuf.len;
+    |fae|::push_u32_le(@mutable abuf, 0x94000000u32);
+    let dest: u64 = abuf.len;
+    assert_true(|fae|::patch_aarch64_branch19(@mutable abuf, b19_site, dest));
+    assert_true(|fae|::read_u32_le(abuf, b19_site) == (0x54000001u32 | (2u32 << 5u32)));
+    assert_true(|fae|::patch_aarch64_branch26(@mutable abuf, b26_site, b19_site));
+    assert_true(|fae|::read_u32_le(abuf, b26_site) == 0x97ffffffu32);
+}
+
+public machine test_split_switch_prepare_and_lease_lifecycle()
+    satisfies FixedActivationEntriesTests::run
+    crashes? Trap
+{
+    // 1. Split-switch frame layout across SysV x86-64, Win64, and AArch64.
+    let sysv: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(|fae|::ARCH_X86_64_SYSV, 20u64);
+    assert_true(sysv.ok && sysv.frame_bytes == 32u64 && sysv.saved_sp_offset == 24u64 && sysv.word_copies == 2u64 && sysv.byte_copies == 4u64);
+
+    let win64: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(|fae|::ARCH_X86_64_WIN64, 20u64);
+    assert_true(win64.ok && win64.frame_bytes == 64u64 && win64.saved_sp_offset == 56u64);
+
+    let arm64: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(|fae|::ARCH_AARCH64, 20u64);
+    assert_true(arm64.ok && arm64.frame_bytes == 48u64 && arm64.saved_sp_offset == 32u64 && arm64.saved_lr_offset == 40u64);
+
+    // 2. Prepare backing-buffer validation.
+    let null_res: |fae|::PrepareCheckResult = |fae|::check_prepare_backing(0u64, 65536u64, 16u64, 4096u64);
+    assert_true(!null_res.accepted);
+
+    let short_res: |fae|::PrepareCheckResult = |fae|::check_prepare_backing(0x1007u64, 4100u64, 16u64, 4096u64);
+    assert_true(!short_res.accepted);
+
+    let ok_res: |fae|::PrepareCheckResult = |fae|::check_prepare_backing(0x1007u64, 4105u64, 16u64, 4096u64);
+    assert_true(ok_res.accepted && ok_res.aligned_owner == 0x1010u64 && ok_res.remaining_bytes == 4096u64);
+
+    // 3. Lease tag packing + Parked -> Leased -> Ready lifecycle vs non-lease Resume rejection.
+    let tag: u64 = |fae|::pack_lease_tag(2u32, 77u32);
+    assert_true(tag == ((2u64 << 32u64) | 77u64));
+
+    mutable hdr: |fae|::ActivationHeader = |fae|::ActivationHeader {
+        phase: |fae|::PHASE_PARKED,
+        pending_publication: 0xabcdu64,
+        reply_destination: 0x2000u64,
+        reply_type: 9u64,
+        reply_size: 8u64,
+        lease_payload: 0x3000u64,
+        lease_tag: tag,
+        execution_stack_top: 0x9000u64
+    };
+    // Ordinary resume MUST refuse a leased park.
+    assert_true(!|fae|::apply_resume(@mutable hdr, 0xabcdu64, 9u64, 8u64));
+    assert_true(hdr.phase == |fae|::PHASE_PARKED);
+
+    // Wrong lease tag fails open_lease; matching tag transitions Parked -> Leased.
+    let wrong_tag: u64 = |fae|::pack_lease_tag(2u32, 78u32);
+    assert_true(!|fae|::apply_open_lease(@mutable hdr, 0xabcdu64, 9u64, wrong_tag));
+    assert_true(|fae|::apply_open_lease(@mutable hdr, 0xabcdu64, 9u64, tag));
+    assert_true(hdr.phase == |fae|::PHASE_LEASED);
+
+    // resume_lease clears pending/lease/stack fields and restores Ready.
+    assert_true(!|fae|::apply_resume_lease(@mutable hdr, 9u64, 16u64, tag));
+    assert_true(|fae|::apply_resume_lease(@mutable hdr, 9u64, 8u64, tag));
+    assert_true(hdr.phase == |fae|::PHASE_READY && hdr.pending_publication == 0u64 && hdr.reply_destination == 0u64 && hdr.lease_payload == 0u64
+        && hdr.lease_tag == 0u64 && hdr.execution_stack_top == 0u64);
+}

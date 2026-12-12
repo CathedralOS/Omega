@@ -4,10 +4,11 @@
 //! Platform register `x18` is never read or written so Darwin/Windows TEB
 //! ownership remains intact. Execution owner custody lives in `x19`.
 use super::super::adapters::{AdapterEncodingError, encode_instructions, encode_operation};
+#[cfg(all(test, target_arch = "aarch64"))]
 use super::EncodedFixedTransfer;
 use physical_recipes::fixed_activation::{
     AARCH64_SAVED_D_REGS, AARCH64_SAVED_GPRS, FixedActivationAction, FixedControlLayout,
-    FixedTransfer, FixedTransferPlan, Phase, SplitSwitchSite,
+    FixedTransfer, Phase, SplitSwitchSite,
 };
 use target::Architecture;
 
@@ -283,34 +284,26 @@ fn context(
     Ok(())
 }
 
-pub(super) fn encode<Origin>(
-    plan: &FixedTransferPlan<Origin>,
-) -> Result<EncodedFixedTransfer, AdapterEncodingError> {
-    let transfer = plan.transfer();
-    let layout = FixedControlLayout::for_target(transfer.target);
-    let mut code = encode_stack(layout, transfer.stack_top)?;
-    let (adapter, worker_call) = encode_instructions(&transfer.job)?;
-    let adapter_offset = code.step.len();
-    patch_branch26(&mut code.step, code.worker_call, adapter_offset)?;
-    code.worker_call = adapter_offset
-        .checked_add(worker_call)
+fn encode_step_only(
+    layout: FixedControlLayout,
+    transfer: &FixedTransfer,
+) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
+    let (mut step, mut worker_call) = encode_step_core(layout, transfer.stack_top)?;
+    let (adapter, adapter_call) = encode_instructions(&transfer.job)?;
+    let adapter_offset = step.len();
+    patch_branch26(&mut step, worker_call, adapter_offset)?;
+    worker_call = adapter_offset
+        .checked_add(adapter_call)
         .ok_or(AdapterEncodingError)?;
-    code.step.extend_from_slice(&adapter);
-    code.prepare = encode_prepare(
-        layout,
-        transfer.stack_top,
-        transfer.alignment,
-        transfer.argument_offset,
-        transfer.argument_bytes,
-    )?;
-    Ok(code)
+    step.extend_from_slice(&adapter);
+    Ok((step, worker_call))
 }
 
-pub(super) fn encode_stack(
+fn encode_step_core(
     layout: FixedControlLayout,
     stack_top: u32,
-) -> Result<EncodedFixedTransfer, AdapterEncodingError> {
-    let mut step = Vec::new();
+) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
+    let mut step = Vec::with_capacity(448);
     // x0 = exclusively owned activation header.
     expect_phase(&mut step, 0, layout, Phase::Ready)?;
     set_phase(&mut step, 0, layout, Phase::Running)?;
@@ -337,12 +330,19 @@ pub(super) fn encode_stack(
     patch_branch19(&mut step, resume_branch, resume_entry)?;
     context(&mut step, 0, layout, layout.worker_context, true)?;
     emit(&mut step, 0xd65f_03c0); // ret (returns into suspended Park call)
+    Ok((step, worker_call))
+}
 
+#[cfg(all(test, target_arch = "aarch64"))]
+pub(super) fn encode_stack(
+    layout: FixedControlLayout,
+    stack_top: u32,
+) -> Result<EncodedFixedTransfer, AdapterEncodingError> {
+    let (step, worker_call) = encode_step_core(layout, stack_top)?;
     Ok(EncodedFixedTransfer {
         step,
         worker_call,
         park: encode_park(layout)?,
-        prepare: Vec::new(),
         resume: encode_resume(layout)?,
     })
 }
@@ -356,26 +356,25 @@ pub(super) fn encode_prepare(
 ) -> Result<Vec<u8>, AdapterEncodingError> {
     // x0 = base, x1 = length, x2 = job_ptr.
     // Ready: returns x0 = 1, x2 = aligned owner. Rejected: returns x0 = 0.
-    let mut out = Vec::new();
-    let mut rejected = Vec::new();
-    rejected.push(out.len());
+    let mut out = Vec::with_capacity(200);
+    let rej_null = out.len();
     emit(&mut out, 0xb400_0000); // cbz x0, rejected
     mov_reg(&mut out, 9, 0); // x9 = original base
     adds_reg(&mut out, 10, 0, 1); // x10 = base + length
-    rejected.push(out.len());
+    let rej_end = out.len();
     emit(&mut out, 0x5400_0000 | COND_CS); // b.cs rejected
     mov_imm64(&mut out, 11, u64::from(alignment - 1));
     adds_reg(&mut out, 0, 0, 11);
-    rejected.push(out.len());
+    let rej_align = out.len();
     emit(&mut out, 0x5400_0000 | COND_CS); // b.cs rejected
     mov_imm64(&mut out, 11, (alignment as u64).wrapping_neg());
     and_reg(&mut out, 0, 0, 11); // x0 = aligned owner
     subs_reg(&mut out, 10, 10, 0); // x10 = end - aligned
-    rejected.push(out.len());
+    let rej_rem = out.len();
     emit(&mut out, 0x5400_0000 | COND_CC); // b.cc rejected
     mov_imm64(&mut out, 11, u64::from(stack_top));
     cmp_reg(&mut out, 10, 11);
-    rejected.push(out.len());
+    let rej_top = out.len();
     emit(&mut out, 0x5400_0000 | COND_CC); // b.cc rejected
 
     str_u64(&mut out, 9, 0, layout.backing_base)?;
@@ -411,7 +410,7 @@ pub(super) fn encode_prepare(
     emit(&mut out, 0xd65f_03c0); // ret
 
     let failure = out.len();
-    for site in rejected {
+    for site in [rej_null, rej_end, rej_align, rej_rem, rej_top] {
         patch_branch19(&mut out, site, failure)?;
     }
     mov_imm64(&mut out, 0, 0); // x0 = 0 (Rejected)
@@ -421,7 +420,7 @@ pub(super) fn encode_prepare(
 
 pub(super) fn encode_park(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
     // x0 = publication, x1 = reply_dst, x2 = reply_type, x3 = reply_size; x19 = owner.
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(320);
     mov_reg(&mut out, 10, 0); // x10 = publication
     mov_reg(&mut out, 0, 19); // x0 = owner
     expect_phase(&mut out, 0, layout, Phase::Running)?;
@@ -442,28 +441,27 @@ pub(super) fn encode_park(layout: FixedControlLayout) -> Result<Vec<u8>, Adapter
 
 pub(super) fn encode_resume(layout: FixedControlLayout) -> Result<Vec<u8>, AdapterEncodingError> {
     // x0 = owner, x1 = permit_anchor, x2 = reply_ptr, x3 = reply_size, x4 = reply_type.
-    let mut out = Vec::new();
-    let mut mismatch = Vec::new();
-    mismatch.push(out.len());
+    let mut out = Vec::with_capacity(144);
+    let null_anchor = out.len();
     emit(&mut out, 0xb400_0001); // cbz x1, mismatch
     ldrb_u8(&mut out, 9, 0, layout.phase)?;
     cmp_imm12(&mut out, 9, u32::from(Phase::Parked as u8));
-    mismatch.push(out.len());
+    let wrong_phase = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
     ldr_u64(&mut out, 9, 0, layout.pending_publication)?;
     cmp_reg(&mut out, 9, 1);
-    mismatch.push(out.len());
+    let wrong_anchor = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
     ldr_u64(&mut out, 9, 0, layout.reply_type)?;
     cmp_reg(&mut out, 9, 4);
-    mismatch.push(out.len());
+    let wrong_type = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
     ldr_u64(&mut out, 9, 0, layout.reply_size)?;
     cmp_reg(&mut out, 9, 3);
-    mismatch.push(out.len());
+    let wrong_size = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
     ldr_u64(&mut out, 9, 0, layout.lease_tag)?;
-    mismatch.push(out.len());
+    let wrong_lease = out.len();
     emit(&mut out, 0xb500_0009); // cbnz x9, mismatch
 
     set_phase(&mut out, 0, layout, Phase::Ready)?;
@@ -485,7 +483,14 @@ pub(super) fn encode_resume(layout: FixedControlLayout) -> Result<Vec<u8>, Adapt
     emit(&mut out, 0xd65f_03c0); // ret
 
     let failure = out.len();
-    for site in mismatch {
+    for site in [
+        null_anchor,
+        wrong_phase,
+        wrong_anchor,
+        wrong_type,
+        wrong_size,
+        wrong_lease,
+    ] {
         patch_branch19(&mut out, site, failure)?;
     }
     mov_imm64(&mut out, 0, 0);
@@ -498,7 +503,7 @@ pub(super) fn encode_park_lease(
     lease_tag: u64,
 ) -> Result<Vec<u8>, AdapterEncodingError> {
     // x0 = publication, x1 = reply_dst, x2 = payload_ptr, x3 = reply_type, x4 = reply_size; x19 = owner.
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(320);
     mov_reg(&mut out, 10, 0); // x10 = publication
     mov_reg(&mut out, 0, 19); // x0 = owner
     expect_phase(&mut out, 0, layout, Phase::Running)?;
@@ -522,27 +527,26 @@ pub(super) fn encode_open_lease(
     layout: FixedControlLayout,
 ) -> Result<Vec<u8>, AdapterEncodingError> {
     // x0 = owner, x1 = permit_anchor, x2 = reply_type, x3 = lease_tag.
-    let mut out = Vec::new();
-    let mut mismatch = Vec::new();
-    mismatch.push(out.len());
+    let mut out = Vec::with_capacity(96);
+    let null_owner = out.len();
     emit(&mut out, 0xb400_0000); // cbz x0, mismatch
-    mismatch.push(out.len());
+    let null_anchor = out.len();
     emit(&mut out, 0xb400_0001); // cbz x1, mismatch
     ldrb_u8(&mut out, 9, 0, layout.phase)?;
     cmp_imm12(&mut out, 9, u32::from(Phase::Parked as u8));
-    mismatch.push(out.len());
+    let wrong_phase = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
     ldr_u64(&mut out, 9, 0, layout.pending_publication)?;
     cmp_reg(&mut out, 9, 1);
-    mismatch.push(out.len());
+    let wrong_anchor = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
     ldr_u64(&mut out, 9, 0, layout.reply_type)?;
     cmp_reg(&mut out, 9, 2);
-    mismatch.push(out.len());
+    let wrong_type = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
     ldr_u64(&mut out, 9, 0, layout.lease_tag)?;
     cmp_reg(&mut out, 9, 3);
-    mismatch.push(out.len());
+    let wrong_tag = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
 
     set_phase(&mut out, 0, layout, Phase::Leased)?;
@@ -550,7 +554,14 @@ pub(super) fn encode_open_lease(
     emit(&mut out, 0xd65f_03c0); // ret
 
     let failure = out.len();
-    for site in mismatch {
+    for site in [
+        null_owner,
+        null_anchor,
+        wrong_phase,
+        wrong_anchor,
+        wrong_type,
+        wrong_tag,
+    ] {
         patch_branch19(&mut out, site, failure)?;
     }
     mov_imm64(&mut out, 0, 0);
@@ -562,7 +573,7 @@ pub(super) fn encode_lease_get(
     layout: FixedControlLayout,
 ) -> Result<Vec<u8>, AdapterEncodingError> {
     // x0 = &lease (pointer to 8-byte SuspensionLease handle).
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(32);
     ldr_u64(&mut out, 0, 0, 0)?; // x0 = ctrl
     expect_phase(&mut out, 0, layout, Phase::Leased)?;
     ldr_u64(&mut out, 0, 0, layout.lease_payload)?;
@@ -574,20 +585,19 @@ pub(super) fn encode_resume_lease(
     layout: FixedControlLayout,
 ) -> Result<Vec<u8>, AdapterEncodingError> {
     // x0 = owner, x1 = reply_ptr, x2 = reply_size, x3 = reply_type, x4 = lease_tag.
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(144);
     expect_phase(&mut out, 0, layout, Phase::Leased)?;
-    let mut traps = Vec::new();
     ldr_u64(&mut out, 9, 0, layout.reply_type)?;
     cmp_reg(&mut out, 9, 3);
-    traps.push(out.len());
+    let wrong_type = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
     ldr_u64(&mut out, 9, 0, layout.reply_size)?;
     cmp_reg(&mut out, 9, 2);
-    traps.push(out.len());
+    let wrong_size = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
     ldr_u64(&mut out, 9, 0, layout.lease_tag)?;
     cmp_reg(&mut out, 9, 4);
-    traps.push(out.len());
+    let wrong_tag = out.len();
     emit(&mut out, 0x5400_0000 | COND_NE);
 
     set_phase(&mut out, 0, layout, Phase::Ready)?;
@@ -615,7 +625,7 @@ pub(super) fn encode_resume_lease(
     emit(&mut out, 0xd65f_03c0); // ret
 
     let trap = out.len();
-    for site in traps {
+    for site in [wrong_type, wrong_size, wrong_tag] {
         patch_branch19(&mut out, site, trap)?;
     }
     emit(&mut out, 0xd420_0000); // brk #0
@@ -628,28 +638,34 @@ fn encode_split_step(
 ) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
     // x0 = owner, x1 = exec_base, x2 = exec_len.
     // Returns x0 = 0 (Returned), 1 (Parked), 2 (Rejected).
-    let mut step = Vec::new();
-    let mut rejected = Vec::new();
+    let mut step = Vec::with_capacity(512);
+    let mut rejected = [0usize; 5];
+    let mut rejected_len = 0usize;
     if transfer.execution_stack_bytes != 0 {
         let align = u64::from(transfer.execution_alignment.max(16));
         let exec_bytes = u64::from(transfer.execution_stack_bytes);
-        rejected.push(step.len());
+        rejected[rejected_len] = step.len();
+        rejected_len += 1;
         emit(&mut step, 0xb400_0001); // cbz x1, reject
         adds_reg(&mut step, 10, 1, 2); // x10 = exec_base + exec_len
-        rejected.push(step.len());
+        rejected[rejected_len] = step.len();
+        rejected_len += 1;
         emit(&mut step, 0x5400_0000 | COND_CS); // b.cs reject
         mov_imm64(&mut step, 11, align - 1);
         adds_reg(&mut step, 1, 1, 11);
-        rejected.push(step.len());
+        rejected[rejected_len] = step.len();
+        rejected_len += 1;
         emit(&mut step, 0x5400_0000 | COND_CS);
         mov_imm64(&mut step, 11, align.wrapping_neg());
         and_reg(&mut step, 1, 1, 11); // x1 = aligned exec_base
         subs_reg(&mut step, 10, 10, 1); // x10 = remaining
-        rejected.push(step.len());
+        rejected[rejected_len] = step.len();
+        rejected_len += 1;
         emit(&mut step, 0x5400_0000 | COND_CC);
         mov_imm64(&mut step, 11, exec_bytes);
         cmp_reg(&mut step, 10, 11);
-        rejected.push(step.len());
+        rejected[rejected_len] = step.len();
+        rejected_len += 1;
         emit(&mut step, 0x5400_0000 | COND_CC);
         add_reg(&mut step, 10, 1, 11); // x10 = exec_top
     } else {
@@ -692,7 +708,7 @@ fn encode_split_step(
         emit(&mut step, 0xd65f_03c0); // ret
     }
     let reject_entry = step.len();
-    for site in rejected {
+    for &site in &rejected[..rejected_len] {
         patch_branch19(&mut step, site, reject_entry)?;
     }
     mov_imm64(&mut step, 0, 2); // x0 = 2 (Rejected)
@@ -711,7 +727,7 @@ fn encode_aarch64_split_switch_stub(
     layout: FixedControlLayout,
     site: SplitSwitchSite,
 ) -> Result<machine_code::fixed_activation::EncodedSplitSwitchStub, AdapterEncodingError> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(64 + (site.outgoing_copy_bytes as usize) * 2);
     ldr_u64(&mut out, 9, 19, layout.execution_stack_top)?;
     let switched_branch = out.len();
     emit(&mut out, 0xb500_0009); // cbnz x9, switched
@@ -829,11 +845,14 @@ pub(super) fn encode_call<Origin>(
             None
         }
         FixedActivationAction::Step { worker, .. } => {
-            let encoded = encode(call.transfer.as_ref().ok_or(AdapterEncodingError)?)?;
-            let mut field = helper
-                .checked_add(encoded.worker_call)
-                .ok_or(AdapterEncodingError)?;
-            code.extend(encoded.step);
+            let t = call
+                .transfer
+                .as_ref()
+                .ok_or(AdapterEncodingError)?
+                .transfer();
+            let (step_bytes, step_call) = encode_step_only(layout, t)?;
+            let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
+            code.extend(step_bytes);
             if let Some(bridge) = &call.entry_bridge {
                 let (bridge_bytes, callee) = encode_instructions(bridge.instructions())?;
                 let at = code.len();
@@ -859,6 +878,7 @@ pub(super) fn encode_call<Origin>(
                 field = at.checked_add(callee).ok_or(AdapterEncodingError)?;
                 code.extend(bridge_bytes);
             }
+            split_switch_stubs.reserve_exact(t.split_switches.len());
             for &site in &t.split_switches {
                 split_switch_stubs.push(encode_aarch64_split_switch_stub(layout, site)?);
             }
