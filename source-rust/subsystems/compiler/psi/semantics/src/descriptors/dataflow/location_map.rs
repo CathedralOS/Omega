@@ -698,14 +698,29 @@ fn insert_into_page<Value: Clone, Incoming>(
     }
 }
 
+/// Report key changes while the replacement root can still be borrowed.
+/// Replacing an existing value alone leaves the alias index unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct SubtreeChange {
+    pub(super) inserted_root: bool,
+    pub(super) removed_descendants: bool,
+}
+
+impl SubtreeChange {
+    const INSERT: Self = Self {
+        inserted_root: true,
+        removed_descendants: false,
+    };
+}
+
 fn replace_subtree_on_page<Value: Clone, Incoming>(
     page: &mut Arc<PageData<Value>>,
     root: DescriptorLocation,
     incoming: Incoming,
     is_same: impl FnOnce(&Value, &Incoming, bool) -> bool,
     make_value: impl FnOnce(Incoming) -> Value,
-    on_new_root: impl FnOnce(&DescriptorLocation),
-) -> bool {
+    on_keys_changed: impl FnOnce(&DescriptorLocation, SubtreeChange),
+) {
     match page.as_ref() {
         PageData::Flat(rows) => {
             let start = rows.partition_point(|(key, _)| key < &root);
@@ -720,10 +735,16 @@ fn replace_subtree_on_page<Value: Clone, Incoming>(
                 && has_exact
                 && is_same(&rows[start].1, &incoming, Arc::strong_count(page) > 1)
             {
-                return false;
+                return;
             }
-            if !has_exact {
-                on_new_root(&root);
+            if !has_exact || had_descendants {
+                on_keys_changed(
+                    &root,
+                    SubtreeChange {
+                        inserted_root: !has_exact,
+                        removed_descendants: had_descendants,
+                    },
+                );
             }
             let value = make_value(incoming);
             let PageData::Flat(mutable) = Arc::make_mut(page) else {
@@ -742,14 +763,13 @@ fn replace_subtree_on_page<Value: Clone, Incoming>(
                         PageData::from_sorted_rows(owned);
                 }
             }
-            had_descendants
         }
         PageData::Chunked(chunks) => {
             let first_ci = chunk_index_for(chunks, &root);
             let raw_start = chunks[first_ci].partition_point(|(key, _)| key < &root);
             // Fast path: `root` is strictly greater than every key on this page.
             if raw_start == chunks[first_ci].len() && first_ci + 1 == chunks.len() {
-                on_new_root(&root);
+                on_keys_changed(&root, SubtreeChange::INSERT);
                 let value = make_value(incoming);
                 let PageData::Chunked(chunks_mut) = Arc::make_mut(page) else {
                     unreachable!();
@@ -761,7 +781,7 @@ fn replace_subtree_on_page<Value: Clone, Incoming>(
                     let right = chunk_mut.split_off(split_at);
                     chunks_mut.push(Arc::new(right));
                 }
-                return false;
+                return;
             }
             let (start_ci, start_pos) = if raw_start < chunks[first_ci].len() {
                 (first_ci, raw_start)
@@ -800,11 +820,17 @@ fn replace_subtree_on_page<Value: Clone, Incoming>(
                 let shared =
                     Arc::strong_count(page) > 1 || Arc::strong_count(&chunks[start_ci]) > 1;
                 if is_same(&chunks[start_ci][start_pos].1, &incoming, shared) {
-                    return false;
+                    return;
                 }
             }
-            if !has_exact {
-                on_new_root(&root);
+            if !has_exact || had_descendants {
+                on_keys_changed(
+                    &root,
+                    SubtreeChange {
+                        inserted_root: !has_exact,
+                        removed_descendants: had_descendants,
+                    },
+                );
             }
             let value = make_value(incoming);
             let PageData::Chunked(chunks_mut) = Arc::make_mut(page) else {
@@ -849,7 +875,6 @@ fn replace_subtree_on_page<Value: Clone, Incoming>(
                     chunks_mut.drain((start_ci + 1)..end_ci);
                 }
             }
-            had_descendants
         }
     }
 }
@@ -939,38 +964,21 @@ impl<V: Eq> LocationMap<Arc<V>> {
         );
     }
 
-    /// Replace `root` with `value` and drain all strict descendants, checking
-    /// value equality before allocating or copying the page or chunk.
+    /// Compare before allocating the replacement or copying a shared page.
     pub(super) fn replace_subtree_value(
         &mut self,
         root: DescriptorLocation,
         value: V,
         wrap: impl FnOnce(V) -> Arc<V>,
-        on_new_root: impl FnOnce(&DescriptorLocation),
-    ) -> bool {
-        let index = match self.page(&root) {
-            Ok(index) => index,
-            Err(index) => {
-                on_new_root(&root);
-                let page_num = (root.root.get() - 1) / ROOTS_PER_PAGE;
-                self.pages.insert(
-                    index,
-                    (
-                        page_num,
-                        Arc::new(PageData::Flat(vec![(root, wrap(value))])),
-                    ),
-                );
-                return false;
-            }
-        };
-        replace_subtree_on_page(
-            &mut self.pages[index].1,
+        on_keys_changed: impl FnOnce(&DescriptorLocation, SubtreeChange),
+    ) {
+        self.replace_subtree_with(
             root,
             value,
             |existing, incoming, _shared| *existing.as_ref() == *incoming,
             wrap,
-            on_new_root,
-        )
+            on_keys_changed,
+        );
     }
 }
 
@@ -1226,36 +1234,43 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         )
     }
 
-    /// Replace `root` with `value` and remove all strict descendants of `root`
-    /// in a single contiguous drain. Returns `true` if any strict descendants
-    /// were removed.
-    #[cfg(test)]
-    pub(super) fn replace_subtree(
+    fn replace_subtree_with<Incoming>(
         &mut self,
         root: DescriptorLocation,
-        value: Value,
-        on_new_root: impl FnOnce(&DescriptorLocation),
-    ) -> bool {
-        let index = match self.page(&root) {
-            Ok(index) => index,
+        incoming: Incoming,
+        is_same: impl FnOnce(&Value, &Incoming, bool) -> bool,
+        make_value: impl FnOnce(Incoming) -> Value,
+        on_keys_changed: impl FnOnce(&DescriptorLocation, SubtreeChange),
+    ) {
+        match self.page(&root) {
+            Ok(index) => replace_subtree_on_page(
+                &mut self.pages[index].1,
+                root,
+                incoming,
+                is_same,
+                make_value,
+                on_keys_changed,
+            ),
             Err(index) => {
-                on_new_root(&root);
-                let page_num = (root.root.get() - 1) / ROOTS_PER_PAGE;
-                self.pages.insert(
-                    index,
-                    (page_num, Arc::new(PageData::Flat(vec![(root, value)]))),
-                );
-                return false;
+                on_keys_changed(&root, SubtreeChange::INSERT);
+                let page_number = (root.root.get() - 1) / ROOTS_PER_PAGE;
+                let page = PageData::Flat(vec![(root, make_value(incoming))]);
+                self.pages.insert(index, (page_number, Arc::new(page)));
             }
-        };
-        replace_subtree_on_page(
-            &mut self.pages[index].1,
+        }
+    }
+
+    #[cfg(test)]
+    fn replace_subtree(&mut self, root: DescriptorLocation, value: Value) -> SubtreeChange {
+        let mut change = SubtreeChange::default();
+        self.replace_subtree_with(
             root,
             value,
             |existing, incoming, shared| shared && existing == incoming,
             |incoming| incoming,
-            on_new_root,
-        )
+            |_, keys| change = keys,
+        );
+        change
     }
 
     /// Retain rows only on pages touched by `roots`, leaving all other pages
@@ -2415,16 +2430,17 @@ mod tests {
             (sibling.clone(), 12),
         ]);
         let before = map.clone();
-        let mut newly_added = false;
-        assert!(map.replace_subtree(field(1, 1), 99, |_| newly_added = true));
-        assert!(!newly_added);
+        let pruned = SubtreeChange {
+            inserted_root: false,
+            removed_descendants: true,
+        };
+        assert_eq!(map.replace_subtree(field(1, 1), 99), pruned);
         assert_eq!(map.get(&root(1)), Some(&10));
         assert_eq!(map.get(&field(1, 1)), Some(&99));
         assert_eq!(map.get(&deep), None);
         assert_eq!(map.get(&deeper), None);
         assert_eq!(map.get(&sibling), Some(&12));
-        assert!(map.replace_subtree(root(1), 77, |_| newly_added = true));
-        assert!(!newly_added);
+        assert_eq!(map.replace_subtree(root(1), 77), pruned);
         assert_eq!(map.get_whole(PlaceId::new(1).unwrap()), Some(&77));
         assert!(
             map.projected_rows(PlaceId::new(1).unwrap())
@@ -2601,7 +2617,7 @@ mod tests {
         ];
         let mut expected = saved.clone();
         for (loc, val) in &replacements {
-            expected.replace_subtree(loc.clone(), *val, |_| {});
+            expected.replace_subtree(loc.clone(), *val);
         }
         base.replace_subtrees_sorted(replacements);
         assert_eq!(base, expected);
@@ -2754,7 +2770,7 @@ mod tests {
         ];
         let mut expected = make_map();
         for (key, value) in &replacements {
-            expected.replace_subtree(key.clone(), *value, |_| {});
+            expected.replace_subtree(key.clone(), *value);
         }
         for shared in [false, true] {
             let mut actual = make_map();
@@ -2797,7 +2813,7 @@ mod tests {
 
         // Whole-root replacement drains multiple full chunks on root 2.
         let saved = map.clone();
-        assert!(map.replace_subtree(root(2), 42, |_| {}));
+        assert!(map.replace_subtree(root(2), 42).removed_descendants);
         reference.retain(|k, _| !root(2).contains(k));
         reference.insert(root(2), 42);
         let actual: Vec<_> = map.iter().map(|(k, v)| (k.clone(), *v)).collect();
@@ -2816,7 +2832,7 @@ mod tests {
         ];
         batch_map.replace_subtrees_sorted(replacements.clone());
         for (k, v) in replacements {
-            seq_map.replace_subtree(k, v, |_| {});
+            seq_map.replace_subtree(k, v);
         }
         assert_eq!(batch_map, seq_map);
 

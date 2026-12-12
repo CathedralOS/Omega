@@ -616,11 +616,7 @@ impl Slots {
             alias_index,
             ..
         } = self;
-        let root_for_indirect = alias_index
-            .as_ref()
-            .is_some_and(|index| !index.indirect.is_empty())
-            .then(|| root.clone());
-        let had_descendants = values.replace_subtree_value(
+        values.replace_subtree_value(
             root,
             value,
             |value| {
@@ -630,17 +626,18 @@ impl Slots {
                     Arc::new(value)
                 }
             },
-            |inserted| {
-                if let Some(index) = alias_index
-                    && index.may_redirect(inserted)
-                {
-                    index.insert_indirect(inserted);
+            |root, change| {
+                let Some(index) = alias_index else {
+                    return;
+                };
+                if change.removed_descendants {
+                    index.remove_descendants_strict(root);
+                }
+                if change.inserted_root && index.may_redirect(root) {
+                    index.insert_indirect(root);
                 }
             },
         );
-        if had_descendants && let (Some(index), Some(root_key)) = (alias_index, root_for_indirect) {
-            index.remove_descendants_strict(&root_key);
-        }
     }
 
     pub(in crate::descriptors::dataflow) fn replace_subtrees_sorted(
@@ -1621,6 +1618,46 @@ mod tests {
             assert_sorted_matches_sequential(&initial, &nested_batch, shared);
             assert_sorted_matches_sequential(&[], &nested_batch, shared);
             assert_sorted_matches_sequential(&initial[..2], &nested_batch[3..], shared);
+        }
+    }
+
+    #[test]
+    fn subtree_replacement_prunes_only_descendant_aliases_in_the_new_snapshot() {
+        let parent = loc(3, &[field(1)]);
+        let sibling = loc(3, &[field(2)]);
+        for child_count in [1, 64] {
+            for has_parent in [false, true] {
+                let mut slots = Slots {
+                    alias_index: Some(make_alias_index(Vec::new())),
+                    ..Slots::default()
+                };
+                if has_parent {
+                    slots.insert(parent.clone(), None);
+                }
+                for child in 1..=child_count {
+                    slots.insert(loc(3, &[field(1), field(child)]), None);
+                }
+                slots.insert(sibling.clone(), None);
+                let saved = slots.clone();
+                slots.replace_subtree(parent.clone(), None);
+                assert_eq!(
+                    slots.indirect_keys().unwrap(),
+                    &[parent.clone(), sibling.clone()]
+                );
+                assert_eq!(
+                    saved.indirect_keys().unwrap().len(),
+                    child_count as usize + 1 + usize::from(has_parent)
+                );
+                assert_eq!(saved.get(&parent).is_some(), has_parent);
+                assert_eq!(saved.get(&loc(3, &[field(1), field(1)])), Some(&None));
+
+                let pruned = slots.clone();
+                slots.replace_subtree(parent.clone(), Some(OriginSet::new()));
+                assert!(Arc::ptr_eq(
+                    &slots.alias_index.as_ref().unwrap().indirect,
+                    &pruned.alias_index.as_ref().unwrap().indirect,
+                ));
+            }
         }
     }
 
