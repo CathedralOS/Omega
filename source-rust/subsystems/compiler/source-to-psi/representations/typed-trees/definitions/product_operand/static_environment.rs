@@ -324,6 +324,9 @@ impl Capture<'_> {
         &self,
         reference: types::TypeReferenceHandle,
     ) -> Result<Handle<ProductOperandType>, usize> {
+        if self.types.is_empty() {
+            return Err(0);
+        }
         let key = (reference.arena_index(), reference.generation());
         self.types
             .binary_search_by_key(&key, |(source, _)| {
@@ -336,7 +339,23 @@ impl Capture<'_> {
         reference: types::TypeReferenceHandle,
         value: Handle<ProductOperandType>,
     ) {
-        if let Err(position) = self.lookup_type(reference) {
+        let key = (reference.arena_index(), reference.generation());
+        match self
+            .types
+            .last()
+            .map(|(source, _)| (source.arena_index(), source.generation()).cmp(&key))
+        {
+            Some(std::cmp::Ordering::Equal) => return,
+            None | Some(std::cmp::Ordering::Less) => {
+                self.types.push((reference, value));
+                return;
+            }
+            Some(std::cmp::Ordering::Greater) => {}
+        }
+        let prefix = &self.types[..self.types.len() - 1];
+        if let Err(position) = prefix.binary_search_by_key(&key, |(source, _)| {
+            (source.arena_index(), source.generation())
+        }) {
             self.types.insert(position, (reference, value));
         }
     }
@@ -344,6 +363,9 @@ impl Capture<'_> {
         &self,
         expression: expr::ExpressionHandle,
     ) -> Result<Handle<ProductOperandExpression>, usize> {
+        if self.expressions.is_empty() {
+            return Err(0);
+        }
         let key = (expression.arena_index(), expression.generation());
         self.expressions
             .binary_search_by_key(&key, |(source, _)| {
@@ -356,7 +378,23 @@ impl Capture<'_> {
         expression: expr::ExpressionHandle,
         value: Handle<ProductOperandExpression>,
     ) {
-        if let Err(position) = self.lookup_expression(expression) {
+        let key = (expression.arena_index(), expression.generation());
+        match self
+            .expressions
+            .last()
+            .map(|(source, _)| (source.arena_index(), source.generation()).cmp(&key))
+        {
+            Some(std::cmp::Ordering::Equal) => return,
+            None | Some(std::cmp::Ordering::Less) => {
+                self.expressions.push((expression, value));
+                return;
+            }
+            Some(std::cmp::Ordering::Greater) => {}
+        }
+        let prefix = &self.expressions[..self.expressions.len() - 1];
+        if let Err(position) = prefix.binary_search_by_key(&key, |(source, _)| {
+            (source.arena_index(), source.generation())
+        }) {
             self.expressions.insert(position, (expression, value));
         }
     }

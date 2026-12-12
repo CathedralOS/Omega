@@ -1367,8 +1367,12 @@ pub(crate) fn normalize_type_identity(
                 let (base, mut all_constraints) =
                     normalize_constrained_base(program, *base_type, context);
                 all_constraints.extend(normalized_constraints(program, *constraints, context));
-                all_constraints.sort();
-                all_constraints.dedup();
+                if all_constraints.len() > 1 {
+                    if !all_constraints.is_sorted() {
+                        all_constraints.sort_unstable();
+                    }
+                    all_constraints.dedup();
+                }
                 let mut parts = Vec::with_capacity(1 + all_constraints.len());
                 parts.push(IdentityPart::Text(base));
                 parts.extend(

@@ -927,7 +927,7 @@ pub(crate) fn normalize_binary(
         return terms.pop().expect("checked single term");
     }
 
-    if profile.commutative {
+    if profile.commutative && !terms.is_sorted_by(|a, b| a.identity <= b.identity) {
         terms.sort_by(|a, b| a.identity.cmp(&b.identity));
     }
 

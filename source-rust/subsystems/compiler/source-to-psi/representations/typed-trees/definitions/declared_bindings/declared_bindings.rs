@@ -285,7 +285,9 @@ impl TypedTrees {
             );
         }
         if positions.len() > 1 {
-            positions.sort_unstable();
+            if !positions.is_sorted() {
+                positions.sort_unstable();
+            }
             positions.dedup();
         }
         positions

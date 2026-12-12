@@ -50,7 +50,9 @@ pub(crate) fn render(
         values.push((identity, render_value(field.value)));
     }
     if values.len() > 1 {
-        values.sort_by(|left, right| left.0.cmp(&right.0));
+        if !values.is_sorted_by(|left, right| left.0 <= right.0) {
+            values.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        }
         if values.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return None;
         }

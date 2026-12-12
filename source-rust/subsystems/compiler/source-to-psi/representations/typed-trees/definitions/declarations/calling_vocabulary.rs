@@ -25,13 +25,28 @@ pub fn standard_calling_vocabularies(
         else {
             continue;
         };
-        let entry = match per_file.binary_search_by_key(&file.source_id.0, |&(id, _, _)| id.0) {
-            Ok(index) => &mut per_file[index],
-            Err(index) => {
-                per_file.insert(index, (file.source_id, None, None));
-                &mut per_file[index]
+        let index = match per_file
+            .last()
+            .map(|&(id, _, _)| id.0.cmp(&file.source_id.0))
+        {
+            Some(std::cmp::Ordering::Equal) => per_file.len() - 1,
+            None | Some(std::cmp::Ordering::Less) => {
+                per_file.push((file.source_id, None, None));
+                per_file.len() - 1
+            }
+            Some(std::cmp::Ordering::Greater) => {
+                match per_file[..per_file.len() - 1]
+                    .binary_search_by_key(&file.source_id.0, |&(id, _, _)| id.0)
+                {
+                    Ok(index) => index,
+                    Err(index) => {
+                        per_file.insert(index, (file.source_id, None, None));
+                        index
+                    }
+                }
             }
         };
+        let entry = &mut per_file[index];
         if is_calling {
             entry.1 = Some(definition);
         } else {

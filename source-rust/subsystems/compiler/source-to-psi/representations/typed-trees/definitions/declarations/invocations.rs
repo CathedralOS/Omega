@@ -85,11 +85,14 @@ fn declared_targets(
         }
     }
     if targets.len() > 1 {
-        targets.sort_unstable_by_key(|target| match target {
+        let key = |target: &InvocationTarget| match target {
             InvocationTarget::Parameter(index) => (0u8, *index),
             InvocationTarget::Service(symbol) => (1u8, symbol.arena_index()),
             InvocationTarget::AppliedService(id) => (2u8, id.0),
-        });
+        };
+        if !targets.is_sorted_by_key(key) {
+            targets.sort_unstable_by_key(key);
+        }
     }
     Ok(targets)
 }
