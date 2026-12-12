@@ -136,7 +136,7 @@ public machine structural_type_is_purely_owned(
         false,
         false
     ];
-    owned_dfs(types, fields_pool, @mutable stack[..], 1u64, @mutable visited[..], 128u64)
+    owned_dfs(types, fields_pool, @mutable stack[..], 1u64, @mutable visited[..], MAX_TYPES)
 }
 
 /// 1:1 port of `union_held`: inserts missing sorted `(resource_id, condition)`
@@ -164,7 +164,7 @@ public machine intersect_sorted_stores(
         true -> SetOpOut { new_len: 0u64, changed: dst_len > 0u64 },
         _ ->
             match dst_len <= 1000000u64 && src.length <= 1000000u64 {
-                true -> intersect_loop(dst, dst_len, src, 0u64, 0u64, 0u64, dst_len + src.length),
+                true -> intersect_loop(dst, dst_len, src, 0u64, 0u64, 0u64),
                 _ -> SetOpOut { new_len: 0u64, changed: false }
             }
     }
@@ -264,7 +264,7 @@ public machine compute_rpo_reachable_blocks(
                 empty_f,
                 empty_f
             ];
-            let po_len: u64 = rpo_dfs(blocks, succ_targets, @mutable visited[..], @mutable stack[..], 1u64, out_rpo, 0u64, 128u64);
+            let po_len: u64 = rpo_dfs(blocks, succ_targets, @mutable visited[..], @mutable stack[..], 1u64, out_rpo, 0u64, MAX_BLOCKS);
             match po_len > 1u64 && po_len <= out_rpo.length {
                 true -> {
                     _ = reverse_u64(out_rpo, 0u64, po_len - 1u64);
@@ -282,11 +282,12 @@ machine owned_dfs(
     stack: @mutable [u64],
     sp: u64,
     visited: @mutable [bool],
-    fuel: u64
+    unvisited: u64
 ) -> bool
-    terminates by fuel
+    requires sp <= MAX_TYPES && unvisited <= MAX_TYPES
+    terminates by 33u64 * unvisited + sp
 {
-    match fuel == 0u64 || sp == 0u64 || stack.length < MAX_TYPES || visited.length < MAX_TYPES || sp > MAX_TYPES {
+    match sp == 0u64 || stack.length < MAX_TYPES || visited.length < MAX_TYPES {
         true -> sp == 0u64,
         _ -> {
             let cur_id: u64 = stack[sp - 1u64];
@@ -296,33 +297,45 @@ machine owned_dfs(
                 true -> false,
                 _ ->
                     match visited[tidx] {
-                        true -> owned_dfs(types, fields_pool, stack, next_sp, visited, fuel - 1u64),
-                        _ -> {
-                            visited[tidx] = true;
-                            let t: OwnedType = types[tidx];
-                            match t.has_erased_lifetimes || t.shape == SHAPE_BORROW_OR_OPAQUE {
-                                true -> false,
-                                _ ->
-                                    match t.shape == SHAPE_OWNED_LEAF {
-                                        true -> owned_dfs(types, fields_pool, stack, next_sp, visited, fuel - 1u64),
+                        true -> owned_dfs(types, fields_pool, stack, next_sp, visited, unvisited),
+                        _ ->
+                            match unvisited > 0u64 {
+                                false -> false,
+                                _ -> {
+                                    visited[tidx] = true;
+                                    let next_u: u64 = unvisited - 1u64;
+                                    let t: OwnedType = types[tidx];
+                                    match t.has_erased_lifetimes || t.shape == SHAPE_BORROW_OR_OPAQUE {
+                                        true -> false,
                                         _ ->
-                                            match t.shape == SHAPE_FIXED_ARRAY {
-                                                true -> {
-                                                    stack[next_sp] = t.element_type;
-                                                    owned_dfs(types, fields_pool, stack, next_sp + 1u64, visited, fuel - 1u64)
-                                                },
-                                                _ -> {
-                                                    let flen: u64 = t.fields_len;
-                                                    let res: QueueFieldsOut = queue_owned_fields(fields_pool, t.fields_start, flen, stack, next_sp, 0u64);
-                                                    match res.ok {
-                                                        false -> false,
-                                                        _ -> owned_dfs(types, fields_pool, stack, res.new_sp, visited, fuel - 1u64)
+                                            match t.shape == SHAPE_OWNED_LEAF {
+                                                true -> owned_dfs(types, fields_pool, stack, next_sp, visited, next_u),
+                                                _ ->
+                                                    match t.shape == SHAPE_FIXED_ARRAY {
+                                                        true -> {
+                                                            stack[next_sp] = t.element_type;
+                                                            owned_dfs(types, fields_pool, stack, next_sp + 1u64, visited, next_u)
+                                                        },
+                                                        _ -> {
+                                                            let flen: u64 = t.fields_len;
+                                                            let res: QueueFieldsOut = queue_owned_fields(
+                                                                fields_pool,
+                                                                t.fields_start,
+                                                                flen,
+                                                                stack,
+                                                                next_sp,
+                                                                0u64
+                                                            );
+                                                            match res.ok && res.new_sp <= MAX_TYPES && 33u64 * next_u + res.new_sp < 33u64 * unvisited + sp {
+                                                                false -> false,
+                                                                _ -> owned_dfs(types, fields_pool, stack, res.new_sp, visited, next_u)
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             }
                                     }
+                                }
                             }
-                        }
                     }
             }
         }
@@ -463,13 +476,12 @@ machine intersect_loop(
     src: @[DefStore],
     d_idx: u64,
     s_idx: u64,
-    w_idx: u64,
-    fuel: u64
+    w_idx: u64
 ) -> SetOpOut
-    requires dst_len <= dst.length && d_idx <= dst_len && s_idx <= src.length && w_idx <= d_idx
-    terminates by fuel
+    requires dst_len <= dst.length && dst_len <= 1000000u64 && src.length <= 1000000u64 && d_idx <= dst_len && s_idx <= src.length && w_idx <= d_idx
+    terminates by dst_len - d_idx + (src.length - s_idx)
 {
-    match fuel == 0u64 || d_idx >= dst_len || s_idx >= src.length {
+    match d_idx >= dst_len || s_idx >= src.length {
         true -> SetOpOut { new_len: w_idx, changed: w_idx != dst_len },
         _ -> {
             let d: DefStore = dst[d_idx];
@@ -479,14 +491,14 @@ machine intersect_loop(
                     match d.scalar == s.scalar {
                         true -> {
                             dst[w_idx] = d;
-                            intersect_loop(dst, dst_len, src, d_idx + 1u64, s_idx + 1u64, w_idx + 1u64, fuel - 1u64)
+                            intersect_loop(dst, dst_len, src, d_idx + 1u64, s_idx + 1u64, w_idx + 1u64)
                         },
-                        _ -> intersect_loop(dst, dst_len, src, d_idx + 1u64, s_idx + 1u64, w_idx, fuel - 1u64)
+                        _ -> intersect_loop(dst, dst_len, src, d_idx + 1u64, s_idx + 1u64, w_idx)
                     },
                 _ ->
                     match d.resource_id < s.resource_id {
-                        true -> intersect_loop(dst, dst_len, src, d_idx + 1u64, s_idx, w_idx, fuel - 1u64),
-                        _ -> intersect_loop(dst, dst_len, src, d_idx, s_idx + 1u64, w_idx, fuel - 1u64)
+                        true -> intersect_loop(dst, dst_len, src, d_idx + 1u64, s_idx, w_idx),
+                        _ -> intersect_loop(dst, dst_len, src, d_idx, s_idx + 1u64, w_idx)
                     }
             }
         }
@@ -595,7 +607,74 @@ machine can_bypass_target(
         empty_f
     ];
     color[entry_idx] = 1u8;
-    bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, @mutable color[..], @mutable stack[..], 1u64, 128u64)
+    bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, @mutable color[..], @mutable stack[..], 1u64, MAX_BLOCKS)
+}
+
+data BypassScanOut [copy] {
+    kind: u8;
+    next_node: u64;
+    next_cursor: u64;
+}
+
+const BYPASS_SCAN_DONE: u8 = 0u8;
+const BYPASS_SCAN_FOUND: u8 = 1u8;
+const BYPASS_SCAN_PUSH: u8 = 2u8;
+
+machine bypass_scan_succs(
+    blocks: @[BlockSpec],
+    succ_targets: @[u64],
+    target_idx: u64,
+    may_loop_forever: bool,
+    color: @[u8],
+    succ_start: u64,
+    succ_len: u64,
+    cursor: u64
+) -> BypassScanOut
+    requires cursor <= succ_len &&
+    blocks.length <= MAX_BLOCKS && color.length >= MAX_BLOCKS
+    terminates by succ_len - cursor
+{
+    match cursor >= succ_len {
+        true -> BypassScanOut { kind: BYPASS_SCAN_DONE, next_node: 0u64, next_cursor: cursor },
+        false -> {
+            let next_cur: u64 = cursor + 1u64;
+            match succ_start <= succ_targets.length && cursor < succ_targets.length - succ_start {
+                false -> bypass_scan_succs(blocks, succ_targets, target_idx, may_loop_forever, color, succ_start, succ_len, next_cur),
+                true -> {
+                    let next: u64 = succ_targets[succ_start + cursor];
+                    match next >= blocks.length || next == target_idx {
+                        true -> bypass_scan_succs(blocks, succ_targets, target_idx, may_loop_forever, color, succ_start, succ_len, next_cur),
+                        false ->
+                            match blocks[next].bypass_exit {
+                                true -> BypassScanOut {
+                                        kind: BYPASS_SCAN_FOUND,
+                                        next_node: next,
+                                        next_cursor: next_cur
+                                    },
+                                false ->
+                                    match may_loop_forever && color[next] == 1u8 {
+                                        true -> BypassScanOut {
+                                                kind: BYPASS_SCAN_FOUND,
+                                                next_node: next,
+                                                next_cursor: next_cur
+                                            },
+                                        false ->
+                                            match color[next] == 0u8 {
+                                                true -> BypassScanOut {
+                                                        kind: BYPASS_SCAN_PUSH,
+                                                        next_node: next,
+                                                        next_cursor: next_cur
+                                                    },
+                                                false ->
+                                                    bypass_scan_succs(blocks, succ_targets, target_idx, may_loop_forever, color, succ_start, succ_len, next_cur)
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine bypass_dfs(
@@ -606,69 +685,52 @@ machine bypass_dfs(
     color: @mutable [u8],
     stack: @mutable [DfsFrame],
     sp: u64,
-    fuel: u64
+    unvisited: u64
 ) -> bool
-    terminates by fuel
+    requires sp <= 16u64 && unvisited <= 16u64
+    terminates by 17u64 * unvisited + sp
 {
-    match fuel == 0u64 || sp == 0u64 || blocks.length > MAX_BLOCKS || color.length < MAX_BLOCKS || stack.length < MAX_BLOCKS || sp > MAX_BLOCKS {
+    match sp == 0u64 || blocks.length > MAX_BLOCKS || color.length < MAX_BLOCKS || stack.length < MAX_BLOCKS {
         true -> false,
-        _ -> {
+        false -> {
             let top: DfsFrame = stack[sp - 1u64];
             match top.node >= blocks.length {
                 true -> false,
-                _ -> {
+                false -> {
                     let b: BlockSpec = blocks[top.node];
                     match top.cursor >= b.succ_len {
                         true -> {
                             color[top.node] = 2u8;
-                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, fuel - 1u64)
+                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, unvisited)
                         },
-                        _ -> {
-                            stack[sp - 1u64] = DfsFrame { node: top.node, cursor: top.cursor + 1u64 };
-                            match b.succ_start <= succ_targets.length && top.cursor < succ_targets.length - b.succ_start {
-                                false -> bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp, fuel - 1u64),
-                                _ -> {
-                                    let next: u64 = succ_targets[b.succ_start + top.cursor];
-                                    match next >= blocks.length || next == target_idx {
-                                        true -> bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp, fuel - 1u64),
-                                        _ ->
-                                            match blocks[next].bypass_exit {
-                                                true -> true,
-                                                _ ->
-                                                    match may_loop_forever && color[next] == 1u8 {
-                                                        true -> true,
-                                                        _ ->
-                                                            match color[next] == 0u8 && sp < MAX_BLOCKS {
-                                                                true -> {
-                                                                    color[next] = 1u8;
-                                                                    stack[sp] = DfsFrame { node: next, cursor: 0u64 };
-                                                                    bypass_dfs(
-                                                                        blocks,
-                                                                        succ_targets,
-                                                                        target_idx,
-                                                                        may_loop_forever,
-                                                                        color,
-                                                                        stack,
-                                                                        sp + 1u64,
-                                                                        fuel - 1u64
-                                                                    )
-                                                                },
-                                                                _ ->
-                                                                    bypass_dfs(
-                                                                        blocks,
-                                                                        succ_targets,
-                                                                        target_idx,
-                                                                        may_loop_forever,
-                                                                        color,
-                                                                        stack,
-                                                                        sp,
-                                                                        fuel - 1u64
-                                                                    )
-                                                            }
-                                                    }
-                                            }
+                        false -> {
+                            let scan: BypassScanOut = bypass_scan_succs(
+                                blocks,
+                                succ_targets,
+                                target_idx,
+                                may_loop_forever,
+                                color,
+                                b.succ_start,
+                                b.succ_len,
+                                top.cursor
+                            );
+                            match scan.kind == BYPASS_SCAN_FOUND {
+                                true -> true,
+                                false ->
+                                    match scan.kind == BYPASS_SCAN_PUSH && sp < MAX_BLOCKS && unvisited > 0u64 && scan.next_node < blocks.length {
+                                        true -> {
+                                            let next_u: u64 = unvisited - 1u64;
+                                            let next_sp: u64 = sp + 1u64;
+                                            stack[sp - 1u64] = DfsFrame { node: top.node, cursor: scan.next_cursor };
+                                            color[scan.next_node] = 1u8;
+                                            stack[sp] = DfsFrame { node: scan.next_node, cursor: 0u64 };
+                                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, next_sp, next_u)
+                                        },
+                                        false -> {
+                                            color[top.node] = 2u8;
+                                            bypass_dfs(blocks, succ_targets, target_idx, may_loop_forever, color, stack, sp - 1u64, unvisited)
+                                        }
                                     }
-                                }
                             }
                         }
                     }
@@ -686,11 +748,12 @@ machine rpo_dfs(
     sp: u64,
     postorder: @mutable [u64],
     po_len: u64,
-    fuel: u64
+    unvisited: u64
 ) -> u64
-    terminates by fuel
+    requires sp <= 32u64 && unvisited <= MAX_BLOCKS
+    terminates by 33u64 * unvisited + sp
 {
-    match fuel == 0u64 || sp == 0u64 || blocks.length > MAX_BLOCKS || visited.length < MAX_BLOCKS || stack.length < 32u64 || sp > 32u64 {
+    match sp == 0u64 || blocks.length > MAX_BLOCKS || visited.length < MAX_BLOCKS || stack.length < 32u64 {
         true -> po_len,
         _ -> {
             let top: DfsFrame = stack[sp - 1u64];
@@ -700,27 +763,43 @@ machine rpo_dfs(
                     match po_len < postorder.length {
                         true -> {
                             postorder[po_len] = top.node;
-                            rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len + 1u64, fuel - 1u64)
+                            rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len + 1u64, unvisited)
                         },
                         _ -> po_len
                     },
                 _ ->
                     match top.node >= blocks.length {
-                        true -> rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len, fuel - 1u64),
+                        true -> rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len, unvisited),
                         _ ->
                             match visited[top.node] {
-                                true -> rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len, fuel - 1u64),
-                                _ -> {
-                                    visited[top.node] = true;
-                                    stack[next_sp] = DfsFrame { node: top.node, cursor: 1u64 };
-                                    let b: BlockSpec = blocks[top.node];
-                                    let sp_after: u64 = match b.succ_start <= succ_targets.length && b.succ_len <= succ_targets.length - b.succ_start {
-                                        true ->
-                                            push_succs_rev(blocks.length, succ_targets, b.succ_start, b.succ_start + b.succ_len, visited, stack, next_sp + 1u64),
-                                        _ -> next_sp + 1u64
-                                    };
-                                    rpo_dfs(blocks, succ_targets, visited, stack, sp_after, postorder, po_len, fuel - 1u64)
-                                }
+                                true -> rpo_dfs(blocks, succ_targets, visited, stack, next_sp, postorder, po_len, unvisited),
+                                _ ->
+                                    match unvisited > 0u64 {
+                                        false -> po_len,
+                                        _ -> {
+                                            visited[top.node] = true;
+                                            stack[next_sp] = DfsFrame { node: top.node, cursor: 1u64 };
+                                            let b: BlockSpec = blocks[top.node];
+                                            let sp_after: u64 = match b.succ_start <= succ_targets.length && b.succ_len <= succ_targets.length - b.succ_start {
+                                                true ->
+                                                    push_succs_rev(
+                                                        blocks.length,
+                                                        succ_targets,
+                                                        b.succ_start,
+                                                        b.succ_start + b.succ_len,
+                                                        visited,
+                                                        stack,
+                                                        next_sp + 1u64
+                                                    ),
+                                                _ -> next_sp + 1u64
+                                            };
+                                            let next_u: u64 = unvisited - 1u64;
+                                            match sp_after <= 32u64 && 33u64 * next_u + sp_after < 33u64 * unvisited + sp {
+                                                true -> rpo_dfs(blocks, succ_targets, visited, stack, sp_after, postorder, po_len, next_u),
+                                                _ -> po_len
+                                            }
+                                        }
+                                    }
                             }
                     }
             }
