@@ -248,18 +248,28 @@ impl BuildProviderScope {
                 awaited.extend_from_slice(&request.requirement.boundaries);
             }
         }
-        awaited.sort_unstable();
-        awaited.dedup();
+        if awaited.len() > 1 && !awaited.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !awaited.is_sorted() {
+                awaited.sort_unstable();
+            }
+            awaited.dedup();
+        }
 
         let mut selected_boundaries: Vec<_> = implementations
             .iter()
             .map(|provider| provider.boundary)
             .collect();
-        selected_boundaries.sort_unstable();
-        selected_boundaries.dedup();
+        if selected_boundaries.len() > 1
+            && !selected_boundaries.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            if !selected_boundaries.is_sorted() {
+                selected_boundaries.sort_unstable();
+            }
+            selected_boundaries.dedup();
+        }
         let uses_selected_provider = |boundary| {
-            selected_boundaries.binary_search(&boundary).is_ok()
-                || awaited.binary_search(&boundary).is_ok()
+            contains_sorted_boundary(&selected_boundaries, boundary)
+                || contains_sorted_boundary(&awaited, boundary)
         };
         let mut candidate_bindings: Vec<(
             semantic_vocabulary::BoundaryMachineId,
@@ -448,16 +458,16 @@ impl BuildProviderScope {
             Vec::new()
         };
         for &slot in &demand.imports {
-            if awaited.binary_search(&slot).is_ok() {
+            if contains_sorted_boundary(&awaited, slot) {
                 continue;
             }
-            match candidate_bindings.binary_search_by_key(&slot, |(boundary, _)| *boundary) {
-                Ok(index) => {
+            match lookup_sorted_host_binding(&candidate_bindings, slot) {
+                Some(kind) => {
                     if errors.is_empty() {
-                        host_bindings.push((slot, candidate_bindings[index].1));
+                        host_bindings.push((slot, kind));
                     }
                 }
-                Err(_) => errors.push(missing_diagnostic(slot)),
+                None => errors.push(missing_diagnostic(slot)),
             }
         }
         if !errors.is_empty() {
@@ -474,13 +484,64 @@ impl BuildProviderScope {
     }
 }
 
+#[inline]
+fn contains_sorted_boundary(
+    sorted: &[semantic_vocabulary::BoundaryMachineId],
+    target: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    let Some(&first) = sorted.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let last = sorted[sorted.len() - 1];
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
+    sorted.binary_search(&target).is_ok()
+}
+
+#[inline]
+fn lookup_sorted_host_binding(
+    sorted: &[(semantic_vocabulary::BoundaryMachineId, BuildHostBinding)],
+    target: semantic_vocabulary::BoundaryMachineId,
+) -> Option<BuildHostBinding> {
+    let &(first, first_kind) = sorted.first()?;
+    if target < first {
+        return None;
+    }
+    if target == first {
+        return Some(first_kind);
+    }
+    let &(last, last_kind) = sorted.last()?;
+    if target > last {
+        return None;
+    }
+    if target == last {
+        return Some(last_kind);
+    }
+    let index = sorted
+        .binary_search_by_key(&target, |(boundary, _)| *boundary)
+        .ok()?;
+    Some(sorted[index].1)
+}
+
 fn dedup_and_check_host_bindings(
     bindings: &mut Vec<(semantic_vocabulary::BoundaryMachineId, BuildHostBinding)>,
 ) -> Result<(), semantic_vocabulary::BoundaryMachineId> {
-    if bindings.len() <= 1 {
+    if bindings.len() <= 1 || bindings.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         return Ok(());
     }
-    bindings.sort_unstable_by_key(|(boundary, _)| *boundary);
+    if !bindings.is_sorted_by_key(|(boundary, _)| *boundary) {
+        bindings.sort_unstable_by_key(|(boundary, _)| *boundary);
+    }
     let mut write_index = 1usize;
     for read_index in 1..bindings.len() {
         let (boundary, kind) = bindings[read_index];
@@ -490,7 +551,9 @@ fn dedup_and_check_host_bindings(
                 return Err(boundary);
             }
         } else {
-            bindings[write_index] = (boundary, kind);
+            if write_index != read_index {
+                bindings[write_index] = (boundary, kind);
+            }
             write_index += 1;
         }
     }
@@ -507,7 +570,10 @@ fn failure(reason: impl Into<String>) -> Vec<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BuildHostBinding, dedup_and_check_host_bindings};
+    use super::{
+        BuildHostBinding, contains_sorted_boundary, dedup_and_check_host_bindings,
+        lookup_sorted_host_binding,
+    };
     use semantic_vocabulary::BoundaryMachineId;
 
     fn boundary_id(raw: u64) -> BoundaryMachineId {
@@ -531,6 +597,29 @@ mod tests {
                 (boundary_id(30), BuildHostBinding::Filesystem),
             ]
         );
+        // Strictly ascending input takes the zero-write fast path.
+        dedup_and_check_host_bindings(&mut bindings).expect("strictly ascending bindings stay ok");
+        assert_eq!(lookup_sorted_host_binding(&bindings, boundary_id(5)), None);
+        assert_eq!(
+            lookup_sorted_host_binding(&bindings, boundary_id(10)),
+            Some(BuildHostBinding::Request)
+        );
+        assert_eq!(
+            lookup_sorted_host_binding(&bindings, boundary_id(20)),
+            Some(BuildHostBinding::Binding)
+        );
+        assert_eq!(
+            lookup_sorted_host_binding(&bindings, boundary_id(30)),
+            Some(BuildHostBinding::Filesystem)
+        );
+        assert_eq!(lookup_sorted_host_binding(&bindings, boundary_id(40)), None);
+
+        let sorted_ids = [boundary_id(10), boundary_id(20), boundary_id(30)];
+        assert!(!contains_sorted_boundary(&sorted_ids, boundary_id(5)));
+        assert!(contains_sorted_boundary(&sorted_ids, boundary_id(10)));
+        assert!(contains_sorted_boundary(&sorted_ids, boundary_id(20)));
+        assert!(contains_sorted_boundary(&sorted_ids, boundary_id(30)));
+        assert!(!contains_sorted_boundary(&sorted_ids, boundary_id(40)));
 
         bindings.push((boundary_id(20), BuildHostBinding::Request));
         assert_eq!(
