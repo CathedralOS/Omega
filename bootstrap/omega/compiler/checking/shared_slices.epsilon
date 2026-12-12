@@ -1293,6 +1293,18 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine rf_bound(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.field == fld) && (b.is_slice_len == 0) && (b.param_offset < crow.argument_count) {
             true -> rf_check(fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> rf_bound_slice(fld, callee, crow, offset, b)
+        }
+    }
+    machine rf_bound_slice(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field == fld) && (b.is_slice_len == 1) && (b.param_offset < crow.argument_count) {
+            true -> rf_slice_arg(fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> rf_scan(fld, callee, crow, offset + 1)
+        }
+    }
+    machine rf_slice_arg(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::SliceSubrange -> rf_check(fld, callee, crow, offset, b, self.slice_subranges[arg].end)
             _ -> rf_scan(fld, callee, crow, offset + 1)
         }
     }
@@ -1918,6 +1930,13 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (needed <= 1) && (other_slot >= 0) &&
             (self.parameter_order(source, state_index, before, other_slot, 8, slot, 8, guard, truth, needed) == 1) {
             true -> return 1
+            _ -> succ_base(value)
+        }
+    }
+    machine succ_base(value: i32) {
+        transition (strict == 0) && (value != index) &&
+            (self.prove_index_at_length(source, state_index, before, value, slot, guard, truth, 1) == 1) {
+            true -> return 1
             _ -> guarded()
         }
     }
@@ -2159,7 +2178,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine entry_preserved() {
         transition self.preserve_entry_place(state_index, before, slot, 8) {
             1 -> next_bound(0)
-            _ -> result_field_slice_length()
+            _ -> strict_from_ne()
         }
     }
     machine local_known(known: i32) {
@@ -2178,6 +2197,30 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine slice_term_or_field() {
         transition self.slice_term_proves_index(source, state_index, before, slot, index, strict) {
             1 -> return 1
+            _ -> strict_from_ne()
+        }
+    }
+    machine strict_from_ne() {
+        transition strict == 1 {
+            true -> strict_ne_kind()
+            _ -> result_field_slice_length()
+        }
+    }
+    machine strict_ne_kind() {
+        transition self.value_kinds[index] {
+            OmegaCheckedValueKind::Place -> strict_ne_place(self.place_roots[index])
+            _ -> result_field_slice_length()
+        }
+    }
+    machine strict_ne_place(root: i32) {
+        transition (root >= 0) && (self.place_offsets[index] == 0) && (self.place_fields[index] < 0) &&
+            (self.place_extent[index] == 8) && (omega_unsigned_width(self.place_types[index]) > 0) &&
+            (((guard >= 0) &&
+              (self.guard_implies(OmegaGuardGoal::CellsNotEqual(root, 0, slot, 8), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before,
+              OmegaGuardGoal::CellsNotEqual(root, 0, slot, 8)) == 1)) &&
+            (self.prove_index_at_length(source, state_index, before, index, slot, guard, truth, 0) == 1) {
+            true -> return 1
             _ -> result_field_slice_length()
         }
     }
