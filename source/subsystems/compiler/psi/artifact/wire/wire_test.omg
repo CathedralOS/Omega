@@ -636,6 +636,85 @@ public machine test_package_callable_header()
     require_true(!header_matches(@row[..], false));
 }
 
+public machine test_declaration_graph_obligation_owners()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+{
+    mutable graph: |scalar_scope|::ScalarGraph;
+    mutable data: [u8; 301];
+    // Empty identity sentinel, "x", empty prelude and one checked declaration.
+    data [4] = 1;
+    data [8] = 120;
+    data [102] = 1;
+    data [106] = 2;
+    data [107] = 1;
+    data [111] = 1;
+    data [115] = 1;
+    data [123] = 1;
+    data [127] = 1;
+    data [131] = 7;
+    // One toolchain contract with an entry requirement.
+    data [166] = 1;
+    data [170] = 1;
+    data [174] = 1;
+    data [175] = 1;
+    data [180] = 1;
+    data [181] = 1;
+    data [186] = 1;
+    data [187] = 1;
+    data [191] = 120;
+    data [192] = 5;
+    data [199] = 1;
+    data [200] = 1;
+    data [203] = 1;
+    data [208] = 1;
+    // Callable association, obligation flag and selected machine plan.
+    data [213] = 1;
+    data [217] = 1;
+    data [221] = 1;
+    data [222] = 1;
+    data [230] = 1;
+    data [232] = 1;
+    data [236] = 1;
+    data [252] = 1;
+    // Declaration and owner lists both contain machine 1. No outgoing calls.
+    data [257] = 1;
+    data [261] = 1;
+    data [265] = 1;
+    data [269] = 1;
+    data [277] = 1;
+    data [281] = 1;
+    require_true(read_scope(@data [..], @mutable graph));
+    require_true(graph.count == 1 && graph.call_count == 0 && graph.obligation_owner_count == 1);
+    require_true(graph.rows[0].owns_obligations && graph.rows[0].entry_requires && graph.has_entry_requirements);
+    require_true(!read_scope(@data [0..272], @mutable graph));
+    data [269] = 2;
+    require_true(!read_scope(@data [..], @mutable graph));
+    data [269] = 0;
+    require_true(!read_scope(@data [..], @mutable graph));
+    data [269] = 1;
+    data [230] = 0;
+    require_true(!read_scope(@data [..], @mutable graph));
+    // Reuse the graph without the owner or entry requirement. Shift the
+    // summary up one word after removing the owner's declaration id.
+    data [200] = 0;
+    data [265] = 0;
+    data [269] = 0;
+    data [273] = 1;
+    data [281] = 0;
+    require_true(read_scope(@data [0..297], @mutable graph));
+    require_true(!graph.rows[0].owns_obligations && !graph.rows[0].entry_requires && !graph.has_entry_requirements && graph.obligation_owner_count == 0);
+
+    machine read_scope(
+        input: @[u8],
+        output: @mutable |scalar_scope|::ScalarGraph
+    ) -> bool {
+        mutable parameters: [u32; 1];
+        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 9 };
+        |scalar_scope|::decode_declaration_graph(input, 0, @mutable pos, 2, @mutable parameters[..], output) && pos.offset == input.length
+    }
+}
+
 public machine test_scalar_type_identity_and_trailing_catalogs()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
