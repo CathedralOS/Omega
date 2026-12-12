@@ -1,51 +1,37 @@
 // 1:1 Omega port of `WeakParams`, `DestinationOverlapTracker`, and pairwise
 // write-conflict rules from `descriptors/dataflow/engine/transfer.rs`.
 
-public machine overlap_index_threshold(
-) -> u64 {
-    8u64
-}
+public const OVERLAP_INDEX_THRESHOLD: u64 = 8u64;
 
-// WeakParams state tags: 0 = None, 1 = One, 2 = Multiple
 public data WeakParams [copy] {
-    state: u64;
-    param: u64;
-}
-
-public machine weak_params_none(
-) -> WeakParams {
-    WeakParams { state: 0u64, param: 0u64 }
+    case None;
+    case One(parameter: u64);
+    case Multiple;
 }
 
 public machine weak_params_insert(
-    wp: WeakParams,
-    param: u64
+    previous: WeakParams,
+    parameter: u64
 ) -> WeakParams {
-    transition (wp.state == 0u64) {
-        true -> WeakParams { state: 1u64, param: param },
-        false -> {
-            transition (wp.state == 1u64 && wp.param == param) {
-                true -> wp,
-                false -> WeakParams { state: 2u64, param: 0u64 }
-            }
-        }
+    match previous {
+        WeakParams::None -> WeakParams::One { parameter: parameter },
+        WeakParams::One { parameter as existing } ->
+            match existing == parameter {
+                true -> previous,
+                false -> WeakParams::Multiple
+            },
+        WeakParams::Multiple -> previous
     }
 }
 
 public machine weak_params_has_other_than(
-    wp: WeakParams,
-    param: u64
+    previous: WeakParams,
+    parameter: u64
 ) -> bool {
-    transition (wp.state == 0u64) {
-        true -> false,
-        false -> {
-            transition (wp.state == 1u64) {
-                true -> {
-                    wp.param != param
-                },
-                false -> true
-            }
-        }
+    match previous {
+        WeakParams::None -> false,
+        WeakParams::One { parameter as existing } -> existing != parameter,
+        WeakParams::Multiple -> true
     }
 }
 
@@ -141,135 +127,134 @@ public machine loc_equal(
 }
 
 public data WriteDestination [copy] {
-    loc: Location4;
+    location: Location4;
     strong: bool;
     parameter: u64;
 }
 
-public machine empty_destination(
-) -> WriteDestination {
-    WriteDestination { loc: loc_whole(0u64), strong: false, parameter: 0u64 }
-}
-
-public machine writes_conflict(
-    prev: WriteDestination,
-    loc: Location4,
-    strong: bool,
-    parameter: u64
+machine writes_conflict(
+    previous: WriteDestination,
+    candidate: WriteDestination
 ) -> bool
-    requires prev.loc.len <= 4u64
-    requires loc.len <= 4u64
+    requires previous.location.len <= 4u64 && candidate.location.len <= 4u64
 {
-    let same_loc: bool = loc_equal(prev.loc, loc);
-    let selected_alternative: bool = (strong != prev.strong) && (prev.parameter == parameter) && same_loc;
-    let either_strong: bool = strong || prev.strong;
-    let overlaps: bool = loc_contains(loc, prev.loc) || loc_contains(prev.loc, loc);
-    (!selected_alternative) && either_strong && overlaps
+    let earlier: Location4 = previous.location;
+    let later: Location4 = candidate.location;
+    let same_parameter: bool = previous.parameter == candidate.parameter;
+    let selected_alternative: bool = previous.strong != candidate.strong && same_parameter && loc_equal(earlier, later);
+    (previous.strong || candidate.strong) && !selected_alternative && (loc_contains(earlier, later) || loc_contains(later, earlier))
 }
 
-public data OverlapTracker [copy] {
-    entries: [WriteDestination; 8];
-    len: u64;
-    indexed: bool;
-}
-
-public machine overlap_tracker_empty(
-) -> OverlapTracker
-    ensures result.len == 0u64
-{
-    let d: WriteDestination = empty_destination();
-    OverlapTracker { entries: [d, d, d, d, d, d, d, d], len: 0u64, indexed: false }
-}
-
-machine pick_dest(
-    cond: bool,
-    a: WriteDestination,
-    b: WriteDestination
-) -> WriteDestination {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_dest_8(
-    arr: [WriteDestination; 8],
-    slot: u64,
-    val: WriteDestination
-) -> [WriteDestination; 8] {
-    [
-        pick_dest(slot == 0u64, val, arr[0u64]),
-        pick_dest(slot == 1u64, val, arr[1u64]),
-        pick_dest(slot == 2u64, val, arr[2u64]),
-        pick_dest(slot == 3u64, val, arr[3u64]),
-        pick_dest(slot == 4u64, val, arr[4u64]),
-        pick_dest(slot == 5u64, val, arr[5u64]),
-        pick_dest(slot == 6u64, val, arr[6u64]),
-        pick_dest(slot == 7u64, val, arr[7u64])
-    ]
-}
-
-machine has_conflict_scan(
-    tracker: OverlapTracker,
-    loc: Location4,
-    strong: bool,
-    parameter: u64,
-    idx: u64
-) -> bool
-    requires tracker.len <= 8u64
-    requires idx <= tracker.len
-    requires loc.len <= 4u64
-    terminates by tracker.len - idx
-{
-    transition (idx < tracker.len) {
-        false -> false,
-        true -> {
-            let entry: WriteDestination = tracker.entries[idx];
-            transition (entry.loc.len <= 4u64) {
-                false -> true,
-                true -> {
-                    transition (writes_conflict(entry, loc, strong, parameter)) {
-                        true -> true,
-                        false -> has_conflict_scan(tracker, loc, strong, parameter, idx + 1u64)
-                    }
-                }
-            }
-        }
-    }
+public data InsertStatus [copy] {
+    case InvalidLocation;
+    case Conflict;
+    case Full;
+    case Accepted;
 }
 
 public data InsertOutcome [copy] {
-    accepted: bool;
-    tracker: OverlapTracker;
+    status: InsertStatus;
+    count: u64;
 }
 
+// Start with count zero and reuse the returned count with the same storage.
+// Entries stay grouped in ascending root order. Only an accepted destination
+// changes the prefix. Parameter zero is a valid argument position.
 public machine overlap_tracker_check_and_insert(
-    tracker: OverlapTracker,
-    loc: Location4,
+    entries: @mutable [WriteDestination],
+    count: u64,
+    location: Location4,
     strong: bool,
     parameter: u64
 ) -> InsertOutcome
-    requires tracker.len <= 8u64
-    requires loc.len <= 4u64
-    ensures result.tracker.len <= 8u64
+    requires count <= entries.length
+    ensures result.count <= entries.length
 {
-    transition (has_conflict_scan(tracker, loc, strong, parameter, 0u64)) {
-        true -> InsertOutcome { accepted: false, tracker: tracker },
+    transition location.root == 0u64 || location.len > 4u64 {
+        true -> InsertOutcome { status: InsertStatus::InvalidLocation, count: count },
         false -> {
-            transition (tracker.len < 8u64) {
-                false -> InsertOutcome { accepted: false, tracker: tracker },
-                true -> {
-                    let next_entry: WriteDestination = WriteDestination { loc: loc, strong: strong, parameter: parameter };
-                    let next_len: u64 = tracker.len + 1u64;
-                    let promoted: bool = tracker.indexed || (next_len >= overlap_index_threshold());
-                    InsertOutcome {
-                        accepted: true,
-                        tracker: OverlapTracker {
-                            entries: set_dest_8(tracker.entries, tracker.len, next_entry),
-                            len: next_len,
-                            indexed: promoted
+            let candidate: WriteDestination = WriteDestination { location: location, strong: strong, parameter: parameter };
+            let start: u64 = match count > OVERLAP_INDEX_THRESHOLD {
+                true -> first_root(@entries[..count], 0u64, count, location.root),
+                false -> 0u64
+            };
+            check_root(entries, count, start, candidate)
+        }
+    }
+
+    machine check_root(
+        entries: @mutable [WriteDestination],
+        count: u64,
+        index: u64,
+        candidate: WriteDestination
+    ) -> InsertOutcome
+        requires index <= count && count <= entries.length && candidate.location.len <= 4u64
+        ensures result.count <= entries.length
+        terminates by count - index
+    {
+        transition {
+            index < count && entries[index].location.root <= candidate.location.root -> {
+                let previous: WriteDestination = entries[index];
+                transition {
+                    previous.location.root == 0u64 || previous.location.len > 4u64 -> InsertOutcome { status: InsertStatus::InvalidLocation, count: count },
+                    previous.location.root == candidate.location.root && writes_conflict(previous, candidate) ->
+                        InsertOutcome { status: InsertStatus::Conflict, count: count },
+                    _ -> check_root(entries, count, index + 1u64, candidate)
+                }
+            },
+            count == entries.length -> InsertOutcome { status: InsertStatus::Full, count: count },
+            _ -> {
+                insert_destination(entries, index, count, candidate);
+                InsertOutcome { status: InsertStatus::Accepted, count: count + 1u64 }
+            }
+        }
+    }
+
+    machine insert_destination(
+        entries: @mutable [WriteDestination],
+        position: u64,
+        cursor: u64,
+        candidate: WriteDestination
+    )
+        requires position <= cursor && cursor < entries.length
+        terminates by cursor - position
+    {
+        transition position == cursor {
+            true -> {
+                entries[position] = candidate;
+            },
+            false -> {
+                let previous: u64 = cursor - 1u64;
+                entries[cursor] = entries[previous];
+                insert_destination(entries, position, previous, candidate)
+            }
+        }
+    }
+
+    machine first_root(
+        entries: @[WriteDestination],
+        start: u64,
+        span: u64,
+        root: u64
+    ) -> u64
+        requires start <= entries.length && span <= entries.length - start
+        ensures result <= entries.length
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> start,
+            false -> {
+                let half: u64 = span / 2u64;
+                let remaining: u64 = span - 1u64;
+                transition half <= remaining && half < entries.length - start {
+                    true -> {
+                        let middle: u64 = start + half;
+                        match entries[middle].location.root < root {
+                            true -> first_root(entries, middle + 1u64, remaining - half, root),
+                            false -> first_root(entries, start, half, root)
                         }
-                    }
+                    },
+                    false -> start
                 }
             }
         }
