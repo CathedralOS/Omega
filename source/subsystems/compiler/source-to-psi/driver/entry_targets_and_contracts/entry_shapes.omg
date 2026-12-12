@@ -1,0 +1,196 @@
+/*
+source-to-psi/driver/entry_targets_and_contracts/entry_shapes.omg:
+1:1 Omega port of bound program entry calling-shape projection from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_shapes.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use source_targets.omg as targets;
+
+public const SHAPE_OK: u8 = 0u8;
+public const SHAPE_SLOT_UNQUALIFIED: u8 = 1u8;
+public const SHAPE_UNKNOWN_OWNER: u8 = 2u8;
+public const SHAPE_UNSUPPORTED_SLOT: u8 = 3u8;
+public const SHAPE_REQUIREMENT_MISSING: u8 = 4u8;
+public const SHAPE_PARAMETER_OUT_OF_RANGE: u8 = 5u8;
+
+public const ARRIVAL_DESCRIPTION_HOSTED_NONE: u8 = 0u8;
+public const ARRIVAL_DESCRIPTION_INSTALLED_SUPPLIED: u8 = 1u8;
+
+public data ArrivalRequirementDescriptor [copy] {
+    requirement_id: u64;
+    is_target_physical: bool;
+    target_name_id: u64;
+    schema_symbol_id: u64;
+    requirement_symbol_id: u64;
+    parameter_count: u64;
+    parameter_symbol_ids: [u64; 8];
+}
+
+public data BoundEntryShapeInput [copy] {
+    is_target_qualified: bool;
+    owner_id: u64;
+    slot_name_id: u64;
+    implementation_symbol_id: u64;
+}
+
+public data ProjectedEntryShape [copy] {
+    status: u8;
+    arrival_description_kind: u8;
+    implementation_symbol_id: u64;
+    semantic_schema_symbol_id: u64;
+    requirement_symbol_id: u64;
+    visible_parameter_count: u64;
+    visible_parameter_ordinals: [u64; 8];
+    visible_parameter_symbols: [u64; 8];
+    has_address_model: bool;
+    address_model_id: u64;
+}
+
+machine find_arrival_requirement(
+    requirements: @[ArrivalRequirementDescriptor],
+    requirement_id: u64,
+    needs_target_physical: bool,
+    target_name_id: u64
+) -> u64
+    reaches none
+    ensures result <= requirements.length
+{
+    scan(requirements, requirement_id, needs_target_physical, target_name_id, 0u64)
+
+    machine scan(
+        requirements: @[ArrivalRequirementDescriptor],
+        requirement_id: u64,
+        needs_target_physical: bool,
+        target_name_id: u64,
+        requirement_index: u64
+    ) -> u64
+        reaches none
+        requires requirement_index <= requirements.length
+        ensures result <= requirements.length
+        terminates by requirements.length - requirement_index
+    {
+        match requirement_index == requirements.length {
+            true -> requirements.length,
+            false -> {
+                let candidate: ArrivalRequirementDescriptor = requirements[requirement_index];
+                let matches_kind: bool = candidate.requirement_id == requirement_id && candidate.is_target_physical == needs_target_physical && (!needs_target_physical
+                    || candidate.target_name_id == target_name_id);
+                match matches_kind {
+                    true -> requirement_index,
+                    false -> scan(requirements, requirement_id, needs_target_physical, target_name_id, requirement_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine project_bound_entry_shape(
+    binding: BoundEntryShapeInput,
+    all_targets: @[|targets|::SourceTargetProfile],
+    requirements: @[ArrivalRequirementDescriptor],
+    output: @mutable ProjectedEntryShape
+) -> u8
+    reaches none
+{
+    output.status = SHAPE_OK;
+    output.visible_parameter_count = 0u64;
+    match !binding.is_target_qualified {
+        true -> {
+            output.status = SHAPE_SLOT_UNQUALIFIED;
+            SHAPE_SLOT_UNQUALIFIED
+        },
+        false -> {
+            let target_lookup: |targets|::TargetLookupResult = |targets|::find_target_by_owner(all_targets, binding.owner_id);
+            match !target_lookup.found || target_lookup.target_index >= all_targets.length {
+                true -> {
+                    output.status = SHAPE_UNKNOWN_OWNER;
+                    SHAPE_UNKNOWN_OWNER
+                },
+                false -> {
+                    let profile: |targets|::SourceTargetProfile = all_targets[target_lookup.target_index];
+                    let slot_lookup: |targets|::SlotLookupResult = |targets|::target_entry_slot_named(profile, binding.slot_name_id);
+                    match !slot_lookup.found {
+                        true -> {
+                            output.status = SHAPE_UNSUPPORTED_SLOT;
+                            SHAPE_UNSUPPORTED_SLOT
+                        },
+                        false -> {
+                            let slot: |targets|::SourceEntrySlotDescriptor = slot_lookup.slot;
+                            let needs_target_physical: bool = |targets|::entry_schema_uses_target_arrival(slot.schema_kind);
+                            let req_index: u64 = find_arrival_requirement(
+                                requirements,
+                                slot.semantic_requirement_id,
+                                needs_target_physical,
+                                profile.target_name_id
+                            );
+                            match req_index >= requirements.length {
+                                true -> {
+                                    output.status = SHAPE_REQUIREMENT_MISSING;
+                                    SHAPE_REQUIREMENT_MISSING
+                                },
+                                false -> {
+                                    let requirement: ArrivalRequirementDescriptor = requirements[req_index];
+                                    let bounded_visible: u64 = match slot.visible_parameter_count <= |targets|::MAX_VISIBLE_PARAMETERS {
+                                        true -> slot.visible_parameter_count,
+                                        false -> |targets|::MAX_VISIBLE_PARAMETERS
+                                    };
+                                    let param_status: u8 = project_parameters(slot, requirement, 0u64, bounded_visible, output);
+                                    match param_status != SHAPE_OK {
+                                        true -> {
+                                            output.status = param_status;
+                                            param_status
+                                        },
+                                        false -> {
+                                            output.status = SHAPE_OK;
+                                            output.arrival_description_kind = match bounded_visible == 0u64 {
+                                                true -> ARRIVAL_DESCRIPTION_HOSTED_NONE,
+                                                false -> ARRIVAL_DESCRIPTION_INSTALLED_SUPPLIED
+                                            };
+                                            output.implementation_symbol_id = binding.implementation_symbol_id;
+                                            output.semantic_schema_symbol_id = requirement.schema_symbol_id;
+                                            output.requirement_symbol_id = requirement.requirement_symbol_id;
+                                            output.visible_parameter_count = bounded_visible;
+                                            output.has_address_model = profile.has_address_model;
+                                            output.address_model_id = profile.address_model_id;
+                                            SHAPE_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine project_parameters(
+        slot: |targets|::SourceEntrySlotDescriptor,
+        requirement: ArrivalRequirementDescriptor,
+        visible_index: u64,
+        bounded_visible: u64,
+        output: @mutable ProjectedEntryShape
+    ) -> u8
+        reaches none
+        requires bounded_visible <= |targets|::MAX_VISIBLE_PARAMETERS
+        requires visible_index <= bounded_visible
+        terminates by bounded_visible - visible_index
+    {
+        match visible_index == bounded_visible {
+            true -> SHAPE_OK,
+            false -> {
+                let ordinal: u64 = slot.visible_parameter_ordinals[visible_index];
+                match ordinal >= requirement.parameter_count || ordinal >= |targets|::MAX_VISIBLE_PARAMETERS {
+                    true -> SHAPE_PARAMETER_OUT_OF_RANGE,
+                    false -> {
+                        output.visible_parameter_ordinals[visible_index] = ordinal;
+                        output.visible_parameter_symbols[visible_index] = requirement.parameter_symbol_ids[ordinal];
+                        project_parameters(slot, requirement, visible_index + 1u64, bounded_visible, output)
+                    }
+                }
+            }
+        }
+    }
+}

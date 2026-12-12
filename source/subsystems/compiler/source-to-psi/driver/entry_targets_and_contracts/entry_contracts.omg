@@ -1,0 +1,353 @@
+/*
+source-to-psi/driver/entry_targets_and_contracts/entry_contracts.omg:
+1:1 Omega port of target entry-slot selection and physical entry-contract schema
+resolution from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_contracts.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use source_targets.omg as targets;
+
+public const ENTRY_SLOT_NONE: u8 = 0u8;
+public const ENTRY_SLOT_SELECTED: u8 = 1u8;
+public const ENTRY_SLOT_UNQUALIFIED: u8 = 2u8;
+public const ENTRY_SLOT_UNKNOWN_OWNER: u8 = 3u8;
+public const ENTRY_SLOT_UNDECLARED_FOR_TARGET: u8 = 4u8;
+public const ENTRY_SLOT_MISSING_FOR_SELECTED_TARGET: u8 = 5u8;
+public const ENTRY_SLOT_DUPLICATE_SAME: u8 = 6u8;
+public const ENTRY_SLOT_MUTUALLY_EXCLUSIVE: u8 = 7u8;
+
+public const SCHEMA_SELECT_OK: u8 = 0u8;
+public const SCHEMA_SELECT_NO_CONTRACT: u8 = 1u8;
+public const SCHEMA_SELECT_NO_BOUNDARY_SCHEMA: u8 = 2u8;
+public const SCHEMA_SELECT_FILE_NOT_UNIQUE: u8 = 3u8;
+public const SCHEMA_SELECT_DECLARATION_NOT_UNIQUE: u8 = 4u8;
+
+public data RootSlotBindingInput [copy] {
+    is_target_qualified: bool;
+    owner_id: u64;
+    slot_name_id: u64;
+}
+
+public data EntrySlotSelectionResult [copy] {
+    status: u8;
+    selected_ordinal: u64;
+    error_count: u64;
+}
+
+public data BoundaryTraitCandidate [copy] {
+    symbol_id: u64;
+    is_boundary: bool;
+    source_id: u64;
+    has_top_level_parent: bool;
+    declaration_path_id: u64;
+}
+
+public data SchemaSelectionResult [copy] {
+    status: u8;
+    schema_symbol_id: u64;
+}
+
+public machine select_entry_slot(
+    bindings: @[RootSlotBindingInput],
+    selected_profile: |targets|::SourceTargetProfile,
+    all_targets: @[|targets|::SourceTargetProfile]
+) -> EntrySlotSelectionResult
+    reaches none
+{
+    match bindings.length == 0u64 {
+        true -> EntrySlotSelectionResult {
+                status: ENTRY_SLOT_NONE,
+                selected_ordinal: 0u64,
+                error_count: 0u64
+            },
+        false -> walk(bindings, selected_profile, all_targets, 0u64, 0u64, 0u8, 0u64, 0u64, 0u64, false)
+    }
+
+    machine walk(
+        bindings: @[RootSlotBindingInput],
+        selected_profile: |targets|::SourceTargetProfile,
+        all_targets: @[|targets|::SourceTargetProfile],
+        binding_index: u64,
+        error_count: u64,
+        first_error_status: u8,
+        matched_count: u64,
+        first_matched_ordinal: u64,
+        first_matched_slot_name_id: u64,
+        has_distinct_slot_names: bool
+    ) -> EntrySlotSelectionResult
+        reaches none
+        requires binding_index <= bindings.length
+        requires error_count <= bindings.length
+        requires matched_count <= binding_index
+        terminates by bindings.length - binding_index
+    {
+        match binding_index == bindings.length {
+            true ->
+                match error_count > 0u64 {
+                    true -> EntrySlotSelectionResult {
+                            status: first_error_status,
+                            selected_ordinal: 0u64,
+                            error_count: error_count
+                        },
+                    false ->
+                        match matched_count == 1u64 {
+                            true -> EntrySlotSelectionResult {
+                                    status: ENTRY_SLOT_SELECTED,
+                                    selected_ordinal: first_matched_ordinal,
+                                    error_count: 0u64
+                                },
+                            false ->
+                                match matched_count == 0u64 {
+                                    true ->
+                                        EntrySlotSelectionResult {
+                                            status: ENTRY_SLOT_MISSING_FOR_SELECTED_TARGET,
+                                            selected_ordinal: 0u64,
+                                            error_count: 1u64
+                                        },
+                                    false ->
+                                        match has_distinct_slot_names {
+                                            true ->
+                                                EntrySlotSelectionResult {
+                                                    status: ENTRY_SLOT_MUTUALLY_EXCLUSIVE,
+                                                    selected_ordinal: 0u64,
+                                                    error_count: 1u64
+                                                },
+                                            false -> EntrySlotSelectionResult {
+                                                    status: ENTRY_SLOT_DUPLICATE_SAME,
+                                                    selected_ordinal: 0u64,
+                                                    error_count: 1u64
+                                                }
+                                        }
+                                }
+                        }
+                },
+            false -> {
+                let current_binding: RootSlotBindingInput = bindings[binding_index];
+                let next_error_count: u64 = match error_count < bindings.length {
+                    true -> error_count + 1u64,
+                    false -> error_count
+                };
+                match !current_binding.is_target_qualified {
+                    true -> {
+                        let next_error_status: u8 = match error_count == 0u64 {
+                            true -> ENTRY_SLOT_UNQUALIFIED,
+                            false -> first_error_status
+                        };
+                        walk(
+                            bindings,
+                            selected_profile,
+                            all_targets,
+                            binding_index + 1u64,
+                            next_error_count,
+                            next_error_status,
+                            matched_count,
+                            first_matched_ordinal,
+                            first_matched_slot_name_id,
+                            has_distinct_slot_names
+                        )
+                    },
+                    false -> {
+                        let owner_lookup: |targets|::TargetLookupResult = |targets|::find_target_by_owner(all_targets, current_binding.owner_id);
+                        match !owner_lookup.found || owner_lookup.target_index >= all_targets.length {
+                            true -> {
+                                let next_error_status: u8 = match error_count == 0u64 {
+                                    true -> ENTRY_SLOT_UNKNOWN_OWNER,
+                                    false -> first_error_status
+                                };
+                                walk(
+                                    bindings,
+                                    selected_profile,
+                                    all_targets,
+                                    binding_index + 1u64,
+                                    next_error_count,
+                                    next_error_status,
+                                    matched_count,
+                                    first_matched_ordinal,
+                                    first_matched_slot_name_id,
+                                    has_distinct_slot_names
+                                )
+                            },
+                            false -> {
+                                let owner_profile: |targets|::SourceTargetProfile = all_targets[owner_lookup.target_index];
+                                let slot_lookup: |targets|::SlotLookupResult = |targets|::target_entry_slot_named(owner_profile, current_binding.slot_name_id);
+                                match !slot_lookup.found {
+                                    true -> {
+                                        let next_error_status: u8 = match error_count == 0u64 {
+                                            true -> ENTRY_SLOT_UNDECLARED_FOR_TARGET,
+                                            false -> first_error_status
+                                        };
+                                        walk(
+                                            bindings,
+                                            selected_profile,
+                                            all_targets,
+                                            binding_index + 1u64,
+                                            next_error_count,
+                                            next_error_status,
+                                            matched_count,
+                                            first_matched_ordinal,
+                                            first_matched_slot_name_id,
+                                            has_distinct_slot_names
+                                        )
+                                    },
+                                    false ->
+                                        match owner_profile.target_name_id == selected_profile.target_name_id {
+                                            true -> {
+                                                let next_first_ordinal: u64 = match matched_count == 0u64 {
+                                                    true -> binding_index,
+                                                    false -> first_matched_ordinal
+                                                };
+                                                let next_first_slot: u64 = match matched_count == 0u64 {
+                                                    true -> current_binding.slot_name_id,
+                                                    false -> first_matched_slot_name_id
+                                                };
+                                                let next_distinct: bool = has_distinct_slot_names || (matched_count > 0u64 && current_binding.slot_name_id != first_matched_slot_name_id);
+                                                walk(
+                                                    bindings,
+                                                    selected_profile,
+                                                    all_targets,
+                                                    binding_index + 1u64,
+                                                    error_count,
+                                                    first_error_status,
+                                                    matched_count + 1u64,
+                                                    next_first_ordinal,
+                                                    next_first_slot,
+                                                    next_distinct
+                                                )
+                                            },
+                                            false ->
+                                                walk(
+                                                    bindings,
+                                                    selected_profile,
+                                                    all_targets,
+                                                    binding_index + 1u64,
+                                                    error_count,
+                                                    first_error_status,
+                                                    matched_count,
+                                                    first_matched_ordinal,
+                                                    first_matched_slot_name_id,
+                                                    has_distinct_slot_names
+                                                )
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_entry_contract_schema(
+    profile: |targets|::SourceTargetProfile,
+    has_override_schema: bool,
+    override_schema_id: u64,
+    source_files: @[|targets|::EntryContractSourceFile],
+    trait_candidates: @[BoundaryTraitCandidate]
+) -> SchemaSelectionResult
+    reaches none
+{
+    match !profile.has_entry_contract {
+        true -> SchemaSelectionResult { status: SCHEMA_SELECT_NO_CONTRACT, schema_symbol_id: 0u64 },
+        false -> {
+            let has_schema: bool = has_override_schema || profile.primary_slot.has_boundary_schema;
+            let resolved_schema_id: u64 = match has_override_schema {
+                true -> override_schema_id,
+                false -> profile.primary_slot.boundary_schema_id
+            };
+            match !has_schema {
+                true -> SchemaSelectionResult {
+                        status: SCHEMA_SELECT_NO_BOUNDARY_SCHEMA,
+                        schema_symbol_id: 0u64
+                    },
+                false -> find_unique_owned_file(profile.entry_contract, resolved_schema_id, source_files, trait_candidates, 0u64, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine find_unique_owned_file(
+        contract: |targets|::SourceEntryContractDescriptor,
+        schema_id: u64,
+        source_files: @[|targets|::EntryContractSourceFile],
+        trait_candidates: @[BoundaryTraitCandidate],
+        file_index: u64,
+        match_count: u64,
+        owned_source_id: u64
+    ) -> SchemaSelectionResult
+        reaches none
+        requires file_index <= source_files.length
+        terminates by source_files.length - file_index
+    {
+        match file_index == source_files.length {
+            true ->
+                match match_count == 1u64 {
+                    true -> find_unique_schema_declaration(owned_source_id, schema_id, trait_candidates, 0u64, 0u64, 0u64),
+                    false -> SchemaSelectionResult {
+                            status: SCHEMA_SELECT_FILE_NOT_UNIQUE,
+                            schema_symbol_id: 0u64
+                        }
+                },
+            false -> {
+                let candidate_file: |targets|::EntryContractSourceFile = source_files[file_index];
+                match candidate_file.is_selected && |targets|::entry_contract_owns_file(contract, candidate_file) {
+                    true ->
+                        match match_count >= 1u64 {
+                            true -> SchemaSelectionResult {
+                                    status: SCHEMA_SELECT_FILE_NOT_UNIQUE,
+                                    schema_symbol_id: 0u64
+                                },
+                            false ->
+                                find_unique_owned_file(contract, schema_id, source_files, trait_candidates, file_index + 1u64, 1u64, candidate_file.source_id)
+                        },
+                    false -> find_unique_owned_file(contract, schema_id, source_files, trait_candidates, file_index + 1u64, match_count, owned_source_id)
+                }
+            }
+        }
+    }
+
+    machine find_unique_schema_declaration(
+        owned_source_id: u64,
+        schema_id: u64,
+        trait_candidates: @[BoundaryTraitCandidate],
+        candidate_index: u64,
+        match_count: u64,
+        matched_symbol_id: u64
+    ) -> SchemaSelectionResult
+        reaches none
+        requires candidate_index <= trait_candidates.length
+        terminates by trait_candidates.length - candidate_index
+    {
+        match candidate_index == trait_candidates.length {
+            true ->
+                match match_count == 1u64 {
+                    true -> SchemaSelectionResult {
+                            status: SCHEMA_SELECT_OK,
+                            schema_symbol_id: matched_symbol_id
+                        },
+                    false -> SchemaSelectionResult {
+                            status: SCHEMA_SELECT_DECLARATION_NOT_UNIQUE,
+                            schema_symbol_id: 0u64
+                        }
+                },
+            false -> {
+                let candidate: BoundaryTraitCandidate = trait_candidates[candidate_index];
+                let matches_schema: bool = candidate.is_boundary && candidate.source_id == owned_source_id && candidate.has_top_level_parent && candidate.declaration_path_id == schema_id;
+                match matches_schema {
+                    true ->
+                        match match_count >= 1u64 {
+                            true -> SchemaSelectionResult {
+                                    status: SCHEMA_SELECT_DECLARATION_NOT_UNIQUE,
+                                    schema_symbol_id: 0u64
+                                },
+                            false ->
+                                find_unique_schema_declaration(owned_source_id, schema_id, trait_candidates, candidate_index + 1u64, 1u64, candidate.symbol_id)
+                        },
+                    false ->
+                        find_unique_schema_declaration(owned_source_id, schema_id, trait_candidates, candidate_index + 1u64, match_count, matched_symbol_id)
+                }
+            }
+        }
+    }
+}

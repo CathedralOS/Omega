@@ -1,0 +1,8 @@
+use entry_targets_and_contracts_test.omg as entry_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_entry_targets_and_contracts" };
+    _ = builder.tests.group::<|entry_tests|::CompilerDriverEntryTargetsAndContractsTests::run>();
+}
