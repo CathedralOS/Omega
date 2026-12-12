@@ -48,9 +48,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .get(&identity)?
             .ready()?
             .state_at(&position)?;
-        Self::resolved_storage(&self.dataflow, machine, state, location)?
-            .local_coordinate()
-            .cloned()
+        Self::resolved_storage(&self.dataflow, machine, state, location)?.into_local_coordinate()
     }
 
     /// Resolve a storage location that addresses an element of a collection

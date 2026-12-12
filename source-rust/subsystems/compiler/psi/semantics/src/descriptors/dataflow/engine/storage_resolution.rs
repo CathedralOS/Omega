@@ -339,12 +339,8 @@ impl<'a> DescriptorDataflow<'a> {
         location: &DescriptorLocation,
         completed: Option<(MachineId, DescriptorPosition)>,
     ) -> Option<DescriptorLocation> {
-        if state.slots.is_direct_storage(location) {
-            return Some(location.clone());
-        }
-        self.resolve_storage(machine, state, location, completed)?
-            .local_coordinate()
-            .cloned()
+        self.canonical_storage_cow(machine, state, location, completed)
+            .map(std::borrow::Cow::into_owned)
     }
 
     pub(crate) fn canonical_storage_cow<'loc>(
@@ -357,7 +353,8 @@ impl<'a> DescriptorDataflow<'a> {
         if state.slots.is_direct_storage(location) {
             return Some(std::borrow::Cow::Borrowed(location));
         }
-        self.canonical_storage(machine, state, location, completed)
+        self.resolve_indirect_storage(machine, state, location, completed)?
+            .into_local_coordinate()
             .map(std::borrow::Cow::Owned)
     }
 
@@ -369,8 +366,7 @@ impl<'a> DescriptorDataflow<'a> {
         depth: &DescriptorReadDepth<'_>,
     ) -> Option<DescriptorLocation> {
         self.resolve_storage_with_depth(machine, state, location, depth)?
-            .local_coordinate()
-            .cloned()
+            .into_local_coordinate()
     }
 
     pub(crate) fn reference_backing_matches(
@@ -410,9 +406,19 @@ impl<'a> DescriptorDataflow<'a> {
         if state.slots.is_direct_storage(location) {
             return Some(StorageResolution::Unique(location.clone()));
         }
+        self.resolve_indirect_storage(machine, state, location, completed)
+    }
+
+    fn resolve_indirect_storage(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        location: &DescriptorLocation,
+        completed: Option<(MachineId, DescriptorPosition)>,
+    ) -> Option<StorageResolution> {
         let depth = DescriptorReadDepth::at(machine, state, None);
         let _capture = depth.capture(completed);
-        self.resolve_storage_with_depth(machine, state, location, &depth)
+        self.resolve_indirect_with_depth(machine, state, location, &depth)
     }
 
     pub(super) fn root_storage_origins<'state>(
@@ -442,6 +448,17 @@ impl<'a> DescriptorDataflow<'a> {
             let _guard = depth.enter()?;
             return Some(StorageResolution::Unique(location.clone()));
         }
+        self.resolve_indirect_with_depth(machine, state, location, depth)
+    }
+
+    /// The caller already checked the alias index for this location.
+    fn resolve_indirect_with_depth(
+        &self,
+        machine: &DescriptorMachine,
+        state: &State,
+        location: &DescriptorLocation,
+        depth: &DescriptorReadDepth<'_>,
+    ) -> Option<StorageResolution> {
         self.resolve_storage_branch(
             machine,
             state,
@@ -1624,7 +1641,7 @@ impl<'a> DescriptorDataflow<'a> {
             }
             location
         } else {
-            resolution = self.resolve_storage_with_depth(machine, state, location, depth)?;
+            resolution = self.resolve_indirect_with_depth(machine, state, location, depth)?;
             resolution.local_coordinate().unwrap_or(location)
         };
         if let Some(carrier) = self.reference_referent_carrier(machine, state, location, depth)? {

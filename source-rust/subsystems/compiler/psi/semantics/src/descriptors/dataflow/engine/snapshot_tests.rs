@@ -595,6 +595,79 @@ fn borrowed_contents_prefixes_distinguish_the_leaf_on_flat_and_chunked_pages() {
 }
 
 #[test]
+fn owned_resolutions_reuse_only_the_local_path() {
+    let mut local = location(1);
+    local.path.push(DescriptorPathSegment::FixedIndex(7));
+    for resolution in [
+        StorageResolution::Unique(local.clone()),
+        StorageResolution::CapturedEntry {
+            location: local.clone(),
+            entry: location(2),
+        },
+        StorageResolution::OpaqueLocation(local.clone(), "opaque"),
+    ] {
+        let original = resolution.local_coordinate().unwrap().path.as_ptr();
+        let moved = resolution.into_local_coordinate().unwrap();
+        assert_eq!(moved, local);
+        assert_eq!(moved.path.as_ptr(), original);
+    }
+
+    let argument = |source| DescriptorCallOrigin::Argument {
+        source: location(source).root,
+        projection: Projection::new(&[]),
+    };
+    for resolution in [
+        StorageResolution::Projected(argument(1)),
+        StorageResolution::OpaqueProjection(argument(1), "opaque"),
+        StorageResolution::Alternatives(vec![argument(1), argument(2)]),
+        StorageResolution::OpaqueAlternatives(vec![argument(1), argument(2)], "opaque"),
+    ] {
+        assert!(resolution.local_coordinate().is_none());
+        assert!(resolution.into_local_coordinate().is_none());
+    }
+}
+
+#[test]
+fn canonical_storage_borrows_direct_paths_and_owns_resolved_coordinates() {
+    let root = location(1);
+    let machine = bare_machine(
+        MachineId::new(1).unwrap(),
+        vec![DescriptorPlace {
+            producer: None,
+            place: root.root,
+            definition: DescriptorDefinition::Local,
+        }],
+        BTreeMap::from([(root.root, StructuralTypeId::new(1).unwrap())]),
+        BTreeSet::new(),
+    );
+    let types = [scalar_type(1)];
+    let dataflow = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&machine),
+        DescriptorSlotKind::References,
+    );
+    let mut state = State::default();
+    assert!(matches!(
+        dataflow.canonical_storage_cow(&machine, &state, &root, None),
+        Some(std::borrow::Cow::Owned(resolved)) if resolved == root
+    ));
+    state.slots_mut().alias_index = Some(AliasIndex {
+        independent: Arc::from([(root.root, true)]),
+        indirect: Arc::default(),
+    });
+    let mut child = root;
+    child.path.push(DescriptorPathSegment::FixedIndex(7));
+    assert!(matches!(
+        dataflow.canonical_storage_cow(&machine, &state, &child, None),
+        Some(std::borrow::Cow::Borrowed(resolved)) if std::ptr::eq(resolved, &child)
+    ));
+    assert_eq!(
+        dataflow.canonical_storage(&machine, &state, &child, None),
+        Some(child)
+    );
+}
+
+#[test]
 fn access_reads_stop_at_the_nearest_stored_slot_even_when_unknown() {
     let machine = bare_machine(
         MachineId::new(1).unwrap(),

@@ -27,28 +27,88 @@ public machine may_redirect_for_root(
     }
 }
 
-// StorageResolution variant:
-// 0 = Unique, 1 = CapturedEntry, 2 = Projected, 3 = Alternatives,
-// 4 = OpaqueLocation, 5 = OpaqueProjection, 6 = OpaqueAlternatives.
-// Coordinate kind: 0 = None, 1 = Local, 2 = Projected.
-public machine resolution_singular_kind(
-    variant: u64
-) -> u64 {
-    transition (variant == 0u64 || variant == 1u64 || variant == 4u64) {
-        true -> 1u64,
-        false -> {
-            transition (variant == 2u64 || variant == 5u64) {
-                true -> 2u64,
-                false -> 0u64
-            }
+// Locations and origins are handles into the caller's storage. Zero
+// represents a missing handle, including in a default resolution.
+public data StorageResolution [copy] {
+    case Missing;
+    case Unique(location: u64);
+    case CapturedEntry(location: u64, entry: u64);
+    case Projected(origin: u64);
+    case Alternatives;
+    case OpaqueLocation(location: u64);
+    case OpaqueProjection(origin: u64);
+    case OpaqueAlternatives;
+}
+
+public data StorageCoordinate [copy] {
+    case Missing;
+    case Local(location: u64);
+    case Projected(origin: u64);
+}
+
+public machine singular_coordinate(
+    resolution: StorageResolution
+) -> StorageCoordinate
+    reaches none
+{
+    match resolution {
+        StorageResolution::Missing -> StorageCoordinate::Missing,
+        StorageResolution::Unique { location as local } -> local_handle(local),
+        StorageResolution::CapturedEntry { location as local, entry as _entry } -> local_handle(local),
+        StorageResolution::Projected { origin as address } -> projected_handle(address),
+        StorageResolution::Alternatives -> StorageCoordinate::Missing,
+        StorageResolution::OpaqueLocation { location as local } -> local_handle(local),
+        StorageResolution::OpaqueProjection { origin as address } -> projected_handle(address),
+        StorageResolution::OpaqueAlternatives -> StorageCoordinate::Missing
+    }
+
+    machine local_handle(
+        location: u64
+    ) -> StorageCoordinate
+        reaches none
+    {
+        match location == 0u64 {
+            true -> StorageCoordinate::Missing,
+            false -> StorageCoordinate::Local { location: location }
+        }
+    }
+
+    machine projected_handle(
+        origin: u64
+    ) -> StorageCoordinate
+        reaches none
+    {
+        match origin == 0u64 {
+            true -> StorageCoordinate::Missing,
+            false -> StorageCoordinate::Projected { origin: origin }
         }
     }
 }
 
+public machine local_coordinate(
+    resolution: StorageResolution
+) -> u64
+    reaches none
+{
+    match singular_coordinate(resolution) {
+        StorageCoordinate::Local { location as local } -> local,
+        _ -> 0u64
+    }
+}
+
+// A logical coordinate may survive even when the address is unavailable.
 public machine resolution_is_unavailable(
-    variant: u64
-) -> bool {
-    variant == 4u64 || variant == 5u64 || variant == 6u64
+    resolution: StorageResolution
+) -> bool
+    reaches none
+{
+    match resolution {
+        StorageResolution::Unique { location as local } -> local == 0u64,
+        StorageResolution::CapturedEntry { location as local, entry as captured } -> local == 0u64 || captured == 0u64,
+        StorageResolution::Projected { origin as address } -> address == 0u64,
+        StorageResolution::Alternatives -> false,
+        _ -> true
+    }
 }
 
 // Bit zero records the first projection. The whole root and the leaf
