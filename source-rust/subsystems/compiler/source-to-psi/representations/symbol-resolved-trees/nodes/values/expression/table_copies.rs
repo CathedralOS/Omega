@@ -71,8 +71,22 @@ impl<H: HandleOrder> SmallHandleMap<H> {
                 }
             }
             Self::Spilled(entries) => {
+                let target_key = key.order_key();
+                if let Some((last_original, last_value)) = entries.last_mut() {
+                    match last_original.order_key().cmp(&target_key) {
+                        std::cmp::Ordering::Less => {
+                            entries.push((key, value));
+                            return;
+                        }
+                        std::cmp::Ordering::Equal => {
+                            *last_value = value;
+                            return;
+                        }
+                        std::cmp::Ordering::Greater => {}
+                    }
+                }
                 match entries
-                    .binary_search_by_key(&key.order_key(), |&(original, _)| original.order_key())
+                    .binary_search_by_key(&target_key, |&(original, _)| original.order_key())
                 {
                     Ok(slot) => entries[slot].1 = value,
                     Err(slot) => entries.insert(slot, (key, value)),

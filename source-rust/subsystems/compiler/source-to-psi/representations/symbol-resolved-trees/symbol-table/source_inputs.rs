@@ -41,6 +41,18 @@ impl<K: Ord, V> SortedKeyMap<K, V> {
     }
 
     fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if let Some((last_key, last_value)) = self.entries.last_mut() {
+            match (*last_key).cmp(&key) {
+                std::cmp::Ordering::Less => {
+                    self.entries.push((key, value));
+                    return None;
+                }
+                std::cmp::Ordering::Equal => {
+                    return Some(std::mem::replace(last_value, value));
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        }
         match self
             .entries
             .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
@@ -57,6 +69,18 @@ impl<K: Ord, V> SortedKeyMap<K, V> {
     where
         V: Default,
     {
+        if let Some(last_order) = self.entries.last().map(|(last_key, _)| last_key.cmp(&key)) {
+            match last_order {
+                std::cmp::Ordering::Less => {
+                    self.entries.push((key, V::default()));
+                    return &mut self.entries.last_mut().expect("pushed entry").1;
+                }
+                std::cmp::Ordering::Equal => {
+                    return &mut self.entries.last_mut().expect("non-empty entries").1;
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        }
         match self
             .entries
             .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
@@ -1565,10 +1589,14 @@ impl SourceMap {
             if left != right {
                 return false;
             }
-            if let Some(pkg) = left.package_identity
-                && let Err(slot) = kept_packages.binary_search(&pkg)
-            {
-                kept_packages.insert(slot, pkg);
+            if let Some(pkg) = left.package_identity {
+                if kept_packages.last().is_none_or(|&last_pkg| last_pkg < pkg) {
+                    kept_packages.push(pkg);
+                } else if kept_packages.last().is_some_and(|&last_pkg| last_pkg > pkg)
+                    && let Err(slot) = kept_packages.binary_search(&pkg)
+                {
+                    kept_packages.insert(slot, pkg);
+                }
             }
         }
         self.product_dependencies.iter().eq(other

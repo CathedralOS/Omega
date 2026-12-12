@@ -194,9 +194,20 @@ fn insert_sorted_copy_if_absent<T>(
     key: Handle<T>,
     value: Handle<T>,
 ) {
-    if let Err(slot) = entries.binary_search_by_key(&handle_order_key(key), |&(original, _)| {
-        handle_order_key(original)
-    }) {
+    let target_key = handle_order_key(key);
+    if let Some(&(last_original, _)) = entries.last() {
+        match handle_order_key(last_original).cmp(&target_key) {
+            std::cmp::Ordering::Less => {
+                entries.push((key, value));
+                return;
+            }
+            std::cmp::Ordering::Equal => return,
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+    if let Err(slot) =
+        entries.binary_search_by_key(&target_key, |&(original, _)| handle_order_key(original))
+    {
         entries.insert(slot, (key, value));
     }
 }
