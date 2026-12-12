@@ -207,4 +207,28 @@ public machine test_member_projection_uses_partition_point_and_prefix_break()
     // Scanned ONLY 3 entries (e2, e3, and break on e4), skipping e0, e1, and e5!
     assert_true(proj.entries_scanned == 3u64);
     assert_true(proj.first_projected_depth == 0u64);
+
+    // Edge cases: empty repo, empty prefix, first subtree, last subtree, past-last, and 2-entry repo.
+    let empty_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 0u64, prefix_m, 16u64, 4u64);
+    assert_true(empty_proj.err == |gp|::GIT_OK && empty_proj.projected_count == 0u64 && empty_proj.entries_scanned == 0u64);
+
+    let prefix_empty: |gp|::GitPath32 = gpath(0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u64);
+    let all_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_empty, 16u64, 4u64);
+    assert_true(all_proj.err == |gp|::GIT_OK && all_proj.projected_count == 6u64);
+
+    let prefix_a: |gp|::GitPath32 = gpath(97u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
+    let first_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_a, 16u64, 4u64);
+    assert_true(first_proj.err == |gp|::GIT_OK && first_proj.projected_count == 2u64 && first_proj.entries_scanned == 3u64);
+
+    let prefix_z: |gp|::GitPath32 = gpath(122u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
+    let last_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_z, 16u64, 4u64);
+    assert_true(last_proj.err == |gp|::GIT_OK && last_proj.projected_count == 2u64 && last_proj.entries_scanned == 2u64);
+
+    let prefix_zz: |gp|::GitPath32 = gpath(122u8, 122u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
+    let past_proj: |pr|::ProjectionResult = |pr|::project_member_subtree(@repo, 6u64, prefix_zz, 16u64, 4u64);
+    assert_true(past_proj.err == |gp|::GIT_OK && past_proj.projected_count == 0u64 && past_proj.entries_scanned == 0u64);
+
+    let two_repo: [|gp|::GitEntryRow; 16] = [e0, e4, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+    let two_z: |pr|::ProjectionResult = |pr|::project_member_subtree(@two_repo, 2u64, prefix_z, 16u64, 4u64);
+    assert_true(two_z.err == |gp|::GIT_OK && two_z.projected_count == 1u64 && two_z.entries_scanned == 1u64);
 }

@@ -202,8 +202,7 @@ impl GitTreeProjectionPlan {
             .declaration_paths
             .iter()
             .map(|path| {
-                let position = opened
-                    .binary_search_by(|entry| entry.relative_bytes.as_slice().cmp(path.as_slice()))
+                let position = find_opened_entry(&opened, path.as_slice())
                     .expect("every declaration was selected for opening");
                 opened[position].clone()
             })
@@ -280,27 +279,70 @@ pub(super) fn select_regular_files<P: AsRef<[u8]>>(
     Ok(selected)
 }
 
+fn find_opened_entry(opened: &[GitTreeEntry], path: &[u8]) -> Option<usize> {
+    let first = opened.first()?;
+    match first.relative_bytes.as_slice().cmp(path) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = opened.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match opened[last_index].relative_bytes.as_slice().cmp(path) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    opened[1..last_index]
+        .binary_search_by(|entry| entry.relative_bytes.as_slice().cmp(path))
+        .ok()
+        .map(|offset| offset + 1)
+}
+
 fn insert_sorted_unique_bytes<'a>(seen: &mut Vec<&'a [u8]>, slice: &'a [u8]) -> bool {
-    if let Some(&last) = seen.last() {
-        match last.cmp(slice) {
-            std::cmp::Ordering::Less => {
-                seen.push(slice);
+    let Some(&last) = seen.last() else {
+        seen.push(slice);
+        return true;
+    };
+    match last.cmp(slice) {
+        std::cmp::Ordering::Less => {
+            seen.push(slice);
+            true
+        }
+        std::cmp::Ordering::Equal => false,
+        std::cmp::Ordering::Greater => {
+            let last_index = seen.len() - 1;
+            if last_index == 0 {
+                seen.insert(0, slice);
                 return true;
             }
-            std::cmp::Ordering::Equal => return false,
-            std::cmp::Ordering::Greater => {
-                return match seen[..seen.len() - 1].binary_search(&slice) {
-                    Ok(_) => false,
-                    Err(insert_at) => {
-                        seen.insert(insert_at, slice);
-                        true
+            match seen[0].cmp(slice) {
+                std::cmp::Ordering::Equal => false,
+                std::cmp::Ordering::Greater => {
+                    seen.insert(0, slice);
+                    true
+                }
+                std::cmp::Ordering::Less => {
+                    if last_index <= 1 {
+                        seen.insert(1, slice);
+                        return true;
                     }
-                };
+                    match seen[1..last_index].binary_search(&slice) {
+                        Ok(_) => false,
+                        Err(offset) => {
+                            seen.insert(offset + 1, slice);
+                            true
+                        }
+                    }
+                }
             }
         }
     }
-    seen.push(slice);
-    true
 }
 
 fn validate_declaration_paths<P: AsRef<[u8]>>(
@@ -430,10 +472,24 @@ fn project_member<'graph>(
     let entries = graph.entries();
     let slice = if source_prefix.is_empty() {
         entries
+    } else if let Some(first) = entries.first() {
+        let prefix = source_prefix.as_slice();
+        if first.relative_bytes.as_slice() >= prefix {
+            entries
+        } else {
+            let last_index = entries.len() - 1;
+            if entries[last_index].relative_bytes.as_slice() < prefix {
+                &[]
+            } else if last_index <= 1 {
+                &entries[1..]
+            } else {
+                let start = 1 + entries[1..last_index]
+                    .partition_point(|entry| entry.relative_bytes.as_slice() < prefix);
+                &entries[start..]
+            }
+        }
     } else {
-        let start = entries
-            .partition_point(|entry| entry.relative_bytes.as_slice() < source_prefix.as_slice());
-        &entries[start..]
+        &[]
     };
     for entry in slice {
         let projected_path = if source_prefix.is_empty() {

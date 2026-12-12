@@ -394,7 +394,29 @@ fn find_expected_directory(
         *cursor = position + 1;
         return Some(position);
     }
-    let position = expected_directories.binary_search(&path).ok()?;
+    let first = *expected_directories.first()?;
+    let position = match first.cmp(path) {
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {
+            let last_index = expected_directories.len() - 1;
+            if last_index == 0 {
+                return None;
+            }
+            match expected_directories[last_index].cmp(path) {
+                std::cmp::Ordering::Equal => last_index,
+                std::cmp::Ordering::Less => return None,
+                std::cmp::Ordering::Greater => {
+                    if last_index <= 1 {
+                        return None;
+                    }
+                    1 + expected_directories[1..last_index]
+                        .binary_search(&path)
+                        .ok()?
+                }
+            }
+        }
+    };
     *cursor = position + 1;
     Some(position)
 }
@@ -412,9 +434,29 @@ fn find_expected_leaf(
         *cursor = position + 1;
         return Some(position);
     }
-    let position = expected_leaves
-        .binary_search_by(|(expected, _)| expected.cmp(&path))
-        .ok()?;
+    let &(first, _) = expected_leaves.first()?;
+    let position = match first.cmp(path) {
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {
+            let last_index = expected_leaves.len() - 1;
+            if last_index == 0 {
+                return None;
+            }
+            match expected_leaves[last_index].0.cmp(path) {
+                std::cmp::Ordering::Equal => last_index,
+                std::cmp::Ordering::Less => return None,
+                std::cmp::Ordering::Greater => {
+                    if last_index <= 1 {
+                        return None;
+                    }
+                    1 + expected_leaves[1..last_index]
+                        .binary_search_by(|(expected, _)| expected.cmp(&path))
+                        .ok()?
+                }
+            }
+        }
+    };
     *cursor = position + 1;
     Some(position)
 }
@@ -433,7 +475,10 @@ fn verify_captured_git_snapshot_shape(
             _ => expected_leaves.push((entry.relative_bytes.as_slice(), &entry.kind)),
         }
     }
-    if expected_directories.len() > 1 {
+    if !expected_directories
+        .windows(2)
+        .all(|pair| pair[0] < pair[1])
+    {
         if !expected_directories.is_sorted() {
             expected_directories.sort_unstable();
         }

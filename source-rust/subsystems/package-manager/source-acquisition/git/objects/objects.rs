@@ -66,10 +66,29 @@ impl AuthenticatedGitTreeGraph {
     }
 
     pub(super) fn entry(&self, exact_path: &[u8]) -> Option<&GitTreeEntry> {
-        self.entries
+        let first = self.entries.first()?;
+        match first.relative_bytes.as_slice().cmp(exact_path) {
+            std::cmp::Ordering::Equal => return Some(first),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.entries.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let last = &self.entries[last_index];
+        match last.relative_bytes.as_slice().cmp(exact_path) {
+            std::cmp::Ordering::Equal => return Some(last),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        self.entries[1..last_index]
             .binary_search_by(|entry| entry.relative_bytes.as_slice().cmp(exact_path))
             .ok()
-            .map(|index| &self.entries[index])
+            .map(|offset| &self.entries[offset + 1])
     }
 }
 

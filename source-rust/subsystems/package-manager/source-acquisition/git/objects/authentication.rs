@@ -43,14 +43,40 @@ struct AuthenticatedGitDirectory<'a> {
     entry_indices_by_name: Option<Vec<(&'a [u8], usize)>>,
 }
 
+fn find_sorted_entry_index(indices: &[(&[u8], usize)], name: &[u8]) -> Result<usize, usize> {
+    let Some(&(first_name, _)) = indices.first() else {
+        return Err(0);
+    };
+    match first_name.cmp(name) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = indices.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match indices[last_index].0.cmp(name) {
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Less => return Err(indices.len()),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match indices[1..last_index].binary_search_by(|(entry_name, _)| entry_name.cmp(&name)) {
+        Ok(offset) => Ok(offset + 1),
+        Err(offset) => Err(offset + 1),
+    }
+}
+
 impl<'a> AuthenticatedGitDirectory<'a> {
     fn lookup_entry_index(&self, name: &[u8]) -> Option<usize> {
         if self.entries.last().is_some_and(|(last, _)| *last == name) {
             return Some(self.entries.len() - 1);
         }
         if let Some(indices) = &self.entry_indices_by_name {
-            return indices
-                .binary_search_by(|(entry_name, _)| entry_name.cmp(&name))
+            return find_sorted_entry_index(indices, name)
                 .ok()
                 .map(|slot| indices[slot].1);
         }
@@ -62,16 +88,16 @@ impl<'a> AuthenticatedGitDirectory<'a> {
     fn push_unique_entry(&mut self, name: &'a [u8], node: AuthenticatedGitTreeNode<'a>) -> bool {
         if let Some(indices) = &mut self.entry_indices_by_name {
             let next_index = self.entries.len();
-            if indices
-                .last()
-                .is_none_or(|(last_name, _)| *last_name < name)
-            {
-                indices.push((name, next_index));
-            } else {
-                match indices.binary_search_by(|(entry_name, _)| entry_name.cmp(&name)) {
-                    Ok(_) => return false,
-                    Err(insert_index) => indices.insert(insert_index, (name, next_index)),
-                }
+            match indices.last() {
+                None => indices.push((name, next_index)),
+                Some(&(last_name, _)) => match last_name.cmp(name) {
+                    std::cmp::Ordering::Less => indices.push((name, next_index)),
+                    std::cmp::Ordering::Equal => return false,
+                    std::cmp::Ordering::Greater => match find_sorted_entry_index(indices, name) {
+                        Ok(_) => return false,
+                        Err(insert_index) => indices.insert(insert_index, (name, next_index)),
+                    },
+                },
             }
             self.entries.push((name, node));
             return true;
