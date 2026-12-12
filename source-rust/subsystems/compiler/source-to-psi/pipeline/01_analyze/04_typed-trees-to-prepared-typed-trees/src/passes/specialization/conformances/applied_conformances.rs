@@ -106,7 +106,7 @@ fn close_type_reference(
     {
         return Ok(());
     }
-    let (base_symbol, lifetime_arguments_empty, mut static_args) =
+    let (base_symbol, mut static_args) =
         match program.type_reference_table.type_reference(occurrence) {
             TypeReferenceNode::Generic {
                 base_symbol,
@@ -133,6 +133,18 @@ fn close_type_reference(
                 for &arg in &arg_handles {
                     close_type_reference(program, supplying_owner, arg, generated)?;
                 }
+                if !lifetime_arguments_empty {
+                    return Ok(());
+                }
+                let Some(conformance) = program.conformance_by_symbol(base_symbol) else {
+                    return Ok(());
+                };
+                if conformance.type_parameters.is_empty()
+                    || !conformance.lifetime_parameters.is_empty()
+                    || program.conformance_type_parameters(conformance).len() != arg_handles.len()
+                {
+                    return Ok(());
+                }
                 let mut converted = Vec::with_capacity(arg_handles.len());
                 for &arg in &arg_handles {
                     let Ok(static_arg) = program.static_operand_from_type_reference(arg) else {
@@ -140,7 +152,7 @@ fn close_type_reference(
                     };
                     converted.push(static_arg);
                 }
-                (base_symbol, lifetime_arguments_empty, converted)
+                (base_symbol, converted)
             }
             TypeReferenceNode::ConstExpression(expression) => {
                 let expression = *expression;
@@ -186,7 +198,7 @@ fn close_type_reference(
                     return Ok(());
                 }
                 let args = application.arguments.to_vec();
-                (base_symbol, true, args)
+                (base_symbol, args)
             }
             _ => return Ok(()),
         };
@@ -197,10 +209,7 @@ fn close_type_reference(
     let Some(conformance) = program.conformance_by_symbol(base_symbol) else {
         return Ok(());
     };
-    if conformance.type_parameters.is_empty()
-        || !conformance.lifetime_parameters.is_empty()
-        || !lifetime_arguments_empty
-    {
+    if conformance.type_parameters.is_empty() || !conformance.lifetime_parameters.is_empty() {
         return Ok(());
     }
     let param_slice = program.conformance_type_parameters(conformance);
@@ -253,9 +262,9 @@ pub(super) fn close_static_arguments(
         )? {
             changed = true;
         }
-        if !argument.symbol.is_valid()
+        if !application.lifetime_arguments.is_empty()
+            || !argument.symbol.is_valid()
             || !program.symbols.symbols().nodes().is_valid(argument.symbol)
-            || !application.lifetime_arguments.is_empty()
         {
             continue;
         }
@@ -378,6 +387,7 @@ pub(super) fn specialize_conformance(
             .type_reference_handles(template.arguments)
             .to_vec();
         let mut closed_args = Vec::with_capacity(template_args.len());
+        let mut has_const_expression = false;
         for arg in template_args {
             let substituted = program
                 .substitute_type_parameters(arg, template_symbol, &substitutions)
@@ -401,27 +411,35 @@ pub(super) fn specialize_conformance(
                     )?;
                     named_type_reference(program, symbol)
                 }
+                TypeReferenceNode::ConstExpression(_) => {
+                    has_const_expression = true;
+                    substituted
+                }
                 _ => substituted,
             };
             closed_args.push(argument);
         }
         substitute_widths(program, type_start, operands)?;
-        for arg in &mut closed_args {
-            if let TypeReferenceNode::ConstExpression(expr) =
-                *program.type_reference_table.type_reference(*arg)
-            {
-                if let Some(literal) = substituted_const_int(program, expr, operands)? {
-                    let static_arg = StaticMachineArgument {
-                        const_literal: Some(literal),
-                        ..Default::default()
-                    };
-                    *arg = program
-                        .static_operand_type_reference(&static_arg)
-                        .map_err(Stop::Defect)?;
-                } else if let Some(folded) = substituted_const_aggregate(program, expr, operands)? {
-                    *arg = program
-                        .type_reference_table
-                        .insert(TypeReferenceNode::ConstExpression(folded));
+        if has_const_expression {
+            for arg in &mut closed_args {
+                if let TypeReferenceNode::ConstExpression(expr) =
+                    *program.type_reference_table.type_reference(*arg)
+                {
+                    if let Some(literal) = substituted_const_int(program, expr, operands)? {
+                        let static_arg = StaticMachineArgument {
+                            const_literal: Some(literal),
+                            ..Default::default()
+                        };
+                        *arg = program
+                            .static_operand_type_reference(&static_arg)
+                            .map_err(Stop::Defect)?;
+                    } else if let Some(folded) =
+                        substituted_const_aggregate(program, expr, operands)?
+                    {
+                        *arg = program
+                            .type_reference_table
+                            .insert(TypeReferenceNode::ConstExpression(folded));
+                    }
                 }
             }
         }
