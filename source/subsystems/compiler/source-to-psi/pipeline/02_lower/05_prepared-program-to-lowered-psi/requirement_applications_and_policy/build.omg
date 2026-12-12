@@ -1,0 +1,8 @@
+use requirement_applications_and_policy_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_requirement_applications_and_policy" };
+    _ = builder.tests.group::<|tests|::Stage05RequirementApplicationsAndPolicyTests::run>();
+}

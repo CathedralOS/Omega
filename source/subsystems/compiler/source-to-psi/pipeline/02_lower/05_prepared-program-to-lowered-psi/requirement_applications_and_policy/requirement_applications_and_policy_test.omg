@@ -1,0 +1,285 @@
+use requirement_applications.omg as req;
+use policy.omg as pol;
+
+public trait Stage05RequirementApplicationsAndPolicyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_activation_exact_positions_and_header_fast_path()
+    satisfies Stage05RequirementApplicationsAndPolicyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact payload/reply positions across every ActivationOperation.
+    assert_true(|req|::activation_exact_positions_mask(0u64) == 0u64);
+    assert_true(|req|::activation_exact_positions_mask(1u64) == 0u64);
+    assert_true(|req|::activation_exact_positions_mask(2u64) == 1u64);
+    assert_true(|req|::activation_exact_positions_mask(3u64) == 4u64);
+    assert_true(|req|::activation_exact_positions_mask(4u64) == 3u64);
+    assert_true(|req|::activation_exact_positions_mask(5u64) == 3u64);
+    assert_true(|req|::activation_exact_positions_mask(6u64) == 24u64);
+    assert_true(|req|::activation_exact_positions_mask(7u64) == 24u64);
+    assert_true(|req|::activation_exact_positions_mask(8u64) == 24u64);
+    assert_true(|req|::activation_exact_positions_mask(9u64) == 12u64);
+
+    // header_arguments fast path: when any Machine arg is present, interner is untouched (0 calls).
+    mutable args_with_machine: [|req|::ReqArgSource; 6];
+    args_with_machine[0u64] = |req|::ReqArgSource { kind: 1u64, a: 10u64, b: 0u64, has_bounds: false };
+    args_with_machine[1u64] = |req|::ReqArgSource { kind: 3u64, a: 99u64, b: 0u64, has_bounds: false };
+    let app_m: |req|::ReqAppSource = |req|::ReqAppSource {
+        callable_id: 7u64,
+        arg_count: 2u64,
+        args: args_with_machine,
+        commitment: 123u64
+    };
+    mutable interner: |req|::InternTable = |req|::InternTable { intern_calls: 0u64 };
+    let hdr_m: |req|::PublishedArgsResult = |req|::header_arguments(@app_m, @mutable interner);
+    assert_true(hdr_m.ok && (hdr_m.count == 0u64) && (interner.intern_calls == 0u64));
+
+    // Self-contained [Type, Const, Conformance] interns all 4 identities cleanly.
+    mutable args_self: [|req|::ReqArgSource; 6];
+    args_self[0u64] = |req|::ReqArgSource { kind: 1u64, a: 11u64, b: 0u64, has_bounds: false };
+    args_self[1u64] = |req|::ReqArgSource { kind: 2u64, a: 22u64, b: 0u64, has_bounds: false };
+    args_self[2u64] = |req|::ReqArgSource { kind: 4u64, a: 33u64, b: 44u64, has_bounds: false };
+    let app_self: |req|::ReqAppSource = |req|::ReqAppSource {
+        callable_id: 8u64,
+        arg_count: 3u64,
+        args: args_self,
+        commitment: 456u64
+    };
+    let hdr_self: |req|::PublishedArgsResult = |req|::header_arguments(@app_self, @mutable interner);
+    assert_true(hdr_self.ok && (hdr_self.count == 3u64) && (interner.intern_calls == 4u64));
+    assert_true((hdr_self.args[0u64].identity == 11u64) && (hdr_self.args[1u64].identity == 22u64));
+    assert_true((hdr_self.args[2u64].identity == 33u64) && (hdr_self.args[2u64].extra == 44u64));
+}
+
+public machine test_complete_callbacks_binary_search_and_prepare()
+    satisfies Stage05RequirementApplicationsAndPolicyTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable interner: |req|::InternTable = |req|::InternTable { intern_calls: 0u64 };
+    mutable entries: [|req|::PreparedActivationEntry; 4];
+    mutable entry_count: u64 = 0u64;
+    mutable did_sort: bool = false;
+
+    // Fast path: no boundary carries a Machine argument -> does not sort contracts.
+    mutable empty_bounds: [|req|::BoundaryCallbackRow; 4];
+    mutable contracts: [|req|::MachineContractRow; 8];
+    contracts[0u64] = |req|::MachineContractRow {
+        symbol_key: 50u64,
+        machine_id: 2u64,
+        semantic_decl: 200u64,
+        contract_hash: 2000u64,
+        behavior_bits: 16u64
+    };
+    contracts[1u64] = |req|::MachineContractRow {
+        symbol_key: 10u64,
+        machine_id: 1u64,
+        semantic_decl: 100u64,
+        contract_hash: 1000u64,
+        behavior_bits: 16u64
+    };
+    let no_op_err: u64 = |req|::complete_callbacks(
+        @mutable empty_bounds,
+        1u64,
+        @mutable contracts,
+        2u64,
+        @mutable interner,
+        @mutable entries,
+        @mutable entry_count,
+        @mutable did_sort
+    );
+    assert_true((no_op_err == 0u64) && (!did_sort) && (entry_count == 0u64));
+
+    // Prepare boundary with [Type(11), Type(12), Machine(key=10, require_terminates), Const(storage=7)].
+    mutable prep_args: [|req|::ReqArgSource; 6];
+    prep_args[0u64] = |req|::ReqArgSource { kind: 1u64, a: 11u64, b: 0u64, has_bounds: false };
+    prep_args[1u64] = |req|::ReqArgSource { kind: 1u64, a: 12u64, b: 0u64, has_bounds: false };
+    prep_args[2u64] = |req|::ReqArgSource { kind: 3u64, a: 10u64, b: 16u64, has_bounds: true };
+    prep_args[3u64] = |req|::ReqArgSource { kind: 2u64, a: 7u64, b: 0u64, has_bounds: false };
+    mutable completed_zero: [|req|::ClosedReachArg; 6];
+    mutable bounds: [|req|::BoundaryCallbackRow; 4];
+    bounds[0u64] = |req|::BoundaryCallbackRow {
+        boundary_id: 42u64,
+        is_prepare: true,
+        has_application: true,
+        app: |req|::ReqAppSource {
+            callable_id: 1u64,
+            arg_count: 4u64,
+            args: prep_args,
+            commitment: 9u64
+        },
+        completed_arg_count: 0u64,
+        completed_args: completed_zero
+    };
+    let ok_err: u64 = |req|::complete_callbacks(
+        @mutable bounds,
+        1u64,
+        @mutable contracts,
+        2u64,
+        @mutable interner,
+        @mutable entries,
+        @mutable entry_count,
+        @mutable did_sort
+    );
+    assert_true((ok_err == 0u64) && did_sort && (entry_count == 1u64));
+    assert_true((entries[0u64].preparation_boundary == 42u64) && (entries[0u64].entry_machine == 1u64) && (entries[0u64].storage_plan == 7u64));
+    assert_true((bounds[0u64].completed_arg_count == 4u64) && (bounds[0u64].completed_args[2u64].identity == 100u64));
+
+    // Bounds violation (forbid_suspend = bit1 on a suspending machine = bit1) returns error 2.
+    bounds[0u64].app.args[2u64].b = 2u64;
+    contracts[0u64].behavior_bits = 18u64;
+    let bounds_err: u64 = |req|::complete_callbacks(
+        @mutable bounds,
+        1u64,
+        @mutable contracts,
+        2u64,
+        @mutable interner,
+        @mutable entries,
+        @mutable entry_count,
+        @mutable did_sort
+    );
+    assert_true(bounds_err == 2u64);
+
+    // Duplicate contract symbol_key returns error 1.
+    contracts[0u64].behavior_bits = 16u64;
+    contracts[1u64].symbol_key = 10u64;
+    let dup_err: u64 = |req|::complete_callbacks(
+        @mutable bounds,
+        1u64,
+        @mutable contracts,
+        2u64,
+        @mutable interner,
+        @mutable entries,
+        @mutable entry_count,
+        @mutable did_sort
+    );
+    assert_true(dup_err == 1u64);
+}
+
+public machine test_policy_suffix_total_ops_and_bitwise_not()
+    satisfies Stage05RequirementApplicationsAndPolicyTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|pol|::classify_suffix(0u64) == 0u64);
+    assert_true(|pol|::classify_suffix(1u64) == 1u64);
+    assert_true(|pol|::classify_suffix(2u64) == 2u64);
+    assert_true(|pol|::classify_suffix(3u64) == 3u64);
+
+    // Arithmetic + shifts accept suffixes; logical/bitwise/comparisons reject.
+    assert_true((|pol|::suffixed_op(1u64) == 1u64) && (|pol|::suffixed_op(7u64) == 7u64));
+    assert_true((|pol|::suffixed_op(8u64) == 0u64) && (|pol|::suffixed_op(15u64) == 0u64) && (|pol|::suffixed_op(19u64) == 0u64));
+
+    // Bitwise not allowed only on bare non-address integers.
+    assert_true(|pol|::bitwise_not_allowed(true, false, 0u64));
+    assert_true(!|pol|::bitwise_not_allowed(true, true, 0u64));
+    assert_true(!|pol|::bitwise_not_allowed(true, false, 1u64));
+    assert_true(!|pol|::bitwise_not_allowed(false, false, 0u64));
+
+    // Total operations: Add/Sub/Mul under Wrapping/Saturating and Wrapping shifts;
+    // Divide/Remainder/Trapping/Saturating-Shl return 0 (not total).
+    assert_true((|pol|::total_operation_kind(1u64, 1u64) == 1u64) && (|pol|::total_operation_kind(1u64, 2u64) == 2u64));
+    assert_true((|pol|::total_operation_kind(6u64, 1u64) == 7u64) && (|pol|::total_operation_kind(7u64, 1u64) == 8u64));
+    assert_true((|pol|::total_operation_kind(4u64, 1u64) == 0u64) && (|pol|::total_operation_kind(5u64, 2u64) == 0u64));
+    assert_true((|pol|::total_operation_kind(6u64, 2u64) == 0u64) && (|pol|::total_operation_kind(1u64, 3u64) == 0u64));
+
+    // Contract terms: policy division keeps its canonical term, saturating shl expands (23),
+    // saturating shr maps to exact shr (20), comparisons have no policy term (0).
+    assert_true(|pol|::policy_term_kind(4u64, 1u64, true) == 9u64);
+    assert_true(|pol|::policy_term_kind(5u64, 2u64, true) == 15u64);
+    assert_true(|pol|::policy_term_kind(6u64, 2u64, true) == 23u64);
+    assert_true(|pol|::policy_term_kind(7u64, 2u64, true) == 20u64);
+    assert_true(|pol|::policy_term_kind(15u64, 1u64, true) == 0u64);
+    assert_true(|pol|::policy_term_kind(6u64, 2u64, false) == 0u64);
+}
+
+machine verify_shift_counts_loop(
+    is_signed: bool,
+    bits: u64,
+    raw_val: u64,
+    count: u64
+) -> bool
+    terminates?
+{
+    match count < bits {
+        false -> true,
+        true -> {
+            let got: u64 = |pol|::saturating_shift_left_word(is_signed, bits, raw_val, count);
+            let want: u64 = match is_signed {
+                true -> |pol|::math_clamped_shl_signed(bits, raw_val, count),
+                false -> |pol|::math_clamped_shl_unsigned(bits, raw_val, count)
+            };
+            match got == want {
+                false -> false,
+                true -> verify_shift_counts_loop(is_signed, bits, raw_val, count + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_8bit_all_values(
+    is_signed: bool,
+    v: u64
+) -> bool
+    terminates?
+{
+    match v < 256u64 {
+        false -> true,
+        true ->
+            match verify_shift_counts_loop(is_signed, 8u64, v, 0u64) {
+                false -> false,
+                true -> verify_8bit_all_values(is_signed, v + 1u64)
+            }
+    }
+}
+
+public machine test_saturating_shift_left_signed_and_unsigned()
+    satisfies Stage05RequirementApplicationsAndPolicyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exhaustive check across all 256 values x 8 shift counts for BOTH u8 and i8!
+    assert_true(verify_8bit_all_values(false, 0u64));
+    assert_true(verify_8bit_all_values(true, 0u64));
+
+    // Edge-value sweep on 1-bit, 13-bit, and 32-bit signed and unsigned carriers.
+    assert_true(verify_shift_counts_loop(false, 1u64, 0u64, 0u64));
+    assert_true(verify_shift_counts_loop(false, 1u64, 1u64, 0u64));
+    assert_true(verify_shift_counts_loop(true, 1u64, 0u64, 0u64));
+    assert_true(verify_shift_counts_loop(true, 1u64, 1u64, 0u64));
+
+    // 13-bit: mod=8192, half=4096 (min signed = 4096, max signed = 4095, -1 = 8191)
+    assert_true(verify_shift_counts_loop(false, 13u64, 1u64, 0u64));
+    assert_true(verify_shift_counts_loop(false, 13u64, 4095u64, 0u64));
+    assert_true(verify_shift_counts_loop(false, 13u64, 8191u64, 0u64));
+    assert_true(verify_shift_counts_loop(true, 13u64, 4096u64, 0u64));
+    assert_true(verify_shift_counts_loop(true, 13u64, 4097u64, 0u64));
+    assert_true(verify_shift_counts_loop(true, 13u64, 8191u64, 0u64));
+    assert_true(verify_shift_counts_loop(true, 13u64, 4095u64, 0u64));
+
+    // 32-bit: half=2147483648, max_pos=2147483647, -1=4294967295
+    assert_true(verify_shift_counts_loop(false, 32u64, 1u64, 0u64));
+    assert_true(verify_shift_counts_loop(false, 32u64, 4294967295u64, 0u64));
+    assert_true(verify_shift_counts_loop(true, 32u64, 2147483648u64, 0u64));
+    assert_true(verify_shift_counts_loop(true, 32u64, 2147483647u64, 0u64));
+    assert_true(verify_shift_counts_loop(true, 32u64, 4294967295u64, 0u64));
+}
