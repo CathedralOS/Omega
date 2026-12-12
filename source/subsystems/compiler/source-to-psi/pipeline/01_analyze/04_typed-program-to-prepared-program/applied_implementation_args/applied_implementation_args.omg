@@ -1,0 +1,396 @@
+// Stage 04 named conformance applied implementation argument discovery and capture
+// body deduplication mirroring `passes/specialization/conformances/named_conformances.rs`.
+
+public const PARAMETER_KIND_TYPE: u8 = 0u8;
+public const PARAMETER_KIND_LIFETIME: u8 = 1u8;
+public const PARAMETER_KIND_IMPLEMENTATION: u8 = 2u8;
+public const PARAMETER_KIND_CONST: u8 = 3u8;
+
+public const TYPE_REF_NAMED: u8 = 0u8;
+public const TYPE_REF_GENERIC: u8 = 1u8;
+public const TYPE_REF_OTHER: u8 = 2u8;
+
+public const CAPTURE_MATCH_NONE: u8 = 0u8;
+public const CAPTURE_MATCH_UNIQUE: u8 = 1u8;
+public const CAPTURE_MATCH_AMBIGUOUS: u8 = 2u8;
+
+public data ParameterSlot [copy] {
+    kind: u8;
+    has_static_record_schema: bool;
+}
+
+public data TypeRefDescriptor [copy] {
+    kind: u8;
+    base_symbol: u64;
+    lifetime_count: u64;
+    is_conformance_symbol: bool;
+    is_closed_argument: bool;
+}
+
+public data ApplicationHeader [copy] {
+    owner_symbol: u64;
+    parameter_start: u64;
+    parameter_count: u64;
+    argument_start: u64;
+    argument_count: u64;
+}
+
+public data AppliedImplementationTarget [copy] {
+    owner_symbol: u64;
+    declaration_symbol: u64;
+    argument_ref_index: u64;
+}
+
+public data CaptureSummary [copy] {
+    declaration_symbol: u64;
+    identity_hash: u64;
+    lexical_owner: u64;
+}
+
+public data CaptureMatchResult [copy] {
+    status: u8;
+    capture_index: u64;
+}
+
+public data ProviderRowEntry [copy] {
+    owns_realization: bool;
+    already_captured: bool;
+    realization_symbol: u64;
+}
+
+// Mirrors the cheap-first filter order in `collect_applied_implementation_targets`:
+// 1) generic type reference with zero lifetime arguments,
+// 2) Implementation or Const parameter kind,
+// 3) conformance base symbol,
+// 4) static record schema for Const binders,
+// 5) closed static argument.
+public machine is_applied_implementation_target(
+    parameter: ParameterSlot,
+    argument_ref: TypeRefDescriptor
+) -> bool {
+    match {
+        argument_ref.kind != TYPE_REF_GENERIC -> false,
+        argument_ref.lifetime_count != 0u64 -> false,
+        parameter.kind != PARAMETER_KIND_IMPLEMENTATION && parameter.kind != PARAMETER_KIND_CONST -> false,
+        !argument_ref.is_conformance_symbol -> false,
+        parameter.kind == PARAMETER_KIND_CONST && !parameter.has_static_record_schema -> false,
+        _ -> argument_ref.is_closed_argument
+    }
+}
+
+machine collect_header_targets_loop(
+    owner_symbol: u64,
+    parameters: @[ParameterSlot],
+    parameter_start: u64,
+    argument_handles: @[u64],
+    argument_start: u64,
+    pair_count: u64,
+    pair_index: u64,
+    type_refs: @[TypeRefDescriptor],
+    targets: @mutable [AppliedImplementationTarget],
+    written_count: u64
+) -> u64
+    requires parameter_start <= parameters.length, pair_count <= parameters.length - parameter_start, argument_start <= argument_handles.length, pair_count <= argument_handles.length - argument_start, pair_index <= pair_count, written_count <= targets.length
+    ensures result <= targets.length
+    terminates by pair_count - pair_index
+{
+    transition pair_index < pair_count {
+        false -> written_count,
+        true -> {
+            let parameter_slot: ParameterSlot = parameters[parameter_start + pair_index];
+            let argument_ref_index: u64 = argument_handles[argument_start + pair_index];
+            let next_written: u64 = match argument_ref_index < type_refs.length {
+                false -> written_count,
+                true -> {
+                    let descriptor: TypeRefDescriptor = type_refs[argument_ref_index];
+                    match is_applied_implementation_target(parameter_slot, descriptor) && written_count < targets.length {
+                        false -> written_count,
+                        true -> {
+                            targets[written_count] = AppliedImplementationTarget {
+                                owner_symbol: owner_symbol,
+                                declaration_symbol: descriptor.base_symbol,
+                                argument_ref_index: argument_ref_index
+                            };
+                            written_count + 1u64
+                        }
+                    }
+                }
+            };
+            collect_header_targets_loop(
+                owner_symbol,
+                parameters,
+                parameter_start,
+                argument_handles,
+                argument_start,
+                pair_count,
+                pair_index + 1u64,
+                type_refs,
+                targets,
+                next_written
+            )
+        }
+    }
+}
+
+public machine collect_applied_implementation_targets_for_header(
+    header: ApplicationHeader,
+    parameters: @[ParameterSlot],
+    argument_handles: @[u64],
+    type_refs: @[TypeRefDescriptor],
+    targets: @mutable [AppliedImplementationTarget],
+    written_count: u64
+) -> u64
+    requires written_count <= targets.length
+    ensures result <= targets.length
+{
+    let pair_count: u64 = match header.parameter_count <= header.argument_count {
+        true -> header.parameter_count,
+        false -> header.argument_count
+    };
+    match header.parameter_start <= parameters.length && pair_count <= parameters.length - header.parameter_start && header.argument_start <= argument_handles.length
+            && pair_count <= argument_handles.length - header.argument_start {
+        false -> written_count,
+        true ->
+            collect_header_targets_loop(
+                header.owner_symbol,
+                parameters,
+                header.parameter_start,
+                argument_handles,
+                header.argument_start,
+                pair_count,
+                0u64,
+                type_refs,
+                targets,
+                written_count
+            )
+    }
+}
+
+machine collect_all_headers_loop(
+    headers: @[ApplicationHeader],
+    header_index: u64,
+    parameters: @[ParameterSlot],
+    argument_handles: @[u64],
+    type_refs: @[TypeRefDescriptor],
+    targets: @mutable [AppliedImplementationTarget],
+    written_count: u64
+) -> u64
+    requires header_index <= headers.length, written_count <= targets.length
+    ensures result <= targets.length
+    terminates by headers.length - header_index
+{
+    transition header_index < headers.length {
+        false -> written_count,
+        true -> {
+            let next_written: u64 = collect_applied_implementation_targets_for_header(
+                headers[header_index],
+                parameters,
+                argument_handles,
+                type_refs,
+                targets,
+                written_count
+            );
+            collect_all_headers_loop(headers, header_index + 1u64, parameters, argument_handles, type_refs, targets, next_written)
+        }
+    }
+}
+
+public machine collect_all_applied_implementation_targets(
+    headers: @[ApplicationHeader],
+    parameters: @[ParameterSlot],
+    argument_handles: @[u64],
+    type_refs: @[TypeRefDescriptor],
+    targets: @mutable [AppliedImplementationTarget]
+) -> u64
+    ensures result <= targets.length
+{
+    collect_all_headers_loop(headers, 0u64, parameters, argument_handles, type_refs, targets, 0u64)
+}
+
+machine find_existing_capture_loop(
+    captures: @[CaptureSummary],
+    capture_index: u64,
+    declaration_symbol: u64,
+    identity_hash: u64,
+    lexical_owner: u64,
+    found_any: bool,
+    first_match_index: u64
+) -> CaptureMatchResult
+    requires capture_index <= captures.length
+    terminates by captures.length - capture_index
+{
+    transition capture_index < captures.length {
+        false ->
+            match found_any {
+                true -> CaptureMatchResult {
+                        status: CAPTURE_MATCH_UNIQUE,
+                        capture_index: first_match_index
+                    },
+                false -> CaptureMatchResult { status: CAPTURE_MATCH_NONE, capture_index: 0u64 }
+            },
+        true -> {
+            let entry: CaptureSummary = captures[capture_index];
+            let matches_entry: bool = entry.declaration_symbol == declaration_symbol && entry.identity_hash == identity_hash && entry.lexical_owner == lexical_owner;
+            match {
+                matches_entry && found_any -> CaptureMatchResult {
+                        status: CAPTURE_MATCH_AMBIGUOUS,
+                        capture_index: first_match_index
+                    },
+                matches_entry ->
+                    find_existing_capture_loop(captures, capture_index + 1u64, declaration_symbol, identity_hash, lexical_owner, true, capture_index),
+                _ -> find_existing_capture_loop(captures, capture_index + 1u64, declaration_symbol, identity_hash, lexical_owner, found_any, first_match_index)
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_conformance_capture_bodies` unique/ambiguous lookup.
+public machine find_existing_capture(
+    captures: @[CaptureSummary],
+    declaration_symbol: u64,
+    identity_hash: u64,
+    lexical_owner: u64
+) -> CaptureMatchResult {
+    find_existing_capture_loop(captures, 0u64, declaration_symbol, identity_hash, lexical_owner, false, 0u64)
+}
+
+machine collect_missing_rows_loop(
+    rows: @[ProviderRowEntry],
+    row_index: u64,
+    output_symbols: @mutable [u64],
+    written_count: u64
+) -> u64
+    requires row_index <= rows.length, written_count <= output_symbols.length
+    ensures result <= output_symbols.length
+    terminates by rows.length - row_index
+{
+    transition row_index < rows.length {
+        false -> written_count,
+        true -> {
+            let row: ProviderRowEntry = rows[row_index];
+            let next_written: u64 = match row.owns_realization && !row.already_captured && written_count < output_symbols.length {
+                false -> written_count,
+                true -> {
+                    output_symbols[written_count] = row.realization_symbol;
+                    written_count + 1u64
+                }
+            };
+            collect_missing_rows_loop(rows, row_index + 1u64, output_symbols, next_written)
+        }
+    }
+}
+
+machine is_strictly_sorted_loop(
+    values: @[u64],
+    check_index: u64,
+    last_index: u64
+) -> bool
+    requires check_index <= last_index, last_index < values.length
+    terminates by last_index - check_index
+{
+    transition check_index < last_index {
+        false -> true,
+        true ->
+            match values[check_index] < values[check_index + 1u64] {
+                false -> false,
+                true -> is_strictly_sorted_loop(values, check_index + 1u64, last_index)
+            }
+    }
+}
+
+machine insert_into_sorted_prefix_loop(
+    values: @mutable [u64],
+    slot_index: u64,
+    inserted_value: u64
+)
+    requires slot_index < values.length
+    terminates by slot_index
+{
+    transition slot_index > 0u64 {
+        false -> {
+            values[0u64] = inserted_value;
+        },
+        true -> {
+            let previous_value: u64 = values[slot_index - 1u64];
+            match previous_value > inserted_value {
+                false -> {
+                    values[slot_index] = inserted_value;
+                },
+                true -> {
+                    values[slot_index] = previous_value;
+                    insert_into_sorted_prefix_loop(values, slot_index - 1u64, inserted_value)
+                }
+            }
+        }
+    }
+}
+
+machine insertion_sort_loop(
+    values: @mutable [u64],
+    sort_index: u64,
+    total_count: u64
+)
+    requires sort_index <= total_count, total_count <= values.length
+    terminates by total_count - sort_index
+{
+    transition sort_index < total_count {
+        false -> {
+        },
+        true -> {
+            let current_value: u64 = values[sort_index];
+            insert_into_sorted_prefix_loop(values, sort_index, current_value);
+            insertion_sort_loop(values, sort_index + 1u64, total_count)
+        }
+    }
+}
+
+machine dedup_sorted_loop(
+    values: @mutable [u64],
+    read_index: u64,
+    total_count: u64,
+    write_count: u64
+) -> u64
+    requires read_index <= total_count, total_count <= values.length, write_count > 0u64, write_count <= read_index
+    ensures result <= total_count
+    terminates by total_count - read_index
+{
+    transition read_index < total_count {
+        false -> write_count,
+        true -> {
+            let candidate_value: u64 = values[read_index];
+            let last_unique_value: u64 = values[write_count - 1u64];
+            let next_write: u64 = match candidate_value == last_unique_value {
+                true -> write_count,
+                false -> {
+                    values[write_count] = candidate_value;
+                    write_count + 1u64
+                }
+            };
+            dedup_sorted_loop(values, read_index + 1u64, total_count, next_write)
+        }
+    }
+}
+
+// Mirrors `prepare_conformance_capture_bodies` missing-member collection with
+// guarded sort+dedup when not already strictly ordered.
+public machine collect_unique_missing_owned_rows(
+    rows: @[ProviderRowEntry],
+    output_symbols: @mutable [u64]
+) -> u64
+    ensures result <= output_symbols.length
+{
+    let raw_count: u64 = collect_missing_rows_loop(rows, 0u64, output_symbols, 0u64);
+    match raw_count <= 1u64 {
+        true -> raw_count,
+        false -> {
+            let already_strictly_sorted: bool = is_strictly_sorted_loop(output_symbols, 0u64, raw_count - 1u64);
+            match already_strictly_sorted {
+                true -> raw_count,
+                false -> {
+                    insertion_sort_loop(output_symbols, 1u64, raw_count);
+                    dedup_sorted_loop(output_symbols, 1u64, raw_count, 1u64)
+                }
+            }
+        }
+    }
+}
