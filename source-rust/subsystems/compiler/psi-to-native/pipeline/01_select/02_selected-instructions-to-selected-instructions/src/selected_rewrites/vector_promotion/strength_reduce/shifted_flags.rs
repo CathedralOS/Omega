@@ -42,9 +42,21 @@ pub(super) struct FlagUsers {
 }
 impl FlagUsers {
     pub fn new(blocks: &SelectedBlocks, flags: &[RegisterUnitId]) -> Self {
-        let mut entries = vec![0; blocks.len()];
-        let mut predecessors = vec![Vec::new(); blocks.len()];
+        let block_count = blocks.len();
+        // Out-of-order or sparse block IDs cannot index this table safely.
+        if blocks
+            .iter()
+            .enumerate()
+            .any(|(idx, b)| idx != b.id.0 as usize)
+        {
+            return Self {
+                entries: vec![UNKNOWN; block_count],
+            };
+        }
+        let mut entries = vec![0u8; block_count];
+        let mut passes_flags = vec![false; block_count];
         let mut pending = Vec::new();
+        let mut total_pass_edges = 0usize;
         for (idx, block) in blocks.iter().enumerate() {
             let (readers, passes) = observations(
                 block
@@ -55,10 +67,11 @@ impl FlagUsers {
             );
             entries[idx] = readers;
             if passes {
+                passes_flags[idx] = true;
                 for edge in terminator_successors(&block.terminator) {
                     let target = edge.block.0 as usize;
-                    if blocks.get(target).is_some_and(|b| b.id == edge.block) {
-                        predecessors[target].push(idx);
+                    if target < block_count {
+                        total_pass_edges += 1;
                     } else {
                         entries[idx] |= UNKNOWN;
                     }
@@ -68,21 +81,51 @@ impl FlagUsers {
                 pending.push(idx);
             }
         }
-        while let Some(idx) = pending.pop() {
-            for &pred in &predecessors[idx] {
-                if entries[pred] | entries[idx] != entries[pred] {
-                    entries[pred] |= entries[idx];
-                    pending.push(pred);
+        if total_pass_edges > 0 && !pending.is_empty() {
+            let mut pred_counts = vec![0usize; block_count];
+            for (idx, block) in blocks.iter().enumerate() {
+                if !passes_flags[idx] {
+                    continue;
+                }
+                for edge in terminator_successors(&block.terminator) {
+                    let target = edge.block.0 as usize;
+                    if target < block_count {
+                        pred_counts[target] += 1;
+                    }
                 }
             }
-        }
-        // Out-of-order or sparse block IDs cannot index this table safely.
-        if blocks
-            .iter()
-            .enumerate()
-            .any(|(idx, b)| idx != b.id.0 as usize)
-        {
-            entries.fill(UNKNOWN);
+            let mut pred_offsets = Vec::with_capacity(block_count + 1);
+            let mut running = 0usize;
+            for &count in &pred_counts {
+                pred_offsets.push(running);
+                running += count;
+            }
+            pred_offsets.push(running);
+            let mut pred_data = vec![0usize; total_pass_edges];
+            pred_counts.copy_from_slice(&pred_offsets[..block_count]);
+            for (idx, block) in blocks.iter().enumerate() {
+                if !passes_flags[idx] {
+                    continue;
+                }
+                for edge in terminator_successors(&block.terminator) {
+                    let target = edge.block.0 as usize;
+                    if target < block_count {
+                        let write_pos = pred_counts[target];
+                        pred_data[write_pos] = idx;
+                        pred_counts[target] = write_pos + 1;
+                    }
+                }
+            }
+            while let Some(idx) = pending.pop() {
+                let bits = entries[idx];
+                for &pred in &pred_data[pred_offsets[idx]..pred_offsets[idx + 1]] {
+                    let next = entries[pred] | bits;
+                    if next != entries[pred] {
+                        entries[pred] = next;
+                        pending.push(pred);
+                    }
+                }
+            }
         }
         Self { entries }
     }

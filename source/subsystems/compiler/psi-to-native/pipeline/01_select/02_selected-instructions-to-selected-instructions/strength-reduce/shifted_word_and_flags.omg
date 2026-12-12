@@ -1,0 +1,956 @@
+// Self-host Omega port of multi-block NZCV flag-reader propagation (`shifted_flags.rs`)
+// and 32-bit carrier-normalized shifted word folding (`shifted_word.rs`).
+
+public const FLAG_READ_NONE: u8 = 0u8;
+public const FLAG_READ_SIGNED: u8 = 1u8;
+public const FLAG_READ_UNSIGNED: u8 = 2u8;
+public const FLAG_READ_UNKNOWN: u8 = 4u8;
+
+public const COND_NONE: u8 = 0u8;
+public const COND_EQUAL: u8 = 1u8;
+public const COND_NOT_EQUAL: u8 = 2u8;
+public const COND_SIGNED_REL: u8 = 3u8;
+public const COND_UNSIGNED_REL: u8 = 4u8;
+
+public const SHIFT_DIR_LEFT: u8 = 0u8;
+public const SHIFT_DIR_RIGHT_UNSIGNED: u8 = 1u8;
+public const SHIFT_DIR_RIGHT_SIGNED: u8 = 2u8;
+public const SHIFT_DIR_NONE: u8 = 255u8;
+
+public const ALU_OP_NONE: u8 = 0u8;
+public const ALU_OP_ADD: u8 = 1u8;
+public const ALU_OP_SUBTRACT: u8 = 2u8;
+public const ALU_OP_BITWISE_AND: u8 = 3u8;
+public const ALU_OP_BITWISE_OR: u8 = 4u8;
+public const ALU_OP_BITWISE_XOR: u8 = 5u8;
+
+public const INST_OTHER: u8 = 0u8;
+public const INST_ZERO_EXTEND_U8: u8 = 1u8;
+public const INST_ZERO_EXTEND_U16: u8 = 2u8;
+public const INST_ZERO_EXTEND_U32: u8 = 3u8;
+public const INST_SIGN_EXTEND_I8: u8 = 4u8;
+public const INST_SIGN_EXTEND_I16: u8 = 5u8;
+public const INST_SIGN_EXTEND_I32: u8 = 6u8;
+public const INST_SHL_IMM: u8 = 7u8;
+public const INST_SHR_U64_IMM: u8 = 8u8;
+public const INST_SHR_I64_IMM: u8 = 9u8;
+public const INST_EXTRACT_BITS_U64: u8 = 10u8;
+public const INST_ROTATE_RIGHT_I32_IMM: u8 = 11u8;
+public const INST_ADD_I64: u8 = 12u8;
+public const INST_SUB_I64: u8 = 13u8;
+public const INST_AND_I64: u8 = 14u8;
+public const INST_OR_I64: u8 = 15u8;
+public const INST_XOR_I64: u8 = 16u8;
+public const INST_ADD_SHIFTED_LEFT_I64: u8 = 17u8;
+public const INST_SHIFTED_ALU_I64: u8 = 18u8;
+public const INST_SHIFTED_ALU_I32: u8 = 19u8;
+public const INST_COMPARE_I64: u8 = 20u8;
+public const INST_COMPARE_I64_ZERO: u8 = 21u8;
+
+public const FOLD_KIND_NONE: u8 = 0u8;
+public const FOLD_KIND_TEST_SHIFTED_I64: u8 = 1u8;
+public const FOLD_KIND_TEST_SHIFTED_I32: u8 = 2u8;
+public const FOLD_KIND_COMPARE_SHIFTED_I32: u8 = 3u8;
+public const FOLD_KIND_SHIFTED_ALU_I32: u8 = 4u8;
+
+public const NO_POS: u32 = 4294967295u32;
+
+public data FlagInstructionEffect [copy] {
+    reads_flags: bool;
+    writes_flags: bool;
+    condition_class: u8;
+}
+
+public data FlagObservationSummary [copy] {
+    reader_bits: u8;
+    passes_through: bool;
+}
+
+public data FlagBlockSummary [copy] {
+    block_id: u32;
+    local_readers: u8;
+    passes_through: bool;
+    successor_count: u8;
+    successor_0: u32;
+    successor_1: u32;
+}
+
+public data WordInstruction [copy] {
+    kind: u8;
+    alu_op: u8;
+    shift_direction: u8;
+    shift_amount: u8;
+    extract_width: u8;
+    operand_count: u8;
+    operand_0: u32;
+    operand_1: u32;
+    operand_2: u32;
+    is_clean_row: bool;
+    has_work_or_obligation: bool;
+    is_call_barrier_or_crash: bool;
+}
+
+public data WordFoldResult [copy] {
+    matched: bool;
+    fold_kind: u8;
+    alu_op: u8;
+    shift_direction: u8;
+    shift_amount: u8;
+    lhs_register: u32;
+    rhs_register: u32;
+    removed_0: u32;
+    removed_1: u32;
+    removed_2: u32;
+    is_narrow_or_signed: bool;
+}
+
+public machine empty_word_fold(
+) -> WordFoldResult {
+    WordFoldResult {
+        matched: false,
+        fold_kind: FOLD_KIND_NONE,
+        alu_op: ALU_OP_NONE,
+        shift_direction: SHIFT_DIR_NONE,
+        shift_amount: 0u8,
+        lhs_register: 0u32,
+        rhs_register: 0u32,
+        removed_0: NO_POS,
+        removed_1: NO_POS,
+        removed_2: NO_POS,
+        is_narrow_or_signed: false
+    }
+}
+
+machine condition_reader_bits(
+    condition_class: u8
+) -> u8 {
+    match condition_class == COND_EQUAL || condition_class == COND_NOT_EQUAL {
+        true -> FLAG_READ_NONE,
+        false -> {
+            match condition_class == COND_SIGNED_REL {
+                true -> FLAG_READ_SIGNED,
+                false -> {
+                    match condition_class == COND_UNSIGNED_REL {
+                        true -> FLAG_READ_UNSIGNED,
+                        false -> FLAG_READ_UNKNOWN
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine observe_flags_step(
+    effects: @[FlagInstructionEffect],
+    effect_index: u64,
+    accumulated_readers: u8
+) -> FlagObservationSummary
+    requires effect_index <= effects.length
+    terminates by effects.length - effect_index
+{
+    transition (effect_index < effects.length) {
+        false -> FlagObservationSummary { reader_bits: accumulated_readers, passes_through: true },
+        true -> {
+            let effect: FlagInstructionEffect = effects[effect_index];
+            let next_readers: u8 = match effect.reads_flags {
+                true -> accumulated_readers | condition_reader_bits(effect.condition_class),
+                false -> accumulated_readers
+            };
+            match effect.writes_flags {
+                true -> FlagObservationSummary { reader_bits: next_readers, passes_through: false },
+                false -> observe_flags_step(effects, effect_index + 1u64, next_readers)
+            }
+        }
+    }
+}
+
+// 1:1 port of `shifted_flags::observations`.
+public machine observe_flag_readers(
+    effects: @[FlagInstructionEffect],
+    start_index: u64
+) -> FlagObservationSummary
+    requires start_index <= effects.length
+{
+    observe_flags_step(effects, start_index, FLAG_READ_NONE)
+}
+
+machine blocks_are_dense_indexed(
+    blocks: @[FlagBlockSummary],
+    block_index: u64
+) -> bool
+    requires block_index <=
+    blocks.length
+    terminates by
+    blocks.length - block_index
+{
+    transition (block_index < blocks.length) {
+        false -> true,
+        true -> {
+            match (blocks[block_index].block_id as u64) != block_index {
+                true -> false,
+                false -> blocks_are_dense_indexed(blocks, block_index + 1u64)
+            }
+        }
+    }
+}
+
+machine fill_u8_entries(
+    entries: @mutable [u8],
+    entry_index: u64,
+    fill_value: u8
+)
+    requires entry_index <= entries.length
+    terminates by entries.length - entry_index
+{
+    transition (entry_index < entries.length) {
+        false -> {
+        },
+        true -> {
+            entries[entry_index] = fill_value;
+            fill_u8_entries(entries, entry_index + 1u64, fill_value)
+        }
+    }
+}
+
+machine seed_flag_entries(
+    blocks: @[FlagBlockSummary],
+    entries: @mutable [u8],
+    block_index: u64
+)
+    requires block_index <=
+    blocks.length
+    terminates by
+    blocks.length - block_index
+{
+    transition (block_index < blocks.length) {
+        false -> {
+        },
+        true -> {
+            let block: FlagBlockSummary = blocks[block_index];
+            mutable seed_bits: u8 = block.local_readers;
+            match block.passes_through {
+                true -> {
+                    match block.successor_count >= 1u8 && (block.successor_0 as u64) >= blocks.length {
+                        true -> {
+                            seed_bits = seed_bits | FLAG_READ_UNKNOWN;
+                        },
+                        false -> {
+                        }
+                    };
+                    match block.successor_count >= 2u8 && (block.successor_1 as u64) >= blocks.length {
+                        true -> {
+                            seed_bits = seed_bits | FLAG_READ_UNKNOWN;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            match block_index < entries.length {
+                true -> {
+                    entries[block_index] = seed_bits;
+                },
+                false -> {
+                }
+            };
+            seed_flag_entries(blocks, entries, block_index + 1u64)
+        }
+    }
+}
+
+machine propagate_flag_users_round(
+    blocks: @[FlagBlockSummary],
+    entries: @mutable [u8],
+    block_index: u64,
+    changed: bool
+) -> bool
+    requires block_index <=
+    blocks.length
+    terminates by
+    blocks.length - block_index
+{
+    transition (block_index < blocks.length) {
+        false -> changed,
+        true -> {
+            let block: FlagBlockSummary = blocks[block_index];
+            mutable next_changed: bool = changed;
+            match block.passes_through && block_index < entries.length {
+                true -> {
+                    let current: u8 = entries[block_index];
+                    mutable merged: u8 = current;
+                    let succ0_u64: u64 = block.successor_0 as u64;
+                    let succ1_u64: u64 = block.successor_1 as u64;
+                    match block.successor_count >= 1u8 && succ0_u64 < entries.length {
+                        true -> {
+                            merged = merged | entries[succ0_u64];
+                        },
+                        false -> {
+                        }
+                    };
+                    match block.successor_count >= 2u8 && succ1_u64 < entries.length {
+                        true -> {
+                            merged = merged | entries[succ1_u64];
+                        },
+                        false -> {
+                        }
+                    };
+                    match merged != current {
+                        true -> {
+                            entries[block_index] = merged;
+                            next_changed = true;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            propagate_flag_users_round(blocks, entries, block_index + 1u64, next_changed)
+        }
+    }
+}
+
+machine propagate_flag_users_loop(
+    blocks: @[FlagBlockSummary],
+    entries: @mutable [u8],
+    remaining_rounds: u64
+)
+    terminates by remaining_rounds
+{
+    transition (remaining_rounds > 0u64) {
+        false -> {
+        },
+        true -> {
+            let changed: bool = propagate_flag_users_round(blocks, entries, 0u64, false);
+            match changed {
+                false -> {
+                },
+                true -> propagate_flag_users_loop(blocks, entries, remaining_rounds - 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `FlagUsers::new`: checks dense block IDs up front (filling UNKNOWN if sparse),
+// seeds local readers, and propagates backward across pass-through edges to fixpoint.
+public machine compute_flag_users(
+    blocks: @[FlagBlockSummary],
+    entries: @mutable [u8]
+) {
+    match !blocks_are_dense_indexed(blocks, 0u64) {
+        true -> {
+            fill_u8_entries(entries, 0u64, FLAG_READ_UNKNOWN);
+        },
+        false -> {
+            seed_flag_entries(blocks, entries, 0u64);
+            let max_rounds: u64 = blocks.length;
+            propagate_flag_users_loop(blocks, entries, max_rounds);
+        }
+    }
+}
+
+// 1:1 port of `FlagUsers::allows_test`.
+public machine flag_users_allows_test(
+    after_bits: u8,
+    is_narrow_32: bool
+) -> bool {
+    let forbidden: u8 = match is_narrow_32 {
+        true -> FLAG_READ_UNSIGNED | FLAG_READ_UNKNOWN | FLAG_READ_SIGNED,
+        false -> FLAG_READ_UNSIGNED | FLAG_READ_UNKNOWN
+    };
+    (after_bits & forbidden) == 0u8
+}
+
+// 1:1 port of `FlagUsers::allows_compare`.
+public machine flag_users_allows_compare(
+    after_bits: u8,
+    is_signed: bool
+) -> bool {
+    let forbidden: u8 = match is_signed {
+        true -> FLAG_READ_UNKNOWN,
+        false -> FLAG_READ_UNKNOWN | FLAG_READ_SIGNED
+    };
+    (after_bits & forbidden) == 0u8
+}
+
+// 1:1 port of `WordFolder::word_direction`.
+public machine resolve_word_shift_direction(
+    defining_kind: u8,
+    direction: u8,
+    shift_amount: u8
+) -> u8 {
+    match shift_amount >= 32u8 {
+        true -> SHIFT_DIR_NONE,
+        false -> {
+            match shift_amount == 0u8 || direction == SHIFT_DIR_LEFT {
+                true -> direction,
+                false -> {
+                    let is_zero_extended: bool = defining_kind == INST_ZERO_EXTEND_U32 || defining_kind == INST_ZERO_EXTEND_U16 || defining_kind == INST_ZERO_EXTEND_U8
+                        || defining_kind == INST_SHIFTED_ALU_I32 || defining_kind == INST_ROTATE_RIGHT_I32_IMM;
+                    let is_sign_extended: bool = defining_kind == INST_SIGN_EXTEND_I32 || defining_kind == INST_SIGN_EXTEND_I16 || defining_kind == INST_SIGN_EXTEND_I8;
+                    match is_zero_extended {
+                        true -> SHIFT_DIR_RIGHT_UNSIGNED,
+                        false -> {
+                            match is_sign_extended {
+                                true -> SHIFT_DIR_RIGHT_SIGNED,
+                                false -> SHIFT_DIR_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine instruction_defines_register(
+    inst: WordInstruction,
+    register_id: u32
+) -> bool {
+    match inst.operand_count == 2u8 {
+        true -> inst.operand_1 == register_id,
+        false -> {
+            match inst.operand_count == 3u8 {
+                true -> inst.operand_2 == register_id,
+                false -> false
+            }
+        }
+    }
+}
+
+machine find_definition_before(
+    instructions: @[WordInstruction],
+    deleted: @[bool],
+    register_id: u32,
+    before_index: u64
+) -> u64
+    requires before_index <= instructions.length
+    ensures result <= instructions.length
+    terminates by before_index
+{
+    transition (before_index > 0u64) {
+        false -> instructions.length,
+        true -> {
+            let probe: u64 = before_index - 1u64;
+            let is_deleted: bool = match probe < deleted.length {
+                true -> deleted[probe],
+                false -> false
+            };
+            match !is_deleted && instruction_defines_register(instructions[probe], register_id) {
+                true -> probe,
+                false -> find_definition_before(instructions, deleted, register_id, probe)
+            }
+        }
+    }
+}
+
+machine is_single_def_use(
+    register_id: u32,
+    defs: @[u32],
+    uses: @[u32],
+    pinned: @[bool]
+) -> bool {
+    let idx: u64 = register_id as u64;
+    idx < defs.length && idx < uses.length && idx < pinned.length && defs[idx] == 1u32 && uses[idx] == 1u32 && !pinned[idx]
+}
+
+machine register_stable_in_range(
+    instructions: @[WordInstruction],
+    deleted: @[bool],
+    register_id: u32,
+    start_index: u64,
+    end_index: u64
+) -> bool
+    requires end_index <= instructions.length
+{
+    let def_pos: u64 = find_definition_before(instructions, deleted, register_id, end_index);
+    def_pos == instructions.length || def_pos < start_index
+}
+
+machine range_has_barrier_or_crash(
+    instructions: @[WordInstruction],
+    probe_index: u64,
+    end_index: u64
+) -> bool
+    requires probe_index <= end_index && end_index <= instructions.length
+    terminates by end_index - probe_index
+{
+    transition (probe_index < end_index) {
+        false -> false,
+        true -> {
+            match instructions[probe_index].is_call_barrier_or_crash {
+                true -> true,
+                false -> range_has_barrier_or_crash(instructions, probe_index + 1u64, end_index)
+            }
+        }
+    }
+}
+
+machine position_can_move_to_end(
+    instructions: @[WordInstruction],
+    pos: u32,
+    end_index: u64
+) -> bool
+    requires end_index <= instructions.length
+{
+    match pos == NO_POS {
+        true -> true,
+        false -> {
+            let pos_u64: u64 = pos as u64;
+            match pos_u64 < end_index {
+                false -> true,
+                true -> {
+                    match !instructions[pos_u64].has_work_or_obligation {
+                        true -> true,
+                        false -> !range_has_barrier_or_crash(instructions, pos_u64 + 1u64, end_index)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `WordFolder::can_move`.
+public machine word_fold_can_move(
+    instructions: @[WordInstruction],
+    fold: WordFoldResult,
+    end_index: u64
+) -> bool
+    requires end_index <= instructions.length
+{
+    position_can_move_to_end(instructions, fold.removed_0, end_index) && position_can_move_to_end(instructions, fold.removed_1, end_index) && position_can_move_to_end(
+        instructions,
+        fold.removed_2,
+        end_index
+    )
+}
+
+// 1:1 port of `WordFolder::test`.
+public machine match_word_test_fold(
+    instructions: @[WordInstruction],
+    deleted: @[bool],
+    defs: @[u32],
+    uses: @[u32],
+    pinned: @[bool],
+    end_index: u64
+) -> WordFoldResult
+    requires end_index < instructions.length
+{
+    let cmp: WordInstruction = instructions[end_index];
+    match cmp.kind == INST_COMPARE_I64_ZERO && cmp.operand_count == 1u8 && cmp.is_clean_row {
+        false -> empty_word_fold(),
+        true -> {
+            let tested_reg: u32 = cmp.operand_0;
+            match is_single_def_use(tested_reg, defs, uses, pinned) {
+                false -> empty_word_fold(),
+                true -> {
+                    let prod_pos: u64 = find_definition_before(instructions, deleted, tested_reg, end_index);
+                    match prod_pos < end_index && prod_pos <= 4294967295u64 {
+                        false -> empty_word_fold(),
+                        true -> {
+                            let producer: WordInstruction = instructions[prod_pos];
+                            let is_shifted_and_64: bool = producer.kind == INST_SHIFTED_ALU_I64 && producer.alu_op == ALU_OP_BITWISE_AND && producer.shift_amount < 64u8;
+                            let is_shifted_and_32: bool = producer.kind == INST_SHIFTED_ALU_I32 && producer.alu_op == ALU_OP_BITWISE_AND && producer.shift_amount < 32u8;
+                            match producer.is_clean_row && producer.operand_count == 3u8 && (is_shifted_and_64 || is_shifted_and_32) && register_stable_in_range(
+                                    instructions,
+                                    deleted,
+                                    producer.operand_0,
+                                    prod_pos,
+                                    end_index
+                                ) && register_stable_in_range(instructions, deleted, producer.operand_1, prod_pos, end_index) {
+                                false -> empty_word_fold(),
+                                true ->
+                                    WordFoldResult {
+                                        matched: true,
+                                        fold_kind: match is_shifted_and_32 {
+                                            true -> FOLD_KIND_TEST_SHIFTED_I32,
+                                            false -> FOLD_KIND_TEST_SHIFTED_I64
+                                        },
+                                        alu_op: ALU_OP_BITWISE_AND,
+                                        shift_direction: producer.shift_direction,
+                                        shift_amount: producer.shift_amount,
+                                        lhs_register: producer.operand_0,
+                                        rhs_register: producer.operand_1,
+                                        removed_0: prod_pos as u32,
+                                        removed_1: NO_POS,
+                                        removed_2: NO_POS,
+                                        is_narrow_or_signed: is_shifted_and_32
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ShiftSourceMatch [copy] {
+    matched: bool;
+    raw_register: u32;
+    direction: u8;
+    shift_amount: u8;
+    producer_pos: u64;
+    normalization_pos: u32;
+    normalization_kind: u8;
+}
+
+machine no_shift_source(
+) -> ShiftSourceMatch {
+    ShiftSourceMatch {
+        matched: false,
+        raw_register: 0u32,
+        direction: SHIFT_DIR_NONE,
+        shift_amount: 0u8,
+        producer_pos: 0u64,
+        normalization_pos: NO_POS,
+        normalization_kind: INST_OTHER
+    }
+}
+
+machine resolve_shift_source(
+    instructions: @[WordInstruction],
+    deleted: @[bool],
+    defs: @[u32],
+    uses: @[u32],
+    pinned: @[bool],
+    register_id: u32,
+    before_index: u64
+) -> ShiftSourceMatch
+    requires before_index <= instructions.length
+{
+    match !is_single_def_use(register_id, defs, uses, pinned) {
+        true -> no_shift_source(),
+        false -> {
+            let pos0: u64 = find_definition_before(instructions, deleted, register_id, before_index);
+            match pos0 < before_index && instructions[pos0].is_clean_row && instructions[pos0].operand_count == 2u8 {
+                false -> no_shift_source(),
+                true -> {
+                    let inst0: WordInstruction = instructions[pos0];
+                    let has_norm: bool = (inst0.kind == INST_ZERO_EXTEND_U32 || inst0.kind == INST_SIGN_EXTEND_I32) && pos0 <= 4294967295u64;
+                    let norm_pos: u32 = match has_norm {
+                        true -> pos0 as u32,
+                        false -> NO_POS
+                    };
+                    let norm_kind: u8 = match has_norm {
+                        true -> inst0.kind,
+                        false -> INST_OTHER
+                    };
+                    let shift_pos: u64 = match has_norm {
+                        true ->
+                            match is_single_def_use(inst0.operand_0, defs, uses, pinned) {
+                                true -> find_definition_before(instructions, deleted, inst0.operand_0, pos0),
+                                false -> instructions.length
+                            },
+                        false -> pos0
+                    };
+                    match shift_pos < before_index && instructions[shift_pos].is_clean_row && instructions[shift_pos].operand_count == 2u8 {
+                        false -> no_shift_source(),
+                        true -> {
+                            let shift_inst: WordInstruction = instructions[shift_pos];
+                            let dir: u8 = match shift_inst.kind == INST_EXTRACT_BITS_U64 && shift_inst.extract_width == 32u8 {
+                                true -> SHIFT_DIR_RIGHT_UNSIGNED,
+                                false -> {
+                                    match shift_inst.kind == INST_SHL_IMM && shift_inst.shift_amount < 64u8 {
+                                        true -> SHIFT_DIR_LEFT,
+                                        false -> {
+                                            match shift_inst.kind == INST_SHR_U64_IMM && shift_inst.shift_amount < 64u8 {
+                                                true -> SHIFT_DIR_RIGHT_UNSIGNED,
+                                                false -> {
+                                                    match shift_inst.kind == INST_SHR_I64_IMM && shift_inst.shift_amount < 64u8 {
+                                                        true -> SHIFT_DIR_RIGHT_SIGNED,
+                                                        false -> SHIFT_DIR_NONE
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            match dir == SHIFT_DIR_NONE {
+                                true -> no_shift_source(),
+                                false ->
+                                    ShiftSourceMatch {
+                                        matched: true,
+                                        raw_register: shift_inst.operand_0,
+                                        direction: dir,
+                                        shift_amount: shift_inst.shift_amount,
+                                        producer_pos: shift_pos,
+                                        normalization_pos: norm_pos,
+                                        normalization_kind: norm_kind
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `WordFolder::compare`.
+public machine match_word_compare_fold(
+    instructions: @[WordInstruction],
+    deleted: @[bool],
+    defs: @[u32],
+    uses: @[u32],
+    pinned: @[bool],
+    end_index: u64
+) -> WordFoldResult
+    requires end_index < instructions.length
+{
+    let cmp: WordInstruction = instructions[end_index];
+    match cmp.kind == INST_COMPARE_I64 && cmp.operand_count == 2u8 && cmp.is_clean_row {
+        false -> empty_word_fold(),
+        true -> {
+            let rhs_shift: ShiftSourceMatch = resolve_shift_source(instructions, deleted, defs, uses, pinned, cmp.operand_1, end_index);
+            match rhs_shift.matched && rhs_shift.producer_pos < end_index && rhs_shift.producer_pos <= 4294967295u64 {
+                false -> empty_word_fold(),
+                true -> {
+                    let prod_inst: WordInstruction = instructions[rhs_shift.producer_pos];
+                    let expected_norm: u8 = match rhs_shift.normalization_pos != NO_POS {
+                        true -> rhs_shift.normalization_kind,
+                        false ->
+                            match prod_inst.kind == INST_EXTRACT_BITS_U64 && prod_inst.extract_width == 32u8 {
+                                true -> INST_ZERO_EXTEND_U32,
+                                false -> INST_OTHER
+                            }
+                    };
+                    let lhs_def_pos: u64 = find_definition_before(instructions, deleted, cmp.operand_0, end_index);
+                    let raw_def_pos: u64 = find_definition_before(instructions, deleted, rhs_shift.raw_register, rhs_shift.producer_pos);
+                    let raw_def_kind: u8 = match raw_def_pos < instructions.length {
+                        true -> instructions[raw_def_pos].kind,
+                        false -> INST_OTHER
+                    };
+                    let word_dir: u8 = resolve_word_shift_direction(raw_def_kind, rhs_shift.direction, rhs_shift.shift_amount);
+                    match expected_norm != INST_OTHER && lhs_def_pos < end_index && instructions[lhs_def_pos].kind == expected_norm && word_dir != SHIFT_DIR_NONE
+                            && register_stable_in_range(instructions, deleted, rhs_shift.raw_register, rhs_shift.producer_pos, end_index) {
+                        false -> empty_word_fold(),
+                        true ->
+                            WordFoldResult {
+                                matched: true,
+                                fold_kind: FOLD_KIND_COMPARE_SHIFTED_I32,
+                                alu_op: ALU_OP_NONE,
+                                shift_direction: word_dir,
+                                shift_amount: rhs_shift.shift_amount,
+                                lhs_register: cmp.operand_0,
+                                rhs_register: rhs_shift.raw_register,
+                                removed_0: rhs_shift.producer_pos as u32,
+                                removed_1: rhs_shift.normalization_pos,
+                                removed_2: NO_POS,
+                                is_narrow_or_signed: expected_norm == INST_SIGN_EXTEND_I32
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ring_alu_op_for_kind(
+    inst: WordInstruction
+) -> u8 {
+    match inst.kind == INST_ADD_I64 || inst.kind == INST_ADD_SHIFTED_LEFT_I64 {
+        true -> ALU_OP_ADD,
+        false -> {
+            match inst.kind == INST_SUB_I64 {
+                true -> ALU_OP_SUBTRACT,
+                false -> {
+                    match inst.kind == INST_AND_I64 {
+                        true -> ALU_OP_BITWISE_AND,
+                        false -> {
+                            match inst.kind == INST_OR_I64 {
+                                true -> ALU_OP_BITWISE_OR,
+                                false -> {
+                                    match inst.kind == INST_XOR_I64 {
+                                        true -> ALU_OP_BITWISE_XOR,
+                                        false -> {
+                                            match inst.kind == INST_SHIFTED_ALU_I64 {
+                                                true -> inst.alu_op,
+                                                false -> ALU_OP_NONE
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_word_fold_pair(
+    instructions: @[WordInstruction],
+    deleted: @[bool],
+    defs: @[u32],
+    uses: @[u32],
+    pinned: @[bool],
+    alu_pos: u64,
+    end_index: u64,
+    alu_op: u8,
+    lhs_reg: u32,
+    other_reg: u32,
+    already_fused: bool,
+    fused_dir: u8,
+    fused_shift: u8
+) -> WordFoldResult
+    requires alu_pos < end_index && end_index < instructions.length
+{
+    match alu_pos > 4294967295u64 {
+        true -> empty_word_fold(),
+        false -> {
+            match already_fused {
+                true -> {
+                    let raw_def: u64 = find_definition_before(instructions, deleted, other_reg, alu_pos);
+                    let raw_kind: u8 = match raw_def < instructions.length {
+                        true -> instructions[raw_def].kind,
+                        false -> INST_OTHER
+                    };
+                    let word_dir: u8 = resolve_word_shift_direction(raw_kind, fused_dir, fused_shift);
+                    match word_dir != SHIFT_DIR_NONE && register_stable_in_range(instructions, deleted, other_reg, alu_pos, end_index) && register_stable_in_range(
+                            instructions,
+                            deleted,
+                            lhs_reg,
+                            alu_pos,
+                            end_index
+                        ) {
+                        false -> empty_word_fold(),
+                        true ->
+                            WordFoldResult {
+                                matched: true,
+                                fold_kind: FOLD_KIND_SHIFTED_ALU_I32,
+                                alu_op: alu_op,
+                                shift_direction: word_dir,
+                                shift_amount: fused_shift,
+                                lhs_register: lhs_reg,
+                                rhs_register: other_reg,
+                                removed_0: alu_pos as u32,
+                                removed_1: NO_POS,
+                                removed_2: NO_POS,
+                                is_narrow_or_signed: false
+                            }
+                    }
+                },
+                false -> {
+                    let shift_src: ShiftSourceMatch = resolve_shift_source(instructions, deleted, defs, uses, pinned, other_reg, alu_pos);
+                    match shift_src.matched && shift_src.producer_pos < alu_pos && shift_src.producer_pos <= 4294967295u64 {
+                        false -> empty_word_fold(),
+                        true -> {
+                            let raw_def: u64 = find_definition_before(instructions, deleted, shift_src.raw_register, shift_src.producer_pos);
+                            let raw_kind: u8 = match raw_def < instructions.length {
+                                true -> instructions[raw_def].kind,
+                                false -> INST_OTHER
+                            };
+                            let word_dir: u8 = resolve_word_shift_direction(raw_kind, shift_src.direction, shift_src.shift_amount);
+                            match word_dir != SHIFT_DIR_NONE && register_stable_in_range(
+                                    instructions,
+                                    deleted,
+                                    shift_src.raw_register,
+                                    shift_src.producer_pos,
+                                    end_index
+                                ) && register_stable_in_range(instructions, deleted, lhs_reg, alu_pos, end_index) {
+                                false -> empty_word_fold(),
+                                true ->
+                                    WordFoldResult {
+                                        matched: true,
+                                        fold_kind: FOLD_KIND_SHIFTED_ALU_I32,
+                                        alu_op: alu_op,
+                                        shift_direction: word_dir,
+                                        shift_amount: shift_src.shift_amount,
+                                        lhs_register: lhs_reg,
+                                        rhs_register: shift_src.raw_register,
+                                        removed_0: alu_pos as u32,
+                                        removed_1: shift_src.producer_pos as u32,
+                                        removed_2: shift_src.normalization_pos,
+                                        is_narrow_or_signed: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `WordFolder::fold`.
+public machine match_word_alu_fold(
+    instructions: @[WordInstruction],
+    deleted: @[bool],
+    defs: @[u32],
+    uses: @[u32],
+    pinned: @[bool],
+    end_index: u64
+) -> WordFoldResult
+    requires end_index < instructions.length
+{
+    let end_inst: WordInstruction = instructions[end_index];
+    match end_inst.kind == INST_ZERO_EXTEND_U32 && end_inst.operand_count == 2u8 && end_inst.is_clean_row {
+        false -> empty_word_fold(),
+        true -> {
+            let temp_reg: u32 = end_inst.operand_0;
+            match !is_single_def_use(temp_reg, defs, uses, pinned) {
+                true -> empty_word_fold(),
+                false -> {
+                    let alu_pos: u64 = find_definition_before(instructions, deleted, temp_reg, end_index);
+                    match alu_pos < end_index && instructions[alu_pos].is_clean_row && instructions[alu_pos].operand_count == 3u8 {
+                        false -> empty_word_fold(),
+                        true -> {
+                            let alu_inst: WordInstruction = instructions[alu_pos];
+                            let alu_op: u8 = ring_alu_op_for_kind(alu_inst);
+                            match alu_op == ALU_OP_NONE {
+                                true -> empty_word_fold(),
+                                false -> {
+                                    let already_fused: bool = alu_inst.kind == INST_SHIFTED_ALU_I64 || alu_inst.kind == INST_ADD_SHIFTED_LEFT_I64;
+                                    let fused_dir: u8 = match alu_inst.kind == INST_ADD_SHIFTED_LEFT_I64 {
+                                        true -> SHIFT_DIR_LEFT,
+                                        false -> alu_inst.shift_direction
+                                    };
+                                    let first: WordFoldResult = try_word_fold_pair(
+                                        instructions,
+                                        deleted,
+                                        defs,
+                                        uses,
+                                        pinned,
+                                        alu_pos,
+                                        end_index,
+                                        alu_op,
+                                        alu_inst.operand_0,
+                                        alu_inst.operand_1,
+                                        already_fused,
+                                        fused_dir,
+                                        alu_inst.shift_amount
+                                    );
+                                    match first.matched || already_fused || alu_op == ALU_OP_SUBTRACT || alu_inst.operand_0 == alu_inst.operand_1 {
+                                        true -> first,
+                                        false ->
+                                            try_word_fold_pair(
+                                                instructions,
+                                                deleted,
+                                                defs,
+                                                uses,
+                                                pinned,
+                                                alu_pos,
+                                                end_index,
+                                                alu_op,
+                                                alu_inst.operand_1,
+                                                alu_inst.operand_0,
+                                                false,
+                                                SHIFT_DIR_NONE,
+                                                0u8
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

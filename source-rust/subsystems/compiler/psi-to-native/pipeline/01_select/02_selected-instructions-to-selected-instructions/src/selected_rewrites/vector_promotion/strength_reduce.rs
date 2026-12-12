@@ -2623,7 +2623,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
         .iter()
         .map(|a| a.instruction)
         .collect();
-    mem_inst_ids.sort_unstable();
+    if !mem_inst_ids.is_sorted() {
+        mem_inst_ids.sort_unstable();
+    }
 
     let settlement_positions: Vec<(SelectedBlockId, usize)> = function
         .boundary_settlements
@@ -2641,10 +2643,10 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     let flag_users = cmp_row
         .filter(|_| {
             is_aarch64
-                && function
-                    .blocks
-                    .iter()
-                    .any(|b| b.instructions.iter().any(|i| shifted_flag_consumer(i.kind)))
+                && function.blocks.iter().any(|b| {
+                    b.instructions.len() >= 2
+                        && b.instructions.iter().any(|i| shifted_flag_consumer(i.kind))
+                })
         })
         .map(|row| FlagUsers::new(&function.blocks, &row.implicit_defs));
 
@@ -2694,9 +2696,10 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 };
                 if let Some(fold) = fold
                     && folder.can_move(&fold, k)
-                    && !settlement_positions
-                        .iter()
-                        .any(|&(id, pos)| id == block.id && (fold.first()..=k).contains(&pos))
+                    && (!has_settlements
+                        || !settlement_positions
+                            .iter()
+                            .any(|&(id, pos)| id == block.id && (fold.first()..=k).contains(&pos)))
                 {
                     let (key, row, operands) =
                         if block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32 {
@@ -2729,9 +2732,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     inst.kind = fold.kind;
                     inst.constraint = key;
                     inst.operands = operands;
-                    inst.implicit_defs = row.implicit_defs.clone();
-                    inst.implicit_uses = row.implicit_uses.clone();
-                    inst.clobbers = row.clobbers.clone();
+                    inst.implicit_defs.clone_from(&row.implicit_defs);
+                    inst.implicit_uses.clone_from(&row.implicit_uses);
+                    inst.clobbers.clone_from(&row.clobbers);
                     block_changed = true;
                     any_fused = true;
                     continue;
@@ -2877,9 +2880,9 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                         erow,
                                         &[src_op.virtual_register, dst_op.virtual_register],
                                     );
-                                    dst_inst.implicit_uses = erow.implicit_uses.clone();
-                                    dst_inst.implicit_defs = erow.implicit_defs.clone();
-                                    dst_inst.clobbers = erow.clobbers.clone();
+                                    dst_inst.implicit_uses.clone_from(&erow.implicit_uses);
+                                    dst_inst.implicit_defs.clone_from(&erow.implicit_defs);
+                                    dst_inst.clobbers.clone_from(&erow.clobbers);
                                     merge_provenance_into(&mut dst_inst.provenance, sh_prov);
                                     deleted[sh_pos] = true;
                                     uses[sh_idx] = 0;

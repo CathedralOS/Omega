@@ -5,6 +5,7 @@ use mul_div_model.omg as md;
 use range_and_shift.omg as rs;
 use conditional_select.omg as cs;
 use divisibility.omg as div;
+use shifted_word_and_flags.omg as swf;
 
 public data TestBufs {
     dead_blocks: [u8; 8];
@@ -647,4 +648,360 @@ machine test_word_tst_preserves_observed_nzcv(
     require_true(result.new_len == 3u64 && result.fused_count == 1u64);
     require_true(bufs.insts[0u64].kind == |rs|::IK_TST_SHIFTED_WORD && bufs.insts[0u64].shift == 7u8);
     require_true(bufs.insts[1u64].kind == |rs|::IK_SHIFTED_WORD && bufs.insts[2u64].kind == |rs|::IK_CMP_ZERO);
+}
+
+machine test_flag_users_backward_cfg_and_sparse_fallback(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+{
+    bufs.dead_blocks[0u64] = 0u8;
+    // Intra-block observations stop at first flag write.
+    let effects: [|swf|::FlagInstructionEffect; 3] = [
+        |swf|::FlagInstructionEffect {
+            reads_flags: true,
+            writes_flags: false,
+            condition_class: |swf|::COND_EQUAL
+        },
+        |swf|::FlagInstructionEffect {
+            reads_flags: true,
+            writes_flags: true,
+            condition_class: |swf|::COND_SIGNED_REL
+        },
+        |swf|::FlagInstructionEffect {
+            reads_flags: true,
+            writes_flags: false,
+            condition_class: |swf|::COND_UNSIGNED_REL
+        }
+    ];
+    let obs: |swf|::FlagObservationSummary = |swf|::observe_flag_readers(@effects[..], 0u64);
+    require_true(obs.reader_bits == |swf|::FLAG_READ_SIGNED && !obs.passes_through);
+
+    // 3-block CFG: block 0 (pass-through -> 1) -> block 1 (pass-through -> 2) -> block 2 (reads SIGNED, writes flags).
+    let dense_blocks: [|swf|::FlagBlockSummary; 3] = [
+        |swf|::FlagBlockSummary {
+            block_id: 0u32,
+            local_readers: 0u8,
+            passes_through: true,
+            successor_count: 1u8,
+            successor_0: 1u32,
+            successor_1: 0u32
+        },
+        |swf|::FlagBlockSummary {
+            block_id: 1u32,
+            local_readers: 0u8,
+            passes_through: true,
+            successor_count: 1u8,
+            successor_0: 2u32,
+            successor_1: 0u32
+        },
+        |swf|::FlagBlockSummary {
+            block_id: 2u32,
+            local_readers: |swf|::FLAG_READ_SIGNED,
+            passes_through: false,
+            successor_count: 0u8,
+            successor_0: 0u32,
+            successor_1: 0u32
+        }
+    ];
+    mutable entries: [u8; 3] = [0u8, 0u8, 0u8];
+    |swf|::compute_flag_users(@dense_blocks[..], @mutable entries[..]);
+    require_true(entries[0u64] == |swf|::FLAG_READ_SIGNED);
+    require_true(entries[1u64] == |swf|::FLAG_READ_SIGNED);
+    require_true(entries[2u64] == |swf|::FLAG_READ_SIGNED);
+
+    // Permission checks for narrow/wide test and signed/unsigned compare.
+    require_true(|swf|::flag_users_allows_test(|swf|::FLAG_READ_SIGNED, false));
+    require_true(!|swf|::flag_users_allows_test(|swf|::FLAG_READ_SIGNED, true));
+    require_true(!|swf|::flag_users_allows_test(|swf|::FLAG_READ_UNSIGNED, false));
+    require_true(|swf|::flag_users_allows_compare(|swf|::FLAG_READ_SIGNED, true));
+    require_true(!|swf|::flag_users_allows_compare(|swf|::FLAG_READ_SIGNED, false));
+
+    // Sparse block IDs conservatively fill UNKNOWN.
+    let sparse_blocks: [|swf|::FlagBlockSummary; 2] = [
+        |swf|::FlagBlockSummary {
+            block_id: 0u32,
+            local_readers: 0u8,
+            passes_through: false,
+            successor_count: 0u8,
+            successor_0: 0u32,
+            successor_1: 0u32
+        },
+        |swf|::FlagBlockSummary {
+            block_id: 5u32,
+            local_readers: 0u8,
+            passes_through: false,
+            successor_count: 0u8,
+            successor_0: 0u32,
+            successor_1: 0u32
+        }
+    ];
+    mutable sparse_entries: [u8; 2] = [0u8, 0u8];
+    |swf|::compute_flag_users(@sparse_blocks[..], @mutable sparse_entries[..]);
+    require_true(sparse_entries[0u64] == |swf|::FLAG_READ_UNKNOWN && sparse_entries[1u64] == |swf|::FLAG_READ_UNKNOWN);
+}
+
+machine test_word_folder_alu_compare_test_and_move_guards(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+{
+    bufs.dead_blocks[0u64] = 0u8;
+    // Direction checks for zero/sign-extended 32-bit carriers.
+    require_true(|swf|::resolve_word_shift_direction(|swf|::INST_ZERO_EXTEND_U32, |swf|::SHIFT_DIR_RIGHT_SIGNED, 5u8) == |swf|::SHIFT_DIR_RIGHT_UNSIGNED);
+    require_true(|swf|::resolve_word_shift_direction(|swf|::INST_SIGN_EXTEND_I32, |swf|::SHIFT_DIR_RIGHT_UNSIGNED, 5u8) == |swf|::SHIFT_DIR_RIGHT_SIGNED);
+    require_true(|swf|::resolve_word_shift_direction(|swf|::INST_OTHER, |swf|::SHIFT_DIR_LEFT, 4u8) == |swf|::SHIFT_DIR_LEFT);
+    require_true(|swf|::resolve_word_shift_direction(|swf|::INST_ZERO_EXTEND_U32, |swf|::SHIFT_DIR_LEFT, 32u8) == |swf|::SHIFT_DIR_NONE);
+
+    // Sequence:
+    //   0: r2 = ZeroExtendU32(r1)
+    //   1: r3 = ShiftRightU64Immediate(r2, 4)
+    //   2: r4 = Add(r5, r3)
+    //   3: r6 = ZeroExtendU32(r4)          -> folds to ShiftedAluI32(Add, RightUnsigned, 4, r5, r2)!
+    //   4: r7 = ShiftedAluI32(And, Lsl, 3, r5, r2)
+    //   5: CompareI64Zero(r7)              -> folds to TestShiftedI32(Lsl, 3, r5, r2)!
+    //   6: r8 = SignExtendI32(r1)
+    //   7: r9 = ShiftRightI64Immediate(r8, 2)
+    //   8: r10 = SignExtendI32(r9)
+    //   9: r11 = SignExtendI32(r5)
+    //  10: CompareI64(r11, r10)            -> folds to CompareShiftedI32(RightSigned, 2, r11, r8), signed=true!
+    let insts: [|swf|::WordInstruction; 11] = [
+        |swf|::WordInstruction {
+            kind: |swf|::INST_ZERO_EXTEND_U32,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 1u32,
+            operand_1: 2u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_SHR_U64_IMM,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 4u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 2u32,
+            operand_1: 3u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_ADD_I64,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 3u8,
+            operand_0: 5u32,
+            operand_1: 3u32,
+            operand_2: 4u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_ZERO_EXTEND_U32,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 4u32,
+            operand_1: 6u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_SHIFTED_ALU_I32,
+            alu_op: |swf|::ALU_OP_BITWISE_AND,
+            shift_direction: |swf|::SHIFT_DIR_LEFT,
+            shift_amount: 3u8,
+            extract_width: 0u8,
+            operand_count: 3u8,
+            operand_0: 5u32,
+            operand_1: 2u32,
+            operand_2: 7u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_COMPARE_I64_ZERO,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 1u8,
+            operand_0: 7u32,
+            operand_1: 0u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_SIGN_EXTEND_I32,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 1u32,
+            operand_1: 8u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_SHR_I64_IMM,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 2u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 8u32,
+            operand_1: 9u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: true,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_SIGN_EXTEND_I32,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 9u32,
+            operand_1: 10u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_SIGN_EXTEND_I32,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 5u32,
+            operand_1: 11u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: true
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_COMPARE_I64,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 11u32,
+            operand_1: 10u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        }
+    ];
+    let deleted: [bool; 11] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    let defs: [u32; 16] = [
+        0u32,
+        0u32,
+        1u32,
+        1u32,
+        1u32,
+        0u32,
+        1u32,
+        1u32,
+        1u32,
+        1u32,
+        1u32,
+        1u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    let uses: [u32; 16] = [
+        0u32,
+        2u32,
+        2u32,
+        1u32,
+        1u32,
+        3u32,
+        0u32,
+        1u32,
+        1u32,
+        1u32,
+        1u32,
+        1u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    let pinned: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+
+    let alu_fold: |swf|::WordFoldResult = |swf|::match_word_alu_fold(@insts[..], @deleted[..], @defs[..], @uses[..], @pinned[..], 3u64);
+    require_true(alu_fold.matched && alu_fold.fold_kind == |swf|::FOLD_KIND_SHIFTED_ALU_I32 && alu_fold.alu_op == |swf|::ALU_OP_ADD && alu_fold.shift_direction == |swf|::SHIFT_DIR_RIGHT_UNSIGNED
+        && alu_fold.shift_amount == 4u8 && alu_fold.lhs_register == 5u32 && alu_fold.rhs_register == 2u32);
+    require_true(|swf|::word_fold_can_move(@insts[..], alu_fold, 3u64));
+
+    let tst_fold: |swf|::WordFoldResult = |swf|::match_word_test_fold(@insts[..], @deleted[..], @defs[..], @uses[..], @pinned[..], 5u64);
+    require_true(tst_fold.matched && tst_fold.fold_kind == |swf|::FOLD_KIND_TEST_SHIFTED_I32 && tst_fold.is_narrow_or_signed && tst_fold.shift_amount == 3u8);
+
+    let cmp_fold: |swf|::WordFoldResult = |swf|::match_word_compare_fold(@insts[..], @deleted[..], @defs[..], @uses[..], @pinned[..], 10u64);
+    require_true(cmp_fold.matched && cmp_fold.fold_kind == |swf|::FOLD_KIND_COMPARE_SHIFTED_I32 && cmp_fold.is_narrow_or_signed && cmp_fold.shift_direction == |swf|::SHIFT_DIR_RIGHT_SIGNED
+        && cmp_fold.shift_amount == 2u8 && cmp_fold.lhs_register == 11u32 && cmp_fold.rhs_register == 8u32);
+    // Removed inst 7 carries work/obligation and inst 9 is a barrier/crash -> cannot move!
+    require_true(!|swf|::word_fold_can_move(@insts[..], cmp_fold, 10u64));
 }
