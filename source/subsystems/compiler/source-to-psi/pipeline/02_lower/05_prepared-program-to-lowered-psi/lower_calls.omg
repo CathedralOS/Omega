@@ -1448,7 +1448,9 @@ public machine lower_inline_record_lit_by_did(
             is_sub_call -> |lcac|::lower_acyclic_call(src, prog, mono, ts, vi, base, sub_call_exp, ir),
             is_sub_match -> |lcac|::lower_rec_field_match(src, prog, mono, ts, vi, base, fi.type_id, ir),
             is_sub_at -> |lcst|::lower_borrow_expr(src, prog, ts, vi, base, fi.type_id, ir),
-            is_sub_fld -> |lcac|::lower_field_read_ex_mono(src, prog, mono, ts, vi, base, fi.type_id, false, ir),
+            // A projection has its own type. Only the completed expression,
+            // including an explicit cast, has the destination field's type.
+            is_sub_fld -> |lcac|::lower_field_read_ex_mono(src, prog, mono, ts, vi, base, |psi|::TY_NONE, false, ir),
             _ -> |lcac|::lower_acyclic_val_expr(src, prog, ts, vi, base, fi.type_id, ir)
         };
         let sc_val: |lcor|::ExprResult = match {
@@ -1488,7 +1490,11 @@ public machine lower_inline_record_lit_by_did(
             true -> f_wty,
             _ -> w_ty
         };
-        let dom_ok: bool = val_res.val_id > 0 && !wit_conflict && |psi|::type_domain_mask(prog, val_res.type_id) == |psi|::type_domain_mask(prog, fi.type_id);
+        let projection_ok: bool = !is_sub_fld || |psi|::strip_domains(prog, val_res.type_id) == b_fty_vf;
+        let dom_ok: bool = val_res.val_id > 0 && !wit_conflict && projection_ok && |psi|::type_domain_mask(prog, val_res.type_id) == |psi|::type_domain_mask(
+            prog,
+            fi.type_id
+        );
         let iid: u64 = match dom_ok {
             true -> emit_record_field_value(prog, ir, pid, fi, val_res, f_pos),
             _ -> 0
