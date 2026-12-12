@@ -1,0 +1,8 @@
+use emit_and_component_wrap_test.omg as emit_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_wasm_emit_and_component_wrap" };
+    _ = builder.tests.group::<|emit_tests|::BackendWasmEmitAndComponentWrapTests::run>();
+}

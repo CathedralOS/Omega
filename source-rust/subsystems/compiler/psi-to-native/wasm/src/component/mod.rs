@@ -58,7 +58,7 @@ pub fn emit_component_and_wit(
 
     // Step 1: Partition internal `__omega_cabi_mem` bridge imports from external component imports
     // so ZERO ambient imports ever reach the ComponentImport section!
-    let mut external_core_imports = Vec::new();
+    let mut external_core_imports = Vec::with_capacity(core_imports.len());
     let mut cabi_mem_imports: Vec<(String, String, FuncType)> = Vec::new();
     for imp in core_imports {
         if imp.module == OMEGA_CABI_MEM_MODULE {
@@ -90,10 +90,10 @@ pub fn emit_component_and_wit(
         .collect();
 
     let total_shim_slots = mem_slot_indices.len() + cabi_mem_imports.len();
-    let mut shim_sigs: Vec<FuncType> = mem_slot_indices
-        .iter()
-        .map(|&idx| planned[idx].core_sig.clone())
-        .collect();
+    let mut shim_sigs: Vec<FuncType> = Vec::with_capacity(total_shim_slots);
+    for &idx in &mem_slot_indices {
+        shim_sigs.push(planned[idx].core_sig.clone());
+    }
     for (_, _, sig) in &cabi_mem_imports {
         shim_sigs.push(sig.clone());
     }
@@ -460,8 +460,8 @@ fn record_deps_satisfied(ty: &WitType, defined: &FlatMap<String, u32>) -> bool {
 fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
     let k = sigs.len() as u64;
     let mut types = Vec::<FuncType>::new();
-    let mut functions = Vec::<DefinedFunction>::new();
-    let mut exports = Vec::<Export>::new();
+    let mut functions = Vec::<DefinedFunction>::with_capacity(sigs.len());
+    let mut exports = Vec::<Export>::with_capacity(sigs.len() + 1);
 
     exports.push(Export {
         name: "$imports".to_owned(),
@@ -470,13 +470,7 @@ fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
     });
 
     for (shim_i, sig) in sigs.iter().enumerate() {
-        let type_idx = if let Some(pos) = types.iter().position(|t| t == sig) {
-            pos as u32
-        } else {
-            let pos = types.len() as u32;
-            types.push(sig.clone());
-            pos
-        };
+        let type_idx = crate::wasm::lower::imports_exports::intern_type_ref(&mut types, sig);
         let mut body = Vec::with_capacity(sig.params.len() + 3);
         for p_idx in 0..sig.params.len() {
             body.push(Instruction::LocalGet(p_idx as u32));
@@ -529,8 +523,8 @@ fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
 fn build_fixup_core_module(sigs: &[FuncType]) -> Vec<u8> {
     let k = sigs.len() as u64;
     let mut types = Vec::<FuncType>::new();
-    let mut imports = Vec::<Import>::new();
-    let mut func_indices = Vec::<u32>::new();
+    let mut imports = Vec::<Import>::with_capacity(sigs.len() + 1);
+    let mut func_indices = Vec::<u32>::with_capacity(sigs.len());
 
     imports.push(Import {
         module: "mod".to_owned(),
@@ -547,13 +541,7 @@ fn build_fixup_core_module(sigs: &[FuncType]) -> Vec<u8> {
     });
 
     for (shim_i, sig) in sigs.iter().enumerate() {
-        let type_idx = if let Some(pos) = types.iter().position(|t| t == sig) {
-            pos as u32
-        } else {
-            let pos = types.len() as u32;
-            types.push(sig.clone());
-            pos
-        };
+        let type_idx = crate::wasm::lower::imports_exports::intern_type_ref(&mut types, sig);
         imports.push(Import {
             module: "mod".to_owned(),
             name: format!("f{shim_i}"),
@@ -702,4 +690,30 @@ fn build_cabi_mem_core_module() -> Result<Vec<u8>, String> {
         custom_sections: Vec::new(),
     };
     Ok(module.encode())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internal_shim_fixup_and_cabi_mem_modules_encode_valid_wasm_headers() {
+        let sigs = vec![
+            FuncType {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            },
+            FuncType {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            },
+        ];
+        let shim = build_shim_core_module(&sigs);
+        let fixup = build_fixup_core_module(&sigs);
+        let cabi_mem = build_cabi_mem_core_module().expect("cabi_mem core module");
+        for bytes in [&shim, &fixup, &cabi_mem] {
+            assert!(bytes.len() >= 8);
+            assert_eq!(&bytes[..8], b"\0asm\x01\x00\x00\x00");
+        }
+    }
 }

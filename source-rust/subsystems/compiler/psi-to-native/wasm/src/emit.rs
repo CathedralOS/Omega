@@ -77,9 +77,10 @@ pub fn emit_wasm_module(
     )?;
 
     let imported_count = import_plan.imports.len() as u32;
-    let mut exports = Vec::new();
+    let foreign_exports = collect_foreign_exports(request.image_request);
+    let mut exports = Vec::with_capacity(foreign_exports.len() + 3);
     let mut exported_names = crate::wasm::id_table::FlatSet::new();
-    let mut exported_symbols = Vec::new();
+    let mut exported_symbols = Vec::with_capacity(foreign_exports.len() + 2);
 
     exports.push(Export {
         name: "memory".to_string(),
@@ -89,7 +90,6 @@ pub fn emit_wasm_module(
     exported_names.insert("memory".to_string());
 
     // 3. Emit foreign exports (`ForeignExport::WasmExport` / `SharedLibrary` exports).
-    let foreign_exports = collect_foreign_exports(request.image_request);
     let is_component_target = request.target_profile == TargetProfile::Wasm32WasiP2;
     for spec in &foreign_exports {
         if let Some(meta) = fn_metas.get(&spec.machine_id)
@@ -389,8 +389,12 @@ pub fn emit_wasm_module(
                 ));
             }
         }
-        allowed_component_imports.sort_unstable();
-        allowed_component_imports.dedup();
+        if allowed_component_imports.len() > 1 {
+            if !allowed_component_imports.is_sorted() {
+                allowed_component_imports.sort_unstable();
+            }
+            allowed_component_imports.dedup();
+        }
         let comp_contract = crate::wasm::validate::ComponentValidationContract {
             expect_memory64: is_memory64,
             expected_core_imports: import_plan.expected_imports.clone(),
@@ -518,7 +522,13 @@ fn emit_entry_call_with_materialized_params(
         init_extent_base: bool,
     }
 
-    let mut slots: Vec<MaterializedSlot> = Vec::new();
+    let trailing_param_count = entry_meta
+        .sig
+        .params
+        .len()
+        .saturating_sub(scalar_count + struct_types.len());
+    let mut slots: Vec<MaterializedSlot> =
+        Vec::with_capacity(struct_types.len() + trailing_param_count);
     let mut cursor = 0u64;
     for &structural_type in struct_types {
         let layout = layouts.get(structural_type);
@@ -608,13 +618,7 @@ fn emit_entry_call_with_materialized_params(
 
     for (param_idx, param_ty) in entry_meta.sig.params.iter().enumerate() {
         if param_idx < scalar_count {
-            match param_ty {
-                ValType::I32 => body.push(Instruction::I32Const(0)),
-                ValType::I64 => body.push(Instruction::I64Const(0)),
-                ValType::F32 => body.push(Instruction::F32Const(0)),
-                ValType::F64 => body.push(Instruction::F64Const(0)),
-                _ => body.push(Instruction::I32Const(0)),
-            }
+            body.push(zero_value_instruction(*param_ty));
         } else if let Some(frame_idx) = frame_local
             && let Some(slot) = slots.get(param_idx - scalar_count)
         {
@@ -629,13 +633,7 @@ fn emit_entry_call_with_materialized_params(
                 }
             }
         } else {
-            match param_ty {
-                ValType::I32 => body.push(Instruction::I32Const(0)),
-                ValType::I64 => body.push(Instruction::I64Const(0)),
-                ValType::F32 => body.push(Instruction::F32Const(0)),
-                ValType::F64 => body.push(Instruction::F64Const(0)),
-                _ => body.push(Instruction::I32Const(0)),
-            }
+            body.push(zero_value_instruction(*param_ty));
         }
     }
 
@@ -651,6 +649,16 @@ fn emit_entry_call_with_materialized_params(
             body.push(Instruction::I32Add);
         }
         body.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
+    }
+}
+
+fn zero_value_instruction(param_ty: ValType) -> Instruction {
+    match param_ty {
+        ValType::I32 => Instruction::I32Const(0),
+        ValType::I64 => Instruction::I64Const(0),
+        ValType::F32 => Instruction::F32Const(0),
+        ValType::F64 => Instruction::F64Const(0),
+        _ => Instruction::I32Const(0),
     }
 }
 

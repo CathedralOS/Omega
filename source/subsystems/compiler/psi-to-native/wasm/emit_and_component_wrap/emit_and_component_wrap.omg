@@ -1,0 +1,501 @@
+/*
+psi-to-native/wasm/emit_and_component_wrap/emit_and_component_wrap.omg:
+1:1 Omega port of top-level Wasm emission orchestration & Wasm Component Model
+wrapping policies from:
+- `source-rust/subsystems/compiler/psi-to-native/wasm/src/emit.rs`
+- `source-rust/subsystems/compiler/psi-to-native/wasm/src/component/mod.rs`
+
+Covers entry wrapper synthesis policy, materialized entry parameter & `Extent`
+stack-frame layout, indirect call table sizing, component import/shim slot
+partitioning, and topological WIT record ordering with cycle refusal.
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const NULL_GUARD_END: u64 = 1024u64;
+public const MAX_MATERIALIZED_SLOTS: u64 = 16u64;
+public const MAX_WIT_RECORDS: u64 = 16u64;
+
+public const ENTRY_WRAPPER_NONE: u64 = 0u64;
+public const ENTRY_WRAPPER_COMPONENT_RUN: u64 = 1u64;
+public const ENTRY_WRAPPER_START_WITH_PROC_EXIT: u64 = 2u64;
+public const ENTRY_WRAPPER_START_TRAP_NONZERO: u64 = 3u64;
+public const ENTRY_WRAPPER_START_VOID: u64 = 4u64;
+
+public const LOWERING_SCALAR_FUNC: u64 = 0u64;
+public const LOWERING_RESOURCE_DROP: u64 = 1u64;
+public const LOWERING_MEMORY_FUNC: u64 = 2u64;
+public const LOWERING_CABI_MEM_BRIDGE: u64 = 3u64;
+
+public const TOPO_OK: u64 = 0u64;
+public const TOPO_ERR_CYCLE: u64 = 1u64;
+
+public data StructuralParamLayoutSpec [copy] {
+    size_bytes: u64;
+    align_bytes: u64;
+    field_count: u64;
+    first_field_offset: u64;
+    first_field_is_address: bool;
+    second_field_offset: u64;
+    second_field_size: u64;
+}
+
+public data MaterializedSlotRow [copy] {
+    offset_bytes: u64;
+    size_bytes: u64;
+    init_extent_base: bool;
+}
+
+public data MaterializedEntryFrame [copy] {
+    slots: [MaterializedSlotRow; 16];
+    slot_count: u64;
+    frame_bytes: u64;
+}
+
+public data IndirectCallTablePlan [copy] {
+    emitted: bool;
+    table_length: u64;
+    first_populated_slot: u64;
+}
+
+public data ComponentImportPartition [copy] {
+    external_direct_count: u64;
+    external_memory_shim_count: u64;
+    cabi_mem_bridge_count: u64;
+    total_shim_slots: u64;
+    needs_shim_and_fixup_modules: bool;
+}
+
+public data WitRecordNode [copy] {
+    record_id: u64;
+    dependency_count: u64;
+    dependency_ids: [u64; 4];
+}
+
+public data WitRecordTopoResult [copy] {
+    status: u64;
+    emitted_count: u64;
+    emitted_order: [u64; 16];
+}
+
+public machine align_up_8(
+    value: u64
+) -> u64
+    reaches none
+    requires value <= 1000000000u64
+{
+    let rem: u64 = value % 8u64;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (8u64 - rem)
+    }
+}
+
+public machine align_up_16(
+    value: u64
+) -> u64
+    reaches none
+    requires value <= 1000000000u64
+{
+    let rem: u64 = value % 16u64;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (16u64 - rem)
+    }
+}
+
+public machine align_up_bounded(
+    value: u64,
+    alignment: u64
+) -> u64
+    reaches none
+    requires value <= 1000000000u64
+    requires alignment >= 1u64 && alignment <= 4096u64
+{
+    let rem: u64 = value % alignment;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (alignment - rem)
+    }
+}
+
+public machine decide_entry_wrapper_policy(
+    is_foreign_shared_library: bool,
+    has_entry_machine: bool,
+    is_component_target: bool,
+    entry_has_result: bool,
+    has_proc_exit_import: bool
+) -> u64
+    reaches none
+{
+    match is_foreign_shared_library || !has_entry_machine {
+        true -> ENTRY_WRAPPER_NONE,
+        false ->
+            match is_component_target {
+                true -> ENTRY_WRAPPER_COMPONENT_RUN,
+                false ->
+                    match !entry_has_result {
+                        true -> ENTRY_WRAPPER_START_VOID,
+                        false ->
+                            match has_proc_exit_import {
+                                true -> ENTRY_WRAPPER_START_WITH_PROC_EXIT,
+                                false -> ENTRY_WRAPPER_START_TRAP_NONZERO
+                            }
+                    }
+            }
+    }
+}
+
+public machine plan_indirect_call_table(
+    table_entry_count: u64
+) -> IndirectCallTablePlan
+    reaches none
+    requires table_entry_count <= 1000000u64
+{
+    match table_entry_count == 0u64 {
+        true -> IndirectCallTablePlan {
+                emitted: false,
+                table_length: 0u64,
+                first_populated_slot: 0u64
+            },
+        false -> IndirectCallTablePlan {
+                emitted: true,
+                table_length: table_entry_count + 1u64,
+                first_populated_slot: 1u64
+            }
+    }
+}
+
+public machine plan_materialized_entry_slots(
+    struct_params: @[StructuralParamLayoutSpec],
+    trailing_addr_param_count: u64,
+    sret_size_bytes: u64,
+    output: @mutable MaterializedEntryFrame
+)
+    reaches none
+    requires trailing_addr_param_count <= 8u64
+    requires sret_size_bytes <= 1000000u64
+{
+    output.slot_count = 0u64;
+    mutable cursor: u64 = 0u64;
+    walk_struct_params(struct_params, 0u64, @mutable cursor, output);
+    walk_trailing_sret(trailing_addr_param_count, sret_size_bytes, 0u64, @mutable cursor, output);
+    let bounded_cursor: u64 = match cursor <= 1000000000u64 {
+        true -> cursor,
+        false -> 1000000000u64
+    };
+    output.frame_bytes = align_up_16(bounded_cursor);
+
+    machine walk_struct_params(
+        params: @[StructuralParamLayoutSpec],
+        param_index: u64,
+        cursor_ref: @mutable u64,
+        frame: @mutable MaterializedEntryFrame
+    )
+        reaches none
+        requires param_index <= params.length
+        terminates by params.length - param_index
+    {
+        match param_index < params.length {
+            false -> {
+            },
+            true -> {
+                let spec: StructuralParamLayoutSpec = params[param_index];
+                let clamped_align: u64 = match spec.align_bytes < 8u64 {
+                    true -> 8u64,
+                    false ->
+                        match spec.align_bytes <= 4096u64 {
+                            true -> spec.align_bytes,
+                            false -> 4096u64
+                        }
+                };
+                let clamped_size: u64 = match spec.size_bytes < 8u64 {
+                    true -> 8u64,
+                    false ->
+                        match spec.size_bytes <= 1000000u64 {
+                            true -> spec.size_bytes,
+                            false -> 1000000u64
+                        }
+                };
+                let aligned_size: u64 = align_up_8(clamped_size);
+                let cur_bounded: u64 = match $cursor_ref <= 500000000u64 {
+                    true -> $cursor_ref,
+                    false -> 500000000u64
+                };
+                let slot_offset: u64 = align_up_bounded(cur_bounded, clamped_align);
+                let safe_offset: u64 = match slot_offset <= 600000000u64 {
+                    true -> slot_offset,
+                    false -> 600000000u64
+                };
+                let safe_size: u64 = match aligned_size <= 2000000u64 {
+                    true -> aligned_size,
+                    false -> 2000000u64
+                };
+                let is_extent: bool = spec.field_count == 2u64 && spec.first_field_offset == 0u64 && spec.first_field_is_address && spec.second_field_offset == 8u64
+                    && spec.second_field_size == 8u64;
+                let write_index: u64 = frame.slot_count;
+                match write_index < MAX_MATERIALIZED_SLOTS {
+                    true -> {
+                        frame.slots[write_index] = MaterializedSlotRow {
+                            offset_bytes: safe_offset,
+                            size_bytes: safe_size,
+                            init_extent_base: is_extent
+                        };
+                        frame.slot_count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                $cursor_ref = safe_offset + safe_size;
+                walk_struct_params(params, param_index + 1u64, cursor_ref, frame)
+            }
+        }
+    }
+
+    machine walk_trailing_sret(
+        trailing_count: u64,
+        raw_sret_size: u64,
+        trailing_index: u64,
+        cursor_ref: @mutable u64,
+        frame: @mutable MaterializedEntryFrame
+    )
+        reaches none
+        requires trailing_count <= 8u64
+        requires raw_sret_size <= 1000000u64
+        requires trailing_index <= trailing_count
+        terminates by trailing_count - trailing_index
+    {
+        match trailing_index < trailing_count {
+            false -> {
+            },
+            true -> {
+                let cur_bounded: u64 = match $cursor_ref <= 500000000u64 {
+                    true -> $cursor_ref,
+                    false -> 500000000u64
+                };
+                let slot_offset: u64 = align_up_8(cur_bounded);
+                let base_size: u64 = match raw_sret_size < 8u64 {
+                    true -> 8u64,
+                    false -> raw_sret_size
+                };
+                let aligned_size: u64 = align_up_8(base_size);
+                let safe_offset: u64 = match slot_offset <= 600000000u64 {
+                    true -> slot_offset,
+                    false -> 600000000u64
+                };
+                let safe_size: u64 = match aligned_size <= 2000000u64 {
+                    true -> aligned_size,
+                    false -> 2000000u64
+                };
+                let write_index: u64 = frame.slot_count;
+                match write_index < MAX_MATERIALIZED_SLOTS {
+                    true -> {
+                        frame.slots[write_index] = MaterializedSlotRow {
+                            offset_bytes: safe_offset,
+                            size_bytes: safe_size,
+                            init_extent_base: false
+                        };
+                        frame.slot_count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                $cursor_ref = safe_offset + safe_size;
+                walk_trailing_sret(trailing_count, raw_sret_size, trailing_index + 1u64, cursor_ref, frame)
+            }
+        }
+    }
+}
+
+public machine partition_component_core_imports(
+    import_kinds: @[u64]
+) -> ComponentImportPartition
+    reaches none
+    requires import_kinds.length <= 1000000u64
+{
+    walk_kinds(import_kinds, 0u64, 0u64, 0u64, 0u64)
+
+    machine walk_kinds(
+        kinds: @[u64],
+        kind_index: u64,
+        direct_count: u64,
+        memory_shim_count: u64,
+        cabi_bridge_count: u64
+    ) -> ComponentImportPartition
+        reaches none
+        requires kinds.length <= 1000000u64
+        requires kind_index <= kinds.length
+        requires direct_count <= kind_index
+        requires memory_shim_count <= kind_index
+        requires cabi_bridge_count <= kind_index
+        terminates by kinds.length - kind_index
+    {
+        match kind_index < kinds.length {
+            false -> {
+                let total_shims: u64 = memory_shim_count + cabi_bridge_count;
+                ComponentImportPartition {
+                    external_direct_count: direct_count,
+                    external_memory_shim_count: memory_shim_count,
+                    cabi_mem_bridge_count: cabi_bridge_count,
+                    total_shim_slots: total_shims,
+                    needs_shim_and_fixup_modules: total_shims > 0u64
+                }
+            },
+            true -> {
+                let kind: u64 = kinds[kind_index];
+                match kind == LOWERING_CABI_MEM_BRIDGE {
+                    true -> walk_kinds(kinds, kind_index + 1u64, direct_count, memory_shim_count, cabi_bridge_count + 1u64),
+                    false ->
+                        match kind == LOWERING_MEMORY_FUNC {
+                            true -> walk_kinds(kinds, kind_index + 1u64, direct_count, memory_shim_count + 1u64, cabi_bridge_count),
+                            false -> walk_kinds(kinds, kind_index + 1u64, direct_count + 1u64, memory_shim_count, cabi_bridge_count)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine toposort_wit_records(
+    records: @[WitRecordNode],
+    output: @mutable WitRecordTopoResult
+)
+    reaches none
+{
+    let total: u64 = match records.length <= MAX_WIT_RECORDS {
+        true -> records.length,
+        false -> MAX_WIT_RECORDS
+    };
+    output.status = TOPO_OK;
+    output.emitted_count = 0u64;
+    run_rounds(records, total, output, total);
+
+    machine is_emitted(
+        result: @WitRecordTopoResult,
+        bounded_emitted: u64,
+        target_id: u64,
+        cursor: u64
+    ) -> bool
+        reaches none
+        requires bounded_emitted <= MAX_WIT_RECORDS
+        requires cursor <= bounded_emitted
+        terminates by bounded_emitted - cursor
+    {
+        match cursor < bounded_emitted {
+            false -> false,
+            true ->
+                match result.emitted_order[cursor] == target_id {
+                    true -> true,
+                    false -> is_emitted(result, bounded_emitted, target_id, cursor + 1u64)
+                }
+        }
+    }
+
+    machine all_deps_emitted(
+        dep_ids: @[u64; 4],
+        dep_count: u64,
+        dep_index: u64,
+        result: @WitRecordTopoResult,
+        bounded_emitted: u64
+    ) -> bool
+        reaches none
+        requires dep_count <= 4u64
+        requires dep_index <= dep_count
+        requires bounded_emitted <= MAX_WIT_RECORDS
+        terminates by dep_count - dep_index
+    {
+        match dep_index < dep_count {
+            false -> true,
+            true ->
+                match is_emitted(result, bounded_emitted, dep_ids[dep_index], 0u64) {
+                    false -> false,
+                    true -> all_deps_emitted(dep_ids, dep_count, dep_index + 1u64, result, bounded_emitted)
+                }
+        }
+    }
+
+    machine scan_one_round(
+        rows: @[WitRecordNode],
+        total_count: u64,
+        row_index: u64,
+        result: @mutable WitRecordTopoResult,
+        progressed_ref: @mutable bool
+    )
+        reaches none
+        requires total_count <= rows.length
+        requires total_count <= MAX_WIT_RECORDS
+        requires row_index <= total_count
+        terminates by total_count - row_index
+    {
+        match row_index < total_count {
+            false -> {
+            },
+            true -> {
+                let row: WitRecordNode = rows[row_index];
+                let bounded_emitted: u64 = match result.emitted_count <= MAX_WIT_RECORDS {
+                    true -> result.emitted_count,
+                    false -> MAX_WIT_RECORDS
+                };
+                match !is_emitted(result, bounded_emitted, row.record_id, 0u64) {
+                    true -> {
+                        let dep_count: u64 = match row.dependency_count <= 4u64 {
+                            true -> row.dependency_count,
+                            false -> 4u64
+                        };
+                        match all_deps_emitted(@row.dependency_ids, dep_count, 0u64, result, bounded_emitted) {
+                            true -> {
+                                match bounded_emitted < MAX_WIT_RECORDS {
+                                    true -> {
+                                        result.emitted_order[bounded_emitted] = row.record_id;
+                                        result.emitted_count = bounded_emitted + 1u64;
+                                        $progressed_ref = true;
+                                    },
+                                    false -> {
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                scan_one_round(rows, total_count, row_index + 1u64, result, progressed_ref)
+            }
+        }
+    }
+
+    machine run_rounds(
+        rows: @[WitRecordNode],
+        total_count: u64,
+        result: @mutable WitRecordTopoResult,
+        remaining_rounds: u64
+    )
+        reaches none
+        requires total_count <= rows.length
+        requires total_count <= MAX_WIT_RECORDS
+        terminates by remaining_rounds
+    {
+        match result.emitted_count >= total_count {
+            true -> {
+            },
+            false ->
+                match remaining_rounds == 0u64 {
+                    true -> {
+                        result.status = TOPO_ERR_CYCLE;
+                    },
+                    false -> {
+                        mutable progressed: bool = false;
+                        scan_one_round(rows, total_count, 0u64, result, @mutable progressed);
+                        match !progressed {
+                            true -> {
+                                result.status = TOPO_ERR_CYCLE;
+                            },
+                            false -> run_rounds(rows, total_count, result, remaining_rounds - 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
