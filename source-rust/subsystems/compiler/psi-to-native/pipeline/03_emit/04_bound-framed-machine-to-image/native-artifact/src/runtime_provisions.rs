@@ -157,6 +157,9 @@ impl<A> TerminalRuntimeProvisions<A> {
             );
         }
         for (receipt, component) in receipts.iter().zip(&self.components) {
+            if Arc::ptr_eq(receipt.product(), component) {
+                continue;
+            }
             if receipt.product().locator() != component.locator()
                 || receipt.product().selection() != component.selection()
                 || receipt.product().application() != component.application()
@@ -273,13 +276,13 @@ fn validate_component_imports(
     host: &[TerminalRuntimeHostProvision],
     components: &[Arc<crate::NativeComponentProduct>],
 ) -> Result<(), &'static str> {
+    let object_psi = object.psi();
     for import in &object.object().layout.normalized_imports {
         let NormalizedImportLocator::Component(locator) = &import.locator else {
             continue;
         };
         let mut products = components.iter().filter(|product| {
-            product.locator() == locator
-                && product.selection().receiver().semantic() == object.psi()
+            product.locator() == locator && product.selection().receiver().semantic() == object_psi
         });
         if products.next().is_none() || products.next().is_some() {
             return Err(

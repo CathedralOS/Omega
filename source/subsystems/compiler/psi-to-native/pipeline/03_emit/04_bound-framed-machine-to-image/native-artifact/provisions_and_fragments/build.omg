@@ -1,0 +1,8 @@
+use provisions_and_fragments_test.omg as paftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_artifact_provisions_and_fragments" };
+    _ = builder.tests.group::<|paftest|::ProvisionsAndFragmentsTests::run>();
+}

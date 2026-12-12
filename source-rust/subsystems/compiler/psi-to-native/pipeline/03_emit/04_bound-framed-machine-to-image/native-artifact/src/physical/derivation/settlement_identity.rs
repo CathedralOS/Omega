@@ -95,12 +95,13 @@ pub(crate) fn admitted_provider_boundary_trait_settlement_identity(
     let mut digest = DomainDigestEncoder::new(b"omega.d41-boundary-trait-settlement.blake3.v7\0");
     digest.raw(&occurrence.identity().bytes());
     digest.bytes(requirement_identity.as_bytes());
+    let mut scratch = Vec::with_capacity(64);
     match selected_supply {
         crate::physical::NativeSelectedSupply::FixedActivation(binding) => {
             digest.byte(2);
-            let mut bytes = Vec::new();
-            binding.encode(&mut bytes);
-            digest.bytes(&bytes);
+            binding.encode(&mut scratch);
+            digest.bytes(&scratch);
+            scratch.clear();
         }
         crate::physical::NativeSelectedSupply::ProviderPlan(plan) => {
             digest.byte(0);
@@ -113,9 +114,8 @@ pub(crate) fn admitted_provider_boundary_trait_settlement_identity(
     }
     hash_target(&mut digest, target);
     digest.byte(2);
-    let mut execution_bytes = Vec::new();
-    target_vocabulary::encode_external_execution(&mut execution_bytes, execution);
-    digest.raw(&execution_bytes);
+    target_vocabulary::encode_external_execution(&mut scratch, execution);
+    digest.raw(&scratch);
     if let Some(contribution) = hash_normalized_foreign_mechanism(&mut digest, mechanism) {
         digest.raw(&contribution.commitment().as_bytes());
     }
