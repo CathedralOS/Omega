@@ -1,0 +1,191 @@
+use source_evaluated_bindings.omg as seb;
+
+public trait SourceEvaluatedBindingsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+machine make_valid_input(
+) -> |seb|::PrepareInput
+    reaches none
+{
+    mutable inp: |seb|::PrepareInput;
+    inp.same_stack_admission_ok = true;
+
+    // 10 sorted demanded requirements (exercises binary-search path len > 8!)
+    inp.demanded[0] = 10;
+    inp.demanded[1] = 20;
+    inp.demanded[2] = 30;
+    inp.demanded[3] = 40;
+    inp.demanded[4] = 50;
+    inp.demanded[5] = 60;
+    inp.demanded[6] = 70;
+    inp.demanded[7] = 80;
+    inp.demanded[8] = 90;
+    inp.demanded[9] = 100;
+    inp.demanded_count = 10;
+
+    // Identities present for 30 and 10
+    inp.identities[0] = 30;
+    inp.identities[1] = 10;
+    inp.identity_count = 2;
+
+    // Plan rows: import 30 (default 256 KiB stack), import 10 (authored 4096B stack), syscall 50 (0 stack), undemanded import 999
+    inp.plan_rows[0] = |seb|::PlanRow {
+        plan_report_fingerprint: 3000,
+        plan_commitment: 3001,
+        requirement_id: 30,
+        binding_kind: |seb|::BIND_IMPORT,
+        locator_digest: 3002,
+        syscall_number: 0,
+        admitted_same_stack_bytes: 0
+    };
+    inp.plan_rows[1] = |seb|::PlanRow {
+        plan_report_fingerprint: 1000,
+        plan_commitment: 1001,
+        requirement_id: 10,
+        binding_kind: |seb|::BIND_IMPORT,
+        locator_digest: 1002,
+        syscall_number: 0,
+        admitted_same_stack_bytes: 4096
+    };
+    inp.plan_rows[2] = |seb|::PlanRow {
+        plan_report_fingerprint: 5000,
+        plan_commitment: 5001,
+        requirement_id: 50,
+        binding_kind: |seb|::BIND_SYSCALL,
+        locator_digest: 0,
+        syscall_number: 60,
+        admitted_same_stack_bytes: 0
+    };
+    inp.plan_rows[3] = |seb|::PlanRow {
+        plan_report_fingerprint: 9000,
+        plan_commitment: 9001,
+        requirement_id: 999,
+        binding_kind: |seb|::BIND_IMPORT,
+        locator_digest: 9002,
+        syscall_number: 0,
+        admitted_same_stack_bytes: 0
+    };
+    inp.plan_row_count = 4;
+    inp
+}
+
+public machine test_derived_and_syscalls()
+    satisfies SourceEvaluatedBindingsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Empty fast path
+    mutable empty: |seb|::PrepareInput;
+    let r_empty: |seb|::PrepareResult = |seb|::prepare_source_evaluated_bindings(@empty);
+    require_true(r_empty.status == |seb|::SEB_OK && r_empty.settlement_count == 0);
+
+    // 2. Derived imports (authored 4096B replaces 256 KiB reserve, 0 gets 256 KiB) + syscall (0 stack)
+    let valid: |seb|::PrepareInput = make_valid_input();
+    let r_ok: |seb|::PrepareResult = |seb|::prepare_source_evaluated_bindings(@valid);
+    require_true(r_ok.status == |seb|::SEB_OK && !r_ok.used_supplied && r_ok.settlement_count == 3);
+    // exact_plans sorted: 10 then 30, followed by syscall 50
+    require_true(r_ok.settlements[0].requirement_id == 10 && r_ok.settlements[0].same_stack_bytes == 4096 && r_ok.settlements[0].realization_kind == |seb|::REAL_FOREIGN);
+    require_true(r_ok.settlements[1].requirement_id == 30 && r_ok.settlements[1].same_stack_bytes == |seb|::SAME_STACK_BYTES && r_ok.settlements[1].realization_kind == |seb|::REAL_FOREIGN);
+    require_true(r_ok.settlements[2].requirement_id == 50 && r_ok.settlements[2].same_stack_bytes == 0 && r_ok.settlements[2].realization_kind == |seb|::REAL_SYSCALL);
+
+    // 3. Legacy vtable binding refused
+    mutable legacy: |seb|::PrepareInput = make_valid_input();
+    legacy.plan_rows[0].binding_kind = |seb|::BIND_LEGACY_VTABLE;
+    require_true(|seb|::prepare_source_evaluated_bindings(@legacy).status == |seb|::SEB_ERR_LEGACY_TABLE_BINDING);
+
+    // 4. Duplicate import plan for same demanded requirement refused
+    mutable dup_imp: |seb|::PrepareInput = make_valid_input();
+    dup_imp.plan_rows[4] = dup_imp.plan_rows[0];
+    dup_imp.plan_row_count = 5;
+    require_true(|seb|::prepare_source_evaluated_bindings(@dup_imp).status == |seb|::SEB_ERR_DUPLICATE_IMPORT_PLAN);
+
+    // 5. Missing identity table entry & same-stack admission refusal
+    mutable no_id: |seb|::PrepareInput = make_valid_input();
+    no_id.identity_count = 1;
+    require_true(|seb|::prepare_source_evaluated_bindings(@no_id).status == |seb|::SEB_ERR_ABSENT_IDENTITY);
+
+    mutable bad_ss: |seb|::PrepareInput = make_valid_input();
+    bad_ss.same_stack_admission_ok = false;
+    require_true(|seb|::prepare_source_evaluated_bindings(@bad_ss).status == |seb|::SEB_ERR_SAME_STACK_REFUSED);
+
+    // 6. Ambiguous syscall (2 selected rows for requirement 50) refused
+    mutable ambig_sys: |seb|::PrepareInput = make_valid_input();
+    ambig_sys.plan_rows[4] = ambig_sys.plan_rows[2];
+    ambig_sys.plan_row_count = 5;
+    require_true(|seb|::prepare_source_evaluated_bindings(@ambig_sys).status == |seb|::SEB_ERR_SYSCALL_AMBIGUOUS);
+}
+
+public machine test_supplied_rejoin()
+    satisfies SourceEvaluatedBindingsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. Complete supplied roster rejoins demanded imports + appends syscalls
+    mutable sup_ok: |seb|::PrepareInput = make_valid_input();
+    sup_ok.supplied[0] = |seb|::SuppliedSettlement {
+        requirement_id: 30,
+        provider_plan_report_identity: 3000,
+        same_stack_bytes: 8192
+    };
+    sup_ok.supplied[1] = |seb|::SuppliedSettlement {
+        requirement_id: 10,
+        provider_plan_report_identity: 1000,
+        same_stack_bytes: 4096
+    };
+    sup_ok.supplied_count = 2;
+    let r_sup: |seb|::PrepareResult = |seb|::prepare_source_evaluated_bindings(@sup_ok);
+    require_true(r_sup.status == |seb|::SEB_OK && r_sup.used_supplied && r_sup.settlement_count == 3);
+    require_true(r_sup.settlements[0].requirement_id == 30 && r_sup.settlements[0].same_stack_bytes == 8192);
+    require_true(r_sup.settlements[1].requirement_id == 10 && r_sup.settlements[1].same_stack_bytes == 4096);
+    require_true(r_sup.settlements[2].requirement_id == 50 && r_sup.settlements[2].realization_kind == |seb|::REAL_SYSCALL);
+
+    // 2. Supplied requirement not in demanded imports refused
+    mutable extra_sup: |seb|::PrepareInput = sup_ok;
+    extra_sup.supplied[2] = |seb|::SuppliedSettlement {
+        requirement_id: 777,
+        provider_plan_report_identity: 7000,
+        same_stack_bytes: 4096
+    };
+    extra_sup.supplied_count = 3;
+    require_true(|seb|::prepare_source_evaluated_bindings(@extra_sup).status == |seb|::SEB_ERR_SUPPLIED_NOT_DEMANDED);
+
+    // 3. Duplicate supplied settlement refused
+    mutable dup_sup: |seb|::PrepareInput = sup_ok;
+    dup_sup.supplied[1] = dup_sup.supplied[0];
+    require_true(|seb|::prepare_source_evaluated_bindings(@dup_sup).status == |seb|::SEB_ERR_SUPPLIED_DUPLICATE);
+
+    // 4. Provider-plan report coordinate mismatch refused
+    mutable bad_fp: |seb|::PrepareInput = sup_ok;
+    bad_fp.supplied[0].provider_plan_report_identity = 9999;
+    require_true(|seb|::prepare_source_evaluated_bindings(@bad_fp).status == |seb|::SEB_ERR_SUPPLIED_REPORT_MISMATCH);
+
+    // 5. Missing demanded import in supplied roster refused
+    mutable miss_sup: |seb|::PrepareInput = sup_ok;
+    miss_sup.supplied_count = 1;
+    require_true(|seb|::prepare_source_evaluated_bindings(@miss_sup).status == |seb|::SEB_ERR_SUPPLIED_MISSING_DEMANDED);
+}
