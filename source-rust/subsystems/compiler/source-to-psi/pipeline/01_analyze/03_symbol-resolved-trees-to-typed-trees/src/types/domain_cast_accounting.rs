@@ -544,6 +544,9 @@ fn domain_label(
     definition: &crate::source_state::domain::DomainDefinition,
 ) -> String {
     let name = definition.name.as_str();
+    if !name.contains("::") {
+        return name.to_owned();
+    }
     name.strip_prefix(
         program
             .display_type_reference(definition.target_type)
@@ -1218,39 +1221,59 @@ fn account_run(
             .find(|entry| entry.atoms.iter().any(|(named, _, _)| *named == atom))
             .map(|entry| entry.entry.kind)
     };
+    let mut has_add = false;
+    let mut has_remove = false;
+    for entry in &named {
+        match entry.entry.kind {
+            CastEntryKind::Add => has_add = true,
+            CastEntryKind::Remove => has_remove = true,
+            CastEntryKind::Keep => {}
+        }
+        if has_add && has_remove {
+            break;
+        }
+    }
     // Only an addition implicitly accounts for its ancestors. An explicitly
     // named ancestor keeps its written position, in either order.
-    let mut inherited: Vec<(ExpressionHandle, Spelled)> = Vec::new();
-    for entry in &named {
-        if entry.entry.kind == CastEntryKind::Remove {
-            continue;
-        }
-        for (atom, label, _) in &entry.atoms {
-            for parent in ancestors(program, carrier, *atom)? {
-                match kind_of(parent.0) {
-                    Some(CastEntryKind::Remove) => {
-                        return Err(refuse(
-                            program,
-                            entry.handle,
-                            format!(
-                                "domain cast would leave `{label}` without its parent `{}`",
-                                parent.1,
-                            ),
-                        )
-                        .into());
+    let mut inherited: Vec<(ExpressionHandle, Option<Spelled>)> = Vec::new();
+    if has_add || has_remove {
+        for entry in &named {
+            if entry.entry.kind == CastEntryKind::Remove {
+                continue;
+            }
+            for (atom, label, _) in &entry.atoms {
+                for parent in ancestors(program, carrier, *atom)? {
+                    match kind_of(parent.0) {
+                        Some(CastEntryKind::Remove) => {
+                            return Err(refuse(
+                                program,
+                                entry.handle,
+                                format!(
+                                    "domain cast would leave `{label}` without its parent `{}`",
+                                    parent.1,
+                                ),
+                            )
+                            .into());
+                        }
+                        None if entry.entry.kind == CastEntryKind::Add
+                            && !inherited.iter().any(|(_, member)| {
+                                member.as_ref().is_some_and(|m| m.0 == parent.0)
+                            }) =>
+                        {
+                            inherited.push((entry.handle, Some(parent)));
+                        }
+                        _ => {}
                     }
-                    None if entry.entry.kind == CastEntryKind::Add
-                        && !inherited.iter().any(|(_, member)| member.0 == parent.0) =>
-                    {
-                        inherited.push((entry.handle, parent));
-                    }
-                    _ => {}
                 }
             }
         }
     }
     for (atom, label, _) in &members {
-        if kind_of(*atom).is_none() && !inherited.iter().any(|(_, member)| member.0 == *atom) {
+        if kind_of(*atom).is_none()
+            && !inherited
+                .iter()
+                .any(|(_, member)| member.as_ref().is_some_and(|m| m.0 == *atom))
+        {
             let operand_display = program.display_type_reference_with_constraints(operand_type);
             return Err(refuse(
                 program,
@@ -1287,17 +1310,24 @@ fn account_run(
     }
     // Intermediate entries carry the exact set accounted for so far.
     // Only the whole simultaneous run needs a closed refinement chain.
-    let initial_atoms: Vec<Atom> = members.iter().map(|(atom, _, _)| *atom).collect();
+    let initial_atoms: Vec<Atom> = if has_add {
+        members.iter().map(|(atom, _, _)| *atom).collect()
+    } else {
+        Vec::new()
+    };
     let mut running = members;
     let mut first_before = TypeReferenceHandle::invalid();
     let mut last_after = TypeReferenceHandle::invalid();
     let mut removed_domains = Vec::new();
+    let mut entry_handles = Vec::with_capacity(named.len());
+    let mut adds_trapping_policy = false;
     let mut current_inner = if named.is_empty() {
         TypeReferenceHandle::invalid()
     } else {
         spell(source, program, carrier, &running)?
     };
-    for (position, entry) in named.iter().enumerate() {
+    for (position, entry) in named.into_iter().enumerate() {
+        entry_handles.push(entry.handle);
         let before = current_inner;
         let after = match entry.entry.kind {
             CastEntryKind::Keep => before,
@@ -1332,10 +1362,21 @@ fn account_run(
                 spell(source, program, carrier, &running)?
             }
             CastEntryKind::Add => {
-                running.extend(entry.atoms.iter().cloned());
-                for (_, parent) in inherited.iter().filter(|(site, _)| *site == entry.handle) {
-                    if !running.iter().any(|member| member.0 == parent.0) {
-                        running.push(parent.clone());
+                if !adds_trapping_policy
+                    && entry
+                        .atoms
+                        .iter()
+                        .any(|(atom, _, _)| *atom == Atom::Policy(ArithmeticDomain::Trapping))
+                {
+                    adds_trapping_policy = true;
+                }
+                running.extend(entry.atoms);
+                for (site, parent) in &mut inherited {
+                    if *site == entry.handle
+                        && let Some(parent) = parent.take()
+                        && !running.iter().any(|member| member.0 == parent.0)
+                    {
+                        running.push(parent);
                     }
                 }
                 spell(source, program, carrier, &running)?
@@ -1371,7 +1412,12 @@ fn account_run(
                     );
                     rewrap_constraints(source, program, occurrence, &outer_constraints)
                 };
-                (lent(before)?, lent(after)?)
+                let wrapped_before = if position == 0 || entry.entry.kind == CastEntryKind::Add {
+                    lent(before)?
+                } else {
+                    TypeReferenceHandle::invalid()
+                };
+                (wrapped_before, lent(after)?)
             }
             None => (before, after),
         };
@@ -1403,39 +1449,34 @@ fn account_run(
         }
     }
     let mut added_domains = Vec::new();
-    for (atom, _, node) in &running {
-        if let Atom::Declared(symbol, semantic_id) = *atom
-            && !initial_atoms.contains(atom)
-            && !added_domains.iter().any(
-                |existing: &crate::source_state::expression::ResolvedDomainEntry| {
-                    existing.symbol == symbol && existing.semantic_id == semantic_id
-                },
-            )
-        {
-            let arguments = if let Some(TypeConstraintNode::Domain(domain)) = node
-                && !domain.arguments.is_empty()
+    if has_add {
+        for (atom, _, node) in &running {
+            if let Atom::Declared(symbol, semantic_id) = *atom
+                && !initial_atoms.contains(atom)
+                && !added_domains.iter().any(
+                    |existing: &crate::source_state::expression::ResolvedDomainEntry| {
+                        existing.symbol == symbol && existing.semantic_id == semantic_id
+                    },
+                )
             {
-                program
-                    .type_reference_table
-                    .insert_type_reference_handles(domain.arguments.iter().copied())
-            } else {
-                arena::HandleSpan::empty()
-            };
-            added_domains.push(crate::source_state::expression::ResolvedDomainEntry {
-                symbol,
-                semantic_id,
-                arguments,
-                entry: outermost,
-            });
+                let arguments = if let Some(TypeConstraintNode::Domain(domain)) = node
+                    && !domain.arguments.is_empty()
+                {
+                    program
+                        .type_reference_table
+                        .insert_type_reference_handles(domain.arguments.iter().copied())
+                } else {
+                    arena::HandleSpan::empty()
+                };
+                added_domains.push(crate::source_state::expression::ResolvedDomainEntry {
+                    symbol,
+                    semantic_id,
+                    arguments,
+                    entry: outermost,
+                });
+            }
         }
     }
-    let adds_trapping_policy = named.iter().any(|entry| {
-        entry.entry.kind == CastEntryKind::Add
-            && entry
-                .atoms
-                .iter()
-                .any(|(atom, _, _)| *atom == Atom::Policy(ArithmeticDomain::Trapping))
-    });
     program.expression_table.set_resolved_domain_cast(
         outermost,
         crate::source_state::expression::ResolvedDomainCast {
@@ -1445,7 +1486,7 @@ fn account_run(
             slice_element,
             added_domains,
             removed_domains,
-            entry_handles: named.iter().map(|entry| entry.handle).collect(),
+            entry_handles,
             adds_trapping_policy,
         },
     );
@@ -1496,7 +1537,7 @@ fn rewrap_constraints(
     }
     let span = program
         .type_reference_table
-        .insert_constraints(constraints.to_vec());
+        .insert_constraints(constraints.iter().cloned());
     let constrained = program
         .type_reference_table
         .insert(TypeReferenceNode::Constrained {
