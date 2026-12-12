@@ -115,7 +115,9 @@ pub(crate) fn publish_write_frames(
         // Stable sort + dedup preserves the first matching contract update for
         // any duplicate `(semantic_declaration, old_contract)` key.
         if contract_updates.len() > 1 {
-            contract_updates.sort_by_key(|(key, _)| *key);
+            if !contract_updates.is_sorted_by_key(|(key, _)| *key) {
+                contract_updates.sort_by_key(|(key, _)| *key);
+            }
             contract_updates.dedup_by_key(|(key, _)| *key);
         }
         let lookup = |identity: terminal_psi::TerminalIdentityIndex, old: [u8; 32]| {
@@ -307,16 +309,18 @@ pub(crate) fn publish_write_frames(
                     &generic_decl.termination,
                     &portable,
                     |service| {
-                        module
-                            .interfaces
-                            .services
-                            .binary_search_by_key(&service, |row| row.id)
+                        let services = &module.interfaces.services;
+                        let row = usize::try_from(service.get() - 1)
                             .ok()
-                            .and_then(|pos| {
-                                module
-                                    .identities
-                                    .text(module.interfaces.services[pos].identity)
-                            })
+                            .and_then(|pos| services.get(pos))
+                            .filter(|row| row.id == service)
+                            .or_else(|| {
+                                services
+                                    .binary_search_by_key(&service, |row| row.id)
+                                    .ok()
+                                    .map(|pos| &services[pos])
+                            })?;
+                        module.identities.text(row.identity)
                     },
                 )
                 .map_err(|detail| {
@@ -611,17 +615,31 @@ impl Lowering<'_> {
                 && package_witnesses.is_empty() =>
             {
                 let mut supplied = Vec::with_capacity(fields.len());
-                let mut ordered: Vec<_> = fields.iter().collect();
-                ordered.sort_unstable_by_key(|(position, _)| *position);
-                for (index, (position, operand)) in ordered.into_iter().enumerate() {
-                    if *position != index {
-                        return Err(unsupported());
+                if fields
+                    .iter()
+                    .enumerate()
+                    .all(|(index, (position, _))| *position == index)
+                {
+                    for (position, operand) in fields {
+                        let field = declared.get(*position).ok_or_else(unsupported)?;
+                        supplied.push(ProofTermField {
+                            field_identity: field.identity.clone(),
+                            term: self.aggregate_proof(operand, field.value_type)?,
+                        });
                     }
-                    let field = declared.get(*position).ok_or_else(unsupported)?;
-                    supplied.push(ProofTermField {
-                        field_identity: field.identity.clone(),
-                        term: self.aggregate_proof(operand, field.value_type)?,
-                    });
+                } else {
+                    let mut ordered: Vec<_> = fields.iter().collect();
+                    ordered.sort_unstable_by_key(|(position, _)| *position);
+                    for (index, (position, operand)) in ordered.into_iter().enumerate() {
+                        if *position != index {
+                            return Err(unsupported());
+                        }
+                        let field = declared.get(*position).ok_or_else(unsupported)?;
+                        supplied.push(ProofTermField {
+                            field_identity: field.identity.clone(),
+                            term: self.aggregate_proof(operand, field.value_type)?,
+                        });
+                    }
                 }
                 Ok(ProofTerm::Construction {
                     type_identity,
@@ -1018,7 +1036,7 @@ impl Lowering<'_> {
         if relevant.next().is_some() || erased.next().is_some() {
             return Err(self.internal("extra call actuals in postcondition substitution"));
         }
-        if bindings.len() > 1 {
+        if bindings.len() > 1 && !bindings.is_sorted_by_key(|(id, _)| *id) {
             bindings.sort_unstable_by_key(|(id, _)| *id);
         }
         Ok(terminal_semantics::inhabitation::predicates_are_false_with(

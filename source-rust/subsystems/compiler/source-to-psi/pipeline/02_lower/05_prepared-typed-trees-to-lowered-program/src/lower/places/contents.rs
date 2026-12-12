@@ -972,6 +972,9 @@ impl Lowering<'_> {
     /// Demand each element path read beneath one structural formal beneath
     /// every other formal of the same type.
     fn name_elements_beneath_formals(&mut self) -> Checked<()> {
+        if !self.demanded_contents.iter().any(Option::is_some) {
+            return Ok(());
+        }
         let mut formals: Vec<(StructuralTypeId, PlaceId)> = self
             .roots
             .iter()
@@ -984,7 +987,12 @@ impl Lowering<'_> {
             })
             .map(|(root, (_, record))| (*record, root))
             .collect();
-        formals.sort_unstable();
+        if formals.len() <= 1 {
+            return Ok(());
+        }
+        if !formals.is_sorted() {
+            formals.sort_unstable();
+        }
         let mut elements = ElementDemands::default();
         for slot in 0..self.demanded_contents.len() {
             let Some(scalar_type) = self.demanded_contents[slot] else {
@@ -1038,109 +1046,133 @@ impl Lowering<'_> {
         &mut self,
         machine: &TerminalMachine,
     ) -> Checked<()> {
-        let mut call_operations: Vec<_> = machine
-            .blocks
-            .iter()
-            .flat_map(|block| &block.operations)
-            .filter(|operation| {
-                operation.kind.declared_invocation().is_some()
-                    || operation.kind.callable_invocation().is_some()
-            })
-            .map(|operation| operation.id)
-            .collect();
-        call_operations.sort_unstable();
-        let mut overwrites: Vec<_> = self
-            .writes
-            .iter()
-            .filter_map(|write| {
-                let (Content::Overwritten, ProgramPoint::AfterOperation(call)) =
-                    (write.content, write.at)
-                else {
-                    return None;
-                };
-                call_operations
-                    .binary_search(&call)
-                    .is_ok()
-                    .then_some((write.place, call))
-            })
-            .collect();
-        overwrites.sort_unstable();
-        for slot in 0..self.demanded_contents.len() {
-            let Some(scalar_type) = self.demanded_contents[slot] else {
-                continue;
-            };
-            let leaf = ExactPlaceId::new(slot as u64 + 1)
-                .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
-            let (named_entry, calls) = snapshot_boundaries_in(
-                machine,
-                &self.tables.places,
-                &self.tables.values,
-                |root| self.roots.get(root).map(|(kind, _)| *kind),
-                leaf,
-                &overwrites,
-                |detail| self.internal(detail),
-            )?;
-            if named_entry {
-                self.value(
-                    scalar_type,
-                    ValueOrigin::StorageContent {
-                        place: leaf,
-                        after: None,
-                    },
-                );
+        let has_contents = self.demanded_contents.iter().any(Option::is_some);
+        let has_cases = self.demanded_cases.iter().any(Option::is_some);
+        if !has_contents && !has_cases {
+            return Ok(());
+        }
+        let overwrites: Vec<_> = if self.writes.is_empty() {
+            Vec::new()
+        } else {
+            let mut call_operations: Vec<_> = machine
+                .blocks
+                .iter()
+                .flat_map(|block| &block.operations)
+                .filter(|operation| {
+                    operation.kind.declared_invocation().is_some()
+                        || operation.kind.callable_invocation().is_some()
+                })
+                .map(|operation| operation.id)
+                .collect();
+            if call_operations.is_empty() {
+                Vec::new()
+            } else {
+                if call_operations.len() > 1 && !call_operations.is_sorted() {
+                    call_operations.sort_unstable();
+                }
+                let mut overwrites: Vec<_> = self
+                    .writes
+                    .iter()
+                    .filter_map(|write| {
+                        let (Content::Overwritten, ProgramPoint::AfterOperation(call)) =
+                            (write.content, write.at)
+                        else {
+                            return None;
+                        };
+                        call_operations
+                            .binary_search(&call)
+                            .is_ok()
+                            .then_some((write.place, call))
+                    })
+                    .collect();
+                if overwrites.len() > 1 && !overwrites.is_sorted() {
+                    overwrites.sort_unstable();
+                }
+                overwrites
             }
-            for call in calls {
-                self.value(
-                    scalar_type,
-                    ValueOrigin::StorageContent {
-                        place: leaf,
-                        after: Some(call),
-                    },
-                );
+        };
+        if has_contents {
+            for slot in 0..self.demanded_contents.len() {
+                let Some(scalar_type) = self.demanded_contents[slot] else {
+                    continue;
+                };
+                let leaf = ExactPlaceId::new(slot as u64 + 1)
+                    .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
+                let (named_entry, calls) = snapshot_boundaries_in(
+                    machine,
+                    &self.tables.places,
+                    &self.tables.values,
+                    |root| self.roots.get(root).map(|(kind, _)| *kind),
+                    leaf,
+                    &overwrites,
+                    |detail| self.internal(detail),
+                )?;
+                if named_entry {
+                    self.value(
+                        scalar_type,
+                        ValueOrigin::StorageContent {
+                            place: leaf,
+                            after: None,
+                        },
+                    );
+                }
+                for call in calls {
+                    self.value(
+                        scalar_type,
+                        ValueOrigin::StorageContent {
+                            place: leaf,
+                            after: Some(call),
+                        },
+                    );
+                }
             }
         }
         // A sum's case is named at the same boundaries as a leaf's contents,
         // one Boolean per declared case, in place, boundary and case order.
-        for slot in 0..self.demanded_cases.len() {
-            let Some(sum_type) = self.demanded_cases[slot] else {
-                continue;
-            };
-            let sum = ExactPlaceId::new(slot as u64 + 1)
-                .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
-            let (named_entry, calls) = snapshot_boundaries_in(
-                machine,
-                &self.tables.places,
-                &self.tables.values,
-                |root| self.roots.get(root).map(|(kind, _)| *kind),
-                sum,
-                &overwrites,
-                |detail| self.internal(detail),
-            )?;
-            let mut cases: Vec<_> = self
-                .record_type(sum_type)?
-                .cases()
-                .iter()
-                .map(|case| case.id)
-                .collect();
-            cases.sort_unstable();
-            // A block formal is bound anew on each arrival, and the checker
-            // names no case of it yet: only an invocation formal's entry.
-            let (root, _) = self.lineage(sum)?;
-            let invocation_formal = matches!(
-                self.roots.get(root),
-                Some((StructuralPlaceKind::Parameter { .. }, _))
-            );
-            let entry = (named_entry && invocation_formal).then_some(None);
-            for after in entry.into_iter().chain(calls.into_iter().map(Some)) {
-                for &case in &cases {
-                    self.value(
-                        ScalarType::Boolean,
-                        ValueOrigin::StorageCase {
-                            place: sum,
-                            case,
-                            after,
-                        },
-                    );
+        if has_cases {
+            for slot in 0..self.demanded_cases.len() {
+                let Some(sum_type) = self.demanded_cases[slot] else {
+                    continue;
+                };
+                let sum = ExactPlaceId::new(slot as u64 + 1)
+                    .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
+                let (named_entry, calls) = snapshot_boundaries_in(
+                    machine,
+                    &self.tables.places,
+                    &self.tables.values,
+                    |root| self.roots.get(root).map(|(kind, _)| *kind),
+                    sum,
+                    &overwrites,
+                    |detail| self.internal(detail),
+                )?;
+                let mut cases: Vec<_> = self
+                    .record_type(sum_type)?
+                    .cases()
+                    .iter()
+                    .map(|case| case.id)
+                    .collect();
+                if cases.len() > 1 && !cases.is_sorted() {
+                    cases.sort_unstable();
+                }
+                // A block formal is bound anew on each arrival, and the checker
+                // names no case of it yet: only an invocation formal's entry.
+                let (root, _) = self.lineage(sum)?;
+                let invocation_formal = matches!(
+                    self.roots.get(root),
+                    Some((StructuralPlaceKind::Parameter { .. }, _))
+                );
+                let entry = (named_entry && invocation_formal).then_some(None);
+                for after in entry.into_iter().chain(calls.into_iter().map(Some)) {
+                    for &case in &cases {
+                        self.value(
+                            ScalarType::Boolean,
+                            ValueOrigin::StorageCase {
+                                place: sum,
+                                case,
+                                after,
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -1158,6 +1190,12 @@ fn find_type(
     types: &[StructuralTypeDeclaration],
     id: StructuralTypeId,
 ) -> Option<&StructuralTypeDeclaration> {
+    if let Some(index) = usize::try_from(id.get() - 1).ok()
+        && let Some(ty) = types.get(index)
+        && ty.id == id
+    {
+        return Some(ty);
+    }
     types
         .binary_search_by_key(&id, |ty| ty.id)
         .ok()
@@ -1543,7 +1581,12 @@ fn snapshot_boundaries_in(
         }
         _ => false,
     };
-    calls.sort_unstable();
+    if calls.len() <= 1 {
+        return Ok((named_entry, calls));
+    }
+    if !calls.is_sorted() {
+        calls.sort_unstable();
+    }
     // Overlapping exclusive arguments have no unique snapshot owner. Keep
     // them unnamed so the loan checker reports the source conflict; a
     // forged name is independently refused.
@@ -1783,7 +1826,9 @@ pub(crate) fn append_resolved_storage_contents(
             }
         }
     }
-    overwrites.sort_unstable();
+    if overwrites.len() > 1 && !overwrites.is_sorted() {
+        overwrites.sort_unstable();
+    }
 
     // Rebuild the StorageContent + StorageCase tail in exact canonical order.
     let keep = tail_start.unwrap_or(tables.values.len());

@@ -1800,7 +1800,9 @@ impl<'a> Lowering<'a> {
             }
         }
         // Sort arrivals by `EdgeId` because Terminal Psi orders invariant arrivals that way.
-        arrivals.sort_unstable_by_key(|(edge, _, _)| *edge);
+        if arrivals.len() > 1 && !arrivals.is_sorted_by_key(|(edge, _, _)| *edge) {
+            arrivals.sort_unstable_by_key(|(edge, _, _)| *edge);
+        }
         for (edge, target, source) in arrivals {
             let obligation = self.obligation(
                 ObligationKind::ArrivalInvariant { edge },
@@ -1924,7 +1926,10 @@ impl<'a> Lowering<'a> {
                 Ok(StructuralPlaceDeclaration { id, kind })
             })
             .collect::<Checked<Vec<_>>>()?;
-        self.call_formations.sort_unstable_by_key(|row| row.site);
+        if self.call_formations.len() > 1 && !self.call_formations.is_sorted_by_key(|row| row.site)
+        {
+            self.call_formations.sort_unstable_by_key(|row| row.site);
+        }
         let mut machine = TerminalMachine {
             assembly_target_requirement: self.assembly_target_requirement,
             id: self.id,
@@ -2073,12 +2078,17 @@ impl ErasedFieldIndexTable {
         key: (PlaceId, semantic_vocabulary::StructuralFieldId),
         term: semantic_vocabulary::ScalarTerm,
     ) {
-        match self
-            .entries
-            .binary_search_by_key(&key, |(existing, _)| *existing)
-        {
-            Ok(index) => self.entries[index].1 = term,
-            Err(index) => self.entries.insert(index, (key, term)),
+        match self.entries.last_mut() {
+            None => self.entries.push((key, term)),
+            Some((last_key, _)) if key > *last_key => self.entries.push((key, term)),
+            Some((last_key, last_term)) if key == *last_key => *last_term = term,
+            Some(_) => match self
+                .entries
+                .binary_search_by_key(&key, |(existing, _)| *existing)
+            {
+                Ok(index) => self.entries[index].1 = term,
+                Err(index) => self.entries.insert(index, (key, term)),
+            },
         }
     }
 }
