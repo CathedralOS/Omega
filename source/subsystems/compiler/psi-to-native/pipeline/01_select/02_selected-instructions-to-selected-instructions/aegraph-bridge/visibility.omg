@@ -1,0 +1,266 @@
+// Expand the AEGraph at a consumer region without giving the scheduler
+// ownership of intervening loads, addresses, or immediate bitwise operations.
+// Mirrors `src/aegraph/visibility.rs` 1:1.
+
+public const NONE_VREG: u32 = 4294967295u32;
+
+// Producer instruction kinds eligible for tail folding (total scalar ops only).
+public const PROD_OTHER: u8 = 0u8;
+public const PROD_COPY_I64: u8 = 1u8;
+public const PROD_MATERIALIZE_I64: u8 = 2u8;
+public const PROD_SHL_IMM: u8 = 3u8;
+public const PROD_SHR_U_IMM: u8 = 4u8;
+public const PROD_SHR_S_IMM: u8 = 5u8;
+public const PROD_AND_MASK: u8 = 6u8;
+public const PROD_ZEXT_U8: u8 = 7u8;
+public const PROD_ZEXT_U16: u8 = 8u8;
+public const PROD_ZEXT_U32: u8 = 9u8;
+public const PROD_WRAPPING_MUL_I64: u8 = 10u8;
+public const PROD_WRAPPING_ADD_I64: u8 = 11u8;
+public const PROD_WRAPPING_SUB_I64: u8 = 12u8;
+
+// Intervening separator kinds safe to look across.
+public const SEP_OTHER: u8 = 0u8;
+public const SEP_LOAD8: u8 = 1u8;
+public const SEP_LOAD16: u8 = 2u8;
+public const SEP_LOAD32: u8 = 3u8;
+public const SEP_LOAD64: u8 = 4u8;
+public const SEP_LOAD8_FRAME: u8 = 5u8;
+public const SEP_LOAD16_FRAME: u8 = 6u8;
+public const SEP_LOAD32_FRAME: u8 = 7u8;
+public const SEP_LOAD64_FRAME: u8 = 8u8;
+public const SEP_LOAD_INDEXED: u8 = 9u8;
+public const SEP_ADDRESS_OFFSET: u8 = 10u8;
+public const SEP_FRAME_ADDRESS: u8 = 11u8;
+public const SEP_AND_IMM: u8 = 12u8;
+public const SEP_OR_IMM: u8 = 13u8;
+public const SEP_XOR_IMM: u8 = 14u8;
+
+public data VisibilityInst [copy] {
+    id: u32;
+    producer_kind: u8;
+    separator_kind: u8;
+    use0: u32;
+    use1: u32;
+    use2: u32;
+    has_dst: bool;
+    dst: u32;
+    has_implicit_uses: bool;
+    has_implicit_defs: bool;
+    has_provenance_edges: bool;
+    has_operand_constraints: bool;
+    has_protected_foreign_op: bool;
+    clobber_mask: u64;
+}
+
+public data FoldableTailResult [copy] {
+    found: bool;
+    position: u64;
+}
+
+public machine is_foldable_producer_kind(
+    kind: u8
+) -> bool {
+    kind >= PROD_COPY_I64 && kind <= PROD_WRAPPING_SUB_I64
+}
+
+public machine is_safe_separator_kind(
+    kind: u8
+) -> bool {
+    kind >= SEP_LOAD8 && kind <= SEP_XOR_IMM
+}
+
+machine vreg_single_def_not_edge_arg(
+    vreg: u32,
+    definitions: @[u32],
+    edge_arguments: @[u8]
+) -> bool {
+    match vreg == NONE_VREG {
+        true -> true,
+        _ -> {
+            let idx: u64 = vreg as u64;
+            transition idx < definitions.length && idx < edge_arguments.length {
+                true -> {
+                    definitions[idx] == 1u32 && edge_arguments[idx] == 0u8
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine is_edge_arg(
+    vreg: u32,
+    edge_arguments: @[u8]
+) -> bool {
+    match vreg == NONE_VREG {
+        true -> false,
+        _ -> {
+            let idx: u64 = vreg as u64;
+            transition idx < edge_arguments.length {
+                true -> {
+                    edge_arguments[idx] != 0u8
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine count_vreg_in_inst(
+    inst: VisibilityInst,
+    target: u32
+) -> u64 {
+    let c0: u64 = match inst.use0 != NONE_VREG && inst.use0 == target {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let c1: u64 = match inst.use1 != NONE_VREG && inst.use1 == target {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    let c2: u64 = match inst.use2 != NONE_VREG && inst.use2 == target {
+        true -> 1u64,
+        _ -> 0u64
+    };
+    c0 + c1 + c2
+}
+
+machine count_uses_in_consumers(
+    consumers: @[VisibilityInst],
+    target: u32,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= consumers.length
+    terminates by consumers.length - idx
+{
+    transition idx < consumers.length {
+        true -> {
+            let add: u64 = count_vreg_in_inst(consumers[idx], target);
+            match acc > 18446744073709551615u64 - add {
+                true -> 18446744073709551615u64,
+                _ -> count_uses_in_consumers(consumers, target, idx + 1u64, acc + add)
+            }
+        },
+        _ -> acc
+    }
+}
+
+machine inst_mentions_vreg(
+    inst: VisibilityInst,
+    target: u32
+) -> bool {
+    (inst.use0 != NONE_VREG && inst.use0 == target) || (inst.use1 != NONE_VREG && inst.use1 == target) || (inst.use2 != NONE_VREG && inst.use2 == target)
+        || (inst.has_dst && inst.dst == target)
+}
+
+machine check_separators_loop(
+    gap: @[VisibilityInst],
+    result_vreg: u32,
+    edge_arguments: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= gap.length
+    terminates by gap.length - idx
+{
+    transition idx < gap.length {
+        true -> {
+            let sep: VisibilityInst = gap[idx];
+            let writes_edge_arg: bool = sep.has_dst && is_edge_arg(sep.dst, edge_arguments);
+            let bad: bool = !is_safe_separator_kind(sep.separator_kind) || sep.has_implicit_uses || sep.has_implicit_defs || sep.has_provenance_edges
+                || sep.has_operand_constraints || sep.has_protected_foreign_op || inst_mentions_vreg(sep, result_vreg) || writes_edge_arg;
+            match bad {
+                true -> false,
+                _ -> check_separators_loop(gap, result_vreg, edge_arguments, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine inst_matches_prefix(
+    a: VisibilityInst,
+    b: VisibilityInst
+) -> bool {
+    a.id == b.id && a.producer_kind == b.producer_kind && a.has_dst == b.has_dst && a.dst == b.dst
+}
+
+machine check_output_prefix(
+    has_output: bool,
+    output_prefix: @[VisibilityInst],
+    gap_len: u64,
+    producer: VisibilityInst
+) -> bool {
+    match !has_output {
+        true -> true,
+        _ ->
+            match gap_len < 18446744073709551615u64 && output_prefix.length >= gap_len + 1u64 {
+                true -> {
+                    let tail: u64 = output_prefix.length - (gap_len + 1u64);
+                    inst_matches_prefix(output_prefix[tail], producer)
+                },
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `visibility::foldable_tail`: checks O(1) producer/prefix/clobber
+// guards first before scanning consumer uses and intervening separators.
+public machine foldable_tail(
+    instructions: @[VisibilityInst],
+    previous_end: u64,
+    start: u64,
+    consumers: @[VisibilityInst],
+    has_output: bool,
+    output_prefix: @[VisibilityInst],
+    definitions: @[u32],
+    uses: @[u32],
+    edge_arguments: @[u8],
+    live_after: @[u64]
+) -> FoldableTailResult {
+    transition previous_end > 0u64 && previous_end < start && start <= instructions.length {
+        true -> {
+            let position: u64 = previous_end - 1u64;
+            let producer: VisibilityInst = instructions[position];
+            match !is_foldable_producer_kind(producer.producer_kind) || !producer.has_dst {
+                true -> FoldableTailResult { found: false, position: 0u64 },
+                _ -> {
+                    let result: u32 = producer.dst;
+                    let res_idx: u64 = result as u64;
+                    transition res_idx < uses.length && position < live_after.length {
+                        true -> {
+                            let required: u64 = uses[res_idx] as u64;
+                            let gap_len: u64 = start - previous_end;
+                            let prefix_ok: bool = check_output_prefix(has_output, output_prefix, gap_len, producer);
+                            let inputs_ok: bool = vreg_single_def_not_edge_arg(producer.use0, definitions, edge_arguments) && vreg_single_def_not_edge_arg(
+                                producer.use1,
+                                definitions,
+                                edge_arguments
+                            ) && vreg_single_def_not_edge_arg(producer.use2, definitions, edge_arguments);
+                            let clobbers_ok: bool = (producer.clobber_mask & live_after[position]) == 0u64;
+                            match required == 0u64 || !prefix_ok || !inputs_ok || !clobbers_ok {
+                                true -> FoldableTailResult { found: false, position: 0u64 },
+                                _ -> {
+                                    let matched_uses: u64 = count_uses_in_consumers(consumers, result, 0u64, 0u64);
+                                    match matched_uses != required {
+                                        true -> FoldableTailResult { found: false, position: 0u64 },
+                                        _ -> {
+                                            let gap: @[VisibilityInst] = @instructions[previous_end..start];
+                                            match check_separators_loop(gap, result, edge_arguments, 0u64) {
+                                                true -> FoldableTailResult { found: true, position: position },
+                                                _ -> FoldableTailResult { found: false, position: 0u64 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> FoldableTailResult { found: false, position: 0u64 }
+                    }
+                }
+            }
+        },
+        _ -> FoldableTailResult { found: false, position: 0u64 }
+    }
+}

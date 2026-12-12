@@ -3,6 +3,7 @@
 
 use region_partition.omg as rp;
 use pressure_and_accept.omg as pa;
+use visibility.omg as vis;
 
 public data TestBufs {
     insts: [|rp|::BridgeInst; 16];
@@ -344,4 +345,165 @@ machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
     require_true(bufs.vregs[1u64].origin_inst == 20u32);
     require_true(bufs.vregs[2u64].origin_inst == 1u32);
     require_true(bufs.vregs[3u64].origin_inst == 9u32);
+}
+
+// Test 4: AEGraph foldable_tail lookback across safe vs unsafe separators.
+machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazards(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    bufs.live_after[0u64] = 0u64;
+    // Block: [0: shl v2 = v0 << 3, 1: load64 v3 = [v1], 2: add v4 = v2 + v3]
+    let prod: |vis|::VisibilityInst = |vis|::VisibilityInst {
+        id: 10u32,
+        producer_kind: |vis|::PROD_SHL_IMM,
+        separator_kind: |vis|::SEP_OTHER,
+        use0: 0u32,
+        use1: |vis|::NONE_VREG,
+        use2: |vis|::NONE_VREG,
+        has_dst: true,
+        dst: 2u32,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_provenance_edges: false,
+        has_operand_constraints: false,
+        has_protected_foreign_op: false,
+        clobber_mask: 0u64
+    };
+    let sep_load: |vis|::VisibilityInst = |vis|::VisibilityInst {
+        id: 11u32,
+        producer_kind: |vis|::PROD_OTHER,
+        separator_kind: |vis|::SEP_LOAD64,
+        use0: 1u32,
+        use1: |vis|::NONE_VREG,
+        use2: |vis|::NONE_VREG,
+        has_dst: true,
+        dst: 3u32,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_provenance_edges: false,
+        has_operand_constraints: false,
+        has_protected_foreign_op: false,
+        clobber_mask: 0u64
+    };
+    let cons_add: |vis|::VisibilityInst = |vis|::VisibilityInst {
+        id: 12u32,
+        producer_kind: |vis|::PROD_WRAPPING_ADD_I64,
+        separator_kind: |vis|::SEP_OTHER,
+        use0: 2u32,
+        use1: 3u32,
+        use2: |vis|::NONE_VREG,
+        has_dst: true,
+        dst: 4u32,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_provenance_edges: false,
+        has_operand_constraints: false,
+        has_protected_foreign_op: false,
+        clobber_mask: 0u64
+    };
+    let block: [|vis|::VisibilityInst; 3] = [prod, sep_load, cons_add];
+    let consumers: [|vis|::VisibilityInst; 1] = [cons_add];
+    let prefix: [|vis|::VisibilityInst; 2] = [prod, sep_load];
+    let defs: [u32; 5] = [1u32, 1u32, 1u32, 1u32, 1u32];
+    let uses_ok: [u32; 5] = [1u32, 1u32, 1u32, 1u32, 0u32];
+    let edge_args: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    let live_after: [u64; 3] = [0u64, 0u64, 0u64];
+
+    // Valid lookback across Load64 separator -> returns position 0.
+    let hit: |vis|::FoldableTailResult = |vis|::foldable_tail(
+        @block[..],
+        1u64,
+        2u64,
+        @consumers[..],
+        true,
+        @prefix[..],
+        @defs[..],
+        @uses_ok[..],
+        @edge_args[..],
+        @live_after[..]
+    );
+    require_true(hit.found && hit.position == 0u64);
+
+    // Extra use outside consumer region (required = 2, matched = 1) -> rejected.
+    let uses_shared: [u32; 5] = [1u32, 1u32, 2u32, 1u32, 0u32];
+    let miss_shared: |vis|::FoldableTailResult = |vis|::foldable_tail(
+        @block[..],
+        1u64,
+        2u64,
+        @consumers[..],
+        true,
+        @prefix[..],
+        @defs[..],
+        @uses_shared[..],
+        @edge_args[..],
+        @live_after[..]
+    );
+    require_true(!miss_shared.found);
+
+    // Separator mentioning result vreg 2 -> rejected.
+    let sep_uses_res: |vis|::VisibilityInst = |vis|::VisibilityInst {
+        id: 11u32,
+        producer_kind: |vis|::PROD_OTHER,
+        separator_kind: |vis|::SEP_LOAD64,
+        use0: 2u32,
+        use1: |vis|::NONE_VREG,
+        use2: |vis|::NONE_VREG,
+        has_dst: true,
+        dst: 3u32,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_provenance_edges: false,
+        has_operand_constraints: false,
+        has_protected_foreign_op: false,
+        clobber_mask: 0u64
+    };
+    let block_haz: [|vis|::VisibilityInst; 3] = [prod, sep_uses_res, cons_add];
+    let miss_haz: |vis|::FoldableTailResult = |vis|::foldable_tail(
+        @block_haz[..],
+        1u64,
+        2u64,
+        @consumers[..],
+        false,
+        @prefix[..],
+        @defs[..],
+        @uses_ok[..],
+        @edge_args[..],
+        @live_after[..]
+    );
+    require_true(!miss_haz.found);
+
+    // Modified output prefix -> never resurrects stale producer.
+    let stale_prod: |vis|::VisibilityInst = |vis|::VisibilityInst {
+        id: 99u32,
+        producer_kind: |vis|::PROD_SHL_IMM,
+        separator_kind: |vis|::SEP_OTHER,
+        use0: 0u32,
+        use1: |vis|::NONE_VREG,
+        use2: |vis|::NONE_VREG,
+        has_dst: true,
+        dst: 2u32,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_provenance_edges: false,
+        has_operand_constraints: false,
+        has_protected_foreign_op: false,
+        clobber_mask: 0u64
+    };
+    let bad_prefix: [|vis|::VisibilityInst; 2] = [stale_prod, sep_load];
+    let miss_prefix: |vis|::FoldableTailResult = |vis|::foldable_tail(
+        @block[..],
+        1u64,
+        2u64,
+        @consumers[..],
+        true,
+        @bad_prefix[..],
+        @defs[..],
+        @uses_ok[..],
+        @edge_args[..],
+        @live_after[..]
+    );
+    require_true(!miss_prefix.found);
 }

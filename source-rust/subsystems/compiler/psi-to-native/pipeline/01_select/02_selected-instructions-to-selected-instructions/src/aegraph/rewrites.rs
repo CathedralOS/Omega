@@ -110,6 +110,7 @@ struct RewriteScratch {
     class_nodes: Vec<ENodeId>,
     operand_nodes: Vec<ENodeId>,
     other_nodes: Vec<ENodeId>,
+    known_bits: super::known_bits::KnownBitsScratch,
 }
 
 /// Saturates `eg` up to `max_iters` rounds, stopping early at fixed point.
@@ -121,7 +122,12 @@ pub(crate) fn saturate(eg: &mut AeGraph, caps: TargetRewriteCaps, max_iters: usi
     for _ in 0..max_iters {
         pending_equivs.clear();
         pending_unions.clear();
-        super::known_bits::collect(eg, &mut pending_equivs, &mut pending_unions);
+        super::known_bits::collect_with_scratch(
+            eg,
+            &mut scratch.known_bits,
+            &mut pending_equivs,
+            &mut pending_unions,
+        );
 
         let class_count = eg.class_count();
         for c_raw in 0..class_count {

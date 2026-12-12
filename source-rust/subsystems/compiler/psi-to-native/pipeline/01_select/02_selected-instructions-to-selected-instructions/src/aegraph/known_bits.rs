@@ -144,13 +144,43 @@ impl KnownBits {
     }
 }
 
+#[derive(Default)]
+pub(super) struct KnownBitsScratch {
+    facts: Vec<KnownBits>,
+    topo_state: Vec<u8>,
+    topo_stack: Vec<(EClassId, usize)>,
+    topo_order: Vec<EClassId>,
+}
+
+#[cfg(test)]
 pub(super) fn collect(
     eg: &AeGraph,
     equivs: &mut Vec<(EClassId, ENode)>,
     unions: &mut Vec<(EClassId, EClassId)>,
 ) {
-    let mut facts = vec![KnownBits::default(); eg.class_count()];
-    for class in eg.topological_order() {
+    let mut scratch = KnownBitsScratch::default();
+    collect_with_scratch(eg, &mut scratch, equivs, unions);
+}
+
+pub(super) fn collect_with_scratch(
+    eg: &AeGraph,
+    scratch: &mut KnownBitsScratch,
+    equivs: &mut Vec<(EClassId, ENode)>,
+    unions: &mut Vec<(EClassId, EClassId)>,
+) {
+    let class_count = eg.class_count();
+    if class_count == 0 {
+        return;
+    }
+    scratch.facts.clear();
+    scratch.facts.resize(class_count, KnownBits::default());
+    eg.topological_order_into(
+        &mut scratch.topo_state,
+        &mut scratch.topo_stack,
+        &mut scratch.topo_order,
+    );
+    let facts = &mut scratch.facts;
+    for &class in &scratch.topo_order {
         let nodes = eg.class_nodes(class);
         if !nodes
             .first()
