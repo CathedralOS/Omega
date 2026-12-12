@@ -75,6 +75,7 @@ pub(crate) fn inspect_source(
             compiler::CompileRequest::Psi(stage.source()),
             Default::default(),
         )
+        .map_err(|error| error.into_diagnostics())
         .map(|output| {
             let compiler::Artifact::Psi(artifact) = output.artifact else {
                 unreachable!("requested Psi")
