@@ -13,30 +13,45 @@ pub(crate) fn retain_entry(
     program: &mut TypedTrees,
     declaration: Handle<ConstDeclaration>,
 ) -> Result<(), Diagnostic> {
-    let constant = program.tables.const_declarations.get(declaration).clone();
-    if constant.evaluated_value.is_some() || constant.pending_target_observation {
-        return Ok(());
-    }
-    if let Some((_, value)) = program
-        .named_record_constant_value(&constant)
-        .map_err(|reason| {
-            Diagnostic::error(reason)
-                .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid)
-                .with_source_span(constant.initializer_source_span)
-        })?
-    {
+    let (
+        constant_symbol,
+        declared_type,
+        initializer_source_span,
+        materialized_initializer,
+        record_encoding,
+    ) = {
+        let constant = program.tables.const_declarations.get(declaration);
+        if constant.evaluated_value.is_some() || constant.pending_target_observation {
+            return Ok(());
+        }
+        let record_encoding = program
+            .named_record_constant_value(constant)
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid)
+                    .with_source_span(constant.initializer_source_span)
+            })?
+            .map(|(_, value)| value.encoding);
+        (
+            constant.symbol,
+            constant.declared_type,
+            constant.initializer_source_span,
+            constant.materialized_initializer,
+            record_encoding,
+        )
+    };
+    if let Some(encoding) = record_encoding {
         let mut declared = program.tables.const_declarations.get_mut(declaration);
-        declared.evaluated_value =
-            Some(numeric_literals::EvaluatedConstant::Encoded(value.encoding));
+        declared.evaluated_value = Some(numeric_literals::EvaluatedConstant::Encoded(encoding));
         declared.materialized_initializer = declared.authored_initializer;
         return Ok(());
     }
     if let Some(bound) = program
-        .named_bound_callable_selection(constant.symbol)
+        .named_bound_callable_selection(constant_symbol)
         .map_err(|reason| {
             Diagnostic::error(reason)
                 .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid)
-                .with_source_span(constant.initializer_source_span)
+                .with_source_span(initializer_source_span)
         })?
     {
         let machine_path = program.symbols.display_path(bound.selected.symbol, "::");
@@ -49,19 +64,19 @@ pub(crate) fn retain_entry(
     }
     if !program
         .expression_table
-        .expression_is_valid(constant.materialized_initializer)
+        .expression_is_valid(materialized_initializer)
     {
         return Err(Diagnostic::error("constant lost its retained initializer")
             .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid));
     }
     let name = format!(
         "@constant-initializer<{}>",
-        program.symbols.display_path(constant.symbol, "::")
+        program.symbols.display_path(constant_symbol, "::")
     );
     let symbol =
         program
             .symbols
-            .insert_generated_root_from(constant.symbol, SymbolKind::Machine, &name);
+            .insert_generated_root_from(constant_symbol, SymbolKind::Machine, &name);
     let state_symbol = program
         .symbols
         .insert_generated_children(symbol, [(SymbolKind::State, name.as_str())])
@@ -74,19 +89,17 @@ pub(crate) fn retain_entry(
     let mut state = State {
         symbol: state_symbol,
         name: machine.name.clone(),
-        return_type: constant.declared_type,
+        return_type: declared_type,
         ..Default::default()
     };
     let target = program
         .statement_table
-        .insert_transition_target(TransitionTargetNode::Value(
-            constant.materialized_initializer,
-        ));
+        .insert_transition_target(TransitionTargetNode::Value(materialized_initializer));
     program.statement_table.push_statement(
         &mut state.statement_nodes,
         StatementNode::Transition(TableTransition {
             target,
-            source_span: constant.initializer_source_span,
+            source_span: initializer_source_span,
             ..Default::default()
         }),
     );
@@ -128,6 +141,10 @@ pub(crate) fn infer_unannotated_types_in_cohort(
                 .contains_type_reference(constant.declared_type)
         })
         .collect::<Vec<_>>();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let mut visiting = Vec::new();
     for &handle in &pending {
         let constant = program.tables.const_declarations.get(handle);
         if program
@@ -138,7 +155,7 @@ pub(crate) fn infer_unannotated_types_in_cohort(
         }
         let symbol = constant.symbol;
         let span = constant.initializer_source_span;
-        let mut visiting = Vec::new();
+        visiting.clear();
         if let Some(inferred) = infer_constant_handle(program, handle, &mut visiting)? {
             commit_inferred_type(program, handle, inferred);
         } else if require_complete {
@@ -201,44 +218,55 @@ fn infer_constant_handle(
     handle: Handle<ConstDeclaration>,
     visiting: &mut Vec<symbols::SymbolHandle>,
 ) -> Result<Option<crate::source_state::types::TypeReferenceHandle>, Diagnostic> {
-    let constant = program.tables.const_declarations.get(handle).clone();
-    if program
-        .type_reference_table
-        .contains_type_reference(constant.declared_type)
-    {
-        return Ok(Some(constant.declared_type));
-    }
-    if visiting.contains(&constant.symbol) {
+    let (
+        constant_symbol,
+        initializer_source_span,
+        materialized_initializer,
+        authored_initializer,
+        evaluation_entry,
+    ) = {
+        let constant = program.tables.const_declarations.get(handle);
+        if program
+            .type_reference_table
+            .contains_type_reference(constant.declared_type)
+        {
+            return Ok(Some(constant.declared_type));
+        }
+        (
+            constant.symbol,
+            constant.initializer_source_span,
+            constant.materialized_initializer,
+            constant.authored_initializer,
+            constant.evaluation_entry,
+        )
+    };
+    if visiting.contains(&constant_symbol) {
         return Err(Diagnostic::error(format!(
             "constant `{}` has a cyclic initializer dependency and no type annotation",
-            program.symbols.display_path(constant.symbol, "::"),
+            program.symbols.display_path(constant_symbol, "::"),
         ))
         .with_refusal_kind(TypingRefusalKind::ConstantTypeUndetermined)
-        .with_source_span(constant.initializer_source_span));
+        .with_source_span(initializer_source_span));
     }
     let initializer = if program
         .expression_table
-        .expression_is_valid(constant.materialized_initializer)
+        .expression_is_valid(materialized_initializer)
     {
-        constant.materialized_initializer
+        materialized_initializer
     } else if program
         .expression_table
-        .expression_is_valid(constant.authored_initializer)
+        .expression_is_valid(authored_initializer)
     {
-        constant.authored_initializer
+        authored_initializer
     } else {
         return Ok(None);
     };
-    let owner = if program.tables.machines.is_valid(constant.evaluation_entry) {
-        program
-            .tables
-            .machines
-            .get(constant.evaluation_entry)
-            .symbol
+    let owner = if program.tables.machines.is_valid(evaluation_entry) {
+        program.tables.machines.get(evaluation_entry).symbol
     } else {
-        constant.symbol
+        constant_symbol
     };
-    visiting.push(constant.symbol);
+    visiting.push(constant_symbol);
     let result = infer_expression_type(program, owner, initializer, visiting);
     visiting.pop();
     let inferred = result?;
@@ -326,43 +354,73 @@ fn infer_expression_type(
     {
         return Ok(Some(reference));
     }
-    let node = program.expression_table.expression(expression).clone();
-    match node {
-        ExpressionNode::Integer(literal) => Ok(literal.landing().and_then(|landing| {
-            ensure_builtin_type_reference(
-                program,
-                crate::source_state::types::builtin_type_atom(landing.landed_type),
-                landing.domain,
-            )
-        })),
-        ExpressionNode::Float(literal) => Ok(literal.landing().and_then(|format| {
-            ensure_builtin_type_reference(
+    match program.expression_table.expression(expression) {
+        ExpressionNode::Integer(literal) => {
+            let landing = literal.landing();
+            Ok(landing.and_then(|landing| {
+                ensure_builtin_type_reference(
+                    program,
+                    crate::source_state::types::builtin_type_atom(landing.landed_type),
+                    landing.domain,
+                )
+            }))
+        }
+        ExpressionNode::Float(literal) => {
+            let format = literal.landing();
+            Ok(format.and_then(|format| {
+                ensure_builtin_type_reference(
+                    program,
+                    crate::types::typing_queries::float_literal_atom(format),
+                    ArithmeticDomain::Exact,
+                )
+            }))
+        }
+        ExpressionNode::UndeterminedNaN(format) => {
+            let format = *format;
+            Ok(ensure_builtin_type_reference(
                 program,
                 crate::types::typing_queries::float_literal_atom(format),
                 ArithmeticDomain::Exact,
-            )
-        })),
-        ExpressionNode::UndeterminedNaN(format) => Ok(ensure_builtin_type_reference(
-            program,
-            crate::types::typing_queries::float_literal_atom(format),
-            ArithmeticDomain::Exact,
-        )),
+            ))
+        }
         ExpressionNode::Boolean(_) => Ok(ensure_builtin_type_reference(
             program,
             BuiltinTypeAtom::Bool,
             ArithmeticDomain::Exact,
         )),
         ExpressionNode::Name(path) => {
-            if let Some(target_handle) =
-                program.roots.const_declarations.handles().find(|&handle| {
-                    let decl = program.tables.const_declarations.get(handle);
-                    (path.symbol.is_valid() && decl.symbol == path.symbol)
-                        || (path.head_symbol.is_valid() && decl.symbol == path.head_symbol)
-                })
-            {
-                return infer_constant_handle(program, target_handle, visiting);
+            let path_symbol = path.symbol;
+            let path_head_symbol = path.head_symbol;
+            let resolved_symbol = path.resolved_symbol();
+            let by_symbol = path_symbol
+                .is_valid()
+                .then(|| program.const_declaration_by_symbol(path_symbol))
+                .flatten();
+            let by_head = (path_head_symbol.is_valid() && path_head_symbol != path_symbol)
+                .then(|| program.const_declaration_by_symbol(path_head_symbol))
+                .flatten();
+            match (by_symbol, by_head) {
+                (Some(decl), None) | (None, Some(decl))
+                    if program
+                        .type_reference_table
+                        .contains_type_reference(decl.declared_type) =>
+                {
+                    return Ok(Some(decl.declared_type));
+                }
+                (Some(_), _) | (_, Some(_)) => {
+                    if let Some(target_handle) =
+                        program.roots.const_declarations.handles().find(|&handle| {
+                            let decl = program.tables.const_declarations.get(handle);
+                            (path_symbol.is_valid() && decl.symbol == path_symbol)
+                                || (path_head_symbol.is_valid() && decl.symbol == path_head_symbol)
+                        })
+                    {
+                        return infer_constant_handle(program, target_handle, visiting);
+                    }
+                }
+                (None, None) => {}
             }
-            if let Some(symbol) = path.resolved_symbol()
+            if let Some(symbol) = resolved_symbol
                 && program.symbols.symbols().nodes().is_valid(symbol)
                 && program.symbols.get(symbol).kind == SymbolKind::Variant
             {
@@ -379,11 +437,13 @@ fn infer_expression_type(
             ))
         }
         ExpressionNode::Call(call) => {
-            if language_core::data_layout_queries::is_data_layout_query_spelling(
+            let is_layout_query = language_core::data_layout_queries::is_data_layout_query_spelling(
                 call.target.as_str(),
                 call.target_symbol.is_valid(),
                 call.receiver.is_valid(),
-            ) {
+            );
+            let target_symbol = call.target_symbol;
+            if is_layout_query {
                 return Ok(ensure_builtin_type_reference(
                     program,
                     BuiltinTypeAtom::U64,
@@ -395,13 +455,13 @@ fn infer_expression_type(
             {
                 return Ok(Some(result));
             }
-            if call.target_symbol.is_valid()
+            if target_symbol.is_valid()
                 && let Some(result) = program
-                    .state_by_symbol(call.target_symbol)
+                    .state_by_symbol(target_symbol)
                     .map(|state| state.return_type)
                     .or_else(|| {
                         program
-                            .machine_by_symbol(call.target_symbol)
+                            .machine_by_symbol(target_symbol)
                             .and_then(|machine| {
                                 program
                                     .machine_states(machine)
@@ -420,11 +480,13 @@ fn infer_expression_type(
             Ok(None)
         }
         ExpressionNode::Unary(unary) => {
-            let Some(operand) = infer_expression_type(program, owner, unary.operand, visiting)?
+            let operator = unary.operator;
+            let unary_operand = unary.operand;
+            let Some(operand) = infer_expression_type(program, owner, unary_operand, visiting)?
             else {
                 return Ok(None);
             };
-            match unary.operator {
+            match operator {
                 UnaryOperator::LogicalNot => Ok(ensure_builtin_type_reference(
                     program,
                     BuiltinTypeAtom::Bool,
@@ -446,23 +508,27 @@ fn infer_expression_type(
             }
         }
         ExpressionNode::Binary(binary) => {
+            let operator = binary.operator;
+            let policy = binary.policy;
+            let left_expression = binary.left;
+            let right_expression = binary.right;
             let left = if crate::source_state::closed_numeric::has_anonymous_numeric_results(
                 program,
-                binary.left,
+                left_expression,
             ) {
                 None
             } else {
-                infer_expression_type(program, owner, binary.left, visiting)?
+                infer_expression_type(program, owner, left_expression, visiting)?
             };
             let right = if crate::source_state::closed_numeric::has_anonymous_numeric_results(
                 program,
-                binary.right,
+                right_expression,
             ) {
                 None
             } else {
-                infer_expression_type(program, owner, binary.right, visiting)?
+                infer_expression_type(program, owner, right_expression, visiting)?
             };
-            if binary.operator.is_arithmetic() {
+            if operator.is_arithmetic() {
                 if left.is_none() && right.is_none() {
                     return Ok(None);
                 }
@@ -472,11 +538,7 @@ fn infer_expression_type(
                     return Ok(Some(result));
                 }
                 if let Some(result) = crate::source_state::operator::core_integer_result(
-                    program,
-                    binary.operator,
-                    binary.policy,
-                    left,
-                    right,
+                    program, operator, policy, left, right,
                 ) {
                     return Ok(Some(result));
                 }
@@ -498,7 +560,7 @@ fn infer_expression_type(
                 }
                 return Ok(chosen_ref);
             }
-            match binary.operator {
+            match operator {
                 BinaryOperator::Equal
                 | BinaryOperator::NotEqual
                 | BinaryOperator::Less
@@ -521,69 +583,71 @@ fn infer_expression_type(
             }
         }
         ExpressionNode::Cast(cast) => {
+            let result_type = cast.result_type;
+            let form = cast.form;
+            let empty_semantic_domain = cast.semantic_domain.is_empty();
+            let target_type = cast.target_type;
+            let domain = cast.domain;
             if program
                 .type_reference_table
-                .contains_type_reference(cast.result_type)
+                .contains_type_reference(result_type)
             {
-                return Ok(Some(cast.result_type));
+                return Ok(Some(result_type));
             }
-            if cast.form == language_core::CastForm::Value
-                && cast.semantic_domain.is_empty()
+            if form == language_core::CastForm::Value
+                && empty_semantic_domain
                 && program
                     .type_reference_table
-                    .contains_type_reference(cast.target_type)
+                    .contains_type_reference(target_type)
             {
-                if cast.domain == ArithmeticDomain::Exact {
-                    return Ok(Some(cast.target_type));
+                if domain == ArithmeticDomain::Exact {
+                    return Ok(Some(target_type));
                 }
-                if let TypeReferenceNode::Named { symbol, .. } = program
-                    .type_reference_table
-                    .type_reference(cast.target_type)
+                if let TypeReferenceNode::Named { symbol, .. } =
+                    program.type_reference_table.type_reference(target_type)
                 {
                     let symbol = *symbol;
                     if let Some(atom) = program.symbols.builtin_type_atom(symbol) {
-                        return Ok(ensure_builtin_type_reference(program, atom, cast.domain));
+                        return Ok(ensure_builtin_type_reference(program, atom, domain));
                     }
                 }
             }
             Ok(None)
         }
         ExpressionNode::StructLiteral(literal) => {
+            let application_type = literal.application_type;
+            let type_symbol = literal.type_symbol;
             if program
                 .type_reference_table
-                .contains_type_reference(literal.application_type)
+                .contains_type_reference(application_type)
             {
-                return Ok(Some(literal.application_type));
+                return Ok(Some(application_type));
             }
-            if literal.type_symbol.is_valid()
-                && let Some(data) = program.unique_data_definition_by_symbol(literal.type_symbol)
+            if type_symbol.is_valid()
+                && let Some(data) = program.unique_data_definition_by_symbol(type_symbol)
                 && program.data_type_parameters(data).is_empty()
                 && data.generic_instance.is_none()
             {
-                return Ok(Some(ensure_named_type_reference(
-                    program,
-                    literal.type_symbol,
-                )));
+                return Ok(Some(ensure_named_type_reference(program, type_symbol)));
             }
             Ok(None)
         }
         ExpressionNode::ArrayLiteral(elements) => {
-            let handles = program
-                .expression_table
-                .expression_handles(elements)
-                .to_vec();
-            if handles.is_empty() {
+            let elements = *elements;
+            let element_count = program.expression_table.expression_handles(elements).len();
+            if element_count == 0 {
                 return Ok(None);
             }
             let mut element_type = None;
-            for element in &handles {
+            for element_index in 0..element_count {
+                let element = program.expression_table.expression_handles(elements)[element_index];
                 let candidate =
                     if crate::source_state::closed_numeric::has_anonymous_numeric_results(
-                        program, *element,
+                        program, element,
                     ) {
                         None
                     } else {
-                        infer_expression_type(program, owner, *element, visiting)?
+                        infer_expression_type(program, owner, element, visiting)?
                     };
                 if let Some(candidate) = candidate {
                     if let Some(previous) = element_type
@@ -602,44 +666,44 @@ fn infer_expression_type(
                 .type_reference_table
                 .insert(TypeReferenceNode::FixedArray {
                     element_type,
-                    length: FixedArrayLength::Literal(handles.len()),
+                    length: FixedArrayLength::Literal(element_count),
                 });
             Ok(Some(array_type))
         }
         ExpressionNode::Member(member) => {
-            let Some(receiver) = infer_expression_type(program, owner, member.receiver, visiting)?
+            let receiver_expression = member.receiver;
+            let selection = member.selection;
+            let Some(receiver) =
+                infer_expression_type(program, owner, receiver_expression, visiting)?
             else {
                 return Ok(None);
             };
             Ok(crate::types::typing_queries::selected_member_value_type(
-                program,
-                receiver,
-                member.selection,
+                program, receiver, selection,
             ))
         }
         ExpressionNode::Indexed(indexed) => {
+            let collection_expression = indexed.collection;
+            let index_expression = indexed.index;
             if matches!(
-                program.expression_table.expression(indexed.index),
+                program.expression_table.expression(index_expression),
                 ExpressionNode::Range(_)
             ) {
                 return Ok(None);
             }
             let Some(collection) =
-                infer_expression_type(program, owner, indexed.collection, visiting)?
+                infer_expression_type(program, owner, collection_expression, visiting)?
             else {
                 return Ok(None);
             };
             Ok(crate::types::typing_queries::collection_element_type(program, collection).ok())
         }
         ExpressionNode::Match(dispatch) => {
-            let arm_values = program
-                .expression_table
-                .match_arms(dispatch.arms)
-                .iter()
-                .map(|arm| arm.value)
-                .collect::<Vec<_>>();
+            let arms = dispatch.arms;
+            let arm_count = program.expression_table.match_arms(arms).len();
             let mut joined = None;
-            for value in arm_values {
+            for arm_index in 0..arm_count {
+                let value = program.expression_table.match_arms(arms)[arm_index].value;
                 let Some(candidate) = infer_expression_type(program, owner, value, visiting)?
                 else {
                     return Ok(None);
