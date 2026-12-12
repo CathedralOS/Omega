@@ -343,8 +343,7 @@ impl SourceStorage {
         frontier: &[(PathBuf, source_provenance::DependencyScope)],
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
-        let mut nested_by_root: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> =
-            std::collections::BTreeMap::new();
+        let mut nested_by_root: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
         let mut discovered = Vec::new();
         for (path, scope) in frontier {
             if *scope != source_provenance::DependencyScope::Product {
@@ -359,18 +358,21 @@ impl SourceStorage {
             {
                 continue;
             }
-            let excluded = if let Some(existing) = nested_by_root.get(&root) {
-                existing.clone()
-            } else {
-                let computed = self.nested_package_roots(&root, catalogue);
-                nested_by_root.insert(root.clone(), computed.clone());
-                computed
+            let root_index = match nested_by_root
+                .binary_search_by(|(existing, _)| existing.as_path().cmp(root.as_path()))
+            {
+                Ok(index) => index,
+                Err(index) => {
+                    let computed = self.nested_package_roots(&root, catalogue);
+                    nested_by_root.insert(index, (root.clone(), computed));
+                    index
+                }
             };
             let paths = self.package_roots.operator_family_sources(
                 &root,
                 path,
                 &self.filesystem,
-                excluded,
+                &nested_by_root[root_index].1,
                 catalogue,
             )?;
             discovered.extend(paths.into_iter().map(|found| (found, *scope)));

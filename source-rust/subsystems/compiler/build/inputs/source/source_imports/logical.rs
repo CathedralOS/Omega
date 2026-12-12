@@ -46,7 +46,7 @@ pub(crate) trait LogicalSourceDiscovery {
         root: &Path,
         source: &Path,
         filesystem: &SourceFileSystem,
-        excluded_paths: Vec<PathBuf>,
+        excluded_paths: &[PathBuf],
         catalogue: &mut CompilationSources,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>>;
 }
@@ -57,7 +57,7 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
         root: &Path,
         source: &Path,
         filesystem: &SourceFileSystem,
-        excluded_paths: Vec<PathBuf>,
+        excluded_paths: &[PathBuf],
         catalogue: &mut CompilationSources,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
         // A Product may select one of its own Build files; include the same
@@ -85,20 +85,37 @@ fn owner_inventory<'a>(
     owners: &'a mut Vec<RegisteredPackageRoot>,
     root: &Path,
     filesystem: &SourceFileSystem,
-    mut excluded_paths: Vec<PathBuf>,
+    excluded_paths: &[PathBuf],
     catalogue: &mut CompilationSources,
 ) -> Result<&'a LogicalSourceInventory, Vec<Diagnostic>> {
     let owner = RegisteredPackageRoot::for_root(owners, root);
-    excluded_paths.extend(owner.build_files.iter().cloned());
-    excluded_paths.sort();
-    excluded_paths.dedup();
+    if excluded_paths.is_empty()
+        && owner.build_files.is_empty()
+        && owner.logical_inventory.as_ref().is_some_and(|inventory| {
+            inventory.filesystem == *filesystem && inventory.excluded_paths.is_empty()
+        })
+    {
+        return Ok(owner
+            .logical_inventory
+            .as_ref()
+            .expect("owner inventory was retained"));
+    }
+    let mut combined_excluded = Vec::with_capacity(excluded_paths.len() + owner.build_files.len());
+    combined_excluded.extend(excluded_paths.iter().cloned());
+    combined_excluded.extend(owner.build_files.iter().cloned());
+    if combined_excluded.len() > 1 {
+        if !combined_excluded.is_sorted() {
+            combined_excluded.sort();
+        }
+        combined_excluded.dedup();
+    }
     if owner.logical_inventory.as_ref().is_none_or(|inventory| {
-        inventory.filesystem != *filesystem || inventory.excluded_paths != excluded_paths
+        inventory.filesystem != *filesystem || inventory.excluded_paths != combined_excluded
     }) {
         owner.logical_inventory = Some(LogicalSourceInventory::parse(
             root,
             filesystem,
-            &excluded_paths,
+            &combined_excluded,
             catalogue,
         )?);
     }
@@ -313,7 +330,7 @@ mod tests {
             let mut owners = Vec::new();
             let mut catalogue = preparation.catalogue().unwrap();
             let root = capture_root();
-            owner_inventory(&mut owners, &root, filesystem, vec![], &mut catalogue)
+            owner_inventory(&mut owners, &root, filesystem, &[], &mut catalogue)
                 .unwrap()
                 .retained(&root.join(filename))
                 .unwrap()
@@ -418,7 +435,7 @@ mod tests {
                 &capture_root(),
                 &capture_root().join("api/renamed.omg"),
                 &filesystem,
-                vec![],
+                &[],
                 &mut CompilationSources::default(),
             )
             .unwrap();
@@ -449,6 +466,7 @@ mod tests {
         ]);
         let root = capture_root();
         let mut owners = owner_with_build_file("prepare.omg");
+        let excluded = [root.join("child")];
         for selected in ["units/units.omg", "prepare.omg"] {
             assert_eq!(
                 owners
@@ -456,7 +474,7 @@ mod tests {
                         &root,
                         &root.join(selected),
                         &filesystem,
-                        vec![root.join("child")],
+                        &excluded,
                         &mut CompilationSources::default(),
                     )
                     .unwrap(),
@@ -477,16 +495,12 @@ mod tests {
         ]);
         let root = &capture_root();
         let mut owners = Vec::<RegisteredPackageRoot>::new();
+        let child_excluded = [root.join("child")];
         for (filesystem, excluded, present, absent) in [
-            (&first, vec![], "one.omg", "two.omg"),
-            (&second, vec![], "child/three.omg", "one.omg"),
-            (
-                &second,
-                vec![root.join("child")],
-                "two.omg",
-                "child/three.omg",
-            ),
-            (&second, vec![], "child/three.omg", "one.omg"),
+            (&first, &[][..], "one.omg", "two.omg"),
+            (&second, &[][..], "child/three.omg", "one.omg"),
+            (&second, &child_excluded[..], "two.omg", "child/three.omg"),
+            (&second, &[][..], "child/three.omg", "one.omg"),
         ] {
             let inventory = owner_inventory(
                 &mut owners,

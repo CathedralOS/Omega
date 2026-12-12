@@ -145,3 +145,64 @@ public machine test_registered_build_files_sorted_unique_set()
     require_true(|iq|::contains_sorted_build_file(@pool[..], @files[..], dup.new_len, pm));
     require_true(|iq|::contains_sorted_build_file(@pool[..], @files[..], dup.new_len, pz));
 }
+
+public machine test_provider_source_queue_and_root_exclusion_cache()
+    satisfies SourceImportsTests::run
+    crashes? Trap
+{
+    // Pool: "p2.omg"(0..6) + "p1.omg"(6..12) + "/pkg/b"(12..18) + "/pkg/a"(18..24)
+    let pool: [u8; 24] = "p2.omgp1.omg/pkg/b/pkg/a";
+    let p2: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 6u64 };
+    let p1: |iq|::PathSlice = |iq|::PathSlice { start: 6u64, len: 6u64 };
+    let root_b: |iq|::PathSlice = |iq|::PathSlice { start: 12u64, len: 6u64 };
+    let root_a: |iq|::PathSlice = |iq|::PathSlice { start: 18u64, len: 6u64 };
+    let empty_path: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 0u64 };
+    let empty_key: |iq|::ScopedPathKey = |iq|::ScopedPathKey { path_start: 0u64, path_len: 0u64, scope: 0u8 };
+    let empty_state: |iq|::ImportStateEntry = |iq|::ImportStateEntry { key: empty_key, state: 0u8 };
+
+    // Provider batch deduplicates duplicate paths across passes and seeds each unique path once in SCOPE_BUILD.
+    let batch1: [|iq|::PathSlice; 3] = [p2, p1, p2];
+    mutable queued: [|iq|::PathSlice; 4] = [empty_path, empty_path, empty_path, empty_path];
+    mutable states: [|iq|::ImportStateEntry; 4] = [empty_state, empty_state, empty_state, empty_state];
+    mutable pending: [|iq|::ScopedPathKey; 4] = [empty_key, empty_key, empty_key, empty_key];
+    let pass1: |iq|::ProviderQueueBatchResult = |iq|::queue_provider_source_batch(
+        @pool[..],
+        @batch1[..],
+        @mutable queued[..],
+        0u64,
+        @mutable states[..],
+        0u64,
+        @mutable pending[..],
+        0u64
+    );
+    require_true(pass1.added_any && pass1.new_queued_len == 2u64 && pass1.new_states_len == 2u64 && pass1.new_pending_len == 2u64);
+    // Flat sorted order in queued: [p1.omg, p2.omg]; pending retains discovery order [p2.omg, p1.omg].
+    require_true(queued[0u64].start == 6u64 && queued[1u64].start == 0u64);
+    require_true(pending[0u64].path_start == 0u64 && pending[0u64].scope == |iq|::SCOPE_BUILD);
+    require_true(pending[1u64].path_start == 6u64 && pending[1u64].scope == |iq|::SCOPE_BUILD);
+
+    // Negative twin: repeating the same paths adds nothing (termination of load_provider_sources loop).
+    let pass2: |iq|::ProviderQueueBatchResult = |iq|::queue_provider_source_batch(
+        @pool[..],
+        @batch1[..],
+        @mutable queued[..],
+        pass1.new_queued_len,
+        @mutable states[..],
+        pass1.new_states_len,
+        @mutable pending[..],
+        pass1.new_pending_len
+    );
+    require_true(!pass2.added_any && pass2.new_queued_len == 2u64 && pass2.new_pending_len == 2u64);
+
+    // Per-root exclusion cache keeps roots sorted and hits on repeated frontier entries.
+    let empty_cache: |iq|::RootExclusionCacheRow = |iq|::RootExclusionCacheRow { root: empty_path, excluded_start: 0u64, excluded_len: 0u64 };
+    mutable cache: [|iq|::RootExclusionCacheRow; 4] = [empty_cache, empty_cache, empty_cache, empty_cache];
+    let c1: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], 0u64, root_b, 0u64, 2u64);
+    require_true(!c1.hit && c1.index == 0u64 && c1.new_len == 1u64);
+    let c2: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], c1.new_len, root_a, 2u64, 1u64);
+    require_true(!c2.hit && c2.index == 0u64 && c2.new_len == 2u64);
+    let c3: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], c2.new_len, root_b, 99u64, 99u64);
+    require_true(c3.hit && c3.index == 1u64 && c3.new_len == 2u64);
+    require_true(cache[0u64].root.start == 18u64 && cache[0u64].excluded_start == 2u64 && cache[0u64].excluded_len == 1u64);
+    require_true(cache[1u64].root.start == 12u64 && cache[1u64].excluded_start == 0u64 && cache[1u64].excluded_len == 2u64);
+}
