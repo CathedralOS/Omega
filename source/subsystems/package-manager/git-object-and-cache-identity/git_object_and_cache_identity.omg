@@ -101,12 +101,12 @@ machine digit_ascii(
 machine format_dec_loop(
     buf: @mutable [u8; 20],
     cursor: u64,
-    value: u64,
-    rem: u64
+    value: u64
 ) -> u64
-    terminates by rem
+    requires cursor <= 20u64
+    terminates by cursor
 {
-    transition (rem > 0u64 && cursor > 0u64 && cursor <= 20u64) {
+    transition (cursor > 0u64) {
         true -> {
             let next_cur: u64 = cursor - 1u64;
             let d: u64 = value % 10u64;
@@ -114,7 +114,7 @@ machine format_dec_loop(
             let q: u64 = value / 10u64;
             transition (q == 0u64) {
                 true -> next_cur,
-                false -> format_dec_loop(buf, next_cur, q, rem - 1u64)
+                false -> format_dec_loop(buf, next_cur, q)
             }
         },
         false -> cursor
@@ -146,7 +146,7 @@ public machine format_decimal_u64(
         0u8,
         0u8
     ];
-    let start: u64 = format_dec_loop(@mutable buf, 20u64, value, 20u64);
+    let start: u64 = format_dec_loop(@mutable buf, 20u64, value);
     transition (start <= 20u64) {
         true -> Decimal20 { bytes: buf, start: start, len: 20u64 - start },
         false -> Decimal20 { bytes: buf, start: 20u64, len: 0u64 }
@@ -181,20 +181,16 @@ machine hex_val(
 machine check_hex_loop(
     hex: @[u8; 64],
     idx: u64,
-    rem: u64
+    end: u64
 ) -> bool
-    terminates by rem
+    requires idx <= end, end <= 64u64
+    terminates by end - idx
 {
-    transition (rem == 0u64) {
+    transition (idx >= end) {
         true -> true,
         false -> {
-            transition (idx < 64u64) {
-                true -> {
-                    transition (hex_val(hex[idx]) < 16u8) {
-                        true -> check_hex_loop(hex, idx + 1u64, rem - 1u64),
-                        false -> false
-                    }
-                },
+            transition (hex_val(hex[idx]) < 16u8) {
+                true -> check_hex_loop(hex, idx + 1u64, end),
                 false -> false
             }
         }
@@ -230,26 +226,22 @@ machine decode_pairs_loop(
     oid: @[u8; 64],
     out: @mutable [u8; 32],
     pair_idx: u64,
-    rem: u64
+    end_pairs: u64
 ) -> bool
-    terminates by rem
+    requires pair_idx <= end_pairs, end_pairs <= 32u64
+    terminates by end_pairs - pair_idx
 {
-    transition (rem == 0u64) {
+    transition (pair_idx >= end_pairs) {
         true -> true,
         false -> {
-            transition (pair_idx < 32u64) {
+            let hi_pos: u64 = pair_idx * 2u64;
+            let lo_pos: u64 = hi_pos + 1u64;
+            let hi: u8 = hex_val(oid[hi_pos]);
+            let lo: u8 = hex_val(oid[lo_pos]);
+            transition (hi < 16u8 && lo < 16u8) {
                 true -> {
-                    let hi_pos: u64 = pair_idx * 2u64;
-                    let lo_pos: u64 = hi_pos + 1u64;
-                    let hi: u8 = hex_val(oid[hi_pos]);
-                    let lo: u8 = hex_val(oid[lo_pos]);
-                    transition (hi < 16u8 && lo < 16u8) {
-                        true -> {
-                            out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
-                            decode_pairs_loop(oid, out, pair_idx + 1u64, rem - 1u64)
-                        },
-                        false -> false
-                    }
+                    out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
+                    decode_pairs_loop(oid, out, pair_idx + 1u64, end_pairs)
                 },
                 false -> false
             }
@@ -259,7 +251,9 @@ machine decode_pairs_loop(
 
 machine expected_hex_len(
     alg: u64
-) -> u64 {
+) -> u64
+    ensures result <= 64u64
+{
     transition (alg == ALG_SHA1) {
         true -> 40u64,
         false -> 64u64
@@ -268,7 +262,9 @@ machine expected_hex_len(
 
 machine expected_byte_len(
     alg: u64
-) -> u64 {
+) -> u64
+    ensures result <= 32u64
+{
     transition (alg == ALG_SHA1) {
         true -> 20u64,
         false -> 32u64
@@ -319,20 +315,16 @@ machine bytes_eq_loop(
     a: @[u8; 64],
     b: @[u8; 64],
     idx: u64,
-    rem: u64
+    len: u64
 ) -> bool
-    terminates by rem
+    requires idx <= len, len <= 64u64
+    terminates by len - idx
 {
-    transition (rem == 0u64) {
+    transition (idx >= len) {
         true -> true,
         false -> {
-            transition (idx < 64u64) {
-                true -> {
-                    transition (a[idx] == b[idx]) {
-                        true -> bytes_eq_loop(a, b, idx + 1u64, rem - 1u64),
-                        false -> false
-                    }
-                },
+            transition (a[idx] == b[idx]) {
+                true -> bytes_eq_loop(a, b, idx + 1u64, len),
                 false -> false
             }
         }
