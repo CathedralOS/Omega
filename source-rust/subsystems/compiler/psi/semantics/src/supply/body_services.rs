@@ -11,7 +11,8 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyServiceReaches {
     machines: Vec<MachineId>,
-    rows: Vec<Vec<ServiceId>>,
+    row_offsets: Vec<usize>,
+    row_services: Vec<ServiceId>,
 }
 
 fn machine_position(machines: &[MachineId], machine: MachineId) -> Option<usize> {
@@ -30,7 +31,10 @@ impl BodyServiceReaches {
     pub fn get(&self, machine: MachineId) -> Result<&[ServiceId]> {
         let position = machine_position(&self.machines, machine)
             .ok_or("body service summary has no such machine")?;
-        Ok(&self.rows[position])
+        if self.row_services.is_empty() {
+            return Ok(&[]);
+        }
+        Ok(&self.row_services[self.row_offsets[position]..self.row_offsets[position + 1]])
     }
 }
 
@@ -195,10 +199,43 @@ struct ServiceClosure {
     generation: u32,
     marks: Vec<u32>,
     pending: Vec<usize>,
+    #[cfg(test)]
     reached: Vec<ServiceId>,
 }
 
 impl ServiceClosure {
+    fn expand_into_bits(
+        &mut self,
+        graph: &ServiceParents<'_>,
+        start: usize,
+        target_bits: &mut [u64],
+    ) {
+        target_bits[start / 64] |= 1u64 << (start % 64);
+        if graph.parents(start).is_empty() {
+            return;
+        }
+        self.marks.resize(graph.services.len(), 0);
+        if self.generation == u32::MAX {
+            self.marks.fill(0);
+            self.generation = 1;
+        } else {
+            self.generation += 1;
+        }
+        self.marks[start] = self.generation;
+        self.pending.push(start);
+        while let Some(slot) = self.pending.pop() {
+            target_bits[slot / 64] |= 1u64 << (slot % 64);
+            for &parent in graph.parents(slot) {
+                // Mark on discovery so a shared parent occupies one slot.
+                if self.marks[parent] != self.generation {
+                    self.marks[parent] = self.generation;
+                    self.pending.push(parent);
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
     fn expand<'a>(&'a mut self, graph: &'a ServiceParents<'_>, start: usize) -> &'a [ServiceId] {
         if graph.parents(start).is_empty() {
             return std::slice::from_ref(&graph.services[start].id);
@@ -227,6 +264,55 @@ impl ServiceClosure {
             self.reached.sort_unstable();
         }
         &self.reached
+    }
+}
+
+fn set_service_bits(
+    service_parents: &ServiceParents<'_>,
+    target_bits: &mut [u64],
+    services: &[ServiceId],
+) -> Result<()> {
+    for &service in services {
+        let slot = service_parents.position(service)?;
+        target_bits[slot / 64] |= 1u64 << (slot % 64);
+    }
+    Ok(())
+}
+
+fn materialize_service_reaches_csr(
+    machines: Vec<MachineId>,
+    services: &[ServiceDeclaration],
+    bitsets: &[u64],
+    word_count: usize,
+) -> BodyServiceReaches {
+    let total_services: usize = bitsets.iter().map(|word| word.count_ones() as usize).sum();
+    if total_services == 0 {
+        return BodyServiceReaches {
+            machines,
+            row_offsets: Vec::new(),
+            row_services: Vec::new(),
+        };
+    }
+    let mut row_offsets = Vec::with_capacity(machines.len() + 1);
+    let mut row_services = Vec::with_capacity(total_services);
+    row_offsets.push(0);
+    for machine_slot in 0..machines.len() {
+        let row_start = machine_slot * word_count;
+        for word_offset in 0..word_count {
+            let mut word = bitsets[row_start + word_offset];
+            let base_slot = word_offset * 64;
+            while word != 0 {
+                let bit_index = word.trailing_zeros() as usize;
+                word &= word - 1;
+                row_services.push(services[base_slot + bit_index].id);
+            }
+        }
+        row_offsets.push(row_services.len());
+    }
+    BodyServiceReaches {
+        machines,
+        row_offsets,
+        row_services,
     }
 }
 
@@ -286,13 +372,20 @@ fn body_service_reaches_with<Program: ServiceProgram>(
     }
     let program = program()?;
     let program = program.values();
-    let mut rows = vec![Vec::new(); machines.len()];
+    let word_count = module.interfaces.services.len().div_ceil(64);
+    let mut bitsets = vec![0u64; machines.len() * word_count];
     let mut callers = ServiceCallers::new(machines.len());
     let mut closure = ServiceClosure::default();
     for (position, machine) in module.machines.iter().enumerate() {
+        let row_start = position * word_count;
+        let row_end = row_start + word_count;
         for operation in machine.operations() {
             let required = crate::storage::native_borrows::required_services(module, operation)?;
-            union_sorted_services(&mut rows[position], &required);
+            set_service_bits(
+                &service_parents,
+                &mut bitsets[row_start..row_end],
+                &required,
+            )?;
         }
         let body = program.body(machine.id)?;
         if let Some(reason) = body
@@ -316,7 +409,11 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                         .callables
                         .contract(contract)
                         .ok_or("body service invocation names a missing callable contract")?;
-                    union_sorted_services(&mut rows[position], &contract.envelope.service_reach);
+                    set_service_bits(
+                        &service_parents,
+                        &mut bitsets[row_start..row_end],
+                        &contract.envelope.service_reach,
+                    )?;
                 }
                 CallableInvocationTarget::Opaque => {
                     let boundary = invocation
@@ -352,10 +449,11 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                     {
                         callers.record(position, callee_position(installed[index].1)?);
                     } else {
-                        union_sorted_services(
-                            &mut rows[position],
+                        set_service_bits(
+                            &service_parents,
+                            &mut bitsets[row_start..row_end],
                             &boundary.published_service_ceiling,
-                        );
+                        )?;
                     }
                 }
             }
@@ -367,12 +465,17 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                 operation.kind.external_reach()
             {
                 let start = service_parents.position(service)?;
-                union_sorted_services(&mut rows[position], closure.expand(&service_parents, start));
+                closure.expand_into_bits(&service_parents, start, &mut bitsets[row_start..row_end]);
             }
         }
     }
-    callers.propagate(&mut rows);
-    Ok(BodyServiceReaches { machines, rows })
+    callers.propagate_bitsets(&mut bitsets, word_count);
+    Ok(materialize_service_reaches_csr(
+        machines,
+        &module.interfaces.services,
+        &bitsets,
+        word_count,
+    ))
 }
 
 // The reverse edges share a single pool. Both the edge chain and the
@@ -449,6 +552,62 @@ impl ServiceCallers {
             self.last_pending = 0;
         }
         Some(slot)
+    }
+
+    /// Propagate dense fixed-width service bitsets from callees to callers.
+    /// Matches Omega `propagate_body_service_reaches` on the single-word fast path.
+    pub fn propagate_bitsets(mut self, bitsets: &mut [u64], word_count: usize) {
+        if word_count == 0 {
+            return;
+        }
+        if word_count == 1 {
+            while let Some(callee) = self.pop() {
+                let callee_mask = bitsets[callee];
+                if callee_mask == 0 {
+                    continue;
+                }
+                let mut link = self.slots[callee].first_caller;
+                while let Some(link_index) = link.checked_sub(1) {
+                    let CallerLink { caller, previous } = self.links[link_index];
+                    link = previous;
+                    let merged = bitsets[caller] | callee_mask;
+                    if merged != bitsets[caller] {
+                        bitsets[caller] = merged;
+                        if self.slots[caller].first_caller != 0 {
+                            self.enqueue(caller);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        while let Some(callee) = self.pop() {
+            let callee_start = callee * word_count;
+            if bitsets[callee_start..callee_start + word_count]
+                .iter()
+                .all(|&word| word == 0)
+            {
+                continue;
+            }
+            let mut link = self.slots[callee].first_caller;
+            while let Some(link_index) = link.checked_sub(1) {
+                let CallerLink { caller, previous } = self.links[link_index];
+                link = previous;
+                let caller_start = caller * word_count;
+                let mut changed = false;
+                for word_offset in 0..word_count {
+                    let callee_word = bitsets[callee_start + word_offset];
+                    let merged = bitsets[caller_start + word_offset] | callee_word;
+                    if merged != bitsets[caller_start + word_offset] {
+                        bitsets[caller_start + word_offset] = merged;
+                        changed = true;
+                    }
+                }
+                if changed && self.slots[caller].first_caller != 0 {
+                    self.enqueue(caller);
+                }
+            }
+        }
     }
 
     /// Rows must be sorted, duplicate-free and indexed by the same positions.
@@ -752,5 +911,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn bitset_propagation_and_csr_materialization_cover_multi_word_service_rosters() {
+        let services: Vec<ServiceDeclaration> =
+            (1..=70u64).map(|id| service(id * 10, &[])).collect();
+        let machines: Vec<MachineId> = (1..=4u64).map(|id| MachineId::new(id).unwrap()).collect();
+        let word_count = services.len().div_ceil(64);
+        assert_eq!(word_count, 2);
+        let mut bitsets = vec![0u64; machines.len() * word_count];
+        // Machine 2 requires service slot 3 (id 40) and slot 68 (id 690).
+        bitsets[2 * word_count] |= 1u64 << 3;
+        bitsets[2 * word_count + 1] |= 1u64 << 4;
+        // Machine 1 requires service slot 0 (id 10); cycle 0 -> 1 -> 2 -> 0; machine 3 isolated.
+        bitsets[word_count] |= 1u64;
+        let mut callers = ServiceCallers::new(machines.len());
+        callers.record(0, 1);
+        callers.record(1, 2);
+        callers.record(2, 0);
+        callers.propagate_bitsets(&mut bitsets, word_count);
+
+        let reaches =
+            materialize_service_reaches_csr(machines.clone(), &services, &bitsets, word_count);
+        let expected = [services[0].id, services[3].id, services[68].id];
+        assert_eq!(reaches.get(machines[0]), Ok(expected.as_slice()));
+        assert_eq!(reaches.get(machines[1]), Ok(expected.as_slice()));
+        assert_eq!(reaches.get(machines[2]), Ok(expected.as_slice()));
+        assert_eq!(reaches.get(machines[3]), Ok([].as_slice()));
     }
 }

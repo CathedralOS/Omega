@@ -518,3 +518,23 @@ public machine test_service_union_append_subset_and_interleave()
     let merged: |bs|::UnionResult = |bs|::union_sorted_u64(@mutable services[..], appended.new_len, @interleaved[..]);
     require_true(merged.changed && merged.new_len == 7u64 && services[0u64] == 1u64 && services[1u64] == 2u64 && services[3u64] == 5u64 && services[6u64] == 10u64);
 }
+
+public machine test_materialize_service_reaches_csr()
+    satisfies BodyServicesTests::run
+    crashes? Trap
+{
+    let services: [|bs|::ServiceNode; 3] = [
+        |bs|::ServiceNode { id: 10u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 20u64, parent_start: 0u64, parent_len: 0u64 },
+        |bs|::ServiceNode { id: 30u64, parent_start: 0u64, parent_len: 0u64 }
+    ];
+    let row_masks: [u64; 4] = [5u64, 0u64, 2u64, 7u64];
+    mutable row_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable row_services: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let total_written: u64 = |bs|::materialize_service_reaches_csr(@services[..], @row_masks[..], @mutable row_offsets[..], @mutable row_services[..]);
+    require_true(total_written == 6u64);
+    require_true(row_offsets[0u64] == 0u64 && row_offsets[1u64] == 2u64 && row_offsets[2u64] == 2u64 && row_offsets[3u64] == 3u64 && row_offsets[4u64] == 6u64);
+    require_true(row_services[0u64] == 10u64 && row_services[1u64] == 30u64);
+    require_true(row_services[2u64] == 20u64);
+    require_true(row_services[3u64] == 10u64 && row_services[4u64] == 20u64 && row_services[5u64] == 30u64);
+}
