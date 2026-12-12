@@ -23,7 +23,7 @@ use semantic_vocabulary::{
     BlockId, MachineId, PlaceId, StructuralFieldId, StructuralPlaceKind, StructuralTypeId, ValueId,
 };
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use terminal_psi::{
     BoundaryMachineDeclaration, StructuralAccess, StructuralArgument, StructuralPathSegment,
     StructuralTypeDeclaration, StructuralTypeShape,
@@ -346,14 +346,14 @@ fn adapt<'a>(
         place_types: Default::default(),
         flow: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
+        zeroed_case_roots: Default::default(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
         contents_queries: BTreeMap::new(),
         contents_transfers: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        payload_producers: Default::default(),
         payload_entry_predicates: function.verified_contract.as_ref().and_then(|contract| {
             Some((
                 semantic_vocabulary::PropositionContext::from_value_types_and_places(
@@ -385,8 +385,8 @@ fn adapt<'a>(
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
         private_storage: Default::default(),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations: BTreeSet::new(),
+        unresolved_contents_writes: Default::default(),
+        storage_derivations: Default::default(),
         calls: BTreeMap::new(),
         normal_exits: Vec::new(),
     };

@@ -243,14 +243,14 @@ fn adapt_flow(
         entry: (machine.entry, 0),
         flow: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
-        zeroed_case_roots: BTreeMap::new(),
+        zeroed_case_roots: FlatIdMap::new(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
         contents_queries: BTreeMap::new(),
         contents_transfers: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
-        payload_producers: BTreeMap::new(),
+        payload_producers: FlatIdMap::new(),
         payload_entry_predicates: {
             let formals = machine
                 .parameters
@@ -287,8 +287,8 @@ fn adapt_flow(
         payload_edge_predicates: BTreeMap::new(),
         payload_scalar_bindings: BTreeMap::new(),
         private_storage: super::private_parameters::across_closed_observations(module, machine),
-        unresolved_contents_writes: BTreeSet::new(),
-        storage_derivations: BTreeSet::new(),
+        unresolved_contents_writes: FlatIdSet::new(),
+        storage_derivations: FlatIdSet::new(),
         calls: BTreeMap::new(),
         normal_exits: Vec::new(),
     };
