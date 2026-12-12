@@ -402,15 +402,21 @@ machine required_domains_dfs_loop(
     stack_len: u64,
     out_slots: @mutable [u64],
     out_len: u64,
-    fuel: u64
+    rem_unvisited: u64,
+    steps: u64,
+    max_steps: u64
 ) -> ClosureResult
-    requires pending_sem.length == pending_done.length && stack_len <= pending_sem.length && out_len <= out_slots.length
-    terminates by fuel
+    requires pending_sem.length == pending_done.length
+        && pending_sem.length <= 4096u64
+        && stack_len <= pending_sem.length
+        && out_len <= out_slots.length
+        && rem_unvisited <= 4096u64
+    terminates by 4097u64 * rem_unvisited + stack_len
 {
     match stack_len == 0u64 {
         true -> ClosureResult { ok: true, count: out_len },
         false ->
-            match fuel == 0u64 {
+            match steps >= max_steps {
                 true -> ClosureResult { ok: false, count: 0u64 },
                 false -> {
                     let top: u64 = stack_len - 1u64;
@@ -436,7 +442,9 @@ machine required_domains_dfs_loop(
                                                 top,
                                                 out_slots,
                                                 out_len,
-                                                fuel - 1u64
+                                                rem_unvisited,
+                                                steps +% 1u64,
+                                                max_steps
                                             )
                                         }
                                     },
@@ -457,12 +465,14 @@ machine required_domains_dfs_loop(
                                                         top,
                                                         out_slots,
                                                         out_len,
-                                                        fuel - 1u64
+                                                        rem_unvisited,
+                                                        steps +% 1u64,
+                                                        max_steps
                                                     ),
                                                 false -> {
                                                     let d: DomainDeclRow = domains[slot];
                                                     match d.prereqs_present && d.prereq_start <= prereqs.length && d.prereq_len <= prereqs.length - d.prereq_start
-                                                            && out_len < out_slots.length {
+                                                            && out_len < out_slots.length && rem_unvisited > 0u64 {
                                                         false -> ClosureResult { ok: false, count: 0u64 },
                                                         true ->
                                                             match prereqs_strictly_sorted_loop(
@@ -486,7 +496,7 @@ machine required_domains_dfs_loop(
                                                                         pending_done,
                                                                         stack_len
                                                                     );
-                                                                    match pushed.ok {
+                                                                    match pushed.ok && pushed.stack_len <= pending_sem.length && 4097u64 * (rem_unvisited - 1u64) + pushed.stack_len < 4097u64 * rem_unvisited + stack_len {
                                                                         false -> ClosureResult { ok: false, count: 0u64 },
                                                                         true ->
                                                                             required_domains_dfs_loop(
@@ -499,7 +509,9 @@ machine required_domains_dfs_loop(
                                                                                 pushed.stack_len,
                                                                                 out_slots,
                                                                                 out_len + 1u64,
-                                                                                fuel - 1u64
+                                                                                rem_unvisited - 1u64,
+                                                                                steps +% 1u64,
+                                                                                max_steps
                                                                             )
                                                                     }
                                                                 }
@@ -528,7 +540,7 @@ public machine required_domains_closure(
 ) -> ClosureResult
     requires pending_sem.length == pending_done.length
 {
-    match root_slot < domains.length && pending_sem.length > 0u64 && out_slots.length > 0u64 {
+    match root_slot < domains.length && pending_sem.length > 0u64 && pending_sem.length <= 4096u64 && domains.length <= 4096u64 && out_slots.length > 0u64 {
         false -> ClosureResult { ok: false, count: 0u64 },
         true -> {
             let root: DomainDeclRow = domains[root_slot];
@@ -548,7 +560,20 @@ public machine required_domains_closure(
                     clear_u64_loop(slot_state, 0u64);
                     pending_sem[0u64] = root.semantic_id;
                     pending_done[0u64] = false;
-                    required_domains_dfs_loop(domains, prereqs, root.carrier_id, slot_state, pending_sem, pending_done, 1u64, out_slots, 0u64, fuel)
+                    required_domains_dfs_loop(
+                        domains,
+                        prereqs,
+                        root.carrier_id,
+                        slot_state,
+                        pending_sem,
+                        pending_done,
+                        1u64,
+                        out_slots,
+                        0u64,
+                        domains.length,
+                        0u64,
+                        fuel
+                    )
                 }
             }
         }

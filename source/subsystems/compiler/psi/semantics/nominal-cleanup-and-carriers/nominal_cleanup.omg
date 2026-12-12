@@ -652,13 +652,14 @@ machine validate_normal_returns_dfs(
     table: CleanupMachineTable,
     stack: DfsStack,
     marks: ColorMarks,
-    fuel: u64
+    rem_unvisited: u64
 ) -> CleanupStatus
     requires table.len <= 4u64
     requires stack.len <= 8u64
-    terminates by fuel
+    requires rem_unvisited <= 4u64
+    terminates by 9u64 * rem_unvisited + stack.len
 {
-    transition (stack.len == 0u64 || fuel == 0u64) {
+    transition (stack.len == 0u64) {
         true -> status_ok(),
         false -> {
             let top: u64 = stack.len - 1u64;
@@ -669,11 +670,21 @@ machine validate_normal_returns_dfs(
                 true -> status_missing_target(),
                 false -> {
                     transition (returning) {
-                        true -> validate_normal_returns_dfs(table, popped, set_color(marks, slot, 2u64), fuel - 1u64),
+                        true -> {
+                            transition (popped.len < stack.len && 9u64 * rem_unvisited + popped.len < 9u64 * rem_unvisited + stack.len) {
+                                true -> validate_normal_returns_dfs(table, popped, set_color(marks, slot, 2u64), rem_unvisited),
+                                false -> status_ok()
+                            }
+                        },
                         false -> {
                             let color: u64 = color_at(marks, slot);
                             transition (color == 2u64) {
-                                true -> validate_normal_returns_dfs(table, popped, marks, fuel - 1u64),
+                                true -> {
+                                    transition (popped.len < stack.len && 9u64 * rem_unvisited + popped.len < 9u64 * rem_unvisited + stack.len) {
+                                        true -> validate_normal_returns_dfs(table, popped, marks, rem_unvisited),
+                                        false -> status_ok()
+                                    }
+                                },
                                 false -> {
                                     transition (color == 1u64) {
                                         true -> status_recursive_cleanup(),
@@ -691,7 +702,16 @@ machine validate_normal_returns_dfs(
                                                                     let s1: DfsStack = stack_push(popped, slot, true);
                                                                     let s2: DfsStack = push_callee_if_present(table, s1, m.callee1);
                                                                     let s3: DfsStack = push_callee_if_present(table, s2, m.callee0);
-                                                                    validate_normal_returns_dfs(table, s3, set_color(marks, slot, 1u64), fuel - 1u64)
+                                                                    transition (rem_unvisited > 0u64 && s3.len <= 8u64 && 9u64 * (rem_unvisited - 1u64) + s3.len < 9u64 * rem_unvisited + stack.len) {
+                                                                        true ->
+                                                                            validate_normal_returns_dfs(
+                                                                                table,
+                                                                                s3,
+                                                                                set_color(marks, slot, 1u64),
+                                                                                rem_unvisited - 1u64
+                                                                            ),
+                                                                        false -> status_ok()
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -746,7 +766,7 @@ public machine validate_normal_returns(
                                 r7: false
                             };
                             let init_marks: ColorMarks = ColorMarks { c0: 0u64, c1: 0u64, c2: 0u64, c3: 0u64 };
-                            validate_normal_returns_dfs(table, init_stack, init_marks, 32u64)
+                            validate_normal_returns_dfs(table, init_stack, init_marks, table.len)
                         }
                     }
                 }
