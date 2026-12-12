@@ -171,15 +171,14 @@ public machine eval_lit(
 
 machine bit_length_u64_loop(
     v: u64,
-    bits: u32,
-    fuel: u32
+    bits: u32
 ) -> u32
     reaches none
-    terminates by fuel
+    terminates by v
 {
-    match fuel == 0u32 || v == 0u64 {
+    match v == 0u64 {
         true -> bits,
-        _ -> bit_length_u64_loop(v >> 1u64, bits +% 1u32, fuel - 1u32)
+        _ -> bit_length_u64_loop(v / 2u64, bits +% 1u32)
     }
 }
 
@@ -234,8 +233,8 @@ public machine summarize_closed_nonneg_bitwise(
             BitwiseStepSummary { shared_bits: 0u32, hi_a: left_v, hi_b: right_v, result: res }
         },
         _ -> {
-            let a_len: u32 = bit_length_u64_loop(left_v, 0u32, 64u32);
-            let b_len: u32 = bit_length_u64_loop(right_v, 0u32, 64u32);
+            let a_len: u32 = bit_length_u64_loop(left_v, 0u32);
+            let b_len: u32 = bit_length_u64_loop(right_v, 0u32);
             let raw_shared: u32 = match a_len < b_len {
                 true -> a_len,
                 _ -> b_len
@@ -691,234 +690,275 @@ machine find_rewrite_stack(
     visited: @mutable [u64],
     work: @mutable [FindFrame],
     work_len: u32,
-    fuel: u32
+    rem_unvisited: u32
 ) -> RewriteHit
-    requires visited.length >= 2u64
+    requires visited.length >= 2u64 && work.length <= 64u64 && (work_len as u64) <= work.length && rem_unvisited <= 128u32
     reaches none
-    terminates by fuel
+    terminates by 65u64 * (rem_unvisited as u64) + (work_len as u64)
 {
-    match fuel == 0u32 || work_len == 0u32 {
+    match work_len == 0u32 {
         true -> RewriteHit { rule: RW_NONE, from_id: INVALID_U32, to_id: INVALID_U32 },
         _ -> {
             let top: u32 = work_len - 1u32;
-            match (top as u64) >= work.length {
-                true -> RewriteHit { rule: RW_NONE, from_id: INVALID_U32, to_id: INVALID_U32 },
-                _ -> {
-                    let f: FindFrame = work[top as u64];
-                    match f.post {
-                        true -> {
-                            let hit: RewriteHit = try_rewrite_node(a, f.term_id);
-                            match hit.rule != RW_NONE {
-                                true -> hit,
-                                _ -> find_rewrite_stack(a, visited, work, top, fuel - 1u32)
-                            }
-                        },
+            let f: FindFrame = work[top as u64];
+            match f.post {
+                true -> {
+                    let hit: RewriteHit = try_rewrite_node(a, f.term_id);
+                    match hit.rule != RW_NONE {
+                        true -> hit,
+                        _ -> find_rewrite_stack(a, visited, work, top, rem_unvisited)
+                    }
+                },
+                _ ->
+                    match !mark_visited(visited, f.term_id) || f.term_id >= a.count || f.term_id >= 128u32 {
+                        true -> find_rewrite_stack(a, visited, work, top, rem_unvisited),
                         _ ->
-                            match !mark_visited(visited, f.term_id) || f.term_id >= a.count || f.term_id >= 128u32 {
-                                true -> find_rewrite_stack(a, visited, work, top, fuel - 1u32),
+                            match rem_unvisited == 0u32 {
+                                true -> RewriteHit { rule: RW_NONE, from_id: INVALID_U32, to_id: INVALID_U32 },
                                 _ -> {
+                                    let next_rem: u32 = rem_unvisited - 1u32;
                                     let t: EvalTerm = a.terms[f.term_id as u64];
                                     let ar: u8 = term_arity(t.kind);
                                     let w0: u64 = top as u64;
                                     match ar {
-                                        0u8 -> find_rewrite_stack(a, visited, work, top, fuel - 1u32),
+                                        0u8 -> find_rewrite_stack(a, visited, work, top, next_rem),
                                         1u8 ->
-                                            match w0 + 1u64 >= work.length || top > 65536u32 {
-                                                true -> find_rewrite_stack(a, visited, work, top, fuel - 1u32),
+                                            match w0 + 1u64 >= work.length {
+                                                true -> find_rewrite_stack(a, visited, work, top, next_rem),
                                                 _ -> {
                                                     work[w0] = FindFrame { post: true, term_id: f.term_id };
                                                     work[w0 + 1u64] = FindFrame { post: false, term_id: t.a };
-                                                    find_rewrite_stack(a, visited, work, top + 2u32, fuel - 1u32)
+                                                    find_rewrite_stack(a, visited, work, top + 2u32, next_rem)
                                                 }
                                             },
                                         2u8 ->
-                                            match w0 + 2u64 >= work.length || top > 65536u32 {
-                                                true -> find_rewrite_stack(a, visited, work, top, fuel - 1u32),
+                                            match w0 + 2u64 >= work.length {
+                                                true -> find_rewrite_stack(a, visited, work, top, next_rem),
                                                 _ -> {
                                                     work[w0] = FindFrame { post: true, term_id: f.term_id };
                                                     work[w0 + 1u64] = FindFrame { post: false, term_id: t.b };
                                                     work[w0 + 2u64] = FindFrame { post: false, term_id: t.a };
-                                                    find_rewrite_stack(a, visited, work, top + 3u32, fuel - 1u32)
+                                                    find_rewrite_stack(a, visited, work, top + 3u32, next_rem)
                                                 }
                                             },
                                         _ ->
-                                            match w0 + 3u64 >= work.length || top > 65536u32 {
-                                                true -> find_rewrite_stack(a, visited, work, top, fuel - 1u32),
+                                            match w0 + 3u64 >= work.length {
+                                                true -> find_rewrite_stack(a, visited, work, top, next_rem),
                                                 _ -> {
                                                     work[w0] = FindFrame { post: true, term_id: f.term_id };
                                                     work[w0 + 1u64] = FindFrame { post: false, term_id: t.c };
                                                     work[w0 + 2u64] = FindFrame { post: false, term_id: t.b };
                                                     work[w0 + 3u64] = FindFrame { post: false, term_id: t.a };
-                                                    find_rewrite_stack(a, visited, work, top + 4u32, fuel - 1u32)
+                                                    find_rewrite_stack(a, visited, work, top + 4u32, next_rem)
                                                 }
                                             }
                                     }
                                 }
                             }
                     }
-                }
             }
         }
     }
 }
 
-data SubFrame [copy] {
-    is_close: bool;
-    term_id: u32;
-    arity: u8;
+machine is_visited(
+    visited: @[u64],
+    idx: u32
+) -> bool
+    requires visited.length >= 2u64
+    reaches none
+{
+    match idx >= 128u32 {
+        true -> false,
+        _ -> {
+            let word: u64 = (idx >> 6u32) as u64;
+            let bit: u64 = (idx & 63u32) as u64;
+            (visited[word] & (1u64 << bit)) != 0u64
+        }
+    }
 }
 
-machine replace_subterm_stack(
-    a: @mutable EvalArena,
+machine mark_reachable_stack(
+    a: @EvalArena,
     from_id: u32,
-    to_id: u32,
-    work: @mutable [SubFrame],
-    done: @mutable [u32],
-    work_len: u32,
-    done_len: u32,
-    fuel: u32
-) -> u32
+    reach: @mutable [u64],
+    stack: @mutable [u32],
+    sp: u32,
+    rem_unvisited: u32
+)
+    requires reach.length >= 2u64 && stack.length <= 64u64 && (sp as u64) <= stack.length && rem_unvisited <= 128u32
     reaches none
-    terminates by fuel
+    terminates by 65u64 * (rem_unvisited as u64) + (sp as u64)
 {
-    match work_len == 0u32 {
-        true ->
-            match done_len == 1u32 && done.length >= 1u64 {
-                true -> done[0u64],
-                _ -> INVALID_U32
-            },
-        _ ->
-            match fuel == 0u32 {
-                true -> INVALID_U32,
-                _ -> {
-                    let top_w: u32 = work_len - 1u32;
-                    match (top_w as u64) >= work.length {
-                        true -> INVALID_U32,
+    match sp == 0u32 {
+        true -> {
+        },
+        _ -> {
+            let top: u32 = sp - 1u32;
+            let id: u32 = stack[top as u64];
+            match !mark_visited(reach, id) || id == from_id || id >= a.count || id >= 128u32 {
+                true -> mark_reachable_stack(a, from_id, reach, stack, top, rem_unvisited),
+                _ ->
+                    match rem_unvisited == 0u32 {
+                        true -> {
+                        },
                         _ -> {
-                            let f: SubFrame = work[top_w as u64];
-                            match f.is_close {
-                                true -> {
-                                    let ar: u32 = f.arity as u32;
-                                    match f.term_id >= a.count || f.term_id >= 128u32 || done_len < ar {
-                                        true -> INVALID_U32,
-                                        _ -> {
-                                            let base: u32 = done_len - ar;
-                                            let b0: u64 = base as u64;
-                                            let b1: u64 = b0 + 1u64;
-                                            let b2: u64 = b0 + 2u64;
-                                            let t: EvalTerm = a.terms[f.term_id as u64];
-                                            match ar {
-                                                1u32 ->
-                                                    match b0 >= done.length {
-                                                        true -> INVALID_U32,
-                                                        _ -> {
-                                                            let rebuilt: u32 = eval_intern(
-                                                                a,
-                                                                EvalTerm { kind: t.kind, a: done[b0], b: t.b, c: t.c, val: t.val }
-                                                            );
-                                                            done[b0] = rebuilt;
-                                                            replace_subterm_stack(a, from_id, to_id, work, done, top_w, base +% 1u32, fuel - 1u32)
-                                                        }
-                                                    },
-                                                2u32 ->
-                                                    match b0 >= done.length || b1 >= done.length {
-                                                        true -> INVALID_U32,
-                                                        _ -> {
-                                                            let rebuilt: u32 = eval_intern(
-                                                                a,
-                                                                EvalTerm { kind: t.kind, a: done[b0], b: done[b1], c: t.c, val: t.val }
-                                                            );
-                                                            done[b0] = rebuilt;
-                                                            replace_subterm_stack(a, from_id, to_id, work, done, top_w, base +% 1u32, fuel - 1u32)
-                                                        }
-                                                    },
-                                                _ ->
-                                                    match b0 >= done.length || b1 >= done.length || b2 >= done.length {
-                                                        true -> INVALID_U32,
-                                                        _ -> {
-                                                            let rebuilt: u32 = eval_intern(
-                                                                a,
-                                                                EvalTerm {
-                                                                    kind: t.kind,
-                                                                    a: done[b0],
-                                                                    b: done[b1],
-                                                                    c: done[b2],
-                                                                    val: t.val
-                                                                }
-                                                            );
-                                                            done[b0] = rebuilt;
-                                                            replace_subterm_stack(a, from_id, to_id, work, done, top_w, base +% 1u32, fuel - 1u32)
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
+                            let next_rem: u32 = rem_unvisited - 1u32;
+                            let t: EvalTerm = a.terms[id as u64];
+                            let ar: u8 = term_arity(t.kind);
+                            let w0: u64 = top as u64;
+                            match ar {
+                                0u8 -> mark_reachable_stack(a, from_id, reach, stack, top, next_rem),
+                                1u8 -> {
+                                    stack[w0] = t.a;
+                                    mark_reachable_stack(a, from_id, reach, stack, top + 1u32, next_rem)
                                 },
+                                2u8 ->
+                                    match w0 + 1u64 >= stack.length {
+                                        true -> mark_reachable_stack(a, from_id, reach, stack, top, next_rem),
+                                        _ -> {
+                                            stack[w0] = t.b;
+                                            stack[w0 + 1u64] = t.a;
+                                            mark_reachable_stack(a, from_id, reach, stack, top + 2u32, next_rem)
+                                        }
+                                    },
                                 _ ->
-                                    match f.term_id == from_id {
-                                        true ->
-                                            match (done_len as u64) >= done.length || done_len > 65536u32 {
-                                                true -> INVALID_U32,
-                                                _ -> {
-                                                    done[done_len as u64] = to_id;
-                                                    replace_subterm_stack(a, from_id, to_id, work, done, top_w, done_len + 1u32, fuel - 1u32)
-                                                }
-                                            },
-                                        _ ->
-                                            match f.term_id >= a.count || f.term_id >= 128u32 {
-                                                true -> INVALID_U32,
-                                                _ -> {
-                                                    let t: EvalTerm = a.terms[f.term_id as u64];
-                                                    let ar: u8 = term_arity(t.kind);
-                                                    let w0: u64 = top_w as u64;
-                                                    match ar {
-                                                        0u8 ->
-                                                            match (done_len as u64) >= done.length || done_len > 65536u32 {
-                                                                true -> INVALID_U32,
-                                                                _ -> {
-                                                                    done[done_len as u64] = f.term_id;
-                                                                    replace_subterm_stack(a, from_id, to_id, work, done, top_w, done_len + 1u32, fuel - 1u32)
-                                                                }
-                                                            },
-                                                        1u8 ->
-                                                            match w0 + 1u64 >= work.length || top_w > 65536u32 {
-                                                                true -> INVALID_U32,
-                                                                _ -> {
-                                                                    work[w0] = SubFrame { is_close: true, term_id: f.term_id, arity: 1u8 };
-                                                                    work[w0 + 1u64] = SubFrame { is_close: false, term_id: t.a, arity: 0u8 };
-                                                                    replace_subterm_stack(a, from_id, to_id, work, done, top_w + 2u32, done_len, fuel - 1u32)
-                                                                }
-                                                            },
-                                                        2u8 ->
-                                                            match w0 + 2u64 >= work.length || top_w > 65536u32 {
-                                                                true -> INVALID_U32,
-                                                                _ -> {
-                                                                    work[w0] = SubFrame { is_close: true, term_id: f.term_id, arity: 2u8 };
-                                                                    work[w0 + 1u64] = SubFrame { is_close: false, term_id: t.b, arity: 0u8 };
-                                                                    work[w0 + 2u64] = SubFrame { is_close: false, term_id: t.a, arity: 0u8 };
-                                                                    replace_subterm_stack(a, from_id, to_id, work, done, top_w + 3u32, done_len, fuel - 1u32)
-                                                                }
-                                                            },
-                                                        _ ->
-                                                            match w0 + 3u64 >= work.length || top_w > 65536u32 {
-                                                                true -> INVALID_U32,
-                                                                _ -> {
-                                                                    work[w0] = SubFrame { is_close: true, term_id: f.term_id, arity: 3u8 };
-                                                                    work[w0 + 1u64] = SubFrame { is_close: false, term_id: t.c, arity: 0u8 };
-                                                                    work[w0 + 2u64] = SubFrame { is_close: false, term_id: t.b, arity: 0u8 };
-                                                                    work[w0 + 3u64] = SubFrame { is_close: false, term_id: t.a, arity: 0u8 };
-                                                                    replace_subterm_stack(a, from_id, to_id, work, done, top_w + 4u32, done_len, fuel - 1u32)
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
+                                    match w0 + 2u64 >= stack.length {
+                                        true -> mark_reachable_stack(a, from_id, reach, stack, top, next_rem),
+                                        _ -> {
+                                            stack[w0] = t.c;
+                                            stack[w0 + 1u64] = t.b;
+                                            stack[w0 + 2u64] = t.a;
+                                            mark_reachable_stack(a, from_id, reach, stack, top + 3u32, next_rem)
+                                        }
                                     }
                             }
                         }
                     }
-                }
             }
+        }
+    }
+}
+
+machine rebuild_bottom_up(
+    a: @mutable EvalArena,
+    from_id: u32,
+    to_id: u32,
+    reach: @[u64],
+    mapped: @mutable [u32],
+    idx: u32,
+    orig_count: u32
+) -> bool
+    requires reach.length >= 2u64 && mapped.length >= 128u64 && orig_count <= 128u32 && idx <= orig_count
+    reaches none
+    terminates by orig_count - idx
+{
+    match idx == orig_count {
+        true -> true,
+        _ -> {
+            match !is_visited(reach, idx) {
+                true -> rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count),
+                _ ->
+                    match idx == from_id {
+                        true -> {
+                            mapped[idx as u64] = to_id;
+                            rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                        },
+                        _ -> {
+                            let t: EvalTerm = a.terms[idx as u64];
+                            let ar: u8 = term_arity(t.kind);
+                            match ar {
+                                0u8 -> {
+                                    mapped[idx as u64] = idx;
+                                    rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                                },
+                                1u8 ->
+                                    match t.a >= idx {
+                                        true -> false,
+                                        _ -> {
+                                            let na: u32 = mapped[t.a as u64];
+                                            let rebuilt: u32 = match na == t.a {
+                                                true -> idx,
+                                                _ -> eval_intern(a, EvalTerm { kind: t.kind, a: na, b: t.b, c: t.c, val: t.val })
+                                            };
+                                            match rebuilt == INVALID_U32 {
+                                                true -> false,
+                                                _ -> {
+                                                    mapped[idx as u64] = rebuilt;
+                                                    rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                                                }
+                                            }
+                                        }
+                                    },
+                                2u8 ->
+                                    match t.a >= idx || t.b >= idx {
+                                        true -> false,
+                                        _ -> {
+                                            let na: u32 = mapped[t.a as u64];
+                                            let nb: u32 = mapped[t.b as u64];
+                                            let rebuilt: u32 = match na == t.a && nb == t.b {
+                                                true -> idx,
+                                                _ -> eval_intern(a, EvalTerm { kind: t.kind, a: na, b: nb, c: t.c, val: t.val })
+                                            };
+                                            match rebuilt == INVALID_U32 {
+                                                true -> false,
+                                                _ -> {
+                                                    mapped[idx as u64] = rebuilt;
+                                                    rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                                                }
+                                            }
+                                        }
+                                    },
+                                _ ->
+                                    match t.a >= idx || t.b >= idx || t.c >= idx {
+                                        true -> false,
+                                        _ -> {
+                                            let na: u32 = mapped[t.a as u64];
+                                            let nb: u32 = mapped[t.b as u64];
+                                            let nc: u32 = mapped[t.c as u64];
+                                            let rebuilt: u32 = match na == t.a && nb == t.b && nc == t.c {
+                                                true -> idx,
+                                                _ -> eval_intern(a, EvalTerm { kind: t.kind, a: na, b: nb, c: nc, val: t.val })
+                                            };
+                                            match rebuilt == INVALID_U32 {
+                                                true -> false,
+                                                _ -> {
+                                                    mapped[idx as u64] = rebuilt;
+                                                    rebuild_bottom_up(a, from_id, to_id, reach, mapped, idx + 1u32, orig_count)
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine replace_subterm_dag(
+    a: @mutable EvalArena,
+    root: u32,
+    from_id: u32,
+    to_id: u32
+) -> u32
+    reaches none
+{
+    let orig_count: u32 = a.count;
+    match root >= orig_count || orig_count > 128u32 {
+        true -> INVALID_U32,
+        _ -> {
+            mutable reach: [u64; 2];
+            mutable stack: [u32; 64];
+            stack[0u64] = root;
+            mark_reachable_stack(a, from_id, @mutable reach[..], @mutable stack[..], 1u32, 128u32);
+            mutable mapped: [u32; 128];
+            match rebuild_bottom_up(a, from_id, to_id, @reach[..], @mutable mapped[..], 0u32, orig_count) {
+                true -> mapped[root as u64],
+                _ -> INVALID_U32
+            }
+        }
     }
 }
 
@@ -927,12 +967,13 @@ machine normalize_loop(
     cur: u32,
     steps: u32,
     last_rule: u8,
-    fuel: u32
+    max_steps: u32
 ) -> NormalizeResult
+    requires steps <= max_steps
     reaches none
-    terminates by fuel
+    terminates by max_steps - steps
 {
-    match fuel == 0u32 {
+    match steps == max_steps {
         true -> NormalizeResult { term_id: cur, rewrite_steps: steps, last_rule: last_rule },
         _ -> {
             mutable visited: [u64; 2];
@@ -942,13 +983,10 @@ machine normalize_loop(
             match hit.rule == RW_NONE || hit.to_id == INVALID_U32 {
                 true -> NormalizeResult { term_id: cur, rewrite_steps: steps, last_rule: last_rule },
                 _ -> {
-                    mutable sub_work: [SubFrame; 64];
-                    mutable done: [u32; 64];
-                    sub_work[0u64] = SubFrame { is_close: false, term_id: cur, arity: 0u8 };
-                    let next: u32 = replace_subterm_stack(a, hit.from_id, hit.to_id, @mutable sub_work[..], @mutable done[..], 1u32, 0u32, 128u32);
+                    let next: u32 = replace_subterm_dag(a, cur, hit.from_id, hit.to_id);
                     match next == INVALID_U32 || next == cur {
                         true -> NormalizeResult { term_id: cur, rewrite_steps: steps, last_rule: last_rule },
-                        _ -> normalize_loop(a, next, steps +% 1u32, hit.rule, fuel - 1u32)
+                        _ -> normalize_loop(a, next, steps + 1u32, hit.rule, max_steps)
                     }
                 }
             }
