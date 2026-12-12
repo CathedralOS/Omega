@@ -1366,7 +1366,7 @@ public machine is_import_use_tok(
         _ -> 0
     };
     k == |lex|::TOK_USE && prev_k != |lex|::TOK_MACHINE && prev_k != |lex|::TOK_COLON2 && prev_k != |lex|::TOK_DOT && prev_k != |lex|::TOK_CONST
-        && prev_k != |lex|::TOK_DATA && prev_k != |lex|::TOK_LET && (next_k == |lex|::TOK_LBRACE || next_k == |lex|::TOK_IDENT || next_k == |lex|::TOK_DOT)
+        && prev_k != |lex|::TOK_DATA && prev_k != |lex|::TOK_LET && (next_k == |lex|::TOK_LBRACE || |lex|::is_word_token(next_k) || next_k == |lex|::TOK_DOT)
 }
 
 public machine resolve_local_str_let(

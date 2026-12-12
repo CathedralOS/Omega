@@ -154,6 +154,13 @@ public const TOK_SOME: u16 = 104; // `some` (existential package witness binder,
 public const TOK_ASM: u16 = 105; // `asm` (checked asm machine / inline asm block, M18)
 public const TOK_CLOBBERS: u16 = 106; // `clobbers` (asm clobber specification clause, M18)
 
+// File paths can contain words that are keywords in declarations.
+public machine is_word_token(
+    kind: u16
+) -> bool {
+    kind == TOK_IDENT || (kind >= TOK_MACHINE && kind <= TOK_DOMAIN) || (kind >= TOK_TERMINATES && kind <= TOK_CLOBBERS)
+}
+
 // --- Primary data structures ---
 
 public const MAX_TOKENS: u64 = 4096;
