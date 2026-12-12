@@ -25,37 +25,97 @@ impl ReturnedReferences {
         path: &[terminal_psi::ReferenceOriginProjection],
     ) -> Option<StructuralTypeId> {
         let entries = self.get(field)?;
-        let idx = entries
-            .binary_search_by(|((p, pth), _)| {
-                p.cmp(&parameter).then_with(|| pth.as_slice().cmp(path))
-            })
-            .ok()?;
-        Some(entries[idx].1)
+        let cmp = |((p, pth), _): &(Input, StructuralTypeId)| {
+            p.cmp(&parameter).then_with(|| pth.as_slice().cmp(path))
+        };
+        let first = entries.first()?;
+        match cmp(first) {
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Equal => return Some(first.1),
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = entries.len() - 1;
+        let last = &entries[last_index];
+        match cmp(last) {
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Equal => return Some(last.1),
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        let idx = entries[1..last_index].binary_search_by(cmp).ok()?;
+        Some(entries[1 + idx].1)
     }
 
     fn get(&self, field: &[StructuralPathSegment]) -> Option<&[(Input, StructuralTypeId)]> {
-        let idx = self
-            .0
+        let first = self.0.first()?;
+        match field.cmp(first.0.as_slice()) {
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Equal => return Some(&first.1),
+            std::cmp::Ordering::Greater => {}
+        }
+        let last_index = self.0.len() - 1;
+        let last = &self.0[last_index];
+        match field.cmp(last.0.as_slice()) {
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Equal => return Some(&last.1),
+            std::cmp::Ordering::Less => {}
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        let idx = self.0[1..last_index]
             .binary_search_by(|(existing, _)| existing.as_slice().cmp(field))
             .ok()?;
-        Some(&self.0[idx].1)
+        Some(&self.0[1 + idx].1)
     }
 
     fn insert(&mut self, field: Vec<StructuralPathSegment>, input: Input, ty: StructuralTypeId) {
-        let entries = match self
-            .0
-            .binary_search_by(|(existing, _)| existing.cmp(&field))
-        {
+        let field_pos = find_sorted_slot_by(&self.0, |(existing, _)| existing.cmp(&field));
+        let entries = match field_pos {
             Ok(idx) => &mut self.0[idx].1,
+            Err(idx) if idx == self.0.len() => {
+                self.0.push((field, Vec::new()));
+                &mut self.0[idx].1
+            }
             Err(idx) => {
                 self.0.insert(idx, (field, Vec::new()));
                 &mut self.0[idx].1
             }
         };
-        match entries.binary_search_by(|(existing, _)| existing.cmp(&input)) {
+        match find_sorted_slot_by(entries, |(existing, _)| existing.cmp(&input)) {
             Ok(idx) => entries[idx].1 = ty,
+            Err(idx) if idx == entries.len() => entries.push((input, ty)),
             Err(idx) => entries.insert(idx, (input, ty)),
         }
+    }
+}
+
+fn find_sorted_slot_by<T>(
+    sorted: &[T],
+    cmp: impl Fn(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(last) = sorted.last() else {
+        return Err(0);
+    };
+    let last_index = sorted.len() - 1;
+    match cmp(last) {
+        std::cmp::Ordering::Less => return Err(sorted.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    match cmp(&sorted[0]) {
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    match sorted[1..last_index].binary_search_by(cmp) {
+        Ok(idx) => Ok(1 + idx),
+        Err(idx) => Err(1 + idx),
     }
 }
 
@@ -228,14 +288,18 @@ fn lender_type(
                     for child in
                         request.forwarded_lenders(module, analysis, position, callee, &suffix)?
                     {
-                        let index = match positions
-                            .binary_search_by(|(existing, _)| existing.cmp(&child))
-                        {
+                        let index = match find_sorted_slot_by(&positions, |(existing, _)| {
+                            existing.cmp(&child)
+                        }) {
                             Ok(pos) => positions[pos].1,
                             Err(pos) => {
                                 let idx = requests.len();
                                 requests.push(child.clone());
-                                positions.insert(pos, (child, idx));
+                                if pos == positions.len() {
+                                    positions.push((child, idx));
+                                } else {
+                                    positions.insert(pos, (child, idx));
+                                }
                                 idx
                             }
                         };
@@ -315,7 +379,9 @@ fn field_initializers(
             }
         }
     }
-    writes.sort_unstable_by_key(|(pos, _)| *pos);
+    if writes.len() > 1 && !writes.is_sorted_by_key(|(pos, _)| *pos) {
+        writes.sort_unstable_by_key(|(pos, _)| *pos);
+    }
     writes
 }
 
@@ -397,12 +463,16 @@ pub(super) fn local_result_homes(
             actual_homes.push((source, path));
         }
     }
-    actual_homes.sort_unstable();
-    actual_homes.dedup();
+    if actual_homes.len() > 1 {
+        if !actual_homes.is_sorted() {
+            actual_homes.sort_unstable();
+        }
+        actual_homes.dedup();
+    }
     let homes = analysis.local_reference_homes(caller.id, at, slot)?;
     homes
         .iter()
-        .all(|home| actual_homes.binary_search(home).is_ok())
+        .all(|home| find_sorted_slot_by(&actual_homes, |existing| existing.cmp(home)).is_ok())
         .then_some(homes)
 }
 
@@ -417,10 +487,14 @@ fn reaching_source(
 ) -> Option<Source> {
     let row = graph.find(machine)?;
     let mut visited: Vec<(DescriptorPosition, DescriptorLocation)> = Vec::new();
-    while let Err(pos) =
-        visited.binary_search_by(|(p, loc)| p.cmp(&at).then_with(|| loc.cmp(&location)))
-    {
-        visited.insert(pos, (at, location.clone()));
+    while let Err(pos) = find_sorted_slot_by(&visited, |(p, loc)| {
+        p.cmp(&at).then_with(|| loc.cmp(&location))
+    }) {
+        if pos == visited.len() {
+            visited.push((at, location.clone()));
+        } else {
+            visited.insert(pos, (at, location.clone()));
+        }
         let sources = projected_stored_sources_in(
             types,
             graph,
@@ -432,7 +506,7 @@ fn reaching_source(
                 let Some(step) = row.flow.get(&position) else {
                     return Vec::new();
                 };
-                if let Ok(idx) = initializers.binary_search_by_key(&position, |(p, _)| *p) {
+                if let Ok(idx) = find_sorted_slot_by(initializers, |(p, _)| p.cmp(&position)) {
                     let (stored, referent) = &initializers[idx].1;
                     return vec![(stored.clone(), Source::Initializer(*referent))];
                 }

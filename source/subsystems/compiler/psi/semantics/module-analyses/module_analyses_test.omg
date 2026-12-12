@@ -52,6 +52,15 @@ machine machine_slots_dense_sparse_duplicate_test()
     assert_true(last.found && last.slot == 1);
     assert_true(!|slots|::lookup_machine_slot(200, @by_id[..], sparse.count, @handles[0..sparse.dense_len]).found);
 
+    // Sparse shifted contiguous IDs exercise base-offset O(1) probe + endpoint guards.
+    let shifted_ids: [u64; 3] = [1002u64, 1000u64, 1001u64];
+    let shifted: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@shifted_ids[..], @mutable by_id[..], @mutable handles[..]);
+    assert_true(shifted.status == |slots|::BUILD_OK && shifted.count == 3 && shifted.dense_len == 0);
+    let mid_hit: |slots|::SlotLookup = |slots|::lookup_machine_slot(1001u64, @by_id[..], shifted.count, @handles[0..shifted.dense_len]);
+    assert_true(mid_hit.found && mid_hit.slot == 2);
+    assert_true(!|slots|::lookup_machine_slot(999u64, @by_id[..], shifted.count, @handles[0..shifted.dense_len]).found);
+    assert_true(!|slots|::lookup_machine_slot(1003u64, @by_id[..], shifted.count, @handles[0..shifted.dense_len]).found);
+
     let duplicates: [u64; 3] = [7u64, 3u64, 7u64];
     let rejected: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@duplicates[..], @mutable by_id[..], @mutable handles[..]);
     assert_true(rejected.status == |slots|::BUILD_DUPLICATE && rejected.duplicate_id == 7 && rejected.dense_len == 0);

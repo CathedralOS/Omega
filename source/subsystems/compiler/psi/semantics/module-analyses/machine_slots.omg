@@ -268,7 +268,46 @@ public machine lookup_machine_slot(
     requires count <= by_id.length
 {
     match dense_handles.length == 0 {
-        true -> binary_search_slot_loop(by_id, target, 0, count),
+        true ->
+            match count == 0u64 {
+                true -> SlotLookup { found: false, slot: 0u64 },
+                _ -> {
+                    let first: MachineSlotEntry = by_id[0u64];
+                    match target <= first.id {
+                        true ->
+                            match target == first.id {
+                                true -> SlotLookup { found: true, slot: first.slot },
+                                _ -> SlotLookup { found: false, slot: 0u64 }
+                            },
+                        _ -> {
+                            let last_index: u64 = count - 1u64;
+                            let last: MachineSlotEntry = by_id[last_index];
+                            match target >= last.id {
+                                true ->
+                                    match target == last.id {
+                                        true -> SlotLookup { found: true, slot: last.slot },
+                                        _ -> SlotLookup { found: false, slot: 0u64 }
+                                    },
+                                _ ->
+                                    match last_index <= 1u64 {
+                                        true -> SlotLookup { found: false, slot: 0u64 },
+                                        _ -> {
+                                            let offset: u64 = target -first.id;
+                                            match offset < last_index && offset < by_id.length {
+                                                true ->
+                                                    match by_id[offset].id == target {
+                                                        true -> SlotLookup { found: true, slot: by_id[offset].slot },
+                                                        _ -> binary_search_slot_loop(by_id, target, 1u64, last_index - 1u64)
+                                                    },
+                                                _ -> binary_search_slot_loop(by_id, target, 1u64, last_index - 1u64)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            },
         _ -> {
             let handle: u64 = match target < dense_handles.length {
                 true -> dense_handles[target] as u64,
