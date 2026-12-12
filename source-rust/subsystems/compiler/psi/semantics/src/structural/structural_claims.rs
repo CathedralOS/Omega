@@ -129,75 +129,95 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
     {
         return Err(ResultClaimCatalogError::TypedFrontierMismatch);
     }
-    matches_paths(
-        catalogue.iter().map(|binding| binding.path.as_slice()),
-        returns,
-    )
-    .then_some(())
-    .ok_or(ResultClaimCatalogError::ReturnPathMismatch)
+    matches_paths(catalogue, |binding| &binding.path, returns)
+        .then_some(())
+        .ok_or(ResultClaimCatalogError::ReturnPathMismatch)
 }
 
 pub fn result_claim_paths_match_returns<'returns>(
     catalogue: &[Vec<StructuralPathSegment>],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    matches_paths(catalogue.iter().map(Vec::as_slice), returns)
+    matches_paths(catalogue, Vec::as_slice, returns)
 }
 
-fn matches_paths<'catalogue, 'returns>(
-    catalogue: impl IntoIterator<Item = &'catalogue [StructuralPathSegment]>,
+fn matches_paths<'returns, Entry>(
+    catalogue: &[Entry],
+    path_of: impl Fn(&Entry) -> &[StructuralPathSegment],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    let mut catalogue_paths: Vec<(&'catalogue [StructuralPathSegment], bool)> = Vec::new();
-    let mut unconditional_count = 0usize;
-    for path in catalogue {
-        let is_unconditional = !path
-            .iter()
-            .any(|segment| matches!(segment, StructuralPathSegment::Case(_)));
-        catalogue_paths.push((path, is_unconditional));
-        if is_unconditional {
-            unconditional_count += 1;
-        }
-    }
-    if catalogue_paths.is_empty() {
+    if catalogue.is_empty() {
         return returns.into_iter().all(|bindings| bindings.is_empty());
     }
-    if catalogue_paths.len() > 1 && !catalogue_paths.is_sorted_by_key(|&(path, _)| path) {
-        catalogue_paths.sort_unstable_by_key(|&(path, _)| path);
+    if catalogue.is_sorted_by(|left, right| path_of(left) <= path_of(right)) {
+        return matches_ordered_paths(catalogue, path_of, returns);
     }
-    if catalogue_paths
-        .windows(2)
-        .any(|pair| pair[0].0 == pair[1].0)
-    {
-        return false;
+    let mut sorted: Vec<_> = catalogue.iter().map(path_of).collect();
+    sorted.sort_unstable();
+    matches_ordered_paths(&sorted, |path| path, returns)
+}
+
+#[derive(Clone, Copy, Default)]
+struct ClaimCoverage {
+    required: u64,
+    seen: u64,
+}
+
+fn matches_ordered_paths<'returns, Entry>(
+    catalogue: &[Entry],
+    path_of: impl Fn(&Entry) -> &[StructuralPathSegment],
+    returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
+) -> bool {
+    // Keep one word pair inline. Wider catalogues share one allocation
+    // across all returns, with one bit per path in each mask.
+    let mut inline = ClaimCoverage::default();
+    let mut wide;
+    let coverage = if catalogue.len() <= 64 {
+        std::slice::from_mut(&mut inline)
+    } else {
+        wide = vec![ClaimCoverage::default(); catalogue.len().div_ceil(64)];
+        wide.as_mut_slice()
+    };
+    let mut required_count = 0;
+    for (index, entry) in catalogue.iter().enumerate() {
+        let path = path_of(entry);
+        if index > 0 && path == path_of(&catalogue[index - 1]) {
+            return false;
+        }
+        if !path
+            .iter()
+            .any(|segment| matches!(segment, StructuralPathSegment::Case(_)))
+        {
+            coverage[index / 64].required |= 1u64 << (index % 64);
+            required_count += 1;
+        }
     }
-    let mut seen = vec![false; catalogue_paths.len()];
     for bindings in returns {
-        if bindings.len() < unconditional_count
-            || bindings.len() > catalogue_paths.len()
+        if bindings.len() < required_count
+            || bindings.len() > catalogue.len()
             || bindings
                 .windows(2)
                 .any(|pair| pair[0].claim >= pair[1].claim)
         {
             return false;
         }
-        seen.fill(false);
-        let mut unconditional_seen = 0usize;
         for binding in bindings {
-            let path = binding.path.as_slice();
-            let Ok(index) = catalogue_paths.binary_search_by_key(&path, |&(entry, _)| entry) else {
+            let Ok(index) = catalogue.binary_search_by(|entry| path_of(entry).cmp(&binding.path))
+            else {
                 return false;
             };
-            if seen[index] {
+            let word = &mut coverage[index / 64];
+            let bit = 1u64 << (index % 64);
+            if word.seen & bit != 0 {
                 return false;
             }
-            seen[index] = true;
-            if catalogue_paths[index].1 {
-                unconditional_seen += 1;
-            }
+            word.seen |= bit;
         }
-        if unconditional_seen != unconditional_count {
-            return false;
+        for word in &mut *coverage {
+            if word.seen & word.required != word.required {
+                return false;
+            }
+            word.seen = 0;
         }
     }
     true
