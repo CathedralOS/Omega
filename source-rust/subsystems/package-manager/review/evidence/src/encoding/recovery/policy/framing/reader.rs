@@ -132,12 +132,20 @@ impl<'a> Reader<'a> {
         Ok(owned)
     }
 
-    pub(in crate::encoding::recovery) fn string(&mut self) -> Result<String, Error> {
+    pub(in crate::encoding::recovery) fn str_slice(&mut self) -> Result<&'a str, Error> {
         let bytes = self.take_field()?;
-        if bytes.is_empty() {
+        std::str::from_utf8(bytes).map_err(|_| Error::InvalidUtf8)
+    }
+
+    pub(in crate::encoding::recovery) fn validated_string(
+        &mut self,
+        validate: impl FnOnce(&str) -> Result<(), Error>,
+    ) -> Result<String, Error> {
+        let text = self.str_slice()?;
+        validate(text)?;
+        if text.is_empty() {
             return Ok(String::new());
         }
-        let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidUtf8)?;
         self.allocate(text.len())?;
         let mut owned = String::new();
         owned
@@ -145,6 +153,10 @@ impl<'a> Reader<'a> {
             .map_err(|_| Error::AllocationFailed)?;
         owned.push_str(text);
         Ok(owned)
+    }
+
+    pub(in crate::encoding::recovery) fn string(&mut self) -> Result<String, Error> {
+        self.validated_string(|_| Ok(()))
     }
 
     pub(in crate::encoding::recovery) fn sequence<T>(

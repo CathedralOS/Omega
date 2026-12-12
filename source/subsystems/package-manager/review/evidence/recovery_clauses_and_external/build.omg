@@ -1,0 +1,8 @@
+use recovery_clauses_and_external_test.omg as rce_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "recovery_clauses_and_external" };
+    _ = builder.tests.group::<|rce_test|::RecoveryClausesAndExternalTests::run>();
+}
