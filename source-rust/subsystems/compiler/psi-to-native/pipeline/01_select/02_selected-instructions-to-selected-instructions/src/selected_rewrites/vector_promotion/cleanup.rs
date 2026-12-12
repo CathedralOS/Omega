@@ -834,22 +834,33 @@ pub(super) fn eliminate_dead_local_stores_cfg(
 
     let n = function.blocks.len();
     let words = total_bytes.div_ceil(64);
-    let mut id_to_idx: StampMap<usize> = StampMap::new();
-    for (i, b) in function.blocks.iter().enumerate() {
-        id_to_idx.insert(b.id.0, i);
-    }
-    // Flat CSR successor indices (2 Vecs instead of `n` heap Vecs).
     let mut succ_offsets = Vec::with_capacity(n + 1);
     let mut succ_targets = Vec::with_capacity(n * 2);
-    for b in &function.blocks {
-        succ_offsets.push(succ_targets.len());
-        for e in terminator_successors(&b.terminator) {
-            if let Some(&target) = id_to_idx.get(e.block.0) {
-                succ_targets.push(target);
+    if n == 1 {
+        let single_id = function.blocks[0].id;
+        succ_offsets.push(0);
+        for e in terminator_successors(&function.blocks[0].terminator) {
+            if e.block == single_id {
+                succ_targets.push(0);
             }
         }
+        succ_offsets.push(succ_targets.len());
+    } else {
+        let mut id_to_idx: StampMap<usize> = StampMap::new();
+        for (i, b) in function.blocks.iter().enumerate() {
+            id_to_idx.insert(b.id.0, i);
+        }
+        // Flat CSR successor indices (2 Vecs instead of `n` heap Vecs).
+        for b in &function.blocks {
+            succ_offsets.push(succ_targets.len());
+            for e in terminator_successors(&b.terminator) {
+                if let Some(&target) = id_to_idx.get(e.block.0) {
+                    succ_targets.push(target);
+                }
+            }
+        }
+        succ_offsets.push(succ_targets.len());
     }
-    succ_offsets.push(succ_targets.len());
 
     let slot_ptr = |v: VirtualRegisterId| frame_slot_ptr.get(v.0).copied();
     let const_len = |v: VirtualRegisterId| const_u64.get(v.0).copied();
@@ -969,58 +980,68 @@ pub(super) fn eliminate_dead_local_stores_cfg(
             }
         };
 
-    // Summarize each block's gen/not-kill bitsets once before the CFG fixpoint.
-    let mut block_gen = vec![0u64; n * words];
-    let mut block_not_kill = vec![!0u64; n * words];
-    let mut block_edge_reads = vec![0u64; n * words];
-    for b_idx in 0..n {
-        let range = b_idx * words..(b_idx + 1) * words;
-        if let Some(read_slots) = structural_edge_read_slots.get(&b_idx) {
-            let edge_row = &mut block_edge_reads[range.clone()];
-            for s in read_slots {
-                if let Some(&(base, sz)) = slot_base.get(s) {
-                    bitset_set_range(edge_row, base, base + sz);
-                }
-            }
-        }
-        let gen_row = &mut block_gen[range.clone()];
-        let nk_row = &mut block_not_kill[range];
-        for inst in function.blocks[b_idx].instructions.iter().rev() {
-            apply_inst_backward_bits(inst, gen_row, Some(nk_row));
-        }
-    }
-
-    let mut live_in = vec![0u64; n * words];
     let mut live_out = vec![0u64; n * words];
     let mut cur = vec![0u64; words];
 
-    loop {
-        let mut changed = false;
-        for b_idx in (0..n).rev() {
-            let block_range = b_idx * words..(b_idx + 1) * words;
-            cur.copy_from_slice(&block_edge_reads[block_range.clone()]);
-            let succ_start = succ_offsets[b_idx];
-            let succ_end = succ_offsets[b_idx + 1];
-            for &succ in &succ_targets[succ_start..succ_end] {
-                let succ_in = &live_in[succ * words..(succ + 1) * words];
-                for (dst, &src) in cur.iter_mut().zip(succ_in.iter()) {
-                    *dst |= src;
-                }
-            }
-            live_out[block_range.clone()].copy_from_slice(&cur);
-            let gen_row = &block_gen[block_range.clone()];
-            let nk_row = &block_not_kill[block_range.clone()];
-            let block_in = &mut live_in[block_range];
-            for w in 0..words {
-                let next_word = (cur[w] & nk_row[w]) | gen_row[w];
-                if next_word != block_in[w] {
-                    block_in[w] = next_word;
-                    changed = true;
+    if n == 1 && succ_targets.is_empty() {
+        if let Some(read_slots) = structural_edge_read_slots.get(&0) {
+            for s in read_slots {
+                if let Some(&(base, sz)) = slot_base.get(s) {
+                    bitset_set_range(&mut live_out, base, base + sz);
                 }
             }
         }
-        if !changed {
-            break;
+    } else {
+        // Summarize each block's gen/not-kill bitsets once before the CFG fixpoint.
+        let mut block_gen = vec![0u64; n * words];
+        let mut block_not_kill = vec![!0u64; n * words];
+        let mut block_edge_reads = vec![0u64; n * words];
+        for b_idx in 0..n {
+            let range = b_idx * words..(b_idx + 1) * words;
+            if let Some(read_slots) = structural_edge_read_slots.get(&b_idx) {
+                let edge_row = &mut block_edge_reads[range.clone()];
+                for s in read_slots {
+                    if let Some(&(base, sz)) = slot_base.get(s) {
+                        bitset_set_range(edge_row, base, base + sz);
+                    }
+                }
+            }
+            let gen_row = &mut block_gen[range.clone()];
+            let nk_row = &mut block_not_kill[range];
+            for inst in function.blocks[b_idx].instructions.iter().rev() {
+                apply_inst_backward_bits(inst, gen_row, Some(nk_row));
+            }
+        }
+
+        let mut live_in = vec![0u64; n * words];
+        loop {
+            let mut changed = false;
+            for b_idx in (0..n).rev() {
+                let block_range = b_idx * words..(b_idx + 1) * words;
+                cur.copy_from_slice(&block_edge_reads[block_range.clone()]);
+                let succ_start = succ_offsets[b_idx];
+                let succ_end = succ_offsets[b_idx + 1];
+                for &succ in &succ_targets[succ_start..succ_end] {
+                    let succ_in = &live_in[succ * words..(succ + 1) * words];
+                    for (dst, &src) in cur.iter_mut().zip(succ_in.iter()) {
+                        *dst |= src;
+                    }
+                }
+                live_out[block_range.clone()].copy_from_slice(&cur);
+                let gen_row = &block_gen[block_range.clone()];
+                let nk_row = &block_not_kill[block_range.clone()];
+                let block_in = &mut live_in[block_range];
+                for w in 0..words {
+                    let next_word = (cur[w] & nk_row[w]) | gen_row[w];
+                    if next_word != block_in[w] {
+                        block_in[w] = next_word;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
         }
     }
 
@@ -1201,6 +1222,9 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
     const_u64: &StampMap<usize>,
     protected_origin_insts: &StampSet,
 ) -> bool {
+    if slot_sizes.is_empty() {
+        return false;
+    }
     let slot_ptr = |v: VirtualRegisterId| frame_slot_ptr.get(v.0).copied();
     let const_len = |v: VirtualRegisterId| const_u64.get(v.0).copied();
     let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains(id.0);
@@ -1711,17 +1735,29 @@ pub(super) fn dce_and_copy_prop_with_policy(
 
     let view_places = licm::collect_borrowed_view_places(function);
     let mut obligation_read_insts = StampSet::new();
-    let mut write_place_insts: StampMap<Vec<semantic_vocabulary::PlaceId>> = StampMap::new();
-    for access in &function.memory_accesses {
-        if licm::is_obligation_read_role(&access.role) {
-            obligation_read_insts.insert(access.instruction.0);
+    let mut write_place_pairs: Vec<(SelectedInstructionId, semantic_vocabulary::PlaceId)> =
+        Vec::new();
+    if !view_places.is_empty() {
+        for access in &function.memory_accesses {
+            if licm::is_obligation_read_role(&access.role) {
+                obligation_read_insts.insert(access.instruction.0);
+            }
+            if matches!(access.role, SelectedMemoryAccessRole::WritePlace) {
+                write_place_pairs.push((access.instruction, access.place));
+            }
         }
-        if matches!(access.role, SelectedMemoryAccessRole::WritePlace) {
-            write_place_insts
-                .get_or_insert_with(access.instruction.0, Vec::new)
-                .push(access.place);
+        if write_place_pairs.len() > 1 {
+            if !write_place_pairs.is_sorted() {
+                write_place_pairs.sort_unstable();
+            }
+            write_place_pairs.dedup();
         }
     }
+    let has_written_place = |inst_id: SelectedInstructionId,
+                             place: semantic_vocabulary::PlaceId|
+     -> bool {
+        !write_place_pairs.is_empty() && write_place_pairs.binary_search(&(inst_id, place)).is_ok()
+    };
 
     let mut vreg_single_block: StampMap<usize> = StampMap::new();
     let mut frame_slot_ptr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
@@ -1766,17 +1802,41 @@ pub(super) fn dce_and_copy_prop_with_policy(
     }
     let prot_words = protected_ids.len().div_ceil(64);
     let num_blocks = function.blocks.len();
-    let prot_table_len = num_blocks * prot_words;
+    let mut prot_succ_offsets: Vec<usize> = Vec::new();
+    let mut prot_succ_targets: Vec<usize> = Vec::new();
+    if prot_words > 0 {
+        prot_succ_offsets.reserve(num_blocks + 1);
+        for block in &function.blocks {
+            prot_succ_offsets.push(prot_succ_targets.len());
+            for succ in terminator_successors(&block.terminator) {
+                let target_index = block_id_to_idx
+                    .get(succ.block.0 as usize)
+                    .copied()
+                    .unwrap_or(usize::MAX);
+                if target_index != usize::MAX {
+                    prot_succ_targets.push(target_index);
+                }
+            }
+        }
+        prot_succ_offsets.push(prot_succ_targets.len());
+    }
+    let has_protected_liveness = prot_words > 0 && !prot_succ_targets.is_empty();
+    let prot_table_len = if has_protected_liveness {
+        num_blocks * prot_words
+    } else {
+        0
+    };
     let mut block_params = vec![0u64; prot_table_len];
     let mut protected_use_before_def = vec![0u64; prot_table_len];
     let mut protected_def = vec![0u64; prot_table_len];
     let mut protected_live_in = vec![0u64; prot_table_len];
     let mut protected_live_out = vec![0u64; prot_table_len];
-    let mut block_edge_args: Vec<Vec<(usize, Vec<usize>)>> = if prot_words > 0 {
-        vec![Vec::new(); num_blocks]
-    } else {
-        Vec::new()
-    };
+
+    // Protect every instruction belonging to a NormalizedForeignCall operation
+    // (argument setup, stack restore, scalar/structural result normalization,
+    // and each scalar argument's pinned `defining_operation`) so Stage 03
+    // `foreign_call_plans` always sees the exact producer and transport.
+    let protected_foreign_ops = collect_protected_foreign_ops(function);
 
     loop {
         let mut changed = false;
@@ -1939,24 +1999,18 @@ pub(super) fn dce_and_copy_prop_with_policy(
             }
         }
 
-        // Protect every instruction belonging to a NormalizedForeignCall operation
-        // (argument setup, stack restore, scalar/structural result normalization,
-        // and each scalar argument's pinned `defining_operation`) so Stage 03
-        // `foreign_call_plans` always sees the exact producer and transport.
-        let protected_foreign_ops = collect_protected_foreign_ops(function);
-
         // Compute exact live-out sets for `fixed_entry_vregs` (excluding hard operand-fixed
         // vregs) so copy propagation can eliminate `Copy(param -> tmp)` when `param` is
         // already live at or past every use of `tmp` in the same block (zero live-range
         // extension, so no `SameHomeComponent` or clobber conflict can ever be introduced).
-        if prot_words > 0 {
+        if has_protected_liveness {
             block_params.fill(0);
             protected_use_before_def.fill(0);
             protected_def.fill(0);
             protected_live_in.fill(0);
             protected_live_out.fill(0);
             for (b_idx, block) in function.blocks.iter().enumerate() {
-                block_edge_args[b_idx].clear();
+                let b_row = b_idx * prot_words;
                 for succ in terminator_successors(&block.terminator) {
                     let t_idx = block_id_to_idx
                         .get(succ.block.0 as usize)
@@ -1965,7 +2019,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     if t_idx == usize::MAX {
                         continue;
                     }
-                    let mut args = Vec::new();
+                    let t_row = t_idx * prot_words;
                     successor_registers(succ, |role, register| {
                         let slot = vreg_to_prot_slot
                             .get(register.0 as usize)
@@ -1976,16 +2030,15 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         }
                         match role {
                             EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
-                                block_params[t_idx * prot_words + slot / 64] |= 1u64 << (slot % 64);
+                                block_params[t_row + (slot >> 6)] |= 1u64 << (slot & 63);
                             }
                             EdgeRegister::Argument
                             | EdgeRegister::Structural
                             | EdgeRegister::Case => {
-                                args.push(slot);
+                                protected_live_out[b_row + (slot >> 6)] |= 1u64 << (slot & 63);
                             }
                         }
                     });
-                    block_edge_args[b_idx].push((t_idx, args));
                 }
             }
             for (b_idx, block) in function.blocks.iter().enumerate() {
@@ -2001,9 +2054,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 .copied()
                                 .unwrap_or(usize::MAX);
                             if slot != usize::MAX
-                                && (protected_def[row + slot / 64] & (1u64 << (slot % 64))) == 0
+                                && (protected_def[row + (slot >> 6)] & (1u64 << (slot & 63))) == 0
                             {
-                                protected_use_before_def[row + slot / 64] |= 1u64 << (slot % 64);
+                                protected_use_before_def[row + (slot >> 6)] |= 1u64 << (slot & 63);
                             }
                         }
                     }
@@ -2017,7 +2070,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                                 .copied()
                                 .unwrap_or(usize::MAX);
                             if slot != usize::MAX {
-                                protected_def[row + slot / 64] |= 1u64 << (slot % 64);
+                                protected_def[row + (slot >> 6)] |= 1u64 << (slot & 63);
                             }
                         }
                     }
@@ -2033,9 +2086,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             .copied()
                             .unwrap_or(usize::MAX);
                         if slot != usize::MAX
-                            && (protected_def[row + slot / 64] & (1u64 << (slot % 64))) == 0
+                            && (protected_def[row + (slot >> 6)] & (1u64 << (slot & 63))) == 0
                         {
-                            protected_use_before_def[row + slot / 64] |= 1u64 << (slot % 64);
+                            protected_use_before_def[row + (slot >> 6)] |= 1u64 << (slot & 63);
                         }
                     }
                 }
@@ -2044,15 +2097,10 @@ pub(super) fn dce_and_copy_prop_with_policy(
                 let mut liveness_changed = false;
                 for b_idx in (0..num_blocks).rev() {
                     let b_row = b_idx * prot_words;
-                    for (t_idx, args) in &block_edge_args[b_idx] {
-                        for &slot in args {
-                            let bit = 1u64 << (slot % 64);
-                            if (protected_live_out[b_row + slot / 64] & bit) == 0 {
-                                protected_live_out[b_row + slot / 64] |= bit;
-                                liveness_changed = true;
-                            }
-                        }
-                        let t_row = *t_idx * prot_words;
+                    let edge_start = prot_succ_offsets[b_idx];
+                    let edge_end = prot_succ_offsets[b_idx + 1];
+                    for &t_idx in &prot_succ_targets[edge_start..edge_end] {
+                        let t_row = t_idx * prot_words;
                         for w in 0..prot_words {
                             let incoming = protected_live_in[t_row + w] & !block_params[t_row + w];
                             let prev = protected_live_out[b_row + w];
@@ -2113,11 +2161,14 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     last_use_in_block.insert(op.virtual_register.0, usize::MAX);
                 }
             }
-            if prot_words > 0 {
+            if has_protected_liveness {
                 let b_row = b_idx * prot_words;
-                for (slot, &v) in protected_ids.iter().enumerate() {
-                    if (protected_live_out[b_row + slot / 64] & (1u64 << (slot % 64))) != 0 {
-                        last_use_in_block.insert(v.0, usize::MAX);
+                for word_index in 0..prot_words {
+                    let mut live_bits = protected_live_out[b_row + word_index];
+                    while live_bits != 0 {
+                        let slot = (word_index << 6) + live_bits.trailing_zeros() as usize;
+                        live_bits &= live_bits - 1;
+                        last_use_in_block.insert(protected_ids[slot].0, usize::MAX);
                     }
                 }
             }
@@ -2492,8 +2543,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     {
                         cached_view_loads.retain(|&((p, _), _)| p != place);
                     }
-                    if let Some(places) = write_place_insts.get(inst.id.0) {
-                        cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
+                    if !write_place_pairs.is_empty() && !cached_view_loads.is_empty() {
+                        cached_view_loads.retain(|&((p, _), _)| !has_written_place(inst.id, p));
                     }
                 } else if let SelectedInstructionKind::Store64 { slot, byte_offset } = inst.kind {
                     let end = byte_offset.saturating_add(8);
@@ -2514,16 +2565,16 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             record_load_value(&mut cached_loads, (slot, byte_offset, 8), root);
                         }
                     }
-                    if let Some(places) = write_place_insts.get(inst.id.0) {
-                        cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
+                    if !write_place_pairs.is_empty() && !cached_view_loads.is_empty() {
+                        cached_view_loads.retain(|&((p, _), _)| !has_written_place(inst.id, p));
                     }
                 } else if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
                     cached_loads.retain(|&((s, _, _), _)| s != slot);
                     if escaped_slots.contains(&slot) {
                         cached_ptr_loads.clear();
                     }
-                    if let Some(places) = write_place_insts.get(inst.id.0) {
-                        cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
+                    if !write_place_pairs.is_empty() && !cached_view_loads.is_empty() {
+                        cached_view_loads.retain(|&((p, _), _)| !has_written_place(inst.id, p));
                     }
                 } else if pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
                     || matches!(
@@ -2566,8 +2617,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     {
                         cached_view_loads.retain(|&((p, _), _)| p != place);
                     }
-                    if let Some(places) = write_place_insts.get(inst.id.0) {
-                        cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
+                    if !write_place_pairs.is_empty() && !cached_view_loads.is_empty() {
+                        cached_view_loads.retain(|&((p, _), _)| !has_written_place(inst.id, p));
                     }
                 } else if let Some(spec) = packed_op_spec(&inst.kind) {
                     if let Some(&(slot, _)) = inst
@@ -2591,8 +2642,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     {
                         cached_view_loads.retain(|&((p, _), _)| p != place);
                     }
-                    if let Some(places) = write_place_insts.get(inst.id.0) {
-                        cached_view_loads.retain(|&((p, _), _)| !places.contains(&p));
+                    if !write_place_pairs.is_empty() && !cached_view_loads.is_empty() {
+                        cached_view_loads.retain(|&((p, _), _)| !has_written_place(inst.id, p));
                     }
                 } else if !inst.kind.preserves_external_loads() {
                     cached_loads.clear();
