@@ -76,34 +76,15 @@ pub struct ActivationBacking<Source> {
 }
 
 impl<Source> ActivationBacking<Source> {
-    pub(crate) fn worker_result_get(&self, path: &[DescriptorPathSegment]) -> Option<&[Source]> {
+    fn worker_result_index(&self, path: &[DescriptorPathSegment]) -> Option<usize> {
         self.worker_result
             .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(path))
             .ok()
-            .map(|idx| self.worker_result[idx].1.as_slice())
     }
 
-    pub(crate) fn worker_result_get_mut(
-        &mut self,
-        path: &[DescriptorPathSegment],
-    ) -> Option<&mut Vec<Source>> {
-        let idx = self
-            .worker_result
-            .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(path))
-            .ok()?;
-        Some(&mut self.worker_result[idx].1)
-    }
-
-    pub(crate) fn worker_result_contains(&self, path: &[DescriptorPathSegment]) -> bool {
-        self.worker_result
-            .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(path))
-            .is_ok()
-    }
-
-    pub(crate) fn has_empty_worker_result(&self) -> bool {
-        self.worker_result
-            .iter()
-            .any(|(_, sources)| sources.is_empty())
+    pub(crate) fn worker_result_get(&self, path: &[DescriptorPathSegment]) -> Option<&[Source]> {
+        let index = self.worker_result_index(path)?;
+        Some(&self.worker_result[index].1)
     }
 }
 

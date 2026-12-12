@@ -69,6 +69,7 @@ public machine test_prepared_worker_summary_validation_cases()
         }
     ];
 
+    mutable coverage: [bool; 2];
     // 1. Valid worker summary accepted and marks both result entries non-empty.
     mutable non_empty_ok: [bool; 2] = [false, false];
     let status_ok: u8 = |prepared_worker|::validate_prepared_worker_summary(
@@ -77,7 +78,8 @@ public machine test_prepared_worker_summary_validation_cases()
         @worker_paths[..],
         @mutable non_empty_ok[..],
         @valid_slots[..],
-        @valid_origins[..]
+        @valid_origins[..],
+        @mutable coverage[..]
     );
     require_true(status_ok == |prepared_worker|::WORKER_SUMMARY_ACCEPTED && non_empty_ok[0u64] && non_empty_ok[1u64]);
 
@@ -89,7 +91,8 @@ public machine test_prepared_worker_summary_validation_cases()
         @worker_paths[..],
         @mutable non_empty_unknown[..],
         @valid_slots[..],
-        @valid_origins[..]
+        @valid_origins[..],
+        @mutable coverage[..]
     ) == |prepared_worker|::WORKER_SUMMARY_UNKNOWN_RESULT);
 
     require_true(|prepared_worker|::validate_prepared_worker_summary(
@@ -98,7 +101,8 @@ public machine test_prepared_worker_summary_validation_cases()
         @worker_paths[..],
         @mutable non_empty_unknown[..],
         @valid_slots[..],
-        @valid_origins[..]
+        @valid_origins[..],
+        @mutable coverage[..]
     ) == |prepared_worker|::WORKER_SUMMARY_NO_ACTIVATION_BACKING);
 
     // 3. Disallowed incoming slot position != 0 fails closed.
@@ -119,7 +123,8 @@ public machine test_prepared_worker_summary_validation_cases()
         @worker_paths[..],
         @mutable non_empty_bad_origin[..],
         @valid_slots[..],
-        @bad_origins[..]
+        @bad_origins[..],
+        @mutable coverage[..]
     ) == |prepared_worker|::WORKER_SUMMARY_DISALLOWED_ORIGIN);
 
     // 4. Missing worker_result path fails closed.
@@ -131,7 +136,8 @@ public machine test_prepared_worker_summary_validation_cases()
         @worker_paths[..],
         @mutable non_empty_missing_path[..],
         @missing_path_slots[..],
-        @valid_origins[..]
+        @valid_origins[..],
+        @mutable coverage[..]
     ) == |prepared_worker|::WORKER_SUMMARY_MISSING_RESULT_PATH);
 
     // 5. Unfilled worker_result entry fails closed.
@@ -143,8 +149,71 @@ public machine test_prepared_worker_summary_validation_cases()
         @worker_paths[..],
         @mutable non_empty_partial[..],
         @partial_slots[..],
-        @valid_origins[..]
+        @valid_origins[..],
+        @mutable coverage[..]
     ) == |prepared_worker|::WORKER_SUMMARY_EMPTY_RESULT_ENTRY);
+}
+
+public machine test_rejected_attempt_cannot_fill_a_later_worker_result()
+    satisfies PsiSemanticsReplayPreparedWorkerTests::run
+    crashes? Trap
+{
+    let paths: [u64; 2] = [10u64, 20u64];
+    let slots: [|prepared_worker|::BodyResultSlot; 2] = [
+        |prepared_worker|::BodyResultSlot { path_id: 10u64, origin_start: 0u64, origin_count: 1u64 },
+        |prepared_worker|::BodyResultSlot { path_id: 20u64, origin_start: 0u64, origin_count: 1u64 }
+    ];
+    let origins: [|prepared_worker|::BodyOriginEntry; 1] = [|prepared_worker|::BodyOriginEntry { origin_kind: |prepared_worker|::ORIGIN_KIND_EMPTY, incoming_position: 0u32 }];
+    mutable filled: [bool; 2];
+    mutable coverage: [bool; 2];
+    let first: u8 = |prepared_worker|::validate_prepared_worker_summary(
+        false,
+        true,
+        @paths[..],
+        @mutable filled[..],
+        @slots[..1u64],
+        @origins[..],
+        @mutable coverage[..]
+    );
+    require_true(first == |prepared_worker|::WORKER_SUMMARY_EMPTY_RESULT_ENTRY);
+    let second: u8 = |prepared_worker|::validate_prepared_worker_summary(
+        false,
+        true,
+        @paths[..],
+        @mutable filled[..],
+        @slots[1u64..],
+        @origins[..],
+        @mutable coverage[..]
+    );
+    require_true(second == |prepared_worker|::WORKER_SUMMARY_EMPTY_RESULT_ENTRY);
+    require_true(!filled[0u64] && !filled[1u64]);
+    let invalid_span: [|prepared_worker|::BodyResultSlot; 2] = [
+        slots[0u64],
+        |prepared_worker|::BodyResultSlot { path_id: 20u64, origin_start: 1u64, origin_count: 1u64 }
+    ];
+    let rejected: u8 = |prepared_worker|::validate_prepared_worker_summary(
+        false,
+        true,
+        @paths[..],
+        @mutable filled[..],
+        @invalid_span[..],
+        @origins[..],
+        @mutable coverage[..]
+    );
+    require_true(rejected == |prepared_worker|::WORKER_SUMMARY_DISALLOWED_ORIGIN);
+    require_true(!filled[0u64] && !filled[1u64]);
+
+    filled[0u64] = true;
+    let complete: u8 = |prepared_worker|::validate_prepared_worker_summary(
+        false,
+        true,
+        @paths[..],
+        @mutable filled[..],
+        @slots[1u64..],
+        @origins[..],
+        @mutable coverage[..]
+    );
+    require_true(complete == |prepared_worker|::WORKER_SUMMARY_ACCEPTED && filled[0u64] && filled[1u64]);
 }
 
 public machine test_sorted_worker_result_paths_and_binary_search()
@@ -157,13 +226,13 @@ public machine test_sorted_worker_result_paths_and_binary_search()
     require_true(count == 3u64);
     require_true(sorted[0u64] == 10u64 && sorted[1u64] == 20u64 && sorted[2u64] == 30u64);
 
-    // Positive hits via O(log N) binary search over the sorted slice.
-    require_true(|prepared_worker|::find_worker_result_path(@sorted[0u64..count], 10u64) == 0u64);
-    require_true(|prepared_worker|::find_worker_result_path(@sorted[0u64..count], 20u64) == 1u64);
-    require_true(|prepared_worker|::find_worker_result_path(@sorted[0u64..count], 30u64) == 2u64);
+    // Handles are one-based even for the first path.
+    require_true(|prepared_worker|::worker_result_handle(@sorted[0u64..count], 10u64) == 1u64);
+    require_true(|prepared_worker|::worker_result_handle(@sorted[0u64..count], 20u64) == 2u64);
+    require_true(|prepared_worker|::worker_result_handle(@sorted[0u64..count], 30u64) == 3u64);
 
-    // Negative twin: absent path IDs return length sentinel (count = 3).
-    require_true(|prepared_worker|::find_worker_result_path(@sorted[0u64..count], 5u64) == 3u64);
-    require_true(|prepared_worker|::find_worker_result_path(@sorted[0u64..count], 25u64) == 3u64);
-    require_true(|prepared_worker|::find_worker_result_path(@sorted[0u64..count], 99u64) == 3u64);
+    // Missing paths return the invalid handle.
+    require_true(|prepared_worker|::worker_result_handle(@sorted[0u64..count], 5u64) == 0u64);
+    require_true(|prepared_worker|::worker_result_handle(@sorted[0u64..count], 25u64) == 0u64);
+    require_true(|prepared_worker|::worker_result_handle(@sorted[0u64..count], 99u64) == 0u64);
 }

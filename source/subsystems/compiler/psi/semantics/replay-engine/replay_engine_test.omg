@@ -129,37 +129,6 @@ public machine test_machine_table_preserves_ninth_entry()
     assert_true(!zero.found);
 }
 
-public machine test_prepared_worker_eligibility()
-    satisfies PsiSemanticsReplayEngineTests::run
-    crashes? Trap
-{
-    assert_true(|edisp|::prepared_worker_origin_allowed(0u64));
-    assert_true(!|edisp|::prepared_worker_origin_allowed(1u64));
-    assert_true(|edisp|::prepared_worker_origin_allowed(2u64));
-    assert_true(|edisp|::prepared_worker_origin_allowed(3u64));
-    assert_true(!|edisp|::prepared_worker_origin_allowed(4u64));
-
-    let pw_ok: |edisp|::PreparedWorkerInput = |edisp|::PreparedWorkerInput {
-        is_prepare_worker_target: true,
-        has_activation_backing: true,
-        body_unknown_count: 0u64,
-        all_slot_paths_bound: true,
-        all_origins_allowed: true,
-        any_worker_result_empty: false
-    };
-    assert_true(|edisp|::prepared_worker_eligible(pw_ok));
-
-    let pw_unknown: |edisp|::PreparedWorkerInput = |edisp|::PreparedWorkerInput {
-        is_prepare_worker_target: true,
-        has_activation_backing: true,
-        body_unknown_count: 1u64,
-        all_slot_paths_bound: true,
-        all_origins_allowed: true,
-        any_worker_result_empty: false
-    };
-    assert_true(!|edisp|::prepared_worker_eligible(pw_unknown));
-}
-
 public machine test_dispatch_join_checks_all_realizations()
     satisfies PsiSemanticsReplayEngineTests::run
     crashes? Trap

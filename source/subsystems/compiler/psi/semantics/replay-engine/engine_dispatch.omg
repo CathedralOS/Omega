@@ -1,7 +1,5 @@
-// Replay engine indexing, bounded read depth, prepared-worker validation,
-// dispatch summary join, and empty-interface summary eligibility.
-// Mirrors `descriptors/replay/engine/{engine.rs, prepared_worker.rs}`,
-// `descriptors/replay/dispatch.rs`, and `descriptors/replay/summary_interface.rs`.
+// Replay engine indexing, bounded read depth, dispatch joins and empty interfaces.
+// Worker preparation is validated in replay-prepared-worker/prepared_worker.omg.
 use sorted_keys.omg;
 
 public data LookupResult [copy] {
@@ -108,32 +106,6 @@ public machine descriptor_read_depth_can_enter(
     current_depth: u64
 ) -> bool {
     current_depth < 128u64
-}
-
-/// Stored origin kind for `prepared_worker_summary` eligibility:
-/// 0 = IncomingSlot(position == 0), 1 = IncomingSlot(position > 0),
-/// 2 = Literal, 3 = Empty, 4 = Other(Produced/Runtime).
-public machine prepared_worker_origin_allowed(
-    origin_kind: u64
-) -> bool {
-    origin_kind == 0u64 || origin_kind == 2u64 || origin_kind == 3u64
-}
-
-public data PreparedWorkerInput [copy] {
-    is_prepare_worker_target: bool;
-    has_activation_backing: bool;
-    body_unknown_count: u64;
-    all_slot_paths_bound: bool;
-    all_origins_allowed: bool;
-    any_worker_result_empty: bool;
-}
-
-/// Mirrors `prepared_worker_summary` preconditions (failing early before cloning).
-public machine prepared_worker_eligible(
-    input: PreparedWorkerInput
-) -> bool {
-    input.is_prepare_worker_target && input.body_unknown_count == 0u64 && input.has_activation_backing && input.all_slot_paths_bound && input.all_origins_allowed
-        && !input.any_worker_result_empty
 }
 
 public data EffectCoverage [copy] {
