@@ -397,43 +397,27 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
     let mut visited_gen = vec![0u32; total_rows];
     let mut current_gen = 0u32;
     let mut stack = Vec::new();
-    let mut reachable = Vec::new();
+    let mut uncovered: Vec<&SynchronousEntryIdentity> = Vec::new();
     for (plan_index, rows) in rows_by_plan.iter().enumerate() {
         for (row_index, row) in rows.iter().enumerate() {
             if row.edges.is_empty() {
                 if row.direct_entries.is_empty() {
                     continue;
                 }
-                if row.direct_entries.len() == 1 {
-                    let entry = &row.direct_entries[0];
+                uncovered.clear();
+                for entry in &row.direct_entries {
                     if !entry.covered_by(row.allowed_entries) {
-                        diagnostics.push(diagnostics::Diagnostic::error(format!(
-                            "selected provider `{}` for `{}` reaches synchronous entry `{}`, which exceeds the requirement's `invokes` ceiling",
-                            selected[row.plan_index].name,
-                            row.requirement,
-                            entry.display_name(),
-                        )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
+                        uncovered.push(entry);
                     }
+                }
+                if uncovered.is_empty() {
                     continue;
                 }
-            }
-            current_gen = current_gen.wrapping_add(1);
-            if current_gen == 0 {
-                visited_gen.fill(0);
-                current_gen = 1;
-            }
-            collect_reachable_entries(
-                &rows_by_plan,
-                &plan_offsets,
-                &mut visited_gen,
-                current_gen,
-                &mut stack,
-                plan_index,
-                row_index,
-                &mut reachable,
-            );
-            for entry in &reachable {
-                if !entry.covered_by(row.allowed_entries) {
+                if uncovered.len() > 1 {
+                    uncovered.sort_unstable();
+                    uncovered.dedup();
+                }
+                for entry in &uncovered {
                     diagnostics.push(diagnostics::Diagnostic::error(format!(
                         "selected provider `{}` for `{}` reaches synchronous entry `{}`, which exceeds the requirement's `invokes` ceiling",
                         selected[row.plan_index].name,
@@ -441,6 +425,31 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                         entry.display_name(),
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
                 }
+                continue;
+            }
+            current_gen = current_gen.wrapping_add(1);
+            if current_gen == 0 {
+                visited_gen.fill(0);
+                current_gen = 1;
+            }
+            collect_uncovered_reachable_entries(
+                &rows_by_plan,
+                &plan_offsets,
+                &mut visited_gen,
+                current_gen,
+                &mut stack,
+                plan_index,
+                row_index,
+                row.allowed_entries,
+                &mut uncovered,
+            );
+            for entry in &uncovered {
+                diagnostics.push(diagnostics::Diagnostic::error(format!(
+                    "selected provider `{}` for `{}` reaches synchronous entry `{}`, which exceeds the requirement's `invokes` ceiling",
+                    selected[row.plan_index].name,
+                    row.requirement,
+                    entry.display_name(),
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
             }
         }
     }
@@ -451,17 +460,18 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn collect_reachable_entries(
-    rows_by_plan: &[Vec<RowComposition<'_>>],
+fn collect_uncovered_reachable_entries<'a>(
+    rows_by_plan: &'a [Vec<RowComposition<'_>>],
     plan_offsets: &[usize],
     visited_gen: &mut [u32],
     current_gen: u32,
     stack: &mut Vec<(usize, usize)>,
     start_plan: usize,
     start_row: usize,
-    entries: &mut Vec<SynchronousEntryIdentity>,
+    allowed_entries: &[ServiceSynchronousInvocation],
+    uncovered: &mut Vec<&'a SynchronousEntryIdentity>,
 ) {
-    entries.clear();
+    uncovered.clear();
     stack.clear();
     stack.push((start_plan, start_row));
     while let Some((plan_index, row_index)) = stack.pop() {
@@ -476,7 +486,11 @@ fn collect_reachable_entries(
             continue;
         }
         visited_gen[flat_index] = current_gen;
-        entries.extend(row.direct_entries.iter().cloned());
+        for entry in &row.direct_entries {
+            if !entry.covered_by(allowed_entries) {
+                uncovered.push(entry);
+            }
+        }
         for &(target_plan, target_row) in &row.edges {
             match target_row {
                 Some(row_index) => stack.push((target_plan, row_index)),
@@ -490,19 +504,42 @@ fn collect_reachable_entries(
             }
         }
     }
-    if entries.len() > 1 {
-        entries.sort_unstable();
-        entries.dedup();
+    if uncovered.len() > 1 {
+        uncovered.sort_unstable();
+        uncovered.dedup();
     }
 }
 
 fn exact_selected_synchronous_plans<'plan>(
     selected_plans: impl IntoIterator<Item = &'plan ProviderPlan>,
 ) -> Result<Vec<&'plan ProviderPlan>, Vec<diagnostics::Diagnostic>> {
-    let mut selected = Vec::new();
+    let input: Vec<&'plan ProviderPlan> = selected_plans.into_iter().collect();
+    let mut selected = Vec::with_capacity(input.len());
     let mut diagnostics = Vec::new();
-    let mut seen_plans = Vec::new();
-    for plan in selected_plans {
+    let duplicate_plan = if input.len() > 16 {
+        let mut by_ptr: Vec<(usize, usize)> = input
+            .iter()
+            .enumerate()
+            .filter(|(_, plan)| !plan.name.is_empty())
+            .map(|(index, plan)| ((*plan as *const ProviderPlan) as usize, index))
+            .collect();
+        by_ptr.sort_unstable();
+        let mut is_dup = vec![false; input.len()];
+        for window in by_ptr.windows(2) {
+            if window[0].0 == window[1].0 {
+                is_dup[window[1].1] = true;
+            }
+        }
+        Some(is_dup)
+    } else {
+        None
+    };
+    let mut seen_plans: Vec<*const ProviderPlan> = if duplicate_plan.is_none() {
+        Vec::with_capacity(input.len())
+    } else {
+        Vec::new()
+    };
+    for (index, plan) in input.into_iter().enumerate() {
         if plan.name.is_empty() {
             diagnostics.push(
                 diagnostics::Diagnostic::error(
@@ -512,7 +549,18 @@ fn exact_selected_synchronous_plans<'plan>(
             );
             continue;
         }
-        if seen_plans.contains(&plan) {
+        let repeated = if let Some(ref is_dup) = duplicate_plan {
+            is_dup[index]
+        } else {
+            let ptr = plan as *const ProviderPlan;
+            if seen_plans.contains(&ptr) {
+                true
+            } else {
+                seen_plans.push(ptr);
+                false
+            }
+        };
+        if repeated {
             diagnostics.push(
                 diagnostics::Diagnostic::error(format!(
                     "selected synchronous-invocation ProviderPlan `{}` is listed more than once",
@@ -522,7 +570,6 @@ fn exact_selected_synchronous_plans<'plan>(
             );
             continue;
         }
-        seen_plans.push(plan);
         selected.push(plan);
     }
 
