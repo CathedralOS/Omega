@@ -1,0 +1,536 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/source/complexity/{views.rs, summaries.rs}`:
+// fuel-metered sorted `(slot_id, length)` view-length table (`SlotLengths`,
+// mirroring `views.rs::Lengths`) and bounded 1024-slot direct-mapped call
+// summary table (`SummaryTable`, mirroring `summaries.rs::Summaries`).
+
+use work_algebra.omg as wa;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const SUMMARY_MAX_PARAMS: u64 = 8u64;
+public const SUMMARY_MAX_STORAGE_STEPS: u64 = 8u64;
+public const SUMMARY_SLOT_MODULUS: u64 = 1024u64;
+
+public const TABLE_ERR_CAPACITY: u8 = 6u8;
+
+public data SlotLengthEntry [copy] {
+    slot_id: u64;
+    length: u64;
+}
+
+public data LengthLookup [copy] {
+    found: bool;
+    length: u64;
+}
+
+public data LengthsMutOutcome [copy] {
+    status: u8;
+    count: u64;
+    fuel: |wa|::FuelState;
+}
+
+public data SummaryContext [copy] {
+    machine_id: u64;
+    depth: u64;
+    has_enclosing: bool;
+    enclosing_serial: u64;
+}
+
+public data SummaryArg [copy] {
+    present: bool;
+    bound: |wa|::WorkBound;
+    has_transfer: bool;
+    transfer_origin: u64;
+    transfer_step: i8;
+    has_successor: bool;
+    successor_serial: u64;
+}
+
+public data SummaryLength [copy] {
+    present: bool;
+    length: u64;
+}
+
+public data SummaryRecord [copy] {
+    occupied: bool;
+    context: SummaryContext;
+    arg_count: u64;
+    args: [SummaryArg; 8];
+    len_count: u64;
+    lengths: [SummaryLength; 8];
+    channels: |wa|::WorkChannels;
+    traversed: bool;
+}
+
+public data SummaryLookup [copy] {
+    hit: bool;
+    channels: |wa|::WorkChannels;
+    traversed: bool;
+}
+
+machine binary_search_slot(
+    entries: @[SlotLengthEntry],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= entries.length
+    ensures result <= hi
+    terminates by hi - lo
+{
+    transition lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition entries[mid].slot_id < target {
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    transition hi - next_lo < hi - lo {
+                        true -> binary_search_slot(entries, next_lo, hi, target),
+                        _ -> hi
+                    }
+                },
+                false -> {
+                    transition mid - lo < hi - lo {
+                        true -> binary_search_slot(entries, lo, mid, target),
+                        _ -> lo
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lengths_get(
+    entries: @[SlotLengthEntry],
+    count: u64,
+    slot_id: u64
+) -> LengthLookup
+    requires count <= entries.length
+{
+    let pos: u64 = binary_search_slot(entries, 0u64, count, slot_id);
+    transition pos < count && entries[pos].slot_id == slot_id {
+        true -> LengthLookup { found: true, length: entries[pos].length },
+        false -> LengthLookup { found: false, length: 0u64 }
+    }
+}
+
+public machine lengths_argument(
+    entries: @[SlotLengthEntry],
+    count: u64,
+    slot_id: u64,
+    path_empty: bool,
+    access: u8
+) -> LengthLookup
+    requires count <= entries.length
+{
+    transition path_empty && access == ACCESS_SHARED_BORROW {
+        true -> lengths_get(entries, count, slot_id),
+        false -> LengthLookup { found: false, length: 0u64 }
+    }
+}
+
+machine shift_left_from(
+    entries: @mutable [SlotLengthEntry],
+    pos: u64,
+    last: u64
+)
+    requires pos <= last
+    requires last < entries.length
+    terminates by last - pos
+{
+    transition pos == last {
+        true -> {
+        },
+        false -> {
+            entries[pos] = entries[pos + 1u64];
+            shift_left_from(entries, pos + 1u64, last)
+        }
+    }
+}
+
+machine shift_right_to(
+    entries: @mutable [SlotLengthEntry],
+    dst: u64,
+    stop: u64
+)
+    requires stop <= dst
+    requires dst < entries.length
+    terminates by dst - stop
+{
+    transition dst == stop {
+        true -> {
+        },
+        false -> {
+            entries[dst] = entries[dst - 1u64];
+            shift_right_to(entries, dst - 1u64, stop)
+        }
+    }
+}
+
+// Mirrors `views.rs::Lengths::set`: charges shift work to `fuel` on insert/remove.
+public machine lengths_set(
+    entries: @mutable [SlotLengthEntry],
+    count: u64,
+    slot_id: u64,
+    has_length: bool,
+    length: u64,
+    fuel: |wa|::FuelState
+) -> LengthsMutOutcome
+    requires count <= entries.length
+    ensures result.count <= entries.length
+{
+    let pos: u64 = binary_search_slot(entries, 0u64, count, slot_id);
+    let found: bool = pos < count && entries[pos].slot_id == slot_id;
+    transition found {
+        true -> {
+            transition has_length {
+                true -> {
+                    entries[pos] = SlotLengthEntry { slot_id: slot_id, length: length };
+                    LengthsMutOutcome { status: |wa|::STATUS_OK, count: count, fuel: fuel }
+                },
+                false -> {
+                    let shift_cost: u64 = (count - 1u64) - pos;
+                    let paid: |wa|::FuelOutcome = |wa|::fuel_pay(fuel, shift_cost);
+                    transition paid.status != |wa|::STATUS_OK {
+                        true -> LengthsMutOutcome { status: paid.status, count: count, fuel: fuel },
+                        false -> {
+                            shift_left_from(entries, pos, count - 1u64);
+                            LengthsMutOutcome {
+                                status: |wa|::STATUS_OK,
+                                count: count - 1u64,
+                                fuel: paid.fuel
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition !has_length {
+                true -> LengthsMutOutcome { status: |wa|::STATUS_OK, count: count, fuel: fuel },
+                false -> {
+                    transition count >= entries.length {
+                        true -> LengthsMutOutcome { status: TABLE_ERR_CAPACITY, count: count, fuel: fuel },
+                        false -> {
+                            let shift_cost: u64 = 1u64 + (count - pos);
+                            let paid: |wa|::FuelOutcome = |wa|::fuel_pay(fuel, shift_cost);
+                            transition paid.status != |wa|::STATUS_OK {
+                                true -> LengthsMutOutcome { status: paid.status, count: count, fuel: fuel },
+                                false -> {
+                                    shift_right_to(entries, count, pos);
+                                    entries[pos] = SlotLengthEntry { slot_id: slot_id, length: length };
+                                    LengthsMutOutcome {
+                                        status: |wa|::STATUS_OK,
+                                        count: count + 1u64,
+                                        fuel: paid.fuel
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `views.rs::Lengths::check`: refuses changing byte length on loop backedge.
+public machine lengths_check_header(
+    current: @[SlotLengthEntry],
+    current_count: u64,
+    header: @[SlotLengthEntry],
+    header_count: u64
+) -> u8
+    requires current_count <= current.length
+    requires header_count <= header.length
+{
+    check_header_step(current, current_count, header, 0u64, header_count)
+}
+
+machine check_header_step(
+    current: @[SlotLengthEntry],
+    current_count: u64,
+    header: @[SlotLengthEntry],
+    idx: u64,
+    header_count: u64
+) -> u8
+    requires current_count <= current.length
+    requires header_count <= header.length
+    requires idx <= header_count
+    terminates by header_count - idx
+{
+    transition idx == header_count {
+        true -> |wa|::STATUS_OK,
+        false -> {
+            let expected: SlotLengthEntry = header[idx];
+            let actual: LengthLookup = lengths_get(current, current_count, expected.slot_id);
+            transition !actual.found || actual.length != expected.length {
+                true -> |wa|::STATUS_UNSUPPORTED,
+                false -> check_header_step(current, current_count, header, idx + 1u64, header_count)
+            }
+        }
+    }
+}
+
+public machine summary_context_slot(
+    context: SummaryContext,
+    table_len: u64
+) -> u64
+    requires table_len > 0u64
+{
+    let mod_len: u64 = match table_len < SUMMARY_SLOT_MODULUS {
+        true -> table_len,
+        _ -> SUMMARY_SLOT_MODULUS
+    };
+    context.machine_id % mod_len
+}
+
+machine context_equal(
+    a: SummaryContext,
+    b: SummaryContext
+) -> bool {
+    a.machine_id == b.machine_id && a.depth == b.depth && a.has_enclosing == b.has_enclosing && (!a.has_enclosing || a.enclosing_serial == b.enclosing_serial)
+}
+
+machine summary_arg_equal(
+    a: SummaryArg,
+    b: SummaryArg
+) -> bool {
+    transition a.present != b.present {
+        true -> false,
+        false -> {
+            transition !a.present {
+                true -> true,
+                false -> {
+                    |wa|::bound_equal(a.bound, b.bound) && a.has_transfer == b.has_transfer && (!a.has_transfer || (a.transfer_origin == b.transfer_origin
+                        && a.transfer_step == b.transfer_step)) && a.has_successor == b.has_successor && (!a.has_successor || a.successor_serial == b.successor_serial)
+                }
+            }
+        }
+    }
+}
+
+machine args_equal_step(
+    a: @[SummaryArg],
+    b: @[SummaryArg],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= a.length
+    requires count <= b.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            transition !summary_arg_equal(a[idx], b[idx]) {
+                true -> false,
+                false -> args_equal_step(a, b, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine summary_lengths_equal_step(
+    a: @[SummaryLength],
+    b: @[SummaryLength],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= a.length
+    requires count <= b.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            let la: SummaryLength = a[idx];
+            let lb: SummaryLength = b[idx];
+            transition la.present != lb.present || (la.present && la.length != lb.length) {
+                true -> false,
+                false -> summary_lengths_equal_step(a, b, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine args_fit_storage_budget(
+    args: @[SummaryArg],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= args.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            let arg: SummaryArg = args[idx];
+            transition !arg.present {
+                true -> args_fit_storage_budget(args, idx + 1u64, count),
+                false -> {
+                    let st: |wa|::StepsOutcome = |wa|::bound_storage_steps(arg.bound);
+                    transition st.status != |wa|::STATUS_OK || st.steps > SUMMARY_MAX_STORAGE_STEPS {
+                        true -> false,
+                        false -> args_fit_storage_budget(args, idx + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_summary_args(
+    dst: @mutable [SummaryArg; 8],
+    src: @[SummaryArg],
+    idx: u64,
+    count: u64
+)
+    requires count <= 8u64
+    requires count <= src.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {
+        },
+        false -> {
+            dst[idx] = src[idx];
+            copy_summary_args(dst, src, idx + 1u64, count)
+        }
+    }
+}
+
+machine copy_summary_lengths(
+    dst: @mutable [SummaryLength; 8],
+    src: @[SummaryLength],
+    idx: u64,
+    count: u64
+)
+    requires count <= 8u64
+    requires count <= src.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {
+        },
+        false -> {
+            dst[idx] = src[idx];
+            copy_summary_lengths(dst, src, idx + 1u64, count)
+        }
+    }
+}
+
+// Mirrors `summaries.rs::Summaries::remember`.
+public machine summary_remember(
+    table: @mutable [SummaryRecord],
+    context: SummaryContext,
+    args: @[SummaryArg],
+    arg_count: u64,
+    lengths: @[SummaryLength],
+    len_count: u64,
+    channels: |wa|::WorkChannels,
+    traversed: bool
+) -> bool
+    requires arg_count <= args.length
+    requires len_count <= lengths.length
+{
+    transition table.length == 0u64 || arg_count > SUMMARY_MAX_PARAMS || len_count > SUMMARY_MAX_PARAMS {
+        true -> false,
+        false -> {
+            transition !args_fit_storage_budget(args, 0u64, arg_count) {
+                true -> false,
+                false -> {
+                    let slot: u64 = summary_context_slot(context, table.length);
+                    mutable stored_args: [SummaryArg; 8];
+                    mutable stored_lens: [SummaryLength; 8];
+                    copy_summary_args(@mutable stored_args, args, 0u64, arg_count);
+                    copy_summary_lengths(@mutable stored_lens, lengths, 0u64, len_count);
+                    transition slot < table.length {
+                        true -> {
+                            table[slot] = SummaryRecord {
+                                occupied: true,
+                                context: context,
+                                arg_count: arg_count,
+                                args: stored_args,
+                                len_count: len_count,
+                                lengths: stored_lens,
+                                channels: channels,
+                                traversed: traversed
+                            };
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `summaries.rs::Summaries::get`.
+public machine summary_get(
+    table: @[SummaryRecord],
+    context: SummaryContext,
+    args: @[SummaryArg],
+    arg_count: u64,
+    lengths: @[SummaryLength],
+    len_count: u64
+) -> SummaryLookup
+    requires arg_count <= args.length
+    requires len_count <= lengths.length
+{
+    transition table.length == 0u64 || arg_count > SUMMARY_MAX_PARAMS || len_count > SUMMARY_MAX_PARAMS {
+        true -> SummaryLookup {
+                hit: false,
+                channels: |wa|::channels_empty(),
+                traversed: false
+            },
+        false -> {
+            let slot: u64 = summary_context_slot(context, table.length);
+            transition slot >= table.length {
+                true -> SummaryLookup {
+                        hit: false,
+                        channels: |wa|::channels_empty(),
+                        traversed: false
+                    },
+                false -> {
+                    let rec: SummaryRecord = table[slot];
+                    transition !rec.occupied || !context_equal(rec.context, context) || rec.arg_count != arg_count || rec.len_count != len_count {
+                        true -> SummaryLookup {
+                                hit: false,
+                                channels: |wa|::channels_empty(),
+                                traversed: false
+                            },
+                        false -> {
+                            let rec_args: [SummaryArg; 8] = rec.args;
+                            let rec_lens: [SummaryLength; 8] = rec.lengths;
+                            transition args_equal_step(@rec_args[..], args, 0u64, arg_count) && summary_lengths_equal_step(
+                                    @rec_lens[..],
+                                    lengths,
+                                    0u64,
+                                    len_count
+                                ) {
+                                true -> SummaryLookup { hit: true, channels: rec.channels, traversed: rec.traversed },
+                                false -> SummaryLookup {
+                                        hit: false,
+                                        channels: |wa|::channels_empty(),
+                                        traversed: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

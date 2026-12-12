@@ -1,0 +1,724 @@
+// 1:1 Omega port of
+// `source-rust/subsystems/source/complexity/{work.rs, complexity.rs}`:
+// symbolic + constant work bound algebra (`WorkBound`), 3-channel execution
+// work composition (`WorkChannels`, mirroring `Paths`), fuel metering,
+// triangular pair bounds, budget assessment, and `Report::review_against`.
+
+public const DEFAULT_ANALYSIS_LIMIT: u64 = 250000u64;
+public const MAX_ANALYSIS_LIMIT: u64 = 2000000u64;
+public const MAX_DEPTH: u64 = 80u64;
+public const NOTE_LIMIT: u64 = 8192u64;
+public const MAX_EXPRESSION_BYTES: u64 = 2048u64;
+
+public const STATUS_OK: u8 = 0u8;
+public const STATUS_LIMIT: u8 = 1u8;
+public const STATUS_OVERFLOW: u8 = 2u8;
+public const STATUS_UNSUPPORTED: u8 = 3u8;
+public const STATUS_EXTERNAL: u8 = 4u8;
+public const STATUS_MISSING_SUMMARY: u8 = 5u8;
+
+public const CONCLUSION_NUMERIC: u8 = 0u8;
+public const CONCLUSION_SYMBOLIC: u8 = 1u8;
+public const CONCLUSION_INCOMPLETE: u8 = 2u8;
+
+public const REVIEW_UNCHANGED: u8 = 0u8;
+public const REVIEW_INCOMPLETE: u8 = 1u8;
+public const REVIEW_CEILING_INCREASED: u8 = 2u8;
+public const REVIEW_CEILING_DECREASED: u8 = 3u8;
+public const REVIEW_COVERAGE_CHANGED: u8 = 4u8;
+public const REVIEW_EVIDENCE_CHANGED: u8 = 5u8;
+
+public const BUDGET_COVERED: u8 = 0u8;
+public const BUDGET_ABOVE_NOT_ESTABLISHED: u8 = 1u8;
+
+public data FuelState [copy] {
+    remaining: u64;
+}
+
+public data FuelOutcome [copy] {
+    status: u8;
+    fuel: FuelState;
+}
+
+public data WorkBound [copy] {
+    term_bytes: u64;
+    term_tag: u64;
+    offset: u64;
+    has_maximum: bool;
+    maximum: u64;
+}
+
+public data BoundOutcome [copy] {
+    status: u8;
+    bound: WorkBound;
+}
+
+public data StepsOutcome [copy] {
+    status: u8;
+    steps: u64;
+}
+
+public data OptBound [copy] {
+    present: bool;
+    bound: WorkBound;
+}
+
+public data OptBoundOutcome [copy] {
+    status: u8;
+    value: OptBound;
+}
+
+// Mirrors `work.rs::Paths` (`normal`, `stopped`, `back` channels).
+public data WorkChannels [copy] {
+    normal: OptBound;
+    stopped: OptBound;
+    back: OptBound;
+}
+
+public data ChannelsOutcome [copy] {
+    status: u8;
+    channels: WorkChannels;
+}
+
+public data ReportConclusion [copy] {
+    kind: u8;
+    maximum: u64;
+}
+
+public data PairsOutcome [copy] {
+    status: u8;
+    pairs: u64;
+}
+
+data CheckedU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    transition b <= 18446744073709551615u64 - a {
+        true -> CheckedU64 { ok: true, value: a + b },
+        false -> CheckedU64 { ok: false, value: 0u64 }
+    }
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> CheckedU64 {
+    transition a == 0u64 || b == 0u64 {
+        true -> CheckedU64 { ok: true, value: 0u64 },
+        false -> {
+            transition a <= 18446744073709551615u64 / b {
+                true -> CheckedU64 { ok: true, value: a *% b },
+                false -> CheckedU64 { ok: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+machine decimal_digits(
+    n: u64
+) -> u64 {
+    decimal_digits_step(n, 1u64)
+}
+
+machine decimal_digits_step(
+    n: u64,
+    acc: u64
+) -> u64
+    requires acc <= 20u64
+    terminates by n
+{
+    transition n < 10u64 || acc >= 20u64 {
+        true -> acc,
+        false -> decimal_digits_step(n / 10u64, acc + 1u64)
+    }
+}
+
+machine mix_tag(
+    kind: u64,
+    a: u64,
+    b: u64
+) -> u64 {
+    let x: u64 = kind ^ (a *% 11400714819323198485u64);
+    x ^ (b *% 14029467366897019727u64)
+}
+
+public machine effective_analysis_limit(
+    has_override: bool,
+    override_limit: u64
+) -> u64 {
+    let raw: u64 = match has_override {
+        true -> override_limit,
+        _ -> DEFAULT_ANALYSIS_LIMIT
+    };
+    match raw > MAX_ANALYSIS_LIMIT {
+        true -> MAX_ANALYSIS_LIMIT,
+        _ -> raw
+    }
+}
+
+public machine fuel_pay(
+    fuel: FuelState,
+    amount: u64
+) -> FuelOutcome {
+    transition amount > fuel.remaining {
+        true -> FuelOutcome { status: STATUS_LIMIT, fuel: fuel },
+        false -> FuelOutcome {
+                status: STATUS_OK,
+                fuel: FuelState { remaining: fuel.remaining - amount }
+            }
+    }
+}
+
+public machine bound_units(
+    amount: u64
+) -> WorkBound {
+    WorkBound {
+        term_bytes: 0u64,
+        term_tag: 0u64,
+        offset: amount,
+        has_maximum: true,
+        maximum: amount
+    }
+}
+
+public machine bound_input(
+    term_bytes: u64,
+    term_tag: u64,
+    has_maximum: bool,
+    maximum: u64
+) -> WorkBound {
+    WorkBound {
+        term_bytes: term_bytes,
+        term_tag: term_tag,
+        offset: 0u64,
+        has_maximum: has_maximum,
+        maximum: maximum
+    }
+}
+
+public machine bound_is_constant(
+    b: WorkBound
+) -> bool {
+    b.term_bytes == 0u64
+}
+
+public machine bound_equal(
+    a: WorkBound,
+    b: WorkBound
+) -> bool {
+    a.term_bytes == b.term_bytes && a.term_tag == b.term_tag && a.offset == b.offset && a.has_maximum == b.has_maximum && (!a.has_maximum || a.maximum == b.maximum)
+}
+
+public machine bound_display_bytes(
+    b: WorkBound
+) -> u64 {
+    transition b.term_bytes == 0u64 {
+        true -> decimal_digits(b.offset),
+        false -> {
+            transition b.offset == 0u64 {
+                true -> b.term_bytes,
+                false -> {
+                    let add1: CheckedU64 = checked_add_u64(b.term_bytes, 3u64);
+                    let add2: CheckedU64 = match add1.ok {
+                        true -> checked_add_u64(add1.value, decimal_digits(b.offset)),
+                        _ -> CheckedU64 { ok: false, value: 0u64 }
+                    };
+                    match add2.ok {
+                        true -> add2.value,
+                        _ -> MAX_EXPRESSION_BYTES + 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bound_factor_bytes(
+    b: WorkBound
+) -> u64 {
+    let disp: u64 = bound_display_bytes(b);
+    transition b.term_bytes != 0u64 && b.offset != 0u64 {
+        true -> {
+            let add: CheckedU64 = checked_add_u64(disp, 2u64);
+            match add.ok {
+                true -> add.value,
+                _ -> MAX_EXPRESSION_BYTES + 1u64
+            }
+        },
+        false -> disp
+    }
+}
+
+public machine bound_storage_steps(
+    b: WorkBound
+) -> StepsOutcome {
+    transition b.term_bytes > MAX_EXPRESSION_BYTES {
+        true -> StepsOutcome { status: STATUS_LIMIT, steps: 0u64 },
+        false -> {
+            transition b.term_bytes == 0u64 {
+                true -> StepsOutcome { status: STATUS_OK, steps: 0u64 },
+                false -> StepsOutcome {
+                        status: STATUS_OK,
+                        steps: (b.term_bytes - 1u64) / 16u64 + 1u64
+                    }
+            }
+        }
+    }
+}
+
+public machine bound_reduced(
+    b: WorkBound
+) -> WorkBound {
+    transition b.term_bytes == 0u64 {
+        true -> {
+            let sub: u64 = match b.offset > 0u64 {
+                true -> b.offset - 1u64,
+                _ -> 0u64
+            };
+            bound_units(sub)
+        },
+        false -> {
+            // Mirrors `format!("max(0, {self} - 1)")`: 12 framing bytes + display length.
+            let disp: u64 = bound_display_bytes(b);
+            let added: CheckedU64 = checked_add_u64(disp, 12u64);
+            let next_bytes: u64 = match added.ok {
+                true -> added.value,
+                _ -> MAX_EXPRESSION_BYTES + 1u64
+            };
+            let next_max: u64 = match b.has_maximum && b.maximum > 0u64 {
+                true -> b.maximum - 1u64,
+                _ -> 0u64
+            };
+            bound_input(next_bytes, mix_tag(1u64, b.term_tag, b.offset), b.has_maximum, next_max)
+        }
+    }
+}
+
+public machine bound_plus(
+    a: WorkBound,
+    b: WorkBound
+) -> BoundOutcome {
+    let next_offset: CheckedU64 = checked_add_u64(a.offset, b.offset);
+    transition !next_offset.ok {
+        true -> BoundOutcome { status: STATUS_OVERFLOW, bound: bound_units(0u64) },
+        false -> {
+            let term_bytes: u64 = match a.term_bytes == 0u64 {
+                true -> b.term_bytes,
+                _ ->
+                    match b.term_bytes == 0u64 {
+                        true -> a.term_bytes,
+                        _ -> {
+                            // Mirrors `format!("({} + {})", a.term, b.term)`: 5 framing bytes.
+                            let s1: CheckedU64 = checked_add_u64(a.term_bytes, b.term_bytes);
+                            let s2: CheckedU64 = match s1.ok {
+                                true -> checked_add_u64(s1.value, 5u64),
+                                _ -> CheckedU64 { ok: false, value: 0u64 }
+                            };
+                            match s2.ok {
+                                true -> s2.value,
+                                _ -> MAX_EXPRESSION_BYTES + 1u64
+                            }
+                        }
+                    }
+            };
+            transition term_bytes > MAX_EXPRESSION_BYTES {
+                true -> BoundOutcome { status: STATUS_LIMIT, bound: bound_units(0u64) },
+                false -> {
+                    let term_tag: u64 = match a.term_bytes == 0u64 {
+                        true -> b.term_tag,
+                        _ ->
+                            match b.term_bytes == 0u64 {
+                                true -> a.term_tag,
+                                _ -> mix_tag(2u64, a.term_tag, b.term_tag)
+                            }
+                    };
+                    transition a.has_maximum && b.has_maximum {
+                        true -> {
+                            let next_max: CheckedU64 = checked_add_u64(a.maximum, b.maximum);
+                            transition !next_max.ok {
+                                true -> BoundOutcome { status: STATUS_OVERFLOW, bound: bound_units(0u64) },
+                                false ->
+                                    BoundOutcome {
+                                        status: STATUS_OK,
+                                        bound: WorkBound {
+                                            term_bytes: term_bytes,
+                                            term_tag: term_tag,
+                                            offset: next_offset.value,
+                                            has_maximum: true,
+                                            maximum: next_max.value
+                                        }
+                                    }
+                            }
+                        },
+                        false ->
+                            BoundOutcome {
+                                status: STATUS_OK,
+                                bound: WorkBound {
+                                    term_bytes: term_bytes,
+                                    term_tag: term_tag,
+                                    offset: next_offset.value,
+                                    has_maximum: false,
+                                    maximum: 0u64
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bound_times(
+    a: WorkBound,
+    b: WorkBound
+) -> BoundOutcome {
+    transition (a.has_maximum && a.maximum == 0u64) || (b.has_maximum && b.maximum == 0u64) {
+        true -> BoundOutcome { status: STATUS_OK, bound: bound_units(0u64) },
+        false -> {
+            transition a.term_bytes == 0u64 && b.term_bytes == 0u64 {
+                true -> {
+                    let prod: CheckedU64 = checked_mul_u64(a.offset, b.offset);
+                    transition !prod.ok {
+                        true -> BoundOutcome { status: STATUS_OVERFLOW, bound: bound_units(0u64) },
+                        false -> BoundOutcome { status: STATUS_OK, bound: bound_units(prod.value) }
+                    }
+                },
+                false -> {
+                    // Mirrors `format!("{} × {}", ...)`: ` × ` is 4 UTF-8 bytes (space + 0xC3 0x97 + space).
+                    let lhs_bytes: u64 = match b.term_bytes == 0u64 {
+                        true -> decimal_digits(b.offset),
+                        _ -> bound_factor_bytes(a)
+                    };
+                    let rhs_bytes: u64 = match b.term_bytes == 0u64 {
+                        true -> bound_factor_bytes(a),
+                        _ -> bound_factor_bytes(b)
+                    };
+                    let s1: CheckedU64 = checked_add_u64(lhs_bytes, rhs_bytes);
+                    let s2: CheckedU64 = match s1.ok {
+                        true -> checked_add_u64(s1.value, 4u64),
+                        _ -> CheckedU64 { ok: false, value: 0u64 }
+                    };
+                    let term_bytes: u64 = match s2.ok {
+                        true -> s2.value,
+                        _ -> MAX_EXPRESSION_BYTES + 1u64
+                    };
+                    transition term_bytes > MAX_EXPRESSION_BYTES {
+                        true -> BoundOutcome { status: STATUS_LIMIT, bound: bound_units(0u64) },
+                        false -> {
+                            let tag: u64 = mix_tag(3u64, a.term_tag ^ a.offset, b.term_tag ^ b.offset);
+                            transition a.has_maximum && b.has_maximum {
+                                true -> {
+                                    let prod: CheckedU64 = checked_mul_u64(a.maximum, b.maximum);
+                                    transition !prod.ok {
+                                        true -> BoundOutcome { status: STATUS_OVERFLOW, bound: bound_units(0u64) },
+                                        false -> BoundOutcome {
+                                                status: STATUS_OK,
+                                                bound: bound_input(term_bytes, tag, true, prod.value)
+                                            }
+                                    }
+                                },
+                                false -> BoundOutcome {
+                                        status: STATUS_OK,
+                                        bound: bound_input(term_bytes, tag, false, 0u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine opt_none(
+) -> OptBound {
+    OptBound { present: false, bound: bound_units(0u64) }
+}
+
+public machine opt_some(
+    b: WorkBound
+) -> OptBound {
+    OptBound { present: true, bound: b }
+}
+
+public machine bound_alternative(
+    left: OptBound,
+    right: OptBound
+) -> OptBoundOutcome {
+    transition !left.present {
+        true -> OptBoundOutcome { status: STATUS_OK, value: right },
+        false -> {
+            transition !right.present {
+                true -> OptBoundOutcome { status: STATUS_OK, value: left },
+                false -> {
+                    let both_const: bool = left.bound.term_bytes == 0u64 && right.bound.term_bytes == 0u64;
+                    transition both_const || bound_equal(left.bound, right.bound) {
+                        true -> {
+                            let picked: WorkBound = match left.bound.offset >= right.bound.offset {
+                                true -> left.bound,
+                                _ -> right.bound
+                            };
+                            OptBoundOutcome { status: STATUS_OK, value: opt_some(picked) }
+                        },
+                        false -> {
+                            // Mirrors `format!("max({left}, {right})")`: 7 framing bytes.
+                            let s1: CheckedU64 = checked_add_u64(bound_display_bytes(left.bound), bound_display_bytes(right.bound));
+                            let s2: CheckedU64 = match s1.ok {
+                                true -> checked_add_u64(s1.value, 7u64),
+                                _ -> CheckedU64 { ok: false, value: 0u64 }
+                            };
+                            let term_bytes: u64 = match s2.ok {
+                                true -> s2.value,
+                                _ -> MAX_EXPRESSION_BYTES + 1u64
+                            };
+                            transition term_bytes > MAX_EXPRESSION_BYTES {
+                                true -> OptBoundOutcome { status: STATUS_LIMIT, value: opt_none() },
+                                false -> {
+                                    let has_max: bool = left.bound.has_maximum && right.bound.has_maximum;
+                                    let max_val: u64 = match left.bound.maximum >= right.bound.maximum {
+                                        true -> left.bound.maximum,
+                                        _ -> right.bound.maximum
+                                    };
+                                    let tag: u64 = mix_tag(4u64, left.bound.term_tag ^ left.bound.offset, right.bound.term_tag ^ right.bound.offset);
+                                    OptBoundOutcome {
+                                        status: STATUS_OK,
+                                        value: opt_some(bound_input(term_bytes, tag, has_max, max_val))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine channels_empty(
+) -> WorkChannels {
+    WorkChannels { normal: opt_none(), stopped: opt_none(), back: opt_none() }
+}
+
+public machine channels_charge(
+    amount: u64
+) -> WorkChannels {
+    WorkChannels {
+        normal: opt_some(bound_units(amount)),
+        stopped: opt_none(),
+        back: opt_none()
+    }
+}
+
+public machine channels_stopped(
+    amount: u64
+) -> WorkChannels {
+    WorkChannels {
+        normal: opt_none(),
+        stopped: opt_some(bound_units(amount)),
+        back: opt_none()
+    }
+}
+
+public machine channels_back(
+    amount: u64
+) -> WorkChannels {
+    WorkChannels {
+        normal: opt_none(),
+        stopped: opt_none(),
+        back: opt_some(bound_units(amount))
+    }
+}
+
+public machine channels_choice(
+    a: WorkChannels,
+    b: WorkChannels
+) -> ChannelsOutcome {
+    let n: OptBoundOutcome = bound_alternative(a.normal, b.normal);
+    transition n.status != STATUS_OK {
+        true -> ChannelsOutcome { status: n.status, channels: channels_empty() },
+        false -> {
+            let s: OptBoundOutcome = bound_alternative(a.stopped, b.stopped);
+            transition s.status != STATUS_OK {
+                true -> ChannelsOutcome { status: s.status, channels: channels_empty() },
+                false -> {
+                    let k: OptBoundOutcome = bound_alternative(a.back, b.back);
+                    transition k.status != STATUS_OK {
+                        true -> ChannelsOutcome { status: k.status, channels: channels_empty() },
+                        false -> ChannelsOutcome {
+                                status: STATUS_OK,
+                                channels: WorkChannels { normal: n.value, stopped: s.value, back: k.value }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine opt_plus_prefix(
+    prefix: WorkBound,
+    cost: OptBound
+) -> OptBoundOutcome {
+    transition !cost.present {
+        true -> OptBoundOutcome { status: STATUS_OK, value: opt_none() },
+        false -> {
+            let sum: BoundOutcome = bound_plus(prefix, cost.bound);
+            transition sum.status != STATUS_OK {
+                true -> OptBoundOutcome { status: sum.status, value: opt_none() },
+                false -> OptBoundOutcome { status: STATUS_OK, value: opt_some(sum.bound) }
+            }
+        }
+    }
+}
+
+public machine channels_then(
+    first: WorkChannels,
+    next: WorkChannels
+) -> ChannelsOutcome {
+    transition !first.normal.present {
+        true -> ChannelsOutcome { status: STATUS_OK, channels: first },
+        false -> {
+            let prefix: WorkBound = first.normal.bound;
+            let base: WorkChannels = WorkChannels { normal: opt_none(), stopped: first.stopped, back: first.back };
+            let n: OptBoundOutcome = opt_plus_prefix(prefix, next.normal);
+            transition n.status != STATUS_OK {
+                true -> ChannelsOutcome { status: n.status, channels: channels_empty() },
+                false -> {
+                    let s: OptBoundOutcome = opt_plus_prefix(prefix, next.stopped);
+                    transition s.status != STATUS_OK {
+                        true -> ChannelsOutcome { status: s.status, channels: channels_empty() },
+                        false -> {
+                            let k: OptBoundOutcome = opt_plus_prefix(prefix, next.back);
+                            transition k.status != STATUS_OK {
+                                true -> ChannelsOutcome { status: k.status, channels: channels_empty() },
+                                false -> channels_choice(base, WorkChannels { normal: n.value, stopped: s.value, back: k.value })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine channels_finish(
+    body: WorkChannels,
+    count: WorkBound
+) -> ChannelsOutcome {
+    transition !body.back.present {
+        true -> ChannelsOutcome { status: STATUS_OK, channels: body },
+        false -> {
+            let loop_cost: BoundOutcome = bound_times(count, body.back.bound);
+            transition loop_cost.status != STATUS_OK {
+                true -> ChannelsOutcome { status: loop_cost.status, channels: channels_empty() },
+                false -> {
+                    let exit_part: WorkChannels = WorkChannels { normal: body.normal, stopped: body.stopped, back: opt_none() };
+                    let prefix_part: WorkChannels = WorkChannels {
+                        normal: opt_some(loop_cost.bound),
+                        stopped: opt_none(),
+                        back: opt_none()
+                    };
+                    channels_then(prefix_part, exit_part)
+                }
+            }
+        }
+    }
+}
+
+public machine channels_total(
+    channels: WorkChannels
+) -> BoundOutcome {
+    let combined: OptBoundOutcome = bound_alternative(channels.normal, channels.stopped);
+    transition combined.status != STATUS_OK {
+        true -> BoundOutcome { status: combined.status, bound: bound_units(0u64) },
+        false -> {
+            transition !combined.value.present {
+                true -> BoundOutcome { status: STATUS_UNSUPPORTED, bound: bound_units(0u64) },
+                false -> BoundOutcome { status: STATUS_OK, bound: combined.value.bound }
+            }
+        }
+    }
+}
+
+// Mirrors `complexity.rs` triangular pair bound `choose(n, 2) = n * (n - 1) / 2`.
+public machine choose_two_pairs(
+    n: u64
+) -> PairsOutcome {
+    transition n <= 1u64 {
+        true -> PairsOutcome { status: STATUS_OK, pairs: 0u64 },
+        false -> {
+            let m: u64 = n - 1u64;
+            let a: u64 = match (n & 1u64) == 0u64 {
+                true -> n / 2u64,
+                _ -> n
+            };
+            let b: u64 = match (n & 1u64) == 0u64 {
+                true -> m,
+                _ -> m / 2u64
+            };
+            let prod: CheckedU64 = checked_mul_u64(a, b);
+            transition !prod.ok {
+                true -> PairsOutcome { status: STATUS_OVERFLOW, pairs: 0u64 },
+                false -> PairsOutcome { status: STATUS_OK, pairs: prod.value }
+            }
+        }
+    }
+}
+
+public machine compare_budget(
+    maximum: u64,
+    budget: u64
+) -> u8 {
+    match maximum <= budget {
+        true -> BUDGET_COVERED,
+        _ -> BUDGET_ABOVE_NOT_ESTABLISHED
+    }
+}
+
+// Mirrors `complexity.rs::Report::review_against`.
+public machine review_against(
+    current: ReportConclusion,
+    baseline: ReportConclusion,
+    evidence_equal: bool
+) -> u8 {
+    transition baseline.kind == CONCLUSION_INCOMPLETE || current.kind == CONCLUSION_INCOMPLETE {
+        true -> REVIEW_INCOMPLETE,
+        false -> {
+            transition baseline.kind == CONCLUSION_NUMERIC && current.kind == CONCLUSION_NUMERIC {
+                true -> {
+                    transition current.maximum > baseline.maximum {
+                        true -> REVIEW_CEILING_INCREASED,
+                        false -> {
+                            transition current.maximum < baseline.maximum {
+                                true -> REVIEW_CEILING_DECREASED,
+                                false -> {
+                                    transition !evidence_equal {
+                                        true -> REVIEW_EVIDENCE_CHANGED,
+                                        false -> REVIEW_UNCHANGED
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition baseline.kind != current.kind {
+                        true -> REVIEW_COVERAGE_CHANGED,
+                        false -> {
+                            transition !evidence_equal {
+                                true -> REVIEW_EVIDENCE_CHANGED,
+                                false -> REVIEW_UNCHANGED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
