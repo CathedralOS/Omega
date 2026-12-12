@@ -555,6 +555,12 @@ impl Operand {
                     .insert(Self::operand_type_bindings(program, operands)?)
                     .as_slice(),
             };
+            let callback_lifetimes = operand
+                .argument
+                .application
+                .as_deref()
+                .filter(|applied| !applied.member.is_valid() && applied.arguments.is_empty())
+                .map_or(&[][..], |applied| applied.lifetime_arguments.as_ref());
             require_nominal_selection(
                 program,
                 nominal_callback::Receiving {
@@ -567,6 +573,8 @@ impl Operand {
                 explicit_binding,
                 supplying_owner,
                 resolved_bindings,
+                explicit_lifetimes,
+                callback_lifetimes,
             )?;
         }
         Self::require_static_records_with_bindings(
@@ -810,7 +818,10 @@ impl Operand {
         if let StaticMachineBindingValue::RuntimeValue { type_reference, .. } = self.value {
             return !crate::source_state::domain::index_argument_is_closed(program, type_reference);
         }
+        let lifetime_only_callable = matches!(self.value, StaticMachineBindingValue::Machine(_))
+            && self.argument.is_lifetime_only_application();
         (self.argument.application.is_some()
+            && !lifetime_only_callable
             && applied_implementation(program, &self.argument).is_none())
             || !crate::source_state::domain::static_argument_is_closed(program, &self.argument)
     }
@@ -1432,6 +1443,11 @@ fn named_callable(program: &TypedTrees, argument: &StaticMachineArgument) -> Ser
             TypeReferenceNode::Named {
                 symbol: retained, ..
             } => *retained == symbol,
+            TypeReferenceNode::Generic {
+                base_symbol: retained,
+                arguments,
+                ..
+            } if arguments.is_empty() => *retained == symbol,
             TypeReferenceNode::ConstExpression(expression)
                 if argument.requirement_binding.is_some()
                     && program.expression_table.expression_is_valid(*expression) =>

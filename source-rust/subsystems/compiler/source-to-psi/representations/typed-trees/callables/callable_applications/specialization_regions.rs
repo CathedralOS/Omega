@@ -164,17 +164,30 @@ fn static_binding_regions(
     let mut regions = Vec::new();
     let mut scratch = Vec::new();
     for binding in bindings {
-        match binding.value {
+        match &binding.value {
             StaticMachineBindingValue::Type(reference) => {
                 scratch.clear();
-                append_operand_regions(program, reference, lexical_owner, &mut scratch)?;
+                append_operand_regions(program, *reference, lexical_owner, &mut scratch)?;
                 regions.extend(scratch.iter().map(RegionUse::supplied_type_region));
             }
             StaticMachineBindingValue::Const(reference)
-                if is_applied_conformance_reference(program, reference) =>
+                if is_applied_conformance_reference(program, *reference) =>
             {
                 scratch.clear();
-                append_operand_regions(program, reference, lexical_owner, &mut scratch)?;
+                append_operand_regions(program, *reference, lexical_owner, &mut scratch)?;
+                regions.extend(scratch.iter().map(|site| Some(site.region)));
+            }
+            StaticMachineBindingValue::Machine(selection)
+                if selection.is_lifetime_only_application()
+                    && selection.type_reference.is_valid() =>
+            {
+                scratch.clear();
+                append_operand_regions(
+                    program,
+                    selection.type_reference,
+                    lexical_owner,
+                    &mut scratch,
+                )?;
                 regions.extend(scratch.iter().map(|site| Some(site.region)));
             }
             _ => {}
@@ -704,26 +717,108 @@ impl TypedTrees {
                 else {
                     continue;
                 };
-                let Some(conformance) = self.conformance_by_symbol(base_symbol) else {
-                    continue;
-                };
                 let Some(declaration) = self.data_type_parameter_by_symbol(operand.parameter)
                 else {
                     continue;
                 };
-                let TypeParameterKind::Const {
-                    type_reference: param_type,
-                } = declaration.kind
-                else {
-                    continue;
-                };
-                let Some(raw_required) = self.static_record_schema(param_type, template_symbol)
-                else {
-                    continue;
-                };
-                let Some(decl_actual) = AppliedTraitScope::from_conformance(self, conformance)
-                else {
-                    continue;
+                let (
+                    raw_required,
+                    decl_actual,
+                    conformance_symbol,
+                    conformance_lt_count,
+                    conformance_type_params,
+                ) = match &declaration.kind {
+                    TypeParameterKind::Const {
+                        type_reference: param_type,
+                    } => {
+                        let Some(conformance) = self.conformance_by_symbol(base_symbol) else {
+                            continue;
+                        };
+                        let Some(raw_required) =
+                            self.static_record_schema(*param_type, template_symbol)
+                        else {
+                            continue;
+                        };
+                        let Some(decl_actual) =
+                            AppliedTraitScope::from_conformance(self, conformance)
+                        else {
+                            continue;
+                        };
+                        let type_params = self
+                            .conformance_type_parameters(conformance)
+                            .iter()
+                            .map(|parameter| parameter.symbol)
+                            .collect::<Vec<_>>();
+                        (
+                            raw_required,
+                            decl_actual,
+                            conformance.symbol,
+                            conformance.lifetime_parameters.len(),
+                            type_params,
+                        )
+                    }
+                    TypeParameterKind::Machine {
+                        contract:
+                            crate::source_state::data::MachineParameterContract::Nominal {
+                                receiving_trait,
+                                receiving_arguments,
+                                requirement,
+                                ..
+                            },
+                    } => {
+                        let Some(trait_def) = self.trait_definition_by_symbol(*receiving_trait)
+                        else {
+                            continue;
+                        };
+                        let Some(raw_required) = AppliedTraitScope::new(
+                            self,
+                            trait_def,
+                            crate::source_state::trait_definition::TraitApplicationArguments {
+                                lexical_owner: template_symbol,
+                                enclosing_data_applications: &[],
+                                arguments: receiving_arguments,
+                                lifetimes: &[],
+                            },
+                        ) else {
+                            continue;
+                        };
+                        let Some(machine) = self.machine_by_own_or_state_symbol(base_symbol) else {
+                            continue;
+                        };
+                        let Some((decl_actual, lt_owner, lt_count)) = self
+                            .owned_conformance_realization(machine.symbol)
+                            .filter(|(_, row)| row.requirement == *requirement)
+                            .and_then(|(conformance, _)| {
+                                AppliedTraitScope::from_conformance(self, conformance).map(
+                                    |scope| {
+                                        (
+                                            scope,
+                                            conformance.symbol,
+                                            conformance.lifetime_parameters.len(),
+                                        )
+                                    },
+                                )
+                            })
+                            .or_else(|| {
+                                let owner = self.lifetime_declaration_owner(machine.symbol);
+                                self.machine_trait_conformances(machine)
+                                    .iter()
+                                    .find(|row| row.requirement_symbol == *requirement)
+                                    .and_then(|row| {
+                                        AppliedTraitScope::from_machine_conformance(
+                                            self, machine, row,
+                                        )
+                                        .map(|scope| {
+                                            (scope, owner, machine.lifetime_parameters.len())
+                                        })
+                                    })
+                            })
+                        else {
+                            continue;
+                        };
+                        (raw_required, decl_actual, lt_owner, lt_count, Vec::new())
+                    }
+                    _ => continue,
                 };
                 let proj_actual =
                     if decl_actual.declaration.symbol == raw_required.declaration.symbol {
@@ -735,13 +830,6 @@ impl TypedTrees {
                     } else {
                         continue;
                     };
-                let conformance_symbol = conformance.symbol;
-                let conformance_lt_count = conformance.lifetime_parameters.len();
-                let conformance_type_params = self
-                    .conformance_type_parameters(conformance)
-                    .iter()
-                    .map(|parameter| parameter.symbol)
-                    .collect::<Vec<_>>();
                 let conformance_type_args =
                     self.type_reference_table.type_reference_handles(arguments);
 

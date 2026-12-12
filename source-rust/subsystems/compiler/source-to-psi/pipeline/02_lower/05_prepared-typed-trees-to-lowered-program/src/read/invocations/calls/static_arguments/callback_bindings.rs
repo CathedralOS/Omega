@@ -1146,7 +1146,9 @@ impl Program<'_> {
             .entered_machine(argument.symbol)
             .ok_or_else(|| identity(caller, "supplied callable has no declared machine body"))?;
         let actual = if let Some(applied) = &argument.application {
-            if applied.member.is_valid() || !applied.lifetime_arguments.is_empty() {
+            if applied.member.is_valid()
+                || (!applied.lifetime_arguments.is_empty() && !applied.arguments.is_empty())
+            {
                 return Err(refuse_at(
                     caller,
                     Unserved::Call(
@@ -1154,13 +1156,17 @@ impl Program<'_> {
                     ),
                 ));
             }
-            Some(self.application_arguments(
-                caller,
-                supplier,
-                target,
-                argument.authored_machine_application,
-                &applied.arguments,
-            )?)
+            if applied.arguments.is_empty() {
+                self.inherited_application_arguments(caller, target)?
+            } else {
+                Some(self.application_arguments(
+                    caller,
+                    supplier,
+                    target,
+                    argument.authored_machine_application,
+                    &applied.arguments,
+                )?)
+            }
         } else {
             self.inherited_application_arguments(caller, target)?
         };

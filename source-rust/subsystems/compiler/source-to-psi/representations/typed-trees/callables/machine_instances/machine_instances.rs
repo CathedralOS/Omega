@@ -906,7 +906,9 @@ impl TypedTrees {
                             _ => false,
                         }
                     };
-                if argument.application.is_some() || (!direct_match && !instantiated_match) {
+                if (argument.application.is_some() && !argument.is_lifetime_only_application())
+                    || (!direct_match && !instantiated_match)
+                {
                     return Ok(None);
                 }
                 return self

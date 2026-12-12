@@ -754,6 +754,12 @@ fn copy_declarations_with_region_binders(
                     {
                         Some((operand.parameter, *actual, true))
                     }
+                    StaticMachineBindingValue::Machine(selection)
+                        if selection.is_lifetime_only_application()
+                            && selection.type_reference.is_valid() =>
+                    {
+                        Some((operand.parameter, selection.type_reference, true))
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -808,6 +814,15 @@ fn copy_declarations_with_region_binders(
                         symbol: fresh,
                         name,
                     })
+            }
+            StaticMachineBindingValue::Machine(selection)
+                if specialization_application.is_some()
+                    && selection.is_lifetime_only_application()
+                    && selection.type_reference.is_valid() =>
+            {
+                generalized_iter.next().ok_or(Stop::Defect(
+                    "generalized specialization lost a lifetime-qualified callback operand",
+                ))?
             }
             StaticMachineBindingValue::Machine(selection)
                 if selection.application.is_some()

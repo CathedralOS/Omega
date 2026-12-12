@@ -177,7 +177,7 @@ impl RequirementApplicationSource {
                     arguments.push(RequirementArgumentSource::Const(text));
                 }
                 StaticMachineBindingValue::Machine(argument) => {
-                    if argument.application.is_some()
+                    if (argument.application.is_some() && !argument.is_lifetime_only_application())
                         || argument.authored_machine_application.is_valid()
                     {
                         return Err(

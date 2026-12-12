@@ -601,7 +601,7 @@ pub(super) fn application_bindings_commitment(
                 }
             }
             StaticMachineBindingValue::Machine(argument) => {
-                if argument.application.is_some() {
+                if argument.application.is_some() && !argument.is_lifetime_only_application() {
                     return Err(
                         "an application's callable argument must select its declared machine",
                     );
@@ -633,11 +633,14 @@ pub(super) fn application_bindings_commitment(
                             typed,
                             contract.signature(),
                         );
+                    let is_specialized_template = machine.has_specialization_parameters()
+                        || typed
+                            .enclosing_source_conformance(machine.symbol)
+                            .is_some_and(|owner| !owner.type_parameters.is_empty());
                     prepared.parameter_kinds.push(3);
                     prepared.telescope.push(PreparedParameter::Machine {
                         selected: identity,
-                        template: crate::is_generic_template(typed, machine)
-                            .then_some(machine.symbol),
+                        template: is_specialized_template.then_some(machine.symbol),
                         bounds: CallbackBounds {
                             reach: upper_bound.clone(),
                             may_suspend: contract.signature().suspends,
