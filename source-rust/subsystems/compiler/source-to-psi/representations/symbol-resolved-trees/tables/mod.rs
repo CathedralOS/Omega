@@ -223,20 +223,42 @@ impl SymbolResolvedTreeTables {
             );
         }
 
-        let mut completed = completed_machines
-            .iter()
-            .map(|symbol| (symbol.arena_index(), symbol.generation()))
-            .collect::<Vec<_>>();
-        completed.sort_unstable();
+        let completed: Vec<(u32, u32)> = if completed_machines.len() > 1 {
+            let mut completed = completed_machines
+                .iter()
+                .map(|symbol| (symbol.arena_index(), symbol.generation()))
+                .collect::<Vec<_>>();
+            if !completed.is_sorted() {
+                completed.sort_unstable();
+            }
+            completed
+        } else {
+            Vec::new()
+        };
+        let single_completed = if completed_machines.len() == 1 {
+            let symbol = completed_machines[0];
+            Some((symbol.arena_index(), symbol.generation()))
+        } else {
+            None
+        };
         for (_, machine) in roots
             .machines
             .iter()
             .enumerate()
             .filter(|(ordinal, machine)| {
                 *ordinal >= frontier.machines
-                    || completed
-                        .binary_search(&(machine.symbol.arena_index(), machine.symbol.generation()))
-                        .is_ok()
+                    || if let Some(target) = single_completed {
+                        (machine.symbol.arena_index(), machine.symbol.generation()) == target
+                    } else if completed.is_empty() {
+                        false
+                    } else {
+                        completed
+                            .binary_search(&(
+                                machine.symbol.arena_index(),
+                                machine.symbol.generation(),
+                            ))
+                            .is_ok()
+                    }
             })
         {
             tables.insert_machine_with_state_spans(

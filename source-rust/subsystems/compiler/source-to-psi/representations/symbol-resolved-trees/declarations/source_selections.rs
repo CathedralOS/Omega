@@ -641,6 +641,30 @@ impl record_storage::Record for SpanPositions {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
+        let write_entry = |output: &mut record_storage::RecordWriter,
+                           key: SourceSpan,
+                           positions: &[u32]|
+         -> Result<(), record_storage::RecordError> {
+            key.write(output)?;
+            output.record(|output| {
+                output.sequence(positions.len())?;
+                for position in positions {
+                    position.write(output)?;
+                }
+                Ok(())
+            })
+        };
+        if self.entries.len() <= 1
+            || self.entries.windows(2).all(|pair| {
+                cmp_source_span_wire(pair[0].0, pair[1].0) != std::cmp::Ordering::Greater
+            })
+        {
+            output.sequence(self.entries.len())?;
+            for (key, slot) in &self.entries {
+                write_entry(output, *key, slot.as_slice())?;
+            }
+            return Ok(());
+        }
         let mut entries: Vec<(SourceSpan, &[u32])> = self
             .entries
             .iter()
@@ -649,14 +673,7 @@ impl record_storage::Record for SpanPositions {
         entries.sort_unstable_by(|(a, _), (b, _)| cmp_source_span_wire(*a, *b));
         output.sequence(entries.len())?;
         for (key, positions) in entries {
-            key.write(output)?;
-            output.record(|output| {
-                output.sequence(positions.len())?;
-                for position in positions {
-                    position.write(output)?;
-                }
-                Ok(())
-            })?;
+            write_entry(output, key, positions)?;
         }
         Ok(())
     }
@@ -769,13 +786,25 @@ impl record_storage::Record for SpanIndex {
                 };
                 return map.write(output);
             }
+            if self.output.is_none() && self.retained.len() == 1 {
+                return self.retained[0].write(output);
+            }
             let total_keys: usize = self.maps().map(SpanPositions::len).sum();
+            if total_keys == 0 {
+                return output.sequence(0);
+            }
             let mut sorted_keys: Vec<SourceSpan> = Vec::with_capacity(total_keys);
             for map in self.maps() {
                 sorted_keys.extend(map.keys().copied());
             }
-            sorted_keys.sort_unstable_by(|a, b| cmp_source_span_wire(*a, *b));
-            sorted_keys.dedup();
+            if sorted_keys.len() > 1 {
+                if !sorted_keys.is_sorted_by(|a, b| {
+                    cmp_source_span_wire(*a, *b) != std::cmp::Ordering::Greater
+                }) {
+                    sorted_keys.sort_unstable_by(|a, b| cmp_source_span_wire(*a, *b));
+                }
+                sorted_keys.dedup();
+            }
             output.sequence(sorted_keys.len())?;
             let mut scratch_positions = Vec::new();
             for key in sorted_keys {
