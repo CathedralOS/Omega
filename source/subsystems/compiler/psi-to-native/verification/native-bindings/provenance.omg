@@ -5,6 +5,7 @@
 use bindings.omg as bd;
 
 public const MAX_GRAPH_NODES: u64 = 64u64;
+public const MAX_GRAPH_EDGES: u64 = 256u64;
 
 public const LIFECYCLE_OP_VIEW: u8 = 1u8;
 public const LIFECYCLE_OP_OTHER: u8 = 0u8;
@@ -115,8 +116,9 @@ public data BoundaryDomainQualification [copy] {
     normal_qualification_has_domain: bool;
 }
 
-// Mirrors `function_field.rs::structural_type_contains` using cycle-safe
-// monotonic reachability closure over `type_count <= MAX_GRAPH_NODES`.
+// Mirrors `function_field.rs::structural_type_contains` using O(V + E) 2-pass
+// flat CSR adjacency + persistent-visited iterative BFS over `type_count <= MAX_GRAPH_NODES`
+// (falling back to monotonic edge relaxation if `edges.length > MAX_GRAPH_EDGES`).
 public machine structural_type_contains_in_graph(
     type_count: u64,
     edges: @[StructuralTypeEdge],
@@ -128,12 +130,212 @@ public machine structural_type_contains_in_graph(
         _ ->
             match type_count == 0u64 || type_count > MAX_GRAPH_NODES || (root_type_id as u64) >= type_count || (target_type_id as u64) >= type_count {
                 true -> false,
-                _ -> {
-                    mutable reachable: [bool; 64];
-                    reachable[root_type_id as u64] = true;
-                    relax_rounds(@mutable reachable, type_count, edges, target_type_id, 0u64)
-                }
+                _ ->
+                    match edges.length <= MAX_GRAPH_EDGES {
+                        true -> {
+                            mutable edge_offsets: [u64; 65];
+                            zero_offsets(@mutable edge_offsets, type_count + 1u64, 0u64);
+                            count_out_degrees(edges, type_count, @mutable edge_offsets, 0u64);
+                            mutable write_cursors: [u64; 64];
+                            prefix_sum_offsets(@mutable edge_offsets, @mutable write_cursors, type_count, 0u64);
+                            mutable edge_targets: [u32; 256];
+                            scatter_targets(edges, type_count, @mutable write_cursors, @mutable edge_targets, 0u64);
+                            mutable visited: [bool; 64];
+                            mutable worklist: [u32; 64];
+                            visited[root_type_id as u64] = true;
+                            worklist[0u64] = root_type_id;
+                            bfs_reach_target(type_count, @edge_offsets, @edge_targets, @mutable visited, @mutable worklist, target_type_id, 0u64, 1u64)
+                        },
+                        _ -> {
+                            mutable reachable: [bool; 64];
+                            reachable[root_type_id as u64] = true;
+                            relax_rounds(@mutable reachable, type_count, edges, target_type_id, 0u64)
+                        }
+                    }
             }
+    }
+
+    machine zero_offsets(
+        offsets: @mutable [u64; 65],
+        limit: u64,
+        slot_index: u64
+    )
+        requires limit <= 65u64 && slot_index <= limit
+        terminates by limit - slot_index
+    {
+        transition slot_index < limit {
+            true -> {
+                offsets[slot_index] = 0u64;
+                zero_offsets(offsets, limit, slot_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine count_out_degrees(
+        edge_rows: @[StructuralTypeEdge],
+        n: u64,
+        offsets: @mutable [u64; 65],
+        edge_index: u64
+    )
+        requires n <= MAX_GRAPH_NODES && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
+        terminates by edge_rows.length - edge_index
+    {
+        transition edge_index < edge_rows.length {
+            true -> {
+                let parent_slot: u64 = edge_rows[edge_index].parent_type_id as u64;
+                let child_slot: u64 = edge_rows[edge_index].child_type_id as u64;
+                match parent_slot < n && parent_slot < MAX_GRAPH_NODES && child_slot < n {
+                    true -> {
+                        let offset_slot: u64 = parent_slot + 1u64;
+                        match offset_slot < 65u64 {
+                            true -> {
+                                let current_degree: u64 = offsets[offset_slot];
+                                match current_degree < MAX_GRAPH_EDGES {
+                                    true -> {
+                                        offsets[offset_slot] = current_degree + 1u64;
+                                        count_out_degrees(edge_rows, n, offsets, edge_index + 1u64)
+                                    },
+                                    _ -> count_out_degrees(edge_rows, n, offsets, edge_index + 1u64)
+                                }
+                            },
+                            _ -> count_out_degrees(edge_rows, n, offsets, edge_index + 1u64)
+                        }
+                    },
+                    _ -> count_out_degrees(edge_rows, n, offsets, edge_index + 1u64)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64; 65],
+        cursors: @mutable [u64; 64],
+        n: u64,
+        slot_index: u64
+    )
+        requires n <= MAX_GRAPH_NODES && slot_index <= n
+        terminates by n - slot_index
+    {
+        transition slot_index < n {
+            true -> {
+                let start_offset: u64 = offsets[slot_index];
+                let degree: u64 = offsets[slot_index + 1u64];
+                cursors[slot_index] = start_offset;
+                let next_offset: u64 = match start_offset <= MAX_GRAPH_EDGES && degree <= MAX_GRAPH_EDGES - start_offset {
+                    true -> start_offset + degree,
+                    _ -> MAX_GRAPH_EDGES
+                };
+                offsets[slot_index + 1u64] = next_offset;
+                prefix_sum_offsets(offsets, cursors, n, slot_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine scatter_targets(
+        edge_rows: @[StructuralTypeEdge],
+        n: u64,
+        cursors: @mutable [u64; 64],
+        targets: @mutable [u32; 256],
+        edge_index: u64
+    )
+        requires n <= MAX_GRAPH_NODES && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
+        terminates by edge_rows.length - edge_index
+    {
+        transition edge_index < edge_rows.length {
+            true -> {
+                let parent_slot: u64 = edge_rows[edge_index].parent_type_id as u64;
+                let child_slot: u64 = edge_rows[edge_index].child_type_id as u64;
+                match parent_slot < n && parent_slot < MAX_GRAPH_NODES && child_slot < n {
+                    true -> {
+                        let dst_index: u64 = cursors[parent_slot];
+                        match dst_index < MAX_GRAPH_EDGES {
+                            true -> {
+                                targets[dst_index] = child_slot as u32;
+                                cursors[parent_slot] = dst_index + 1u64;
+                                scatter_targets(edge_rows, n, cursors, targets, edge_index + 1u64)
+                            },
+                            _ -> scatter_targets(edge_rows, n, cursors, targets, edge_index + 1u64)
+                        }
+                    },
+                    _ -> scatter_targets(edge_rows, n, cursors, targets, edge_index + 1u64)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine bfs_reach_target(
+        n: u64,
+        offsets: @[u64; 65],
+        targets: @[u32; 256],
+        visited: @mutable [bool; 64],
+        worklist: @mutable [u32; 64],
+        target_id: u32,
+        head_index: u64,
+        tail_index: u64
+    ) -> bool
+        requires n <= MAX_GRAPH_NODES && head_index <= tail_index && tail_index <= n
+        terminates by n - head_index
+    {
+        transition head_index < tail_index {
+            true -> {
+                let current_slot: u64 = worklist[head_index] as u64;
+                match current_slot < n {
+                    true -> {
+                        let edge_start: u64 = offsets[current_slot];
+                        let edge_end: u64 = offsets[current_slot + 1u64];
+                        match edge_start <= edge_end && edge_end <= MAX_GRAPH_EDGES {
+                            true -> {
+                                let next_tail: u64 = expand_children(n, targets, visited, worklist, edge_start, edge_end, tail_index);
+                                match (target_id as u64) < n && visited[target_id as u64] {
+                                    true -> true,
+                                    _ -> bfs_reach_target(n, offsets, targets, visited, worklist, target_id, head_index + 1u64, next_tail)
+                                }
+                            },
+                            _ -> bfs_reach_target(n, offsets, targets, visited, worklist, target_id, head_index + 1u64, tail_index)
+                        }
+                    },
+                    _ -> bfs_reach_target(n, offsets, targets, visited, worklist, target_id, head_index + 1u64, tail_index)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine expand_children(
+        n: u64,
+        targets: @[u32; 256],
+        visited: @mutable [bool; 64],
+        worklist: @mutable [u32; 64],
+        edge_index: u64,
+        edge_end: u64,
+        tail_index: u64
+    ) -> u64
+        requires n <= MAX_GRAPH_NODES && edge_index <= edge_end && edge_end <= MAX_GRAPH_EDGES && tail_index <= n
+        ensures result >= tail_index && result <= n
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            true -> {
+                let child_slot: u64 = targets[edge_index] as u64;
+                match child_slot < n && !visited[child_slot] && tail_index < n {
+                    true -> {
+                        visited[child_slot] = true;
+                        worklist[tail_index] = child_slot as u32;
+                        expand_children(n, targets, visited, worklist, edge_index + 1u64, edge_end, tail_index + 1u64)
+                    },
+                    _ -> expand_children(n, targets, visited, worklist, edge_index + 1u64, edge_end, tail_index)
+                }
+            },
+            _ -> tail_index
+        }
     }
 
     machine relax_rounds(
