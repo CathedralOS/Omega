@@ -225,7 +225,7 @@ machine insert_pair_sorted_loop(
     header: |pkg|::SymbolKey,
     body: |pkg|::SymbolKey
 ) -> bool
-    terminates?
+    terminates by pos
 {
     match pos == 0u64 {
         true -> {
@@ -260,7 +260,8 @@ machine has_dup_headers_loop(
     idx: u64,
     count: u64
 ) -> bool
-    terminates?
+    requires idx <= 7u64
+    terminates by 7u64 - idx
 {
     match idx < 7u64 {
         true ->
@@ -286,7 +287,8 @@ machine collect_method_bodies_loop(
     bodies: @mutable [|pkg|::SymbolKey; 8],
     out_count: @mutable u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < receipt_count && idx < 8u64 {
         true -> {
@@ -357,9 +359,7 @@ public machine conformance_method_bodies(
     supplied_symbol: |pkg|::SymbolKey,
     receipts: @[SpecializationReceipt; 8],
     receipt_count: u64
-) -> MethodBodiesResult
-    terminates?
-{
+) -> MethodBodiesResult {
     let z: |pkg|::SymbolKey = zero_sym();
     match !required_is_generic {
         true -> {
@@ -452,7 +452,8 @@ machine has_relevant_param_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -476,7 +477,8 @@ machine bind_type_and_value_params_loop(
     type_bindings: @mutable u64,
     source_bindings: @mutable u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -591,7 +593,8 @@ machine check_callbacks_and_impls_loop(
     idx: u64,
     conformances_emitted: @mutable u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -659,9 +662,7 @@ public machine check_method_parameters(
     has_tmpl: bool,
     req_bound_total: u64,
     member_bound_total: u64
-) -> MethodParamsResult
-    terminates?
-{
+) -> MethodParamsResult {
     match !has_relevant_param_loop(pub_params, pub_count, 0u64) {
         true -> MethodParamsResult {
                 status: pm_ok(),
@@ -744,7 +745,8 @@ machine select_member_loop(
     found: bool,
     selected: |pkg|::SymbolKey
 ) -> SelectedMemberResult
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < receipt_count && idx < 8u64 {
         true -> {
@@ -787,9 +789,7 @@ public machine selected_member_instance(
     target: |pkg|::SymbolKey,
     receipts: @[SpecializationReceipt; 8],
     receipt_count: u64
-) -> SelectedMemberResult
-    terminates?
-{
+) -> SelectedMemberResult {
     // Check closed requirement application before looking up generic member state.
     match !target_has_closed_req || !member_is_generic {
         true -> SelectedMemberResult { status: pm_ok(), selected: member },

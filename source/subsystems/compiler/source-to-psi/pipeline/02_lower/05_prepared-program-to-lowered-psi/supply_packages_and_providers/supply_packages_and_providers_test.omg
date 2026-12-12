@@ -4,8 +4,7 @@ use provider_methods.omg as pm;
 
 public trait Stage05SupplyPackagesAndProvidersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -108,7 +107,6 @@ machine base_construction_input(
 public machine test_package_construction_and_witness_storage()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let table: [|pkg|::TypeRefInfo; 16] = base_type_table();
     let base: |pkg|::CheckConstructionInput = base_construction_input();
@@ -310,7 +308,6 @@ machine base_native_machine(
 public machine test_native_providers_and_bindings()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let ext_sym: |pkg|::SymbolKey = |pkg|::sym_key(10u32, 1u32);
     let ext_req: |pkg|::SymbolKey = |pkg|::sym_key(20u32, 1u32);
@@ -400,7 +397,6 @@ machine base_receipt(
 public machine test_provider_method_bodies_and_selection()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let req_sym: |pkg|::SymbolKey = |pkg|::sym_key(100u32, 1u32);
     let sup_sym: |pkg|::SymbolKey = |pkg|::sym_key(200u32, 1u32);
@@ -471,7 +467,6 @@ machine base_param(
 public machine test_method_parameter_contracts_and_callbacks()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let empty_p: |pm|::StaticParam = base_param(|pm|::zero_sym(), |pm|::param_other());
     mutable pub_p: [|pm|::StaticParam; 4] = [empty_p, empty_p, empty_p, empty_p];

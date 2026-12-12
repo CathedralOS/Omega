@@ -3,15 +3,13 @@ use finish.omg as fin;
 
 public trait Stage05ComponentsRankingsAndFinishTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 public machine test_forwarded_inputs_and_reborrowed_slice()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
     crashes? Trap
-    terminates?
 {
     mutable arena: |rank|::RankExprArena = |rank|::empty_arena();
     let ty_bool: u64 = |rank|::vt_bool();
@@ -105,7 +102,6 @@ public machine test_forwarded_inputs_and_reborrowed_slice()
 public machine test_rank_substitution_and_carry_worklist()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
     crashes? Trap
-    terminates?
 {
     mutable arena: |rank|::RankExprArena = |rank|::empty_arena();
     let ty_u64: u64 = |rank|::vt_int(64u64);
@@ -211,7 +207,6 @@ public machine test_rank_substitution_and_carry_worklist()
 public machine test_finish_reading_closure_and_stub_retry()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
     crashes? Trap
-    terminates?
 {
     mutable all_state: |fin|::ClosureState = |fin|::empty_closure_state(2u64);
     all_state.extra_symbols_on_read[0u64] = 1u64;
@@ -237,7 +232,6 @@ public machine test_finish_reading_closure_and_stub_retry()
 public machine test_finish_publication_fast_paths_and_provisional_providers()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
     crashes? Trap
-    terminates?
 {
     mutable reqs: [u64; 8];
     mutable req_len: u64 = 0u64;

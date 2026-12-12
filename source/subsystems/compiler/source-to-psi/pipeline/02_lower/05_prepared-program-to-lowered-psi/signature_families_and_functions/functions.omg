@@ -163,7 +163,8 @@ machine scan_arms_for_case_loop(
     has_cond: @mutable bool,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < arm_count && idx < 4u64 {
         true -> {
@@ -206,9 +207,7 @@ machine check_single_case_arm(
     arms: @[DispatchArmSpec; 4],
     arm_count: u64,
     target_case: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable matches_found: u64 = 0u64;
     mutable bad_target: bool = false;
     mutable has_cond: bool = false;
@@ -229,7 +228,8 @@ machine validate_dispatch_cases_loop(
     expected_cases: u64,
     case_idx: u64
 ) -> u64
-    terminates?
+    requires case_idx <= 4u64
+    terminates by 4u64 - case_idx
 {
     match case_idx < expected_cases && case_idx < 4u64 {
         true -> {
@@ -247,9 +247,7 @@ public machine validate_dispatch_arms(
     arms: @[DispatchArmSpec; 4],
     arm_count: u64,
     expected_cases: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match arm_count == expected_cases && expected_cases <= 4u64 {
         true -> validate_dispatch_cases_loop(arms, arm_count, expected_cases, 0u64),
         false -> fn_err_bad_arms()
@@ -260,9 +258,7 @@ machine select_non_template_strategy(
     spec: @MachineFunctionSpec,
     has_ranked: bool,
     skipped_premises: bool
-) -> StrategyResult
-    terminates?
-{
+) -> StrategyResult {
     let others: u64 = match spec.formal_count > 0u64 {
         true -> spec.formal_count - 1u64,
         false -> 0u64
@@ -332,9 +328,7 @@ machine select_non_template_strategy(
 // fuel recursion, or straight-line body_value) mirroring `read_function` in functions.rs.
 public machine select_function_strategy(
     spec: @MachineFunctionSpec
-) -> StrategyResult
-    terminates?
-{
+) -> StrategyResult {
     match spec.has_structural_guarantees {
         true -> StrategyResult {
                 status: fn_err_structural_guarantee(),
@@ -446,7 +440,8 @@ machine find_machine_index_loop(
     machine_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < machine_count && idx < 8u64 {
         true ->
@@ -464,7 +459,8 @@ machine u64_in_slice8_loop(
     target: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < count && idx < 8u64 {
         true ->
@@ -482,7 +478,8 @@ machine enqueue_callees_loop(
     queue_len: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < spec.callee_count && idx < 4u64 {
         true -> {
@@ -516,9 +513,7 @@ machine step_mutual_reach(
     reached_subjects: @mutable [u64; 8],
     reached_len: @mutable u64,
     data_lookups: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let at: u64 = $queue_at;
     let qlen: u64 = $queue_len;
     match at < qlen && at < 8u64 {
@@ -586,7 +581,8 @@ machine mutual_reach_loop(
     data_lookups: @mutable u64,
     steps: u64
 ) -> bool
-    terminates?
+    requires steps <= 16u64
+    terminates by 16u64 - steps
 {
     match steps < 16u64 {
         true ->
@@ -636,7 +632,8 @@ machine scan_origin_callees_loop(
     found: @mutable bool,
     ci: u64
 ) -> bool
-    terminates?
+    requires ci <= 4u64
+    terminates by 4u64 - ci
 {
     match ci < spec.callee_count && ci < 4u64 {
         true -> {
@@ -674,9 +671,7 @@ machine step_reaches_origin(
     seen_len: @mutable u64,
     at: @mutable u64,
     found: @mutable bool
-) -> bool
-    terminates?
-{
+) -> bool {
     let cur_at: u64 = $at;
     let slen: u64 = $seen_len;
     match cur_at < slen && cur_at < 8u64 {
@@ -714,7 +709,8 @@ machine reaches_origin_loop(
     found: @mutable bool,
     steps: u64
 ) -> bool
-    terminates?
+    requires steps <= 16u64
+    terminates by 16u64 - steps
 {
     match steps < 16u64 {
         true ->
@@ -733,9 +729,7 @@ machine reaches_origin(
     reached_len: u64,
     start_id: u64,
     origin_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable seen: [u64; 8];
     seen[0] = start_id;
     mutable seen_len: u64 = 1u64;
@@ -759,9 +753,7 @@ machine step_filter_mutual_group(
     entry_count: @mutable u64,
     seen_members: @mutable [u64; 8],
     status: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match cur < 8u64 {
         false -> false,
         true ->
@@ -828,7 +820,8 @@ machine filter_mutual_group_loop(
     status: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < reached_len && idx < 8u64 {
         true ->
@@ -875,9 +868,7 @@ public machine compute_mutual_group(
     origin_id: u64,
     block_first: u64,
     block_members: u64
-) -> MutualGroupResult
-    terminates?
-{
+) -> MutualGroupResult {
     mutable queue: [u64; 8];
     queue[0] = origin_id;
     mutable queue_len: u64 = 1u64;
@@ -943,7 +934,8 @@ machine validate_mutual_laws_loop(
     status: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
     match idx < entry_count && idx < 8u64 {
         true -> {
@@ -1002,9 +994,7 @@ public machine validate_mutual_laws(
     origin_id: u64,
     block_first: u64,
     block_members: u64
-) -> MutualLawsResult
-    terminates?
-{
+) -> MutualLawsResult {
     mutable assigned: [u64; 4];
     let group: MutualGroupResult = compute_mutual_group(machines, machine_count, origin_id, block_first, block_members);
     match group.status == fn_ok_mutual() {
