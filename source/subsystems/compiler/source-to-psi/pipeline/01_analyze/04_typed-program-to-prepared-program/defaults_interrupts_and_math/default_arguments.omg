@@ -49,9 +49,7 @@ public machine find_enclosing_default_member(
     ownership_rows: @[SymbolOwnershipRow],
     starting_owner: u32,
     declaring_trait_symbol: u32
-) -> DefaultMemberMatch
-    terminates?
-{
+) -> DefaultMemberMatch {
     walk_parents(ownership_rows, starting_owner, declaring_trait_symbol, 64u32)
 
     machine no_match(
@@ -70,7 +68,7 @@ public machine find_enclosing_default_member(
         declaring_trait_symbol: u32,
         remaining_steps: u32
     ) -> DefaultMemberMatch
-        terminates?
+        terminates by remaining_steps
     {
         let owner_slot: u64 = current_owner as u64;
         transition remaining_steps == 0u32 || current_owner == DEFAULT_ABSENT || owner_slot >= ownership_rows.length {
@@ -108,9 +106,7 @@ machine same_default_member(
 public machine deduplicate_sorted_default_reads(
     sorted_reads: @[DefaultBinderRead],
     output_reads: @mutable [DefaultBinderRead]
-) -> DefaultReadDeduplicationResult
-    terminates?
-{
+) -> DefaultReadDeduplicationResult {
     transition sorted_reads.length == 0u64 {
         true -> DefaultReadDeduplicationResult { status: DEDUP_STATUS_OK, unique_count: 0u32 },
         false -> scan_reads(sorted_reads, 0u64, output_reads, 0u64, false, sorted_reads[0u64])
@@ -124,7 +120,9 @@ public machine deduplicate_sorted_default_reads(
         has_previous: bool,
         previous_read: DefaultBinderRead
     ) -> DefaultReadDeduplicationResult
-        terminates?
+        requires read_index <= sorted_reads.length
+        requires output_count <= output_reads.length
+        terminates by sorted_reads.length - read_index
     {
         transition read_index >= sorted_reads.length {
             true -> DefaultReadDeduplicationResult {
@@ -137,14 +135,14 @@ public machine deduplicate_sorted_default_reads(
                     true ->
                         match same_default_member(current_read, previous_read) {
                             false -> DefaultReadDeduplicationResult { status: DEDUP_STATUS_CONFLICTING_MEMBERS, unique_count: 0u32 },
-                            true -> scan_reads(sorted_reads, read_index +% 1u64, output_reads, output_count, true, previous_read)
+                            true -> scan_reads(sorted_reads, read_index + 1u64, output_reads, output_count, true, previous_read)
                         },
                     false -> {
                         transition output_count >= output_reads.length {
-                            true -> scan_reads(sorted_reads, read_index +% 1u64, output_reads, output_count, true, current_read),
+                            true -> scan_reads(sorted_reads, read_index + 1u64, output_reads, output_count, true, current_read),
                             false -> {
                                 output_reads[output_count] = current_read;
-                                scan_reads(sorted_reads, read_index +% 1u64, output_reads, output_count +% 1u64, true, current_read)
+                                scan_reads(sorted_reads, read_index + 1u64, output_reads, output_count + 1u64, true, current_read)
                             }
                         }
                     }
