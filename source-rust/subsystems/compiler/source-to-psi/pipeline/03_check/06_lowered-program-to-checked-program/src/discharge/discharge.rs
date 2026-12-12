@@ -1085,7 +1085,8 @@ pub(crate) fn finish_discharge<'m>(
     });
     let parallel_machine_batch =
         worker_budget::current_workers() > 1 && checking.machines.len() >= 2;
-    let batches = machine_batch::check_with_formed(
+    let mut seals = Vec::new();
+    let machines = machine_batch::check_with_formed(
         &mut checking.machines,
         structures,
         activity,
@@ -1182,14 +1183,11 @@ pub(crate) fn finish_discharge<'m>(
             }
             Ok((result, machine_seals))
         },
+        |(machine, mut machine_seals)| {
+            seals.append(&mut machine_seals);
+            machine
+        },
     )?;
-    let mut machine_rows = Vec::with_capacity(batches.len());
-    let mut seals = Vec::new();
-    for (id, (machine, mut machine_seals)) in batches.into_rows() {
-        machine_rows.push((id, machine));
-        seals.append(&mut machine_seals);
-    }
-    let machines = IdTable::from_rows(machine_rows).expect("machine batches keep dense identities");
     Ok(Discharge { machines, seals })
 }
 
