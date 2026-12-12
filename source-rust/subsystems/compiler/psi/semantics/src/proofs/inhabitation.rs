@@ -477,28 +477,32 @@ impl Inhabitation {
         for index in start..total {
             let count = contracts.cases(index).unwrap_or_default();
             let first_case = self.cases.len();
-            self.cases
-                .extend(std::iter::repeat_n(PendingCaseOwner::new(index), count));
+            let owner = PendingCaseOwner::new(index);
+            let requires = contracts.requires(index);
+            let excluded = !requires.is_empty() && predicates_are_false(requires);
+            let mut cases_left = count;
+            // No reverse links exist yet. Record the initial proof as we
+            // append each case and leave the work queue for later fields.
+            if requires.is_empty() || excluded || count == 0 {
+                self.cases.extend(std::iter::repeat_n(owner, count));
+            } else {
+                let subject_root = crate::theorems::data_subjects::invariant_self();
+                self.cases.extend((0..count).map(|case| {
+                    if let Some(case_id) = contracts.case_id(index, case)
+                        && predicates_exclude_case(requires, subject_root, case_id)
+                    {
+                        cases_left -= 1;
+                        PendingCaseOwner::default()
+                    } else {
+                        owner
+                    }
+                }));
+            }
             self.types.push(Type {
-                empty: false,
-                cases_left: count,
+                empty: excluded || (count != 0 && cases_left == 0),
+                cases_left,
                 first_case,
             });
-            let requires = contracts.requires(index);
-            if !requires.is_empty() {
-                if predicates_are_false(requires) {
-                    self.exclude(index, start);
-                } else if count != 0 {
-                    let subject_root = crate::theorems::data_subjects::invariant_self();
-                    for case in 0..count {
-                        if let Some(case_id) = contracts.case_id(index, case)
-                            && predicates_exclude_case(requires, subject_root, case_id)
-                        {
-                            self.notify(Dependent::Case(first_case + case), start);
-                        }
-                    }
-                }
-            }
         }
 
         for index in start..total {
@@ -1934,6 +1938,26 @@ mod tests {
         );
         condition.validate().unwrap();
         assert!(!predicates_are_false(&[condition]));
+    }
+
+    #[test]
+    fn initial_exclusions_leave_the_sixty_fifth_case_live() {
+        let subject = crate::theorems::data_subjects::invariant_self();
+        let cases: [&[u64]; 65] = [&[]; 65];
+        let mut wide = declaration(1, sum(&cases));
+        wide.requires.push(Proposition::StructuralCaseMembership {
+            subject: semantic_vocabulary::StructuralCaseSubject::new(subject, Vec::new()),
+            case: StructuralCaseId::new(65).unwrap(),
+        });
+        let mut adjacent = declaration(2, sum(&[&[]]));
+        adjacent.requires.push(Proposition::Falsehood);
+        let query = prepare(&[wide, adjacent, declaration(3, sum(&[]))]);
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 63), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 64), Status::Unknown);
+        assert_eq!(query.status(id(2)), Status::ProvedEmpty);
+        assert_eq!(query.status(id(3)), Status::Unknown);
     }
 
     #[test]
