@@ -190,7 +190,40 @@ public machine contains_requirement_id(
     reaches none
     requires len <= sorted_reqs.length
 {
-    search(sorted_reqs, target, 0u64, len)
+    match len == 0u64 {
+        true -> false,
+        false -> {
+            let first: u64 = sorted_reqs[0u64];
+            match first == target {
+                true -> true,
+                false ->
+                    match first > target {
+                        true -> false,
+                        false -> {
+                            let last_idx: u64 = len - 1u64;
+                            match last_idx == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let last: u64 = sorted_reqs[last_idx];
+                                    match last == target {
+                                        true -> true,
+                                        false ->
+                                            match last < target {
+                                                true -> false,
+                                                false ->
+                                                    match last_idx > 1u64 {
+                                                        true -> search(sorted_reqs, target, 1u64, last_idx - 1u64),
+                                                        false -> false
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine search(
         xs: @[u64],

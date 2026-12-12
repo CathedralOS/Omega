@@ -441,10 +441,7 @@ fn application<'a>(
     if identity.owner != *local_owner {
         return Ok(None);
     }
-    let declaration = api
-        .traits
-        .binary_search_by(|value| value.identity.cmp(identity))
-        .ok()
+    let declaration = lookup_sorted_by(&api.traits, |value| value.identity.cmp(identity))
         .map(|index| &api.traits[index])
         .ok_or("public trait application lacks its local declaration")?;
     if lifetime_arguments.len() != declaration.lifetime_parameter_count
@@ -524,14 +521,12 @@ fn evidence(
                 }
             };
             let present = if *sorted {
-                declaration
-                    .requirements
-                    .binary_search_by(|entry| entry.identity.cmp(&requirement.requirement))
-                    .is_ok()
+                lookup_sorted_by(&declaration.requirements, |entry| {
+                    entry.identity.cmp(&requirement.requirement)
+                })
+                .is_some()
             } else if let Some(sorted_identities) = sorted_requirements {
-                sorted_identities
-                    .binary_search(&&requirement.requirement)
-                    .is_ok()
+                lookup_sorted(sorted_identities, &&requirement.requirement).is_some()
             } else {
                 declaration
                     .requirements
@@ -553,6 +548,59 @@ fn evidence(
         )?;
     }
     Ok(())
+}
+
+fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
 }
 
 #[cfg(test)]

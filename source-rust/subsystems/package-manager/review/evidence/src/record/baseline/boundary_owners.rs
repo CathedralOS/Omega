@@ -42,11 +42,10 @@ pub(super) fn validate_demand(
     demand: &PackagePolicyBoundaryApplicationDemand,
     owner: &PackagePolicyBaseline,
 ) -> Result<(), &'static str> {
-    let index = owner
-        .public_api
-        .operators
-        .binary_search_by(|operator| operator.coordinate.cmp(&demand.operator_coordinate))
-        .map_err(|_| "symbolic demand has no exact retained owner operator")?;
+    let index = super::lookup_sorted_by(&owner.public_api.operators, |operator| {
+        operator.coordinate.cmp(&demand.operator_coordinate)
+    })
+    .ok_or("symbolic demand has no exact retained owner operator")?;
     let operator = &owner.public_api.operators[index];
     if !operator.is_boundary || operator.type_parameters.len() != demand.arguments.len() {
         return Err("symbolic demand differs from its boundary operator telescope");

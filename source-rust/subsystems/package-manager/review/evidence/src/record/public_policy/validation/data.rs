@@ -49,7 +49,7 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
             return Err("public data repeats a live member name or identity");
         }
         if identity
-            .is_some_and(|identity| value.retired_identities.binary_search(&identity).is_ok())
+            .is_some_and(|identity| lookup_sorted(&value.retired_identities, &identity).is_some())
         {
             return Err("public data reuses a retired member identity");
         }
@@ -84,7 +84,7 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
                         return Err("public variant repeats a payload field name or identity");
                     }
                     if field.identity.is_some_and(|identity| {
-                        retired_payload_identities.binary_search(&identity).is_ok()
+                        lookup_sorted(retired_payload_identities, &identity).is_some()
                     }) {
                         return Err("public variant reuses a retired payload identity");
                     }
@@ -93,6 +93,31 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
         }
     }
     Ok(())
+}
+
+fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
 }
 
 fn earliest_duplicate_coordinate<'a>(

@@ -159,7 +159,7 @@ impl<'a> ServiceAuditIndex<'a> {
     }
 
     fn exposes(&self, service: &PackageReviewServiceIdentity) -> bool {
-        self.exposed_services.binary_search(&service).is_ok()
+        lookup_sorted(&self.exposed_services, &service).is_some()
     }
 }
 
@@ -169,18 +169,13 @@ fn has_dangerous_capability(
     class: crate::record::PackageReviewDangerousAuthorityClass,
     service: &PackageReviewServiceIdentity,
 ) -> bool {
-    let in_prefix = if sorted_prefix > 0 {
-        dangerous_capabilities[..sorted_prefix]
-            .binary_search_by(|authority| {
-                authority
-                    .class
-                    .cmp(&class)
-                    .then_with(|| authority.service.cmp(service))
-            })
-            .is_ok()
-    } else {
-        false
-    };
+    let in_prefix = lookup_sorted_by(&dangerous_capabilities[..sorted_prefix], |authority| {
+        authority
+            .class
+            .cmp(&class)
+            .then_with(|| authority.service.cmp(service))
+    })
+    .is_some();
     in_prefix
         || dangerous_capabilities[sorted_prefix..]
             .iter()
@@ -230,11 +225,11 @@ fn push_slack_if_unused(
 ) {
     if callable
         .declared_service_reach()
-        .is_some_and(|ceiling| ceiling.binary_search(service).is_ok())
+        .is_some_and(|ceiling| lookup_sorted(ceiling, service).is_some())
         && callable
             .checked_service_reach()
             .realized()
-            .is_some_and(|realized| realized.binary_search(service).is_err())
+            .is_some_and(|realized| lookup_sorted(realized, service).is_none())
     {
         slack_uses.push(PackageReviewDangerousAuthoritySlack {
             class,
@@ -242,6 +237,79 @@ fn push_slack_if_unused(
             service: service.clone(),
         });
     }
+}
+
+fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
+    let first = slice.first()?;
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search(target)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
 }
 
 // Environmental premises of the independent components this root deploys
