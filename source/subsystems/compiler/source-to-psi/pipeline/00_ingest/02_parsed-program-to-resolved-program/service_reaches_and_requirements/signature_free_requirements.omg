@@ -89,11 +89,11 @@ machine collect_inherited_candidates(
         first_requirement_symbol: SIGFREE_ABSENT,
         all_share_first_owner: true
     };
-    transition work_stack.length == 0u64 {
+    transition work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
         true -> initial_state,
         false -> {
             work_stack[0u64] = selected_trait_index;
-            depth_first_loop(traits, requirements, parent_trait_indices, target_name_hash, visited_bitmap, work_stack, 1u64, initial_state, 65536u64)
+            depth_first_loop(traits, requirements, parent_trait_indices, target_name_hash, visited_bitmap, work_stack, 1u64, traits.length, initial_state)
         }
     }
 
@@ -174,43 +174,54 @@ machine collect_inherited_candidates(
         visited: @mutable [u64],
         stack: @mutable [u32],
         stack_depth: u64,
-        accumulated: CandidateScanState,
-        fuel: u64
+        rem_unvisited: u64,
+        accumulated: CandidateScanState
     ) -> CandidateScanState
-        terminates by fuel
+        requires stack.length <= 1048576u64
+        requires stack_depth <= stack.length
+        requires rem_unvisited <= 1048576u64
+        terminates by 1048577u64 * rem_unvisited + stack_depth
     {
-        transition stack_depth == 0u64 || fuel == 0u64 {
+        transition stack_depth == 0u64 {
             true -> accumulated,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
-                transition top_slot >= stack.length {
-                    true -> accumulated,
+                let current_trait_index: u32 = stack[top_slot];
+                let trait_slot: u64 = current_trait_index as u64;
+                transition trait_slot >= trait_table.length || visited_bitmap_contains(visited, current_trait_index) {
+                    true -> depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, top_slot, rem_unvisited, accumulated),
                     false -> {
-                        let current_trait_index: u32 = stack[top_slot];
-                        let trait_slot: u64 = current_trait_index as u64;
-                        transition trait_slot >= trait_table.length || visited_bitmap_contains(visited, current_trait_index) {
+                        visited_bitmap_mark(visited, current_trait_index);
+                        let trait_row: TraitNodeRow = trait_table[trait_slot];
+                        let next_state: CandidateScanState = scan_trait_requirements(
+                            requirement_table,
+                            trait_row.trait_symbol,
+                            target_hash,
+                            trait_row.requirement_start as u64,
+                            trait_row.requirement_count as u64,
+                            accumulated
+                        );
+                        let next_depth: u64 = push_parents(
+                            parent_edges,
+                            stack,
+                            trait_row.parent_edge_start as u64,
+                            trait_row.parent_edge_count as u64,
+                            top_slot
+                        );
+                        transition rem_unvisited > 0u64 && next_depth <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
                             true ->
-                                depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, top_slot, accumulated, fuel - 1u64),
-                            false -> {
-                                visited_bitmap_mark(visited, current_trait_index);
-                                let trait_row: TraitNodeRow = trait_table[trait_slot];
-                                let next_state: CandidateScanState = scan_trait_requirements(
+                                depth_first_loop(
+                                    trait_table,
                                     requirement_table,
-                                    trait_row.trait_symbol,
-                                    target_hash,
-                                    trait_row.requirement_start as u64,
-                                    trait_row.requirement_count as u64,
-                                    accumulated
-                                );
-                                let next_depth: u64 = push_parents(
                                     parent_edges,
+                                    target_hash,
+                                    visited,
                                     stack,
-                                    trait_row.parent_edge_start as u64,
-                                    trait_row.parent_edge_count as u64,
-                                    top_slot
-                                );
-                                depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, next_depth, next_state, fuel - 1u64)
-                            }
+                                    next_depth,
+                                    rem_unvisited - 1u64,
+                                    next_state
+                                ),
+                            false -> next_state
                         }
                     }
                 }

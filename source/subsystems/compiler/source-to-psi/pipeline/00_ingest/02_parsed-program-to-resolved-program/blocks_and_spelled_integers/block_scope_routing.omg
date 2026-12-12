@@ -63,11 +63,41 @@ machine append_direct_blocks_for_operand(
     requires statement_output_start <= output_count
     ensures result >= output_count
 {
-    transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 {
+    transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 {
         true -> output_count,
         false -> {
+            mutable visited: [u64; 16];
+            zero_bitmap_16(@mutable visited, 0u64);
             work_stack[0u64] = root_expression;
-            drain_operand_stack(expressions, child_indices, statement_ordinal, work_stack, 1u64, output_blocks, statement_output_start, output_count, 65536u64)
+            drain_operand_stack(
+                expressions,
+                child_indices,
+                statement_ordinal,
+                work_stack,
+                1u64,
+                @mutable visited,
+                1024u64,
+                output_blocks,
+                statement_output_start,
+                output_count
+            )
+        }
+    }
+
+    machine zero_bitmap_16(
+        bm: @mutable [u64; 16],
+        idx: u64
+    )
+        requires idx <= 16u64
+        terminates by 16u64 - idx
+    {
+        transition idx == 16u64 {
+            true -> {
+            },
+            false -> {
+                bm[idx] = 0u64;
+                zero_bitmap_16(bm, idx + 1u64)
+            }
         }
     }
 
@@ -95,25 +125,48 @@ machine append_direct_blocks_for_operand(
         statement_ordinal: u32,
         work_stack: @mutable [u32],
         stack_depth: u64,
+        visited: @mutable [u64; 16],
+        rem_unvisited: u64,
         output_blocks: @mutable [DiscoveredStatementBlock],
         statement_output_start: u64,
-        output_count: u64,
-        fuel: u64
+        output_count: u64
     ) -> u64
+        requires work_stack.length <= 1048576u64
+        requires stack_depth <= work_stack.length
+        requires rem_unvisited <= 1024u64
         requires statement_output_start <= output_count
         ensures result >= output_count
-        terminates by fuel
+        terminates by 1048577u64 * rem_unvisited + stack_depth
     {
-        transition stack_depth == 0u64 || fuel == 0u64 {
+        transition stack_depth == 0u64 {
             true -> output_count,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
-                transition popped_depth >= work_stack.length {
-                    true -> output_count,
+                let expression_index: u32 = work_stack[popped_depth];
+                let expression_slot: u64 = expression_index as u64;
+                transition expression_slot >= expressions.length || expression_slot >= 1024u64 {
+                    true ->
+                        drain_operand_stack(
+                            expressions,
+                            child_indices,
+                            statement_ordinal,
+                            work_stack,
+                            popped_depth,
+                            visited,
+                            rem_unvisited,
+                            output_blocks,
+                            statement_output_start,
+                            output_count
+                        ),
                     false -> {
-                        let expression_index: u32 = work_stack[popped_depth];
-                        let expression_slot: u64 = expression_index as u64;
-                        transition expression_slot >= expressions.length {
+                        let raw_word_idx: u64 = expression_slot >> 6u64;
+                        let word_idx: u64 = match raw_word_idx < 16u64 {
+                            true -> raw_word_idx,
+                            false -> 0u64
+                        };
+                        let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
+                        let already_seen: bool = (visited[word_idx] & bit_mask) != 0u64;
+                        transition already_seen {
                             true ->
                                 drain_operand_stack(
                                     expressions,
@@ -121,12 +174,14 @@ machine append_direct_blocks_for_operand(
                                     statement_ordinal,
                                     work_stack,
                                     popped_depth,
+                                    visited,
+                                    rem_unvisited,
                                     output_blocks,
                                     statement_output_start,
-                                    output_count,
-                                    fuel - 1u64
+                                    output_count
                                 ),
                             false -> {
+                                visited[word_idx] = visited[word_idx] | bit_mask;
                                 let node: BlockExpressionNode = expressions[expression_slot];
                                 match node.node_kind == BLOCK_EXPRESSION_BLOCK {
                                     true -> {
@@ -150,10 +205,11 @@ machine append_direct_blocks_for_operand(
                                             statement_ordinal,
                                             work_stack,
                                             popped_depth,
+                                            visited,
+                                            rem_unvisited,
                                             output_blocks,
                                             statement_output_start,
-                                            next_output,
-                                            fuel - 1u64
+                                            next_output
                                         )
                                     },
                                     false -> {
@@ -164,17 +220,22 @@ machine append_direct_blocks_for_operand(
                                             work_stack,
                                             popped_depth
                                         );
-                                        drain_operand_stack(
-                                            expressions,
-                                            child_indices,
-                                            statement_ordinal,
-                                            work_stack,
-                                            next_depth,
-                                            output_blocks,
-                                            statement_output_start,
-                                            output_count,
-                                            fuel - 1u64
-                                        )
+                                        transition rem_unvisited > 0u64 && next_depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
+                                            true ->
+                                                drain_operand_stack(
+                                                    expressions,
+                                                    child_indices,
+                                                    statement_ordinal,
+                                                    work_stack,
+                                                    next_depth,
+                                                    visited,
+                                                    rem_unvisited - 1u64,
+                                                    output_blocks,
+                                                    statement_output_start,
+                                                    output_count
+                                                ),
+                                            false -> output_count
+                                        }
                                     }
                                 }
                             }
