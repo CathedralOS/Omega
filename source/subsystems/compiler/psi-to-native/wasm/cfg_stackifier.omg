@@ -1,0 +1,473 @@
+// WebAssembly deterministic CFG stackifier primitives:
+// - conflict-free parallel edge-copy cycle breaker (`emit_parallel_edge_copies`)
+// - single-pass O(V + E) multi-entry SCC irreducibility detector (`is_any_scc_irreducible`)
+// - natural-loop max RPO extent discovery (`compute_natural_loop_max_pos`)
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/wasm/src/cfg/
+// stackifier.rs` 1:1 with zero heap allocation and proved totality.
+
+use atomics_and_memory64.omg as am;
+
+public const NO_ENTRY_NODE: u64 = 0xFFFFFFFFFFFFFFFFu64;
+
+public data CopyPair [copy] {
+    dst_local: u32;
+    src_local: u32;
+    val_type: u8;
+}
+
+public data ParallelCopyResult [copy] {
+    ok: bool;
+    op_count: u64;
+    next_temp_local: u32;
+}
+
+public data CfgEdgePair [copy] {
+    src_node: u64;
+    dst_node: u64;
+}
+
+machine find_free_copy_index(
+    pending: @[CopyPair],
+    pending_len: u64
+) -> u64
+    requires pending_len <= pending.length
+    ensures result <= pending_len
+{
+    outer(pending, pending_len, 0u64)
+
+    machine outer(
+        items: @[CopyPair],
+        count: u64,
+        candidate_index: u64
+    ) -> u64
+        requires count <= items.length
+        requires candidate_index <= count
+        ensures result <= count
+        terminates by count - candidate_index
+    {
+        transition candidate_index >= count {
+            true -> count,
+            _ -> {
+                let candidate_dst: u32 = items[candidate_index].dst_local;
+                match is_read_as_source(items, count, candidate_dst, 0u64) {
+                    false -> candidate_index,
+                    _ -> outer(items, count, candidate_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_read_as_source(
+        items: @[CopyPair],
+        count: u64,
+        target_local: u32,
+        scan_index: u64
+    ) -> bool
+        requires count <= items.length
+        requires scan_index <= count
+        terminates by count - scan_index
+    {
+        transition scan_index >= count {
+            true -> false,
+            _ ->
+                match items[scan_index].src_local == target_local {
+                    true -> true,
+                    _ -> is_read_as_source(items, count, target_local, scan_index + 1u64)
+                }
+        }
+    }
+}
+
+machine rewrite_pending_source(
+    pending: @mutable [CopyPair],
+    pending_len: u64,
+    old_local: u32,
+    new_local: u32
+)
+    requires pending_len <= pending.length
+{
+    step(pending, pending_len, old_local, new_local, 0u64)
+
+    machine step(
+        items: @mutable [CopyPair],
+        count: u64,
+        from_local: u32,
+        to_local: u32,
+        item_index: u64
+    )
+        requires count <= items.length
+        requires item_index <= count
+        terminates by count - item_index
+    {
+        transition item_index >= count {
+            true -> {
+            },
+            _ -> {
+                match items[item_index].src_local == from_local {
+                    true -> {
+                        let cur: CopyPair = items[item_index];
+                        items[item_index] = CopyPair {
+                            dst_local: cur.dst_local,
+                            src_local: to_local,
+                            val_type: cur.val_type
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                step(items, count, from_local, to_local, item_index + 1u64)
+            }
+        }
+    }
+}
+
+// Emits conflict-free parallel local assignments `(dst <- src)` into `ops_out`,
+// allocating temporary cycle-breaker locals starting at `first_temp_local` only
+// when permutation cycles occur.
+public machine emit_parallel_edge_copies(
+    pairs: @[CopyPair],
+    scratch_pending: @mutable [CopyPair],
+    first_temp_local: u32,
+    ops_out: @mutable [|am|::WasmOp],
+    start_op_cursor: u64
+) -> ParallelCopyResult {
+    match (pairs.length > scratch_pending.length) || (start_op_cursor > ops_out.length) || (pairs.length > 0x3FFFFFFFFFFFFFFFu64) {
+        true -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: first_temp_local },
+        _ -> {
+            let pending_count: u64 = filter_non_identity(pairs, scratch_pending, 0u64, 0u64);
+            let step_budget: u64 = (pending_count * 2u64) + 1u64;
+            resolve(scratch_pending, pending_count, first_temp_local, ops_out, start_op_cursor, start_op_cursor, step_budget)
+        }
+    }
+
+    machine filter_non_identity(
+        src_pairs: @[CopyPair],
+        dst_pending: @mutable [CopyPair],
+        read_index: u64,
+        write_count: u64
+    ) -> u64
+        requires src_pairs.length <= dst_pending.length
+        requires read_index <= src_pairs.length
+        requires write_count <= read_index
+        ensures result <= src_pairs.length
+        terminates by src_pairs.length - read_index
+    {
+        transition read_index >= src_pairs.length {
+            true -> write_count,
+            _ -> {
+                let entry: CopyPair = src_pairs[read_index];
+                match entry.dst_local == entry.src_local {
+                    true -> filter_non_identity(src_pairs, dst_pending, read_index + 1u64, write_count),
+                    _ -> {
+                        dst_pending[write_count] = entry;
+                        filter_non_identity(src_pairs, dst_pending, read_index + 1u64, write_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve(
+        pending: @mutable [CopyPair],
+        pending_len: u64,
+        next_temp: u32,
+        ops: @mutable [|am|::WasmOp],
+        base_cursor: u64,
+        write_cursor: u64,
+        remaining_steps: u64
+    ) -> ParallelCopyResult
+        requires pending_len <= pending.length
+        requires base_cursor <= write_cursor
+        requires write_cursor <= ops.length
+        terminates by remaining_steps
+    {
+        transition pending_len == 0u64 {
+            true -> ParallelCopyResult {
+                    ok: true,
+                    op_count: write_cursor - base_cursor,
+                    next_temp_local: next_temp
+                },
+            _ -> {
+                transition remaining_steps == 0u64 {
+                    true -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: next_temp },
+                    _ ->
+                        match write_cursor < ops.length {
+                            false -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: next_temp },
+                            _ -> {
+                                let write_next: u64 = write_cursor + 1u64;
+                                match write_next < ops.length {
+                                    false -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: next_temp },
+                                    _ -> {
+                                        let next_after_pair: u64 = write_next + 1u64;
+                                        let free_index: u64 = find_free_copy_index(@pending[..], pending_len);
+                                        match free_index < pending_len {
+                                            true -> {
+                                                let chosen: CopyPair = pending[free_index];
+                                                let last_index: u64 = pending_len - 1u64;
+                                                pending[free_index] = pending[last_index];
+                                                ops[write_cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, chosen.src_local);
+                                                ops[write_next] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, chosen.dst_local);
+                                                resolve(pending, last_index, next_temp, ops, base_cursor, next_after_pair, remaining_steps - 1u64)
+                                            },
+                                            _ ->
+                                                match next_temp == 0xFFFFFFFFu32 {
+                                                    true -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: next_temp },
+                                                    _ -> {
+                                                        let cycle_dst: u32 = pending[0u64].dst_local;
+                                                        ops[write_cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, cycle_dst);
+                                                        ops[write_next] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, next_temp);
+                                                        rewrite_pending_source(pending, pending_len, cycle_dst, next_temp);
+                                                        resolve(
+                                                            pending,
+                                                            pending_len,
+                                                            next_temp + 1u32,
+                                                            ops,
+                                                            base_cursor,
+                                                            next_after_pair,
+                                                            remaining_steps - 1u64
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass O(V + E) irreducibility check: returns `true` iff any SCC of
+// size > 1 receives external incoming edges targeting at least two distinct
+// nodes in that SCC.
+public machine is_any_scc_irreducible(
+    node_count: u64,
+    scc_count: u64,
+    reachable: @[bool],
+    scc_of: @[u64],
+    scc_sizes: @[u64],
+    edges: @[CfgEdgePair],
+    first_entry_scratch: @mutable [u64]
+) -> bool {
+    match (node_count > reachable.length) || (node_count > scc_of.length) || (scc_count > scc_sizes.length) || (scc_count > first_entry_scratch.length) {
+        true -> false,
+        _ -> {
+            reset_entries(first_entry_scratch, scc_count, 0u64);
+            scan_edges(node_count, scc_count, reachable, scc_of, scc_sizes, edges, first_entry_scratch, 0u64)
+        }
+    }
+
+    machine reset_entries(
+        entries: @mutable [u64],
+        count: u64,
+        scc_index: u64
+    )
+        requires count <= entries.length
+        requires scc_index <= count
+        terminates by count - scc_index
+    {
+        transition scc_index >= count {
+            true -> {
+            },
+            _ -> {
+                entries[scc_index] = NO_ENTRY_NODE;
+                reset_entries(entries, count, scc_index + 1u64)
+            }
+        }
+    }
+
+    machine scan_edges(
+        n_nodes: u64,
+        n_sccs: u64,
+        reach: @[bool],
+        node_scc: @[u64],
+        sizes: @[u64],
+        edge_list: @[CfgEdgePair],
+        first_entry: @mutable [u64],
+        edge_index: u64
+    ) -> bool
+        requires n_nodes <= reach.length
+        requires n_nodes <= node_scc.length
+        requires n_sccs <= sizes.length
+        requires n_sccs <= first_entry.length
+        requires edge_index <= edge_list.length
+        terminates by edge_list.length - edge_index
+    {
+        transition edge_index >= edge_list.length {
+            true -> false,
+            _ -> {
+                let edge: CfgEdgePair = edge_list[edge_index];
+                match (edge.src_node < n_nodes) && (edge.dst_node < n_nodes) {
+                    false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
+                    _ ->
+                        match reach[edge.src_node] {
+                            false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
+                            _ -> {
+                                let src_scc: u64 = node_scc[edge.src_node];
+                                let dst_scc: u64 = node_scc[edge.dst_node];
+                                match (dst_scc < sizes.length) && (dst_scc < first_entry.length) {
+                                    false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
+                                    _ ->
+                                        match (dst_scc < n_sccs) && (src_scc != dst_scc) {
+                                            false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
+                                            _ ->
+                                                match sizes[dst_scc] > 1u64 {
+                                                    false -> scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64),
+                                                    _ -> {
+                                                        let prev: u64 = first_entry[dst_scc];
+                                                        match prev == NO_ENTRY_NODE {
+                                                            true -> {
+                                                                first_entry[dst_scc] = edge.dst_node;
+                                                                scan_edges(n_nodes, n_sccs, reach, node_scc, sizes, edge_list, first_entry, edge_index + 1u64)
+                                                            },
+                                                            _ ->
+                                                                match prev != edge.dst_node {
+                                                                    true -> true,
+                                                                    _ ->
+                                                                        scan_edges(
+                                                                            n_nodes,
+                                                                            n_sccs,
+                                                                            reach,
+                                                                            node_scc,
+                                                                            sizes,
+                                                                            edge_list,
+                                                                            first_entry,
+                                                                            edge_index + 1u64
+                                                                        )
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Computes the maximum RPO position reachable by reverse predecessors of
+// `tail_pos` staying within `[header_pos .. node_count)` (natural loop extent).
+public machine compute_natural_loop_max_pos(
+    node_count: u64,
+    edges: @[CfgEdgePair],
+    header_pos: u64,
+    tail_pos: u64,
+    in_loop_scratch: @mutable [bool],
+    stack_scratch: @mutable [u64]
+) -> u64 {
+    match (node_count > in_loop_scratch.length) || (node_count > stack_scratch.length) || (header_pos >= node_count) || (tail_pos >= node_count) {
+        true -> tail_pos,
+        _ ->
+            match tail_pos <= header_pos {
+                true -> header_pos,
+                _ -> {
+                    clear_flags(in_loop_scratch, node_count, 0u64);
+                    in_loop_scratch[header_pos] = true;
+                    in_loop_scratch[tail_pos] = true;
+                    stack_scratch[0u64] = tail_pos;
+                    dfs(node_count, edges, header_pos, in_loop_scratch, stack_scratch, 1u64, tail_pos, node_count)
+                }
+            }
+    }
+
+    machine clear_flags(
+        flags: @mutable [bool],
+        count: u64,
+        node_index: u64
+    )
+        requires count <= flags.length
+        requires node_index <= count
+        terminates by count - node_index
+    {
+        transition node_index >= count {
+            true -> {
+            },
+            _ -> {
+                flags[node_index] = false;
+                clear_flags(flags, count, node_index + 1u64)
+            }
+        }
+    }
+
+    machine push_preds(
+        n_nodes: u64,
+        edge_list: @[CfgEdgePair],
+        hdr_pos: u64,
+        cur_node: u64,
+        flags: @mutable [bool],
+        stack: @mutable [u64],
+        stack_len: u64,
+        max_pos: u64,
+        edge_index: u64
+    ) -> PushPredsResult
+        requires n_nodes <= flags.length
+        requires n_nodes <= stack.length
+        requires stack_len <= n_nodes
+        requires edge_index <= edge_list.length
+        ensures result.stack_len <= n_nodes
+        terminates by edge_list.length - edge_index
+    {
+        transition edge_index >= edge_list.length {
+            true -> PushPredsResult { stack_len: stack_len, max_pos: max_pos },
+            _ -> {
+                let edge: CfgEdgePair = edge_list[edge_index];
+                match (edge.dst_node == cur_node) && (edge.src_node >= hdr_pos) && (edge.src_node < n_nodes) {
+                    false -> push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, stack_len, max_pos, edge_index + 1u64),
+                    _ ->
+                        match flags[edge.src_node] {
+                            true -> push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, stack_len, max_pos, edge_index + 1u64),
+                            _ ->
+                                match stack_len < n_nodes {
+                                    false -> push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, stack_len, max_pos, edge_index + 1u64),
+                                    _ -> {
+                                        flags[edge.src_node] = true;
+                                        stack[stack_len] = edge.src_node;
+                                        let next_max: u64 = match edge.src_node > max_pos {
+                                            true -> edge.src_node,
+                                            _ -> max_pos
+                                        };
+                                        push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, stack_len + 1u64, next_max, edge_index + 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine dfs(
+        n_nodes: u64,
+        edge_list: @[CfgEdgePair],
+        hdr_pos: u64,
+        flags: @mutable [bool],
+        stack: @mutable [u64],
+        stack_len: u64,
+        max_pos: u64,
+        remaining_pops: u64
+    ) -> u64
+        requires n_nodes <= flags.length
+        requires n_nodes <= stack.length
+        requires stack_len <= n_nodes
+        terminates by remaining_pops
+    {
+        transition (stack_len == 0u64) || (remaining_pops == 0u64) {
+            true -> max_pos,
+            _ -> {
+                let top_index: u64 = stack_len - 1u64;
+                let cur_node: u64 = stack[top_index];
+                let push_res: PushPredsResult = push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, top_index, max_pos, 0u64);
+                dfs(n_nodes, edge_list, hdr_pos, flags, stack, push_res.stack_len, push_res.max_pos, remaining_pops - 1u64)
+            }
+        }
+    }
+}
+
+data PushPredsResult [copy] {
+    stack_len: u64;
+    max_pos: u64;
+}

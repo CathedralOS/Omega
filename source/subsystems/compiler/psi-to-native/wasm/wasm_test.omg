@@ -1,5 +1,6 @@
 use atomics_and_memory64.omg as am;
 use cabi_realloc.omg as cr;
+use cfg_stackifier.omg as cfg;
 use leb128.omg as leb;
 use memory_arena_and_validator.omg as mav;
 use wit_and_wasi_p2.omg as wwp;
@@ -9,6 +10,10 @@ public data WasmTestBufs {
     topo_order: [u64; 8];
     ops: [|am|::WasmOp; 128];
     bytes_buf: [u8; 64];
+    pending_copies: [|cfg|::CopyPair; 8];
+    scc_entries: [u64; 8];
+    loop_flags: [bool; 8];
+    loop_stack: [u64; 8];
 }
 
 public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap;
@@ -447,4 +452,100 @@ public machine test_wasm_leb128_canonical_roundtrip_and_rejections(
 
     let sec_res: |leb|::EncodeResult = |leb|::encode_section(@mutable bufs.bytes_buf[..], 0u64, 7u8, @valid_name[..]);
     require_ok(sec_res.status == |leb|::CODEC_OK && sec_res.next_cursor == 6u64 && bufs.bytes_buf[0u64] == 7u8 && bufs.bytes_buf[1u64] == 4u8);
+}
+
+public machine test_wasm_cfg_stackifier_copies_irreducibility_and_loops(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // 1. Parallel edge copies: swap (0 <- 1, 1 <- 0) + identity (2 <- 2) breaks cycle with 1 temp local (6 ops).
+    let swap_pairs: [|cfg|::CopyPair; 3] = [
+        |cfg|::CopyPair {
+            dst_local: 0u32,
+            src_local: 1u32,
+            val_type: |am|::VALTYPE_I32
+        },
+        |cfg|::CopyPair {
+            dst_local: 1u32,
+            src_local: 0u32,
+            val_type: |am|::VALTYPE_I32
+        },
+        |cfg|::CopyPair {
+            dst_local: 2u32,
+            src_local: 2u32,
+            val_type: |am|::VALTYPE_I32
+        }
+    ];
+    let swap_res: |cfg|::ParallelCopyResult = |cfg|::emit_parallel_edge_copies(
+        @swap_pairs[..],
+        @mutable bufs.pending_copies[..],
+        10u32,
+        @mutable bufs.ops[..],
+        0u64
+    );
+    require_ok(swap_res.ok && swap_res.op_count == 6u64 && swap_res.next_temp_local == 11u32);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_LOCAL_GET && bufs.ops[0u64].imm_u32 == 0u32);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_LOCAL_SET && bufs.ops[1u64].imm_u32 == 10u32);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_LOCAL_GET && bufs.ops[2u64].imm_u32 == 1u32);
+    require_ok(bufs.ops[3u64].kind == |am|::OP_LOCAL_SET && bufs.ops[3u64].imm_u32 == 0u32);
+    require_ok(bufs.ops[4u64].kind == |am|::OP_LOCAL_GET && bufs.ops[4u64].imm_u32 == 10u32);
+    require_ok(bufs.ops[5u64].kind == |am|::OP_LOCAL_SET && bufs.ops[5u64].imm_u32 == 1u32);
+
+    // Acyclic chain (2 <- 1, 1 <- 0) needs zero temp locals and emits dst 2 first.
+    let chain_pairs: [|cfg|::CopyPair; 2] = [
+        |cfg|::CopyPair {
+            dst_local: 1u32,
+            src_local: 0u32,
+            val_type: |am|::VALTYPE_I32
+        },
+        |cfg|::CopyPair {
+            dst_local: 2u32,
+            src_local: 1u32,
+            val_type: |am|::VALTYPE_I32
+        }
+    ];
+    let chain_res: |cfg|::ParallelCopyResult = |cfg|::emit_parallel_edge_copies(
+        @chain_pairs[..],
+        @mutable bufs.pending_copies[..],
+        10u32,
+        @mutable bufs.ops[..],
+        0u64
+    );
+    require_ok(chain_res.ok && chain_res.op_count == 4u64 && chain_res.next_temp_local == 10u32);
+    require_ok(bufs.ops[0u64].imm_u32 == 1u32 && bufs.ops[1u64].imm_u32 == 2u32);
+    require_ok(bufs.ops[2u64].imm_u32 == 0u32 && bufs.ops[3u64].imm_u32 == 1u32);
+
+    // 2. Single-pass O(V + E) irreducibility check: single-entry loop is reducible, dual-entry SCC is irreducible.
+    let reach4: [bool; 4] = [true, true, true, true];
+    let scc_of4: [u64; 4] = [0u64, 1u64, 1u64, 2u64];
+    let scc_sizes3: [u64; 3] = [1u64, 2u64, 1u64];
+    let reducible_edges: [|cfg|::CfgEdgePair; 4] = [
+        |cfg|::CfgEdgePair { src_node: 0u64, dst_node: 1u64 },
+        |cfg|::CfgEdgePair { src_node: 1u64, dst_node: 2u64 },
+        |cfg|::CfgEdgePair { src_node: 2u64, dst_node: 1u64 },
+        |cfg|::CfgEdgePair { src_node: 1u64, dst_node: 3u64 }
+    ];
+    require_ok(!|cfg|::is_any_scc_irreducible(4u64, 3u64, @reach4[..], @scc_of4[..], @scc_sizes3[..], @reducible_edges[..], @mutable bufs.scc_entries[..]));
+
+    let irred_edges: [|cfg|::CfgEdgePair; 5] = [
+        |cfg|::CfgEdgePair { src_node: 0u64, dst_node: 1u64 },
+        |cfg|::CfgEdgePair { src_node: 0u64, dst_node: 2u64 },
+        |cfg|::CfgEdgePair { src_node: 1u64, dst_node: 2u64 },
+        |cfg|::CfgEdgePair { src_node: 2u64, dst_node: 1u64 },
+        |cfg|::CfgEdgePair { src_node: 2u64, dst_node: 3u64 }
+    ];
+    require_ok(|cfg|::is_any_scc_irreducible(4u64, 3u64, @reach4[..], @scc_of4[..], @scc_sizes3[..], @irred_edges[..], @mutable bufs.scc_entries[..]));
+
+    // 3. Natural loop max RPO position discovery across nested body blocks (1 -> 2 -> 3 -> 1, plus 1 -> 4 exit).
+    let loop_edges: [|cfg|::CfgEdgePair; 5] = [
+        |cfg|::CfgEdgePair { src_node: 0u64, dst_node: 1u64 },
+        |cfg|::CfgEdgePair { src_node: 1u64, dst_node: 2u64 },
+        |cfg|::CfgEdgePair { src_node: 2u64, dst_node: 3u64 },
+        |cfg|::CfgEdgePair { src_node: 3u64, dst_node: 1u64 },
+        |cfg|::CfgEdgePair { src_node: 1u64, dst_node: 4u64 }
+    ];
+    let max_pos: u64 = |cfg|::compute_natural_loop_max_pos(5u64, @loop_edges[..], 1u64, 3u64, @mutable bufs.loop_flags[..], @mutable bufs.loop_stack[..]);
+    require_ok(max_pos == 3u64);
 }
