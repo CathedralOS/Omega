@@ -309,8 +309,34 @@ impl LinkId {
 
 #[derive(Debug)]
 struct Link {
-    dependent: Dependent,
+    target: usize,
     next: LinkId,
+}
+
+impl Link {
+    // Both tables have nonzero-sized rows. Their Vec allocations are bounded
+    // by isize::MAX bytes, so the high bit of every row index is free.
+    const CASE_BIT: usize = 1 << (usize::BITS - 1);
+
+    fn new(dependent: Dependent, next: LinkId) -> Self {
+        let (index, tag) = match dependent {
+            Dependent::Type(index) => (index, 0),
+            Dependent::Case(index) => (index, Self::CASE_BIT),
+        };
+        debug_assert!(index < Self::CASE_BIT);
+        Self {
+            target: index | tag,
+            next,
+        }
+    }
+
+    fn dependent(&self) -> Dependent {
+        if self.target & Self::CASE_BIT == 0 {
+            Dependent::Type(self.target)
+        } else {
+            Dependent::Case(self.target & !Self::CASE_BIT)
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -341,10 +367,7 @@ impl Propagation {
             self.heads.resize(type_count, LinkId::default());
         }
         let head = &mut self.heads[child];
-        self.links.push(Link {
-            dependent,
-            next: *head,
-        });
+        self.links.push(Link::new(dependent, *head));
         *head = LinkId(self.links.len());
     }
 
@@ -512,9 +535,9 @@ impl Inhabitation {
             cursor += 1;
             let mut link = self.propagation.heads[child];
             while let Some(index) = link.index() {
-                let dependent = self.propagation.links[index].dependent;
-                link = self.propagation.links[index].next;
-                self.notify(dependent);
+                let edge = &self.propagation.links[index];
+                link = edge.next;
+                self.notify(edge.dependent());
             }
         }
         Ok(())
@@ -1151,6 +1174,25 @@ mod tests {
         for raw in [2, 5, 6] {
             assert_eq!(query.status(id(raw)), Status::Unknown);
         }
+    }
+
+    #[test]
+    fn packed_links_propagate_from_both_ends_of_a_long_chain() {
+        assert_eq!(size_of::<Link>(), 2 * size_of::<usize>());
+        // Type 1 is the first link. Its exclusion releases case 0 on
+        // the last link after the repeated fields of type 2 are visited.
+        let declarations = [
+            declaration(1, record(&[4])),
+            declaration(2, record(&[4; 254])),
+            declaration(3, sum(&[&[1]])),
+            declaration(4, record(&[5])),
+            empty(5),
+        ];
+        let query = prepare(&declarations);
+        for identity in 1..=5 {
+            assert_eq!(query.status(id(identity)), Status::ProvedEmpty);
+        }
+        assert_eq!(query.case_status(id(3), 0), Status::ProvedEmpty);
     }
 
     #[test]
