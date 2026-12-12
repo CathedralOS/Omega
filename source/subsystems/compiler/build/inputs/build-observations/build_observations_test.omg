@@ -1,0 +1,272 @@
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+use observations.omg as obs;
+use completed_outputs.omg as co;
+use restricted_requests.omg as rr;
+
+public trait BuildObservationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> ok_branch(),
+        _ -> fail_branch()
+    }
+
+    machine ok_branch() {
+    }
+
+    machine fail_branch()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine bytes_eq(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    transition a.length != b.length {
+        true -> false,
+        _ -> walk(a, b, 0u64)
+    }
+
+    machine walk(
+        x: @[u8],
+        y: @[u8],
+        idx: u64
+    ) -> bool
+        requires x.length == y.length && idx <= x.length
+        terminates by x.length - idx
+    {
+        transition idx < x.length {
+            true ->
+                match x[idx] == y[idx] {
+                    true -> walk(x, y, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine test_observation_identity_deterministic_and_sensitive()
+    satisfies BuildObservationsTests::run
+    crashes? Trap
+{
+    mutable enc: |dde|::DomainDigestEncoder;
+    mutable hdr: |obs|::BuildObservationHeader;
+    hdr.schema_version = |obs|::BUILD_OBSERVATION_SCHEMA_VERSION;
+    hdr.filesystem_host_observed = true;
+    hdr.filesystem_operation_schema_version = 4u32;
+    hdr.canonical_source_metadata.present = true;
+    hdr.canonical_source_metadata.policy_version = 2u32;
+    hdr.canonical_source_metadata.source_content_commitment[0u64] = 17u8;
+    hdr.activation.has_root_package_identity = true;
+    hdr.activation.root_package_identity[0u64] = 42u8;
+    hdr.activation.root_role = |obs|::DECL_ROLE_PACKAGE;
+    hdr.activation.has_build_execution_profile = true;
+    hdr.activation.build_execution_profile = |tp|::PROFILE_MACOS_ARM64;
+    hdr.captured_source_inventory.present = true;
+    hdr.captured_source_inventory.entry_count = 3u64;
+    hdr.captured_source_inventory.file_bytes = 512u64;
+    hdr.captured_source_inventory.policy_version = 2u32;
+    hdr.staged_output_tree.present = true;
+    hdr.staged_output_tree.entry_count = 1u64;
+    hdr.staged_output_tree.file_bytes = 16u64;
+
+    let pool: @[u8] = "gen.omgout/a.binstaged/a.binread/in.txt";
+    let gen: [|obs|::GeneratedSourceRow; 1] = [|obs|::GeneratedSourceRow { rel_start: 0u64, rel_len: 7u64, byte_len: 10u64, digest: |dde|::content_identity("hello-gen!") }];
+    let set: [|obs|::RequiredOutputSettlementRow; 1] = [|obs|::RequiredOutputSettlementRow { rel_start: 7u64, rel_len: 9u64, staged_start: 16u64, staged_len: 12u64, sealed_attempt_ordinal: 0u64 }];
+    let auth: [|obs|::AuthorizedGrantEntryRow; 1] = [|obs|::AuthorizedGrantEntryRow { operand_ordinal: 0u8, access: |obs|::FS_GRANT_ACCESS_READ, root: |obs|::FS_ROOT_SOURCE, rel_start: 28u64, rel_len: 11u64 }];
+    let hins: [|obs|::LogicalHandleInputRow; 1] = [|obs|::LogicalHandleInputRow { operand_ordinal: 1u8, kind: |obs|::FS_HANDLE_KIND_DESCRIPTOR, resolution: |obs|::FS_HANDLE_RES_RESOLVED, resolved_identity: 9u64 }];
+    let retired: [u64; 1] = [9u64];
+    let refusals: [|obs|::GrantRefusalRow; 1] = [|obs|::GrantRefusalRow { operand_ordinal: 2u8, access: |obs|::FS_GRANT_ACCESS_WRITE, reason: |obs|::FS_REFUSAL_OUTSIDE_GRANTED_ROOTS }];
+    let attempts: [|obs|::FilesystemOperationAttemptRow; 1] = [|obs|::FilesystemOperationAttemptRow { operation_tag: 7u16, provider: |obs|::FS_PROVIDER_REAL_SCOPED, result_kind: |obs|::FS_OP_RESULT_LOGICAL_HANDLE, result_scalar: 0i64, result_handle: 11u64, post_error: -2i32, auth_start: 0u64, auth_len: 1u64, handle_in_start: 0u64, handle_in_len: 1u64, handle_output: |obs|::LogicalHandleOutputRow { present: true, kind: |obs|::FS_HANDLE_KIND_DESCRIPTOR, identity: 11u64, source_kind: |obs|::FS_HANDLE_SRC_DUPLICATED, source_identity: 9u64 }, retired_start: 0u64, retired_len: 1u64, refusal_start: 0u64, refusal_len: 1u64 }];
+
+    let r1: |obs|::ObservationIdentityResult = |obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    );
+    let r2: |obs|::ObservationIdentityResult = |obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    );
+    require_true(r1.ok && r2.ok);
+    require_true(bytes_eq(@r1.digest[..], @r2.digest[..]));
+
+    // Changing any observed field changes the digest.
+    let r3: |obs|::ObservationIdentityResult = |obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @gen[..],
+        @set[..],
+        "build log!",
+        @attempts[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    );
+    require_true(r3.ok && !bytes_eq(@r1.digest[..], @r3.digest[..]));
+
+    // Out-of-bounds span fails closed.
+    let bad_gen: [|obs|::GeneratedSourceRow; 1] = [|obs|::GeneratedSourceRow { rel_start: 100u64, rel_len: 5u64, byte_len: 1u64, digest: r1.digest }];
+    let r_bad: |obs|::ObservationIdentityResult = |obs|::compute_build_observation_identity(
+        @mutable enc,
+        hdr,
+        pool,
+        @bad_gen[..],
+        @set[..],
+        "build log",
+        @attempts[..],
+        @auth[..],
+        @hins[..],
+        @retired[..],
+        @refusals[..]
+    );
+    require_true(!r_bad.ok);
+}
+
+machine test_completed_outputs_manifest_encoding()
+    satisfies BuildObservationsTests::run
+    crashes? Trap
+{
+    let obs_id: [u8; 32] = |dde|::content_identity("obs");
+    let tree_id: [u8; 32] = |dde|::content_identity("tree");
+    let pool: @[u8] = "a.binhello";
+    let files: [|co|::CompletedOutputFileRow; 1] = [|co|::CompletedOutputFileRow { rel_start: 0u64, rel_len: 5u64, bytes_start: 5u64, bytes_len: 5u64 }];
+    mutable buf: [u8; 256];
+    let res: |co|::CompletedManifestResult = |co|::encode_completed_outputs_manifest(obs_id, tree_id, pool, @files[..], @mutable buf[..]);
+    // 33 (header) + 32 (obs) + 32 (tree) + 8 (count) + 8 (path len) + 5 ("a.bin") + 8 (file len) + 32 (file digest) = 158
+    require_true(res.status == |co|::COMPLETED_STATUS_OK);
+    require_true(res.manifest_len == 158u64);
+    require_true(buf[0u64] == 79u8 && buf[32u64] == 0u8);
+    let expected_id: [u8; 32] = |dde|::content_identity(@buf[0u64..158u64]);
+    require_true(bytes_eq(@res.identity[..], @expected_id[..]));
+
+    // Empty file set returns COMPLETED_STATUS_EMPTY.
+    let empty_res: |co|::CompletedManifestResult = |co|::encode_completed_outputs_manifest(obs_id, tree_id, pool, @files[0u64..0u64], @mutable buf[..]);
+    require_true(empty_res.status == |co|::COMPLETED_STATUS_EMPTY);
+
+    // Undersized buffer fails closed.
+    mutable tiny: [u8; 40];
+    let small_res: |co|::CompletedManifestResult = |co|::encode_completed_outputs_manifest(obs_id, tree_id, pool, @files[..], @mutable tiny[..]);
+    require_true(small_res.status == |co|::COMPLETED_STATUS_BUFFER_TOO_SMALL);
+}
+
+machine test_restricted_request_and_snapshot_projection()
+    satisfies BuildObservationsTests::run
+    crashes? Trap
+{
+    require_true(|rr|::snapshot_capture_for_activation(true) == |rr|::SNAPSHOT_CAPTURE_PACKAGE_INVENTORY);
+    require_true(|rr|::snapshot_capture_for_activation(false) == |rr|::SNAPSHOT_CAPTURE_REQUIRED_SOURCES);
+
+    let reads: [|rr|::FilesystemGrantRootInput; 2] = [
+        |rr|::FilesystemGrantRootInput {
+            root_identity: |rr|::BUILD_SOURCE_ROOT_IDENTITY,
+            has_canonical_metadata: true
+        },
+        |rr|::FilesystemGrantRootInput { root_identity: 99u64, has_canonical_metadata: false }
+    ];
+    let writes: [|rr|::FilesystemGrantRootInput; 1] = [|rr|::FilesystemGrantRootInput { root_identity: |rr|::BUILD_OUTPUT_ROOT_IDENTITY, has_canonical_metadata: true }];
+    mutable r_out: [|rr|::ProjectedGrant; 4];
+    mutable w_out: [|rr|::ProjectedGrant; 4];
+
+    // Pure / Virtual / Private snapshot emit no restricted requests.
+    let p_pure: |rr|::RestrictedRequestSummary = |rr|::project_restricted_build_request(
+        |rr|::EXEC_MODE_PURE,
+        |rr|::FS_ACCESS_REAL_SCOPED,
+        false,
+        true,
+        false,
+        true,
+        false,
+        @reads[..],
+        @writes[..],
+        @mutable r_out[..],
+        @mutable w_out[..]
+    );
+    require_true(!p_pure.has_request && !p_pure.overflow);
+
+    let p_priv: |rr|::RestrictedRequestSummary = |rr|::project_restricted_build_request(
+        |rr|::EXEC_MODE_GRANTED,
+        |rr|::FS_ACCESS_CAPTURED_SCOPED,
+        true,
+        true,
+        true,
+        true,
+        false,
+        @reads[..],
+        @writes[..],
+        @mutable r_out[..],
+        @mutable w_out[..]
+    );
+    require_true(!p_priv.has_request && !p_priv.overflow);
+
+    // CapturedScoped projects read roots plus appended SourceInventory grant and write roots.
+    let p_cap: |rr|::RestrictedRequestSummary = |rr|::project_restricted_build_request(
+        |rr|::EXEC_MODE_GRANTED,
+        |rr|::FS_ACCESS_CAPTURED_SCOPED,
+        false,
+        true,
+        true,
+        false,
+        true,
+        @reads[..],
+        @writes[..],
+        @mutable r_out[..],
+        @mutable w_out[..]
+    );
+    require_true(p_cap.has_request && !p_cap.overflow);
+    require_true(p_cap.operation == |rr|::RESTRICTED_OP_SCOPED_FILESYSTEM);
+    require_true(p_cap.read_grant_count == 3u64 && p_cap.write_grant_count == 1u64);
+    require_true(p_cap.has_filesystem_sponsor && !p_cap.has_evaluation_sponsor && p_cap.artifact_only);
+    require_true(r_out[0u64].root_kind == |rr|::GRANT_ROOT_SOURCE_INVENTORY && r_out[0u64].has_captured_inventory);
+    require_true(r_out[1u64].root_kind == |rr|::GRANT_ROOT_OTHER && r_out[1u64].other_identity == 99u64);
+    require_true(r_out[2u64].root_kind == |rr|::GRANT_ROOT_SOURCE_INVENTORY && r_out[2u64].canonical_metadata);
+    require_true(w_out[0u64].root_kind == |rr|::GRANT_ROOT_STAGED_OUTPUT);
+
+    // RealUnscoped emits UnscopedFilesystemExecution with zero root grants.
+    let p_unscoped: |rr|::RestrictedRequestSummary = |rr|::project_restricted_build_request(
+        |rr|::EXEC_MODE_GRANTED,
+        |rr|::FS_ACCESS_REAL_UNSCOPED,
+        false,
+        false,
+        false,
+        true,
+        false,
+        @reads[..],
+        @writes[..],
+        @mutable r_out[..],
+        @mutable w_out[..]
+    );
+    require_true(p_unscoped.has_request && p_unscoped.operation == |rr|::RESTRICTED_OP_UNSCOPED_FILESYSTEM);
+    require_true(p_unscoped.read_grant_count == 0u64 && p_unscoped.write_grant_count == 0u64);
+}
