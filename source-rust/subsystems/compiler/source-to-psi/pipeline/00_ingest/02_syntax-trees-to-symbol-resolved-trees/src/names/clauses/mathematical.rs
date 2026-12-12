@@ -109,28 +109,44 @@ pub(in crate::names) fn bind_sort_level(
     let [TypeReference::ConstExpression(argument)] = types.span_or_empty(sort.arguments) else {
         return false;
     };
+    let bind_level_name = |handle: crate::source_resolved::expression::ExpressionHandle,
+                           expressions: &mut ExpressionTable| {
+        let ExpressionNode::Name(path) = expressions.expression(handle) else {
+            return;
+        };
+        if path.static_application.is_valid() {
+            return;
+        }
+        let [name] = expressions.name_path_members(path.members) else {
+            return;
+        };
+        let Some(binder) = binders
+            .iter()
+            .rev()
+            .find(|b| b.name.as_str() == name.as_str())
+        else {
+            return;
+        };
+        let symbol = binder.symbol;
+        let members = path.member_symbols;
+        expressions.set_name_path_member_symbol_at_offset(members, 0, symbol);
+        if let ExpressionNode::Name(path) = expressions.expression_mut(handle) {
+            path.head_symbol = symbol;
+            path.symbol = symbol;
+        }
+    };
+    match expressions.expression(argument.expression) {
+        ExpressionNode::Name(_) => {
+            bind_level_name(argument.expression, expressions);
+            return true;
+        }
+        ExpressionNode::Call(_) => {}
+        _ => return true,
+    }
     let mut pending = vec![argument.expression];
     while let Some(handle) = pending.pop() {
         match expressions.expression(handle) {
-            ExpressionNode::Name(path) if !path.static_application.is_valid() => {
-                let [name] = expressions.name_path_members(path.members) else {
-                    continue;
-                };
-                let Some(binder) = binders
-                    .iter()
-                    .rev()
-                    .find(|b| b.name.as_str() == name.as_str())
-                else {
-                    continue;
-                };
-                let symbol = binder.symbol;
-                let members = path.member_symbols;
-                expressions.set_name_path_member_symbol_at_offset(members, 0, symbol);
-                if let ExpressionNode::Name(path) = expressions.expression_mut(handle) {
-                    path.head_symbol = symbol;
-                    path.symbol = symbol;
-                }
-            }
+            ExpressionNode::Name(_) => bind_level_name(handle, expressions),
             ExpressionNode::Call(call)
                 if !call.receiver.is_valid()
                     && call.target_is_static
@@ -267,8 +283,7 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
                     continue;
                 }
             };
-            let mut node = mathematical_types.get(handle).clone();
-            match &mut node {
+            match mathematical_types.get_mut(handle) {
                 MathematicalType::Ordinary(reference) => {
                     assign_type_reference_symbol_with_locals_and_constraints(
                         symbols,
@@ -317,20 +332,25 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
                     codomain,
                     binder,
                 } => {
+                    let domain = *domain;
+                    let codomain = *codomain;
                     if let Some((name, symbol)) = binder {
                         worklist.extend([
                             MathTypeStep::Leave,
-                            MathTypeStep::Type(*codomain),
+                            MathTypeStep::Type(codomain),
                             MathTypeStep::Enter(name.clone(), *symbol),
                         ]);
                     } else {
-                        worklist.push(MathTypeStep::Type(*codomain));
+                        worklist.push(MathTypeStep::Type(codomain));
                     }
-                    worklist.push(MathTypeStep::Type(*domain));
+                    worklist.push(MathTypeStep::Type(domain));
                 }
                 MathematicalType::Application { callee, arguments } => {
-                    worklist.push(MathTypeStep::Type(*callee));
-                    for argument in expressions.expression_handles(*arguments).to_vec() {
+                    let callee = *callee;
+                    let arguments = *arguments;
+                    worklist.push(MathTypeStep::Type(callee));
+                    for index in 0..arguments.len() {
+                        let argument = expressions.expression_handles(arguments)[index];
                         assign_expression_symbols(
                             expressions,
                             child_type_references,
@@ -343,12 +363,13 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
                     }
                 }
             }
-            *mathematical_types.get_mut(handle) = node;
         }
     };
 
+    let mut local_type_parameters = Vec::new();
+    let mut body_type_parameters = Vec::new();
     for definition in definitions {
-        let mut local_type_parameters = Vec::with_capacity(definition.binders.len());
+        local_type_parameters.clear();
         for binder in data_type_parameters.span_mut_or_empty(definition.binders) {
             if let TypeParameterKind::Const { type_reference }
             | TypeParameterKind::Value { type_reference } = &mut binder.kind
@@ -394,28 +415,26 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
             MathematicalBody::DependentArrow { binders, body } => (binders, Some(body)),
             MathematicalBody::Assumption => (arena::HandleSpan::empty(), None),
         };
-        let mut body_type_parameters = if arrow_binders.is_empty() {
-            Vec::new()
-        } else {
-            let mut scope = local_type_parameters.clone();
+        if !arrow_binders.is_empty() {
+            body_type_parameters.clear();
+            body_type_parameters.extend(local_type_parameters.iter().cloned());
             for parameter in mathematical_parameters.span_or_empty(arrow_binders) {
                 resolve_mathematical_type(
                     definition.symbol,
                     parameter.ty,
-                    &mut scope,
+                    &mut body_type_parameters,
                     expressions,
                     child_type_references,
                     mathematical_types,
                 );
-                scope.push(TypeParameter {
+                body_type_parameters.push(TypeParameter {
                     name: parameter.name.clone(),
                     symbol: parameter.symbol,
                     kind: TypeParameterKind::Type,
                     bounds: Default::default(),
                 });
             }
-            scope
-        };
+        }
         resolve_mathematical_type(
             definition.symbol,
             definition.result,
@@ -428,7 +447,7 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
         let term_scope = if arrow_binders.is_empty() {
             &local_type_parameters
         } else {
-            &mut body_type_parameters
+            &body_type_parameters
         };
         assign_expression_symbols(
             expressions,
@@ -443,6 +462,7 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
 
     // Resolve mathematical evidence field types on ordinary data declarations
     // and trait schemas using the same binder-scoped type/expression walk.
+    let mut scope = local_type_parameters;
     if has_data_math_fields {
         for data in &program.roots.data_definitions {
             let members = data_members.span_or_empty(data.members);
@@ -455,9 +475,13 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
             }) {
                 continue;
             }
-            let mut scope: Vec<TypeParameter> = data_type_parameters
-                .span_or_empty(data.type_parameters)
-                .to_vec();
+            scope.clear();
+            scope.extend(
+                data_type_parameters
+                    .span_or_empty(data.type_parameters)
+                    .iter()
+                    .cloned(),
+            );
             for member in members {
                 if let crate::source_resolved::data::DataMember::Field(field) = member {
                     if let Some(root) = field.mathematical_type {
@@ -488,9 +512,13 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
             if !fields.iter().any(|field| field.mathematical_type.is_some()) {
                 continue;
             }
-            let mut scope: Vec<TypeParameter> = data_type_parameters
-                .span_or_empty(trait_definition.type_parameters)
-                .to_vec();
+            scope.clear();
+            scope.extend(
+                data_type_parameters
+                    .span_or_empty(trait_definition.type_parameters)
+                    .iter()
+                    .cloned(),
+            );
             for machine in trait_machine_signatures.span_or_empty(trait_definition.machines) {
                 scope.push(TypeParameter {
                     name: machine.name.clone(),

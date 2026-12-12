@@ -26,8 +26,8 @@ fn assign_expression_span_symbols(
     local_type_parameters: &[TypeParameter],
     span: HandleSpan<ExpressionHandle>,
 ) {
-    let children = expressions.expression_handles(span).to_vec();
-    for child in children {
+    for index in 0..span.len() {
+        let child = expressions.expression_handles(span)[index];
         assign_expression_symbols(
             expressions,
             child_type_references,
@@ -190,27 +190,100 @@ fn assign_expression_symbols_in_role(
             )
         };
     }
-    match expressions.expression(expression).clone() {
+    enum Action {
+        None,
+        Match(crate::source_resolved::expression::TableMatchExpression),
+        ArrayLiteral(HandleSpan<ExpressionHandle>),
+        Atomic(ExpressionHandle, ExpressionHandle),
+        Binary(ExpressionHandle, ExpressionHandle),
+        Cast(
+            ExpressionHandle,
+            arena::Handle<crate::source_resolved::types::TypeReference>,
+            HandleSpan<crate::source_resolved::types::TypeReference>,
+        ),
+        Call(ExpressionHandle, HandleSpan<ExpressionHandle>),
+        Indexed(ExpressionHandle, ExpressionHandle),
+        Membership(
+            ExpressionHandle,
+            HandleSpan<crate::source_resolved::types::TypeReference>,
+        ),
+        Member(ExpressionHandle),
+        Borrow(ExpressionHandle),
+        StaticApplication(arena::Handle<crate::source_resolved::expression::StaticMachineArgument>),
+        Name(crate::source_resolved::expression::TableNamePath),
+        Range(ExpressionHandle, ExpressionHandle),
+        StructLiteral(HandleSpan<crate::source_resolved::expression::TableStructLiteralField>),
+        RequirementBinding(ExpressionHandle),
+        Unary(ExpressionHandle),
+        TypeRef(arena::Handle<crate::source_resolved::types::TypeReference>),
+    }
+
+    let action = match expressions.expression(expression) {
         // Typing refuses a block value in a proposition.
-        ExpressionNode::Block(_) => {}
-        ExpressionNode::Match(dispatch) => {
-            for subject in expressions
-                .match_subject_values(dispatch)
-                .collect::<Vec<_>>()
-            {
+        ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::String(_) => Action::None,
+        ExpressionNode::Match(dispatch) => Action::Match(*dispatch),
+        ExpressionNode::ArrayLiteral(values) => Action::ArrayLiteral(*values),
+        ExpressionNode::Atomic(atomic) => Action::Atomic(atomic.value, atomic.result),
+        ExpressionNode::Binary(binary) => Action::Binary(binary.left, binary.right),
+        ExpressionNode::Cast(cast) => {
+            Action::Cast(cast.value, cast.target_type, cast.semantic_domain_arguments)
+        }
+        ExpressionNode::Call(call) => Action::Call(call.receiver, call.arguments),
+        ExpressionNode::Indexed(indexed) => Action::Indexed(indexed.collection, indexed.index),
+        ExpressionNode::Membership(membership) => {
+            Action::Membership(membership.value, membership.domain_arguments)
+        }
+        ExpressionNode::Member(member) => Action::Member(member.receiver),
+        ExpressionNode::Borrow(inner) => Action::Borrow(inner.target),
+        ExpressionNode::Name(path)
+            if path.static_application.is_valid()
+                && expressions.static_member(path.static_application).is_some() =>
+        {
+            Action::StaticApplication(path.static_application)
+        }
+        ExpressionNode::Name(path) => Action::Name(*path),
+        ExpressionNode::Range(range) => Action::Range(range.start, range.end),
+        ExpressionNode::StructLiteral(struct_literal) => {
+            Action::StructLiteral(struct_literal.fields)
+        }
+        ExpressionNode::RequirementBinding(binding) => Action::RequirementBinding(binding.machine),
+        ExpressionNode::Unary(unary) => Action::Unary(unary.operand),
+        ExpressionNode::TypeExpression(type_reference)
+        | ExpressionNode::ZeroValue(type_reference) => Action::TypeRef(*type_reference),
+    };
+
+    match action {
+        Action::None => {}
+        Action::Match(dispatch) => {
+            for index in 0..dispatch.subjects.len() {
+                let capture = expressions.match_captures(dispatch)[index];
+                let subject = expressions.match_subject(capture).subject;
                 recurse!(subject);
             }
-            for arm in expressions.match_arms(dispatch.arms).to_vec() {
-                for component in expressions.match_patterns(arm.patterns).to_vec() {
-                    let head = match component {
-                        MatchPattern::Value(head) => head,
-                        MatchPattern::Destructure(pattern) => pattern.head,
-                        MatchPattern::Wildcard => ExpressionHandle::invalid(),
+            for arm_index in 0..dispatch.arms.len() {
+                let arm = expressions.match_arms(dispatch.arms)[arm_index];
+                for pattern_index in 0..arm.patterns.len() {
+                    let component = expressions.match_patterns(arm.patterns)[pattern_index];
+                    let (head, dependencies) = match component {
+                        MatchPattern::Value(head) => (head, [head, ExpressionHandle::invalid()]),
+                        MatchPattern::Destructure(pattern) => {
+                            (pattern.head, [pattern.head, pattern.condition])
+                        }
+                        MatchPattern::Wildcard => (
+                            ExpressionHandle::invalid(),
+                            [ExpressionHandle::invalid(); 2],
+                        ),
                     };
-                    for pattern in expressions
-                        .match_pattern_dependencies(component)
-                        .collect::<Vec<_>>()
-                    {
+                    for pattern in dependencies {
+                        if !pattern.is_valid() {
+                            continue;
+                        }
                         assign_expression_symbols_in_role(
                             expressions,
                             child_type_references,
@@ -242,8 +315,7 @@ fn assign_expression_symbols_in_role(
                 recurse!(arm.value);
             }
         }
-        ExpressionNode::SavedSubject(_) => {}
-        ExpressionNode::ArrayLiteral(values) => assign_expression_span_symbols(
+        Action::ArrayLiteral(values) => assign_expression_span_symbols(
             expressions,
             child_type_references,
             type_constraints,
@@ -252,26 +324,26 @@ fn assign_expression_symbols_in_role(
             local_type_parameters,
             values,
         ),
-        ExpressionNode::Atomic(atomic) => {
-            recurse!(atomic.value);
-            if atomic.result.is_valid() {
-                recurse!(atomic.result);
+        Action::Atomic(value, result) => {
+            recurse!(value);
+            if result.is_valid() {
+                recurse!(result);
             }
         }
-        ExpressionNode::Binary(binary) => {
-            recurse!(binary.left);
-            recurse!(binary.right);
+        Action::Binary(left, right) => {
+            recurse!(left);
+            recurse!(right);
         }
-        ExpressionNode::Cast(cast) => {
-            recurse!(cast.value);
+        Action::Cast(value, target_type, semantic_domain_arguments) => {
+            recurse!(value);
             crate::names::type_references::reassign_type_reference_symbols(
                 symbols,
                 child_type_references,
                 type_constraints,
                 local_type_parameters,
-                cast.target_type,
+                target_type,
             );
-            for handle in cast.semantic_domain_arguments.handles() {
+            for handle in semantic_domain_arguments.handles() {
                 crate::names::type_references::reassign_type_reference_symbols(
                     symbols,
                     child_type_references,
@@ -281,9 +353,9 @@ fn assign_expression_symbols_in_role(
                 );
             }
         }
-        ExpressionNode::Call(call) => {
-            if call.receiver.is_valid() {
-                recurse!(call.receiver);
+        Action::Call(receiver, arguments) => {
+            if receiver.is_valid() {
+                recurse!(receiver);
             }
             assign_expression_span_symbols(
                 expressions,
@@ -292,7 +364,7 @@ fn assign_expression_symbols_in_role(
                 symbols,
                 owner_symbol,
                 local_type_parameters,
-                call.arguments,
+                arguments,
             );
             let normalized = normalize_expression_module_call(
                 symbols,
@@ -302,9 +374,9 @@ fn assign_expression_symbols_in_role(
             );
             let target_symbol = if let Some(target) = normalized {
                 target
-            } else if call.receiver.is_valid() {
+            } else if receiver.is_valid() {
                 SymbolHandle::invalid()
-            } else {
+            } else if let ExpressionNode::Call(call) = expressions.expression(expression) {
                 let parameter = local(call.target.as_str()).unwrap_or_else(|| {
                     let kinds: &[SymbolKind] = if owner_symbol.is_valid()
                         && symbols.get(owner_symbol).kind == SymbolKind::Trait
@@ -329,6 +401,8 @@ fn assign_expression_symbols_in_role(
                 } else {
                     resolve_free_call_target_symbol(symbols, &call.target)
                 }
+            } else {
+                SymbolHandle::invalid()
             };
             if let ExpressionNode::Call(call) = expressions.expression_mut(expression) {
                 call.target_symbol = target_symbol;
@@ -342,7 +416,10 @@ fn assign_expression_symbols_in_role(
                     );
                 }
             }
-            if !target_symbol.is_valid() && !call.receiver.is_valid() {
+            if !target_symbol.is_valid()
+                && !receiver.is_valid()
+                && let ExpressionNode::Call(call) = expressions.expression(expression)
+            {
                 let outcome = crate::names::paths::unresolved_scoped_call_name(
                     symbols,
                     owner_symbol,
@@ -352,13 +429,13 @@ fn assign_expression_symbols_in_role(
                 expressions.set_unresolved_name(expression, outcome);
             }
         }
-        ExpressionNode::Indexed(indexed) => {
-            recurse!(indexed.collection);
-            recurse!(indexed.index);
+        Action::Indexed(collection, index) => {
+            recurse!(collection);
+            recurse!(index);
         }
-        ExpressionNode::Membership(membership) => {
-            recurse!(membership.value);
-            for handle in membership.domain_arguments.handles() {
+        Action::Membership(value, domain_arguments) => {
+            recurse!(value);
+            for handle in domain_arguments.handles() {
                 crate::names::type_references::reassign_type_reference_symbols(
                     symbols,
                     child_type_references,
@@ -368,29 +445,33 @@ fn assign_expression_symbols_in_role(
                 );
             }
         }
-        ExpressionNode::Member(member) => {
-            recurse!(member.receiver);
-            if let Some(field) = crate::names::expression_paths::saved_payload_field_symbol(
-                symbols,
-                expressions,
-                member.receiver,
-                &member.member,
-            ) && let ExpressionNode::Member(selected) = expressions.expression_mut(expression)
+        Action::Member(receiver) => {
+            recurse!(receiver);
+            let field = match expressions.expression(expression) {
+                ExpressionNode::Member(member) => {
+                    crate::names::expression_paths::saved_payload_field_symbol(
+                        symbols,
+                        expressions,
+                        receiver,
+                        &member.member,
+                    )
+                }
+                _ => None,
+            };
+            if let Some(field) = field
+                && let ExpressionNode::Member(selected) = expressions.expression_mut(expression)
             {
                 selected.member_symbol = field;
             }
         }
-        ExpressionNode::Borrow(inner) => recurse!(inner.target),
+        Action::Borrow(target) => recurse!(target),
         // A foundation type applied in a formula, `|proof|::Box::<S>` or
         // `|proof|::Squash::<W>`, names the type its static arguments form;
         // a proposition written as one of those arguments is resolved here
         // like the formula around it.
-        ExpressionNode::Name(path)
-            if path.static_application.is_valid()
-                && expressions.static_member(path.static_application).is_some() =>
-        {
+        Action::StaticApplication(static_application) => {
             let mut member = expressions
-                .static_member(path.static_application)
+                .static_member(static_application)
                 .cloned()
                 .expect("the guard found the applied member");
             let written = formula_arguments(
@@ -405,14 +486,14 @@ fn assign_expression_symbols_in_role(
             }
             let symbol = member.symbol;
             *expressions
-                .static_member_mut(path.static_application)
+                .static_member_mut(static_application)
                 .expect("the applied member belongs to this table") = member;
             if let ExpressionNode::Name(path) = expressions.expression_mut(expression) {
                 path.head_symbol = symbol;
                 path.symbol = symbol;
             }
         }
-        ExpressionNode::Name(path) => {
+        Action::Name(path) => {
             let members = expressions.name_path_members(path.members);
             let parameter = match members {
                 [name] => local(name.as_str()).unwrap_or_else(|| {
@@ -462,25 +543,27 @@ fn assign_expression_symbols_in_role(
             {
                 return;
             }
-            let member_symbols = if member_count == 1 && head_symbol.is_valid() {
-                vec![head_symbol]
+            if member_count == 1 && head_symbol.is_valid() {
+                expressions.set_name_path_member_symbol_at_offset(
+                    path.member_symbols,
+                    0,
+                    head_symbol,
+                );
             } else if head_symbol.is_valid() {
-                resolve_state_scoped_table_path_member_symbols(
+                let member_symbols = resolve_state_scoped_table_path_member_symbols(
                     symbols,
                     owner_symbol,
                     SymbolHandle::invalid(),
                     expressions,
                     &path,
-                )
-            } else {
-                Vec::new()
-            };
-            for (offset, member_symbol) in (0u32..).zip(member_symbols) {
-                expressions.set_name_path_member_symbol_at_offset(
-                    path.member_symbols,
-                    offset,
-                    member_symbol,
                 );
+                for (offset, member_symbol) in (0u32..).zip(member_symbols) {
+                    expressions.set_name_path_member_symbol_at_offset(
+                        path.member_symbols,
+                        offset,
+                        member_symbol,
+                    );
+                }
             }
             if let ExpressionNode::Name(path) = expressions.expression_mut(expression) {
                 path.head_symbol = head_symbol;
@@ -496,32 +579,31 @@ fn assign_expression_symbols_in_role(
                 expressions.set_unresolved_name(expression, outcome);
             }
         }
-        ExpressionNode::Range(range) => {
-            if range.start.is_valid() {
-                recurse!(range.start);
+        Action::Range(start, end) => {
+            if start.is_valid() {
+                recurse!(start);
             }
-            if range.end.is_valid() {
-                recurse!(range.end);
+            if end.is_valid() {
+                recurse!(end);
             }
         }
-        ExpressionNode::StructLiteral(struct_literal) => {
-            let fields = expressions.struct_fields(struct_literal.fields).to_vec();
-            for field in fields {
-                recurse!(field.value);
+        Action::StructLiteral(fields) => {
+            for index in 0..fields.len() {
+                let value = expressions.struct_fields(fields)[index].value;
+                recurse!(value);
             }
             assign_struct_literal_symbols(symbols, None, expressions, expression);
         }
-        ExpressionNode::RequirementBinding(binding) => {
-            recurse!(binding.machine);
+        Action::RequirementBinding(machine) => {
+            recurse!(machine);
             crate::names::expressions::assign_requirement_binding_symbols(
                 symbols,
                 expressions,
                 expression,
             );
         }
-        ExpressionNode::Unary(unary) => recurse!(unary.operand),
-        ExpressionNode::TypeExpression(type_reference)
-        | ExpressionNode::ZeroValue(type_reference) => {
+        Action::Unary(operand) => recurse!(operand),
+        Action::TypeRef(type_reference) => {
             crate::names::type_references::reassign_type_reference_symbols(
                 symbols,
                 child_type_references,
@@ -530,11 +612,6 @@ fn assign_expression_symbols_in_role(
                 type_reference,
             );
         }
-        ExpressionNode::Boolean(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::String(_) => {}
     }
 }
 
