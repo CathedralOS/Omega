@@ -40,59 +40,63 @@ pub(crate) fn shared_owner_view(
     {
         return Ok(None);
     }
-    let (root_type, access, multiplicity, projected, source) =
-        if let Some(home) = live.structural_homes.get(&argument.place) {
-            let source = match &home.origin {
-                TargetStructuralHomeOrigin::OperationResult { operation, .. } => {
-                    TargetStructuralArgumentSource::StructuralHome {
-                        psi_operation: *operation,
-                    }
+    let home = live.structural_homes.get(&argument.place);
+    enum ResolvedSource<'a> {
+        Parameter(&'a calling_conventions::ValuePlacement),
+        Owned(TargetStructuralArgumentSource),
+    }
+    let (root_type, access, multiplicity, projected, source) = if let Some(home) = home {
+        let source = match &home.origin {
+            TargetStructuralHomeOrigin::OperationResult { operation, .. } => {
+                TargetStructuralArgumentSource::StructuralHome {
+                    psi_operation: *operation,
                 }
-                TargetStructuralHomeOrigin::BlockParameter { block, declaration } => {
-                    TargetStructuralArgumentSource::BlockParameter {
-                        block: *block,
-                        place: declaration.place,
-                    }
-                }
-            };
-            (
-                home.structural_type(),
-                home.access(),
-                home.multiplicity(),
-                home.projected_qualifications(),
-                source,
-            )
-        } else if let Some(arrival) = function.arrival_parameter(argument.place) {
-            let source = if let Some(parameter) = prepared.parameter(argument.place) {
-                parameter.placement.clone().into()
-            } else if live.address_joins.contains(argument.place) {
-                let block = function
-                    .blocks
-                    .iter()
-                    .find(|block| {
-                        block
-                            .structural_parameters
-                            .iter()
-                            .any(|parameter| parameter == arrival)
-                    })
-                    .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+            }
+            TargetStructuralHomeOrigin::BlockParameter { block, declaration } => {
                 TargetStructuralArgumentSource::BlockParameter {
-                    block: block.block,
-                    place: arrival.place,
+                    block: *block,
+                    place: declaration.place,
                 }
-            } else {
-                return Ok(None);
-            };
-            (
-                arrival.structural_type,
-                arrival.access,
-                arrival.multiplicity,
-                arrival.projected_qualifications.as_slice(),
-                source,
-            )
+            }
+        };
+        (
+            home.structural_type(),
+            home.access(),
+            home.multiplicity(),
+            home.projected_qualifications(),
+            ResolvedSource::Owned(source),
+        )
+    } else if let Some(arrival) = function.arrival_parameter(argument.place) {
+        let source = if let Some(parameter) = prepared.parameter(argument.place) {
+            ResolvedSource::Parameter(&parameter.placement)
+        } else if live.address_joins.contains(argument.place) {
+            let block = function
+                .blocks
+                .iter()
+                .find(|block| {
+                    block
+                        .structural_parameters
+                        .iter()
+                        .any(|parameter| parameter == arrival)
+                })
+                .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+            ResolvedSource::Owned(TargetStructuralArgumentSource::BlockParameter {
+                block: block.block,
+                place: arrival.place,
+            })
         } else {
             return Ok(None);
         };
+        (
+            arrival.structural_type,
+            arrival.access,
+            arrival.multiplicity,
+            arrival.projected_qualifications.as_slice(),
+            source,
+        )
+    } else {
+        return Ok(None);
+    };
     if !reference_projection_regions(root_type, &argument.path, types)
         .ok_or(LoweringError::UnsupportedStructuralReference(root_type))?
         .pointer_slots
@@ -109,16 +113,12 @@ pub(crate) fn shared_owner_view(
     else {
         return Ok(None);
     };
-    if live
-        .structural_homes
-        .get(&argument.place)
-        .is_some_and(|home| {
-            home.has_claims()
-                || home
-                    .operation_result()
-                    .is_some_and(|(_, result)| !result.qualification_establishments.is_empty())
-        })
-    {
+    if home.is_some_and(|home| {
+        home.has_claims()
+            || home
+                .operation_result()
+                .is_some_and(|(_, result)| !result.qualification_establishments.is_empty())
+    }) {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let root_shape = structural_shape(root_type, types)?;
@@ -138,6 +138,16 @@ pub(crate) fn shared_owner_view(
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
+    let indices = super::scalar_sources::runtime_indices(
+        runs,
+        function,
+        &super::scalar_sources::ScalarSources::from(live),
+        types,
+    )?;
+    let source = match source {
+        ResolvedSource::Parameter(placement) => placement.clone().into(),
+        ResolvedSource::Owned(source) => source,
+    };
     Ok(Some(TargetStructuralArgument {
         opened_referent: None,
         place: argument.place,
@@ -149,12 +159,7 @@ pub(crate) fn shared_owner_view(
         source_byte_offset: offset,
         fixed_array_length: None,
         element_stride: None,
-        indices: super::scalar_sources::runtime_indices(
-            runs,
-            function,
-            &super::scalar_sources::ScalarSources::from(live),
-            types,
-        )?,
+        indices,
         source,
         destination: destination.placement.clone(),
     }))

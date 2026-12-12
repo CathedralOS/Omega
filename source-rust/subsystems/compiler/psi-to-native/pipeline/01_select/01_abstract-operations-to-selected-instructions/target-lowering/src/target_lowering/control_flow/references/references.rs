@@ -92,9 +92,12 @@ pub(crate) fn access_formals(
     types: &StructuralTypeLookup<'_>,
 ) -> Result<Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>, LoweringError> {
     let catalog = types.catalog();
+    let inputs = catalog.access_view_inputs();
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut formals: Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)> = Vec::new();
-    for input in catalog
-        .access_view_inputs()
+    for input in inputs
         .iter()
         .filter(|input| input.machine == function.machine)
     {
@@ -102,10 +105,13 @@ pub(crate) fn access_formals(
             .structural_parameters
             .get(input.runtime_position as usize)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+        if formals.iter().any(|(place, _)| *place == parameter.place) {
+            return Err(LoweringError::unsupported_control_flow(function.machine));
+        }
         let (matched, _) = catalog
             .access_parameter_demand(function.machine, input.runtime_position as usize, parameter)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-        if matched != input || formals.iter().any(|(place, _)| *place == parameter.place) {
+        if matched != input {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
         formals.push((parameter.place, input.clone()));

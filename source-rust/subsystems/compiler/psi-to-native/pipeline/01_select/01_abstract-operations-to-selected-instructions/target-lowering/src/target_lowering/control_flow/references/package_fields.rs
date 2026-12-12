@@ -17,6 +17,9 @@ impl OpenedReferenceField {
         storage_type: StructuralTypeId,
         opened_type: StructuralTypeId,
     ) -> Option<Self> {
+        if storage_type == opened_type {
+            return None;
+        }
         let witness = |carrier| match types.get(carrier)?.shape {
             StructuralTypeShape::Reference {
                 referent,

@@ -1,0 +1,550 @@
+// Target-lowering storage observations, opened package reference fields,
+// access formal resolution, and shared bounded-owner byte view arguments.
+//
+// Mirrors:
+// - `target_lowering/control_flow/storage/observations.rs`
+// - `target_lowering/control_flow/references/references.rs`
+// - `target_lowering/control_flow/references/package_fields.rs`
+// - `target_lowering/control_flow/calls/byte_arguments.rs`
+
+public const MAX_TYPES: u64 = 16u64;
+public const MAX_INPUTS: u64 = 16u64;
+public const MAX_PARAMS: u64 = 16u64;
+public const MAX_VALUES: u64 = 16u64;
+public const MAX_OPS: u64 = 16u64;
+public const MAX_PATH: u64 = 8u64;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+
+public const SHAPE_OPAQUE: u8 = 0u8;
+public const SHAPE_REFERENCE: u8 = 1u8;
+public const SHAPE_SHARED_READABLE_BYTE_VIEW: u8 = 2u8;
+public const SHAPE_BOUNDED_OWNED_BYTES: u8 = 3u8;
+
+public const PATH_FIELD: u8 = 0u8;
+public const PATH_INDEX: u8 = 1u8;
+public const PATH_REFERENT: u8 = 2u8;
+public const PATH_FIXED_RANGE: u8 = 3u8;
+
+public const ERR_OK: u8 = 0u8;
+public const ERR_UNSUPPORTED_CONTROL_FLOW: u8 = 1u8;
+public const ERR_UNSUPPORTED_REFERENCE: u8 = 2u8;
+public const ERR_NOT_APPLICABLE: u8 = 3u8;
+
+// ---------------------------------------------------------------------------
+// 1. Opened package reference fields (`package_fields.rs`)
+// ---------------------------------------------------------------------------
+
+public data TypeDescriptor [copy] {
+    type_id: u64;
+    shape_kind: u8;
+    access: u8;
+    referent: u64;
+    is_package_witness: bool;
+    capacity: u64;
+    byte_size: u32;
+}
+
+public data ReferenceStorageRow [copy] {
+    root_place: u64;
+    carrier_type: u64;
+    referent: u64;
+}
+
+public data OpenedReferenceField [copy] {
+    valid: bool;
+    storage_type: u64;
+    opened_type: u64;
+    storage_referent: u64;
+    opened_referent: u64;
+}
+
+public data TypeLookup [copy] {
+    found: bool;
+    idx: u64;
+}
+
+machine find_type_loop(
+    types: @[TypeDescriptor; 16],
+    remaining: u64,
+    type_id: u64
+) -> TypeLookup
+    requires remaining <= MAX_TYPES
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> TypeLookup { found: false, idx: 0u64 },
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match types[idx].type_id == type_id {
+                true -> TypeLookup { found: true, idx: idx },
+                _ -> find_type_loop(types, idx, type_id)
+            }
+        }
+    }
+}
+
+machine lookup_witness_referent(
+    types: @[TypeDescriptor; 16],
+    type_count: u64,
+    carrier: u64
+) -> TypeLookup
+    requires type_count <= MAX_TYPES
+{
+    let lk: TypeLookup = find_type_loop(types, type_count, carrier);
+    match !lk.found || lk.idx >= type_count {
+        true -> TypeLookup { found: false, idx: 0u64 },
+        _ -> {
+            let desc: TypeDescriptor = types[lk.idx];
+            match desc.shape_kind == SHAPE_REFERENCE && desc.access == ACCESS_SHARED_BORROW {
+                true -> {
+                    let ref_lk: TypeLookup = find_type_loop(types, type_count, desc.referent);
+                    match ref_lk.found && ref_lk.idx < type_count && types[ref_lk.idx].is_package_witness {
+                        true -> TypeLookup { found: true, idx: desc.referent },
+                        _ -> TypeLookup { found: false, idx: 0u64 }
+                    }
+                },
+                _ -> TypeLookup { found: false, idx: 0u64 }
+            }
+        }
+    }
+}
+
+public machine opened_reference_field_new(
+    types: @[TypeDescriptor; 16],
+    type_count: u64,
+    storage_type: u64,
+    opened_type: u64
+) -> OpenedReferenceField
+    requires type_count <= MAX_TYPES
+{
+    // O(1) fast reject when storage_type == opened_type.
+    match storage_type == opened_type {
+        true -> OpenedReferenceField {
+                valid: false,
+                storage_type: 0u64,
+                opened_type: 0u64,
+                storage_referent: 0u64,
+                opened_referent: 0u64
+            },
+        _ -> {
+            let s_ref: TypeLookup = lookup_witness_referent(types, type_count, storage_type);
+            match !s_ref.found {
+                true -> OpenedReferenceField {
+                        valid: false,
+                        storage_type: 0u64,
+                        opened_type: 0u64,
+                        storage_referent: 0u64,
+                        opened_referent: 0u64
+                    },
+                _ -> {
+                    let o_ref: TypeLookup = lookup_witness_referent(types, type_count, opened_type);
+                    match o_ref.found && s_ref.idx != o_ref.idx {
+                        true ->
+                            OpenedReferenceField {
+                                valid: true,
+                                storage_type: storage_type,
+                                opened_type: opened_type,
+                                storage_referent: s_ref.idx,
+                                opened_referent: o_ref.idx
+                            },
+                        _ -> OpenedReferenceField {
+                                valid: false,
+                                storage_type: 0u64,
+                                opened_type: 0u64,
+                                storage_referent: 0u64,
+                                opened_referent: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine open_reference_field(
+    field: OpenedReferenceField,
+    leaf: @mutable ReferenceStorageRow
+) -> bool {
+    match field.valid && leaf.carrier_type == field.storage_type && leaf.referent == field.storage_referent {
+        true -> {
+            leaf.carrier_type = field.opened_type;
+            leaf.referent = field.opened_referent;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine seal_reference_field(
+    field: OpenedReferenceField,
+    leaf: @mutable ReferenceStorageRow
+) -> bool {
+    match field.valid && leaf.carrier_type == field.opened_type && leaf.referent == field.opened_referent {
+        true -> {
+            leaf.carrier_type = field.storage_type;
+            leaf.referent = field.storage_referent;
+            true
+        },
+        _ -> false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Access view formals resolution (`references.rs::access_formals`)
+// ---------------------------------------------------------------------------
+
+public data AccessViewInputRow [copy] {
+    machine: u64;
+    runtime_position: u64;
+    demand_matches: bool;
+}
+
+public data AccessFormalsResult [copy] {
+    status: u8;
+    count: u64;
+    places: [u64; 16];
+}
+
+machine contains_place_loop(
+    places: @[u64; 16],
+    remaining: u64,
+    place: u64
+) -> bool
+    requires remaining <= MAX_INPUTS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match places[idx] == place {
+                true -> true,
+                _ -> contains_place_loop(places, idx, place)
+            }
+        }
+    }
+}
+
+machine collect_access_formals_loop(
+    machine: u64,
+    param_places: @[u64; 16],
+    param_count: u64,
+    inputs: @[AccessViewInputRow; 16],
+    input_count: u64,
+    idx: u64,
+    out: @mutable AccessFormalsResult
+) -> u8
+    requires param_count <= MAX_PARAMS
+    requires input_count <= MAX_INPUTS
+    requires idx <= input_count
+    requires out.count <= MAX_INPUTS
+    terminates by input_count - idx
+{
+    match idx == input_count {
+        true -> ERR_OK,
+        _ -> {
+            let row: AccessViewInputRow = inputs[idx];
+            match row.machine != machine {
+                true -> collect_access_formals_loop(machine, param_places, param_count, inputs, input_count, idx + 1u64, out),
+                _ ->
+                    match row.runtime_position >= param_count {
+                        true -> ERR_UNSUPPORTED_CONTROL_FLOW,
+                        _ -> {
+                            let place: u64 = param_places[row.runtime_position];
+                            match contains_place_loop(@out.places, out.count, place) || !row.demand_matches || out.count >= MAX_INPUTS {
+                                true -> ERR_UNSUPPORTED_CONTROL_FLOW,
+                                _ -> {
+                                    out.places[out.count] = place;
+                                    out.count = out.count + 1u64;
+                                    collect_access_formals_loop(machine, param_places, param_count, inputs, input_count, idx + 1u64, out)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_access_formals(
+    machine: u64,
+    param_places: @[u64; 16],
+    param_count: u64,
+    inputs: @[AccessViewInputRow; 16],
+    input_count: u64,
+    out: @mutable AccessFormalsResult
+) -> u8
+    requires param_count <= MAX_PARAMS
+    requires input_count <= MAX_INPUTS
+{
+    out.count = 0u64;
+    match input_count == 0u64 {
+        true -> {
+            out.status = ERR_OK;
+            ERR_OK
+        },
+        _ -> {
+            let status: u8 = collect_access_formals_loop(machine, param_places, param_count, inputs, input_count, 0u64, out);
+            out.status = status;
+            status
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. On-demand scalar values & byte sequence operand gate (`observations.rs`)
+// ---------------------------------------------------------------------------
+
+public const SCALAR_NONE: u8 = 0u8;
+public const SCALAR_BOOL_IMM: u8 = 1u8;
+public const SCALAR_BOOL_RUNTIME: u8 = 2u8;
+public const SCALAR_INT_RUNTIME: u8 = 3u8;
+
+public data ScalarEntry [copy] {
+    value_id: u64;
+    kind: u8;
+    payload: u64;
+}
+
+public data ScalarValuesTable [copy] {
+    has_inserted: bool;
+    inserted_id: u64;
+    inserted_kind: u8;
+    inserted_payload: u64;
+    overflow_count: u64;
+    overflow: [ScalarEntry; 16];
+    live_count: u64;
+    live: [ScalarEntry; 16];
+}
+
+machine find_scalar_loop(
+    entries: @[ScalarEntry; 16],
+    remaining: u64,
+    value_id: u64
+) -> ScalarEntry
+    requires remaining <= MAX_VALUES
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 },
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match entries[idx].value_id == value_id {
+                true -> entries[idx],
+                _ -> find_scalar_loop(entries, idx, value_id)
+            }
+        }
+    }
+}
+
+public machine scalar_values_get(
+    table: @ScalarValuesTable,
+    value_id: u64
+) -> ScalarEntry
+    requires table.overflow_count <= MAX_VALUES
+    requires table.live_count <= MAX_VALUES
+{
+    match table.has_inserted && table.inserted_id == value_id {
+        true -> ScalarEntry {
+                value_id: table.inserted_id,
+                kind: table.inserted_kind,
+                payload: table.inserted_payload
+            },
+        _ -> {
+            let ov: ScalarEntry = find_scalar_loop(@table.overflow, table.overflow_count, value_id);
+            match ov.kind != SCALAR_NONE {
+                true -> ov,
+                _ -> find_scalar_loop(@table.live, table.live_count, value_id)
+            }
+        }
+    }
+}
+
+public machine scalar_values_insert(
+    table: @mutable ScalarValuesTable,
+    entry: ScalarEntry
+) -> bool
+    requires table.overflow_count <= MAX_VALUES
+    requires table.live_count <= MAX_VALUES
+    ensures table.overflow_count <= MAX_VALUES
+    ensures table.live_count <= MAX_VALUES
+{
+    let existing: ScalarEntry = scalar_values_get(table, entry.value_id);
+    match existing.kind != SCALAR_NONE {
+        true -> false,
+        _ ->
+            match !table.has_inserted {
+                true -> {
+                    table.has_inserted = true;
+                    table.inserted_id = entry.value_id;
+                    table.inserted_kind = entry.kind;
+                    table.inserted_payload = entry.payload;
+                    true
+                },
+                _ ->
+                    match table.overflow_count < MAX_VALUES {
+                        true -> {
+                            table.overflow[table.overflow_count] = entry;
+                            table.overflow_count = table.overflow_count + 1u64;
+                            true
+                        },
+                        _ -> false
+                    }
+            }
+    }
+}
+
+public machine scalar_values_remove_inserted(
+    table: @mutable ScalarValuesTable,
+    value_id: u64
+) -> ScalarEntry {
+    match table.has_inserted && table.inserted_id == value_id {
+        true -> {
+            let res: ScalarEntry = ScalarEntry {
+                value_id: table.inserted_id,
+                kind: table.inserted_kind,
+                payload: table.inserted_payload
+            };
+            table.has_inserted = false;
+            res
+        },
+        _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
+    }
+}
+
+public data FieldLengthOpRow [copy] {
+    source_place: u64;
+    field_id: u64;
+    result_value: u64;
+}
+
+machine has_matching_length_op_loop(
+    ops: @[FieldLengthOpRow; 16],
+    remaining: u64,
+    source_place: u64,
+    field_id: u64,
+    length_value: u64
+) -> bool
+    requires remaining <= MAX_OPS
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            let row: FieldLengthOpRow = ops[idx];
+            match row.source_place == source_place && row.field_id == field_id && row.result_value == length_value {
+                true -> true,
+                _ -> has_matching_length_op_loop(ops, idx, source_place, field_id, length_value)
+            }
+        }
+    }
+}
+
+public machine validate_byte_sequence_field_operand(
+    source_access: u8,
+    authority_access: u8,
+    length_found: bool,
+    length_is_unsigned: bool,
+    length_bits: u16,
+    length_is_address: bool,
+    source_place: u64,
+    field_id: u64,
+    length_value: u64,
+    ops: @[FieldLengthOpRow; 16],
+    op_count: u64
+) -> u8
+    requires op_count <= MAX_OPS
+{
+    // O(1) access & u64 non-address checks run before scanning function operations.
+    match (source_access != ACCESS_SHARED_BORROW || authority_access == ACCESS_WRITE_ONLY_BORROW || !length_found || !length_is_unsigned || length_bits != 64u16
+            || length_is_address) {
+        true -> ERR_UNSUPPORTED_CONTROL_FLOW,
+        _ ->
+            match has_matching_length_op_loop(ops, op_count, source_place, field_id, length_value) {
+                true -> ERR_OK,
+                _ -> ERR_UNSUPPORTED_CONTROL_FLOW
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Shared bounded-owner byte view arguments (`byte_arguments.rs`)
+// ---------------------------------------------------------------------------
+
+public data SharedOwnerViewQuery [copy] {
+    argument_access: u8;
+    path: [u8; 8];
+    path_len: u64;
+    declaration_access: u8;
+    declaration_is_readable_byte_view: bool;
+    declaration_multiplicity: u8;
+    declaration_has_projected_quals: bool;
+    has_source_origin: bool;
+    source_access: u8;
+    source_multiplicity: u8;
+    source_has_projected_quals: bool;
+    home_has_claims_or_quals: bool;
+    pointer_slots_empty: bool;
+    selected_is_bounded_owned: bool;
+    bounded_capacity: u64;
+    source_byte_offset: u32;
+    root_byte_size: u32;
+    destination_is_borrowed_16_8: bool;
+}
+
+machine path_has_forbidden_segment_loop(
+    path: @[u8; 8],
+    remaining: u64
+) -> bool
+    requires remaining <= MAX_PATH
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> false,
+        _ -> {
+            let idx: u64 = remaining - 1u64;
+            match path[idx] {
+                2u8 -> true,
+                3u8 -> true,
+                _ -> path_has_forbidden_segment_loop(path, idx)
+            }
+        }
+    }
+}
+
+public machine check_shared_owner_view(
+    q: SharedOwnerViewQuery
+) -> u8
+    requires q.path_len <= MAX_PATH
+{
+    match (q.argument_access != ACCESS_SHARED_BORROW || path_has_forbidden_segment_loop(@q.path, q.path_len) || q.declaration_access != ACCESS_SHARED_BORROW
+            || !q.declaration_is_readable_byte_view || !q.has_source_origin || !q.pointer_slots_empty || !q.selected_is_bounded_owned) {
+        true -> ERR_NOT_APPLICABLE,
+        _ -> {
+            let access_ok: bool = match q.source_access {
+                0u8 -> true,
+                1u8 -> true,
+                2u8 -> true,
+                _ -> false
+            };
+            let root_size_u64: u64 = q.root_byte_size as u64;
+            let offset_u64: u64 = q.source_byte_offset as u64;
+            let header_end: u64 = offset_u64 + 8u64;
+            let fits: bool = header_end <= root_size_u64 && q.bounded_capacity <= root_size_u64 - header_end;
+            match (q.home_has_claims_or_quals || !access_ok || q.source_multiplicity != MULTIPLICITY_UNRESTRICTED || q.source_has_projected_quals
+                    || q.declaration_multiplicity != MULTIPLICITY_UNRESTRICTED || q.declaration_has_projected_quals || !q.destination_is_borrowed_16_8
+                    || !fits) {
+                true -> ERR_UNSUPPORTED_CONTROL_FLOW,
+                _ -> ERR_OK
+            }
+        }
+    }
+}
