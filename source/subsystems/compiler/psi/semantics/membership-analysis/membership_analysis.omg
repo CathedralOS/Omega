@@ -807,3 +807,235 @@ machine capture_dep_loop(
         }
     }
 }
+
+public const PENDING_HEAP_CAP: u64 = 32u64;
+
+public data PositionKey [copy] {
+    block_id: u32;
+    op_index: u32;
+}
+
+public data PendingPopResult [copy] {
+    found: bool;
+    position: PositionKey;
+}
+
+public data PendingPositionQueue [copy] {
+    len: u64;
+    heap: [PositionKey; 32];
+}
+
+public data UnsatisfiedCallEntry [copy] {
+    position: PositionKey;
+    has_missing: bool;
+    site: u64;
+}
+
+public data UnsatisfiedCallLookup [copy] {
+    found: bool;
+    site: u64;
+}
+
+public machine position_key_cmp(
+    a: PositionKey,
+    b: PositionKey
+) -> i8 {
+    match a.block_id < b.block_id {
+        true -> -1i8,
+        _ ->
+            match a.block_id > b.block_id {
+                true -> 1i8,
+                _ ->
+                    match a.op_index < b.op_index {
+                        true -> -1i8,
+                        _ ->
+                            match a.op_index > b.op_index {
+                                true -> 1i8,
+                                _ -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of `PendingPositions::insert`: deduplicates queued positions and maintains
+// a binary min-heap over `(block_id, op_index)`.
+public machine pending_queue_insert(
+    q: @mutable PendingPositionQueue,
+    pos: PositionKey
+) -> bool {
+    let n: u64 = q.len;
+    match n > PENDING_HEAP_CAP {
+        true -> false,
+        _ ->
+            match contains_pos(q, pos, n, 0u64) {
+                true -> false,
+                _ ->
+                    match n < PENDING_HEAP_CAP {
+                        true -> {
+                            q.heap[n] = pos;
+                            q.len = n + 1u64;
+                            sift_up(q, n);
+                            true
+                        },
+                        _ -> false
+                    }
+            }
+    }
+
+    machine contains_pos(
+        q: @PendingPositionQueue,
+        needle: PositionKey,
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= n && n <= PENDING_HEAP_CAP
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> false,
+            _ ->
+                match position_key_cmp(q.heap[idx], needle) == 0i8 {
+                    true -> true,
+                    _ -> contains_pos(q, needle, n, idx + 1u64)
+                }
+        }
+    }
+
+    machine sift_up(
+        q: @mutable PendingPositionQueue,
+        idx: u64
+    )
+        requires idx < PENDING_HEAP_CAP
+        terminates by idx
+    {
+        transition idx > 0u64 {
+            false -> {
+            },
+            _ -> {
+                let parent: u64 = (idx - 1u64) / 2u64;
+                match position_key_cmp(q.heap[idx], q.heap[parent]) < 0i8 {
+                    true -> {
+                        let tmp: PositionKey = q.heap[parent];
+                        q.heap[parent] = q.heap[idx];
+                        q.heap[idx] = tmp;
+                        match parent < idx {
+                            true -> sift_up(q, parent),
+                            _ -> {
+                            }
+                        }
+                    },
+                    _ -> {
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `PendingPositions::pop_first`: removes and returns the lexicographically
+// smallest queued `(block_id, op_index)` position.
+public machine pending_queue_pop_first(
+    q: @mutable PendingPositionQueue
+) -> PendingPopResult {
+    let empty: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
+    let n: u64 = q.len;
+    match n == 0u64 || n > PENDING_HEAP_CAP {
+        true -> PendingPopResult { found: false, position: empty },
+        _ -> {
+            let min_pos: PositionKey = q.heap[0u64];
+            let next_len: u64 = n - 1u64;
+            q.len = next_len;
+            match next_len > 0u64 {
+                true -> {
+                    q.heap[0u64] = q.heap[next_len];
+                    sift_down(q, 0u64, next_len);
+                },
+                _ -> {
+                }
+            };
+            PendingPopResult { found: true, position: min_pos }
+        }
+    }
+
+    machine sift_down(
+        q: @mutable PendingPositionQueue,
+        idx: u64,
+        n: u64
+    )
+        requires idx < n && n <= 32u64
+        terminates by n - idx
+    {
+        let left: u64 = idx * 2u64 + 1u64;
+        transition left < n && left < 32u64 {
+            false -> {
+            },
+            _ -> {
+                let right: u64 = left + 1u64;
+                let smallest: u64 = match right < n && right < 32u64 {
+                    true ->
+                        match position_key_cmp(q.heap[right], q.heap[left]) < 0i8 {
+                            true -> right,
+                            _ -> left
+                        },
+                    _ -> left
+                };
+                match smallest < n && smallest < 32u64 && smallest > idx && n - smallest < n - idx {
+                    true ->
+                        match position_key_cmp(q.heap[smallest], q.heap[idx]) < 0i8 {
+                            true -> {
+                                let tmp: PositionKey = q.heap[idx];
+                                q.heap[idx] = q.heap[smallest];
+                                q.heap[smallest] = tmp;
+                                sift_down(q, smallest, n)
+                            },
+                            _ -> {
+                            }
+                        },
+                    _ -> {
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the flat `unsatisfied_calls` minimum-position blame query:
+// selects the failing call site at the lexicographically smallest `PositionKey`.
+public machine min_unsatisfied_call_site(
+    entries: @[UnsatisfiedCallEntry],
+    count: u64
+) -> UnsatisfiedCallLookup {
+    let empty_pos: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
+    match count <= entries.length {
+        true -> scan(entries, count, 0u64, false, empty_pos, 0u64),
+        _ -> UnsatisfiedCallLookup { found: false, site: 0u64 }
+    }
+
+    machine scan(
+        entries: @[UnsatisfiedCallEntry],
+        count: u64,
+        idx: u64,
+        has_best: bool,
+        best_pos: PositionKey,
+        best_site: u64
+    ) -> UnsatisfiedCallLookup
+        requires count <= entries.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> UnsatisfiedCallLookup { found: has_best, site: best_site },
+            _ -> {
+                let row: UnsatisfiedCallEntry = entries[idx];
+                match row.has_missing {
+                    false -> scan(entries, count, idx + 1u64, has_best, best_pos, best_site),
+                    _ ->
+                        match !has_best || position_key_cmp(row.position, best_pos) < 0i8 {
+                            true -> scan(entries, count, idx + 1u64, true, row.position, row.site),
+                            _ -> scan(entries, count, idx + 1u64, has_best, best_pos, best_site)
+                        }
+                }
+            }
+        }
+    }
+}

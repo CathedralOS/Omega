@@ -166,6 +166,42 @@ impl<V> PositionMap<V> {
             PositionSlot::Empty | PositionSlot::Tombstone => None,
         })
     }
+
+    fn entries(&self) -> impl Iterator<Item = (DescriptorPosition, &V)> {
+        self.slots.iter().filter_map(|slot| match slot {
+            PositionSlot::Occupied(key, value) => Some((*key, value)),
+            PositionSlot::Empty | PositionSlot::Tombstone => None,
+        })
+    }
+}
+
+struct PendingPositions {
+    heap: std::collections::BinaryHeap<std::cmp::Reverse<DescriptorPosition>>,
+    queued: PositionMap<()>,
+}
+
+impl PendingPositions {
+    fn with_entry(entry: DescriptorPosition) -> Self {
+        let mut pending = Self {
+            heap: std::collections::BinaryHeap::with_capacity(8),
+            queued: PositionMap::new(),
+        };
+        pending.insert(entry);
+        pending
+    }
+
+    fn insert(&mut self, position: DescriptorPosition) {
+        if self.queued.get(&position).is_none() {
+            self.queued.insert(position, ());
+            self.heap.push(std::cmp::Reverse(position));
+        }
+    }
+
+    fn pop_first(&mut self) -> Option<DescriptorPosition> {
+        let std::cmp::Reverse(position) = self.heap.pop()?;
+        self.queued.remove(&position);
+        Some(position)
+    }
 }
 
 /// Prepared once for a module's qualification judgment. These are checking
@@ -906,15 +942,11 @@ pub(super) fn analyze_observations(
         edge_facts.sort_unstable_by_key(|(position, _)| *position);
         edge_facts.dedup_by_key(|(position, _)| *position);
         let mut completed: PositionMap<bool> = PositionMap::new();
-        let mut unsatisfied_calls: std::collections::BTreeMap<
-            DescriptorPosition,
-            Option<CallSite>,
-        > = std::collections::BTreeMap::new();
+        let mut unsatisfied_calls: PositionMap<Option<CallSite>> = PositionMap::new();
         let terminates =
             machine.contract.termination == semantic_vocabulary::Termination::Terminates;
         let mut uncovered = None;
-        let mut pending: std::collections::BTreeSet<DescriptorPosition> =
-            std::collections::BTreeSet::from([graph.entry]);
+        let mut pending = PendingPositions::with_entry(graph.entry);
         let mut straight_line = None;
         loop {
             let (position, mut incoming) = if let Some(next) = straight_line.take() {
@@ -1187,7 +1219,12 @@ pub(super) fn analyze_observations(
                 }
             }
         }
-        if let Some(site) = unsatisfied_calls.into_values().flatten().next() {
+        if let Some(site) = unsatisfied_calls
+            .entries()
+            .filter_map(|(position, site)| site.map(|site| (position, site)))
+            .min_by_key(|&(position, _)| position)
+            .map(|(_, site)| site)
+        {
             return Err(MembershipError {
                 failure: MembershipFailure::UnmetInput {
                     machine: machine.id,
@@ -1270,4 +1307,48 @@ pub(super) fn analyze_observations(
     }
     result.machines.sort_unstable_by_key(|facts| facts.machine);
     Ok(result)
+}
+
+#[cfg(test)]
+mod pending_positions_tests {
+    use super::*;
+    use semantic_vocabulary::BlockId;
+
+    #[test]
+    fn pending_positions_deduplicates_and_pops_in_ascending_order() {
+        let b0 = BlockId::new(1).unwrap();
+        let b1 = BlockId::new(2).unwrap();
+        let b2 = BlockId::new(3).unwrap();
+        let mut pending = PendingPositions::with_entry((b2, 1));
+        pending.insert((b0, 3));
+        pending.insert((b0, 1));
+        pending.insert((b0, 3));
+        pending.insert((b1, 0));
+
+        assert_eq!(pending.pop_first(), Some((b0, 1)));
+        // Re-inserting a popped position succeeds.
+        pending.insert((b0, 1));
+        assert_eq!(pending.pop_first(), Some((b0, 1)));
+        assert_eq!(pending.pop_first(), Some((b0, 3)));
+        assert_eq!(pending.pop_first(), Some((b1, 0)));
+        assert_eq!(pending.pop_first(), Some((b2, 1)));
+        assert_eq!(pending.pop_first(), None);
+    }
+
+    #[test]
+    fn unsatisfied_calls_selects_earliest_position_after_updates() {
+        let b0 = BlockId::new(1).unwrap();
+        let b1 = BlockId::new(2).unwrap();
+        let mut map: PositionMap<Option<u64>> = PositionMap::new();
+        map.insert((b1, 2), Some(22));
+        map.insert((b0, 1), Some(11));
+        map.insert((b0, 4), Some(14));
+        // Overwriting earliest entry with None clears it so next earliest wins.
+        map.insert((b0, 1), None);
+        let earliest = map
+            .entries()
+            .filter_map(|(pos, site)| site.map(|site| (pos, site)))
+            .min_by_key(|&(pos, _)| pos);
+        assert_eq!(earliest, Some(((b0, 4), 14)));
+    }
 }
