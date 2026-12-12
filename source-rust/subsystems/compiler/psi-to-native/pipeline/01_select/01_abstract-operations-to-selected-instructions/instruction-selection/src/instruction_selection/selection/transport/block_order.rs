@@ -49,38 +49,37 @@ fn ordered_blocks(outgoing: &[Vec<usize>], entry: usize) -> Option<Vec<usize>> {
         return None;
     }
     postorder.reverse();
-    let mut ready: Vec<usize> = remaining
+    let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<usize>> = remaining
         .iter()
         .enumerate()
-        .filter_map(|(block, count)| (*count == 0).then_some(block))
+        .filter_map(|(block, count)| (*count == 0).then_some(std::cmp::Reverse(block)))
         .collect();
-    // Store ready blocks in descending order so the lowest ready block sits at the tail.
-    ready.reverse();
     let mut selected = vec![false; outgoing.len()];
     let mut order = Vec::with_capacity(outgoing.len());
     let mut fallback_position = 0;
     let mut next = entry;
     loop {
         selected[next] = true;
-        if let Ok(pos) = ready.binary_search_by(|block| next.cmp(block)) {
-            ready.remove(pos);
-        }
         order.push(next);
         // Count and retire parallel edges together. A predecessor is done
         // only after all of its outgoing edges have been accounted for.
         for &target in &outgoing[next] {
             remaining[target] -= 1;
-            if remaining[target] == 0
-                && !selected[target]
-                && let Err(pos) = ready.binary_search_by(|block| target.cmp(block))
-            {
-                ready.insert(pos, target);
+            if remaining[target] == 0 && !selected[target] {
+                ready.push(std::cmp::Reverse(target));
             }
         }
         if order.len() == outgoing.len() {
             return Some(order);
         }
-        next = if let Some(&block) = ready.last() {
+        let mut next_ready = None;
+        while let Some(std::cmp::Reverse(block)) = ready.pop() {
+            if !selected[block] {
+                next_ready = Some(block);
+                break;
+            }
+        }
+        next = if let Some(block) = next_ready {
             block
         } else {
             while selected[*postorder.get(fallback_position)?] {
