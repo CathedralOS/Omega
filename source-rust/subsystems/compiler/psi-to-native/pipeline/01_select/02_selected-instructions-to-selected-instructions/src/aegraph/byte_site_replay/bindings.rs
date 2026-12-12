@@ -6,6 +6,7 @@ use std::fmt::Write;
 
 struct Register {
     class: u16,
+    unsigned_vector: bool,
     definitions: usize,
     uses: usize,
     literal: Option<u64>,
@@ -82,6 +83,8 @@ impl Input {
             assert!(fields[2..6].iter().all(|field| !field.is_empty()));
             registers.push(Register {
                 class: fields[1].parse().unwrap(),
+                unsigned_vector: fields[2]
+                    == "Integer(IntegerType{kind:Fixed(Bits(128)),sign:Unsigned})",
                 definitions: usize::from(
                     fields[5] != "None"
                         || ["EntryParameter{", "StructuralParameter{", "BlockParameter{"]
@@ -187,6 +190,17 @@ impl Input {
         };
         let start = self.blocks[span.block] + span.start;
         let region = &self.rows[start..start + span.width];
+        if let [site] = region
+            && site.kind.starts_with("Packed")
+            && let [destination] = site.writes.as_slice()
+        {
+            let class = self.registers[*destination].class;
+            if site.reads.iter().chain(&site.writes).all(|&index| {
+                self.registers[index].class == class && self.registers[index].unsigned_vector
+            }) {
+                premises.vector_class = Some(class);
+            }
+        }
         let mut expected = String::new();
         let mut observed = incoming.split_terminator(';');
         for site in region {
