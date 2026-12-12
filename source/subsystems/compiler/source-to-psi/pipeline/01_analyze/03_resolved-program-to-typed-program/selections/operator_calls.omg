@@ -1,0 +1,309 @@
+// Stage 03 operator call selection: inline shift candidate narrowing,
+// operator meaning dispatch (direct, bound trait, boundary trait, ambiguity),
+// inline unique operator-occurrence selection, and core binary meaning routing.
+// Mirrors `expressions/operator_calls.rs`.
+
+public const OP_ABSENT: u32 = 4294967295u32;
+
+public const OP_MEANING_NONE: u32 = 0u32;
+public const OP_MEANING_DIRECT: u32 = 1u32;
+public const OP_MEANING_BOUND_MEMBER: u32 = 2u32;
+public const OP_MEANING_BOUNDARY_TRAIT: u32 = 3u32;
+public const OP_MEANING_ERR_AMBIGUOUS_DIRECT_AND_BOUND: u32 = 4u32;
+public const OP_MEANING_ERR_AMBIGUOUS_BOUND: u32 = 5u32;
+public const OP_MEANING_ERR_AMBIGUOUS_BOUNDARY: u32 = 6u32;
+public const OP_MEANING_ERR_AMBIGUOUS_DIRECT: u32 = 7u32;
+
+public const OCC_STATUS_OK: u32 = 0u32;
+public const OCC_STATUS_SYNTHETIC_SKIP: u32 = 1u32;
+public const OCC_STATUS_ERR_CONFLICT: u32 = 2u32;
+
+public const CORE_MEANING_NONE: u32 = 0u32;
+public const CORE_MEANING_BUILTIN: u32 = 1u32;
+public const CORE_MEANING_CORE_INT: u32 = 2u32;
+public const CORE_MEANING_POLICY_OPERANDS: u32 = 3u32;
+
+public data ShiftNarrowResult [copy] {
+    narrowed_to_one: bool;
+    winning_index: u32;
+}
+
+public data OperatorSelectionCounts [copy] {
+    all_operands_anonymous: bool;
+    is_indexed: bool;
+    direct_candidate_count: u32;
+    bound_meaning_count: u32;
+    boundary_requirement_count: u32;
+    direct_has_write_only_borrow: bool;
+}
+
+public data OperatorOccurrenceRow [copy] {
+    is_operator_kind: bool;
+    span_matches: bool;
+    occurrence_id: u32;
+}
+
+public data OperatorOccurrenceDecision [copy] {
+    status: u32;
+    occurrence_id: u32;
+}
+
+public data CoreBinaryInput [copy] {
+    policy_is_exact: bool;
+    is_bool_eq_or_ne: bool;
+    both_unqualified_bool: bool;
+    has_scoped_operator: bool;
+    both_int_or_anon: bool;
+    at_least_one_typed_int: bool;
+    both_exact_policy: bool;
+    op_supports_non_exact_policy: bool;
+    is_shift: bool;
+    is_comparison: bool;
+    same_carrier: bool;
+    has_core_signature: bool;
+}
+
+machine scan_shift_candidates(
+    candidate_anon_slot_carriers: @[u32],
+    known_carrier: u32,
+    cursor: u64,
+    match_count: u32,
+    first_match_index: u32
+) -> ShiftNarrowResult
+    requires candidate_anon_slot_carriers.length <= 1048576u64
+    requires cursor <= candidate_anon_slot_carriers.length
+    terminates by candidate_anon_slot_carriers.length - cursor
+{
+    transition cursor == candidate_anon_slot_carriers.length {
+        true -> {
+            transition match_count == 1u32 {
+                true -> ShiftNarrowResult { narrowed_to_one: true, winning_index: first_match_index },
+                false -> ShiftNarrowResult { narrowed_to_one: false, winning_index: OP_ABSENT }
+            }
+        },
+        false -> {
+            transition candidate_anon_slot_carriers[cursor] == known_carrier {
+                false -> scan_shift_candidates(candidate_anon_slot_carriers, known_carrier, cursor + 1u64, match_count, first_match_index),
+                true -> {
+                    transition match_count == 0u32 {
+                        true -> scan_shift_candidates(candidate_anon_slot_carriers, known_carrier, cursor + 1u64, 1u32, cursor as u32),
+                        false -> ShiftNarrowResult { narrowed_to_one: false, winning_index: OP_ABSENT }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors zero-alloc shift-candidate narrowing in `selection_for_operands_in_scope`.
+public machine narrow_shift_candidates_inline(
+    candidate_anon_slot_carriers: @[u32],
+    known_carrier: u32
+) -> ShiftNarrowResult
+    requires candidate_anon_slot_carriers.length <= 1048576u64
+{
+    transition (candidate_anon_slot_carriers.length <= 1u64) || (known_carrier == OP_ABSENT) {
+        true -> ShiftNarrowResult { narrowed_to_one: false, winning_index: OP_ABSENT },
+        false -> scan_shift_candidates(candidate_anon_slot_carriers, known_carrier, 0u64, 0u32, OP_ABSENT)
+    }
+}
+
+// Mirrors `selection_for_operands_in_scope` ambiguity and precedence rules.
+public machine classify_operator_selection_outcome(
+    counts: OperatorSelectionCounts
+) -> u32 {
+    transition counts.all_operands_anonymous {
+        true -> OP_MEANING_NONE,
+        false -> {
+            transition counts.bound_meaning_count > 1u32 {
+                true -> OP_MEANING_ERR_AMBIGUOUS_BOUND,
+                false -> {
+                    transition counts.bound_meaning_count == 1u32 {
+                        true -> {
+                            transition counts.direct_candidate_count == 0u32 {
+                                true -> OP_MEANING_BOUND_MEMBER,
+                                false -> OP_MEANING_ERR_AMBIGUOUS_DIRECT_AND_BOUND
+                            }
+                        },
+                        false -> {
+                            transition counts.direct_candidate_count == 0u32 {
+                                true -> {
+                                    transition counts.is_indexed {
+                                        true -> OP_MEANING_NONE,
+                                        false -> {
+                                            transition counts.boundary_requirement_count == 0u32 {
+                                                true -> OP_MEANING_NONE,
+                                                false -> {
+                                                    transition counts.boundary_requirement_count == 1u32 {
+                                                        true -> OP_MEANING_BOUNDARY_TRAIT,
+                                                        false -> OP_MEANING_ERR_AMBIGUOUS_BOUNDARY
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition counts.direct_candidate_count > 1u32 {
+                                        true -> OP_MEANING_ERR_AMBIGUOUS_DIRECT,
+                                        false -> {
+                                            transition counts.direct_has_write_only_borrow {
+                                                true -> OP_MEANING_NONE,
+                                                false -> OP_MEANING_DIRECT
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_operator_occurrences(
+    rows: @[OperatorOccurrenceRow],
+    allow_kind_fallback: bool,
+    allow_synthetic_skip: bool,
+    cursor: u64,
+    exact_count: u32,
+    exact_id: u32,
+    kind_count: u32,
+    kind_id: u32
+) -> OperatorOccurrenceDecision
+    requires rows.length <= 1048576u64
+    requires cursor <= rows.length
+    requires (exact_count as u64) <= cursor
+    requires (kind_count as u64) <= cursor
+    terminates by rows.length - cursor
+{
+    transition cursor == rows.length {
+        true -> {
+            let use_exact: bool = !allow_kind_fallback || (exact_count > 0u32);
+            let final_count: u32 = match use_exact {
+                true -> exact_count,
+                false -> kind_count
+            };
+            let final_id: u32 = match use_exact {
+                true -> exact_id,
+                false -> kind_id
+            };
+            transition (final_count == 0u32) && allow_synthetic_skip {
+                true -> OperatorOccurrenceDecision { status: OCC_STATUS_SYNTHETIC_SKIP, occurrence_id: OP_ABSENT },
+                false -> {
+                    transition final_count == 1u32 {
+                        true -> OperatorOccurrenceDecision { status: OCC_STATUS_OK, occurrence_id: final_id },
+                        false -> OperatorOccurrenceDecision { status: OCC_STATUS_ERR_CONFLICT, occurrence_id: OP_ABSENT }
+                    }
+                }
+            }
+        },
+        false -> {
+            let row: OperatorOccurrenceRow = rows[cursor];
+            transition row.is_operator_kind {
+                false -> scan_operator_occurrences(rows, allow_kind_fallback, allow_synthetic_skip, cursor + 1u64, exact_count, exact_id, kind_count, kind_id),
+                true -> {
+                    let next_kind_count: u32 = kind_count + 1u32;
+                    let next_kind_id: u32 = match kind_count == 0u32 {
+                        true -> row.occurrence_id,
+                        false -> kind_id
+                    };
+                    transition row.span_matches {
+                        false ->
+                            scan_operator_occurrences(
+                                rows,
+                                allow_kind_fallback,
+                                allow_synthetic_skip,
+                                cursor + 1u64,
+                                exact_count,
+                                exact_id,
+                                next_kind_count,
+                                next_kind_id
+                            ),
+                        true -> {
+                            let next_exact_count: u32 = exact_count + 1u32;
+                            let next_exact_id: u32 = match exact_count == 0u32 {
+                                true -> row.occurrence_id,
+                                false -> exact_id
+                            };
+                            scan_operator_occurrences(
+                                rows,
+                                allow_kind_fallback,
+                                allow_synthetic_skip,
+                                cursor + 1u64,
+                                next_exact_count,
+                                next_exact_id,
+                                next_kind_count,
+                                next_kind_id
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors inline single-occurrence selection in `retain_intrinsic_application`
+// and `prepare_site` without allocating a temporary Vec.
+public machine select_unique_operator_occurrence(
+    rows: @[OperatorOccurrenceRow],
+    allow_kind_fallback: bool,
+    allow_synthetic_skip: bool
+) -> OperatorOccurrenceDecision
+    requires rows.length <= 1048576u64
+{
+    scan_operator_occurrences(rows, allow_kind_fallback, allow_synthetic_skip, 0u64, 0u32, OP_ABSENT, 0u32, OP_ABSENT)
+}
+
+// Mirrors `core_application`: classifies binary expressions into Builtin, Core,
+// PolicyOperands, or None.
+public machine classify_core_binary_meaning(
+    input: CoreBinaryInput
+) -> u32 {
+    let bool_builtin: bool = input.policy_is_exact && input.is_bool_eq_or_ne && input.both_unqualified_bool;
+    transition bool_builtin {
+        true -> {
+            transition input.has_scoped_operator {
+                true -> CORE_MEANING_NONE,
+                false -> CORE_MEANING_BUILTIN
+            }
+        },
+        false -> {
+            let int_ready: bool = input.both_int_or_anon && input.at_least_one_typed_int;
+            transition int_ready {
+                false -> CORE_MEANING_NONE,
+                true -> {
+                    transition input.policy_is_exact {
+                        false -> {
+                            let policy_ok: bool = input.op_supports_non_exact_policy && input.both_exact_policy && (input.is_shift || input.same_carrier);
+                            transition policy_ok {
+                                true -> CORE_MEANING_POLICY_OPERANDS,
+                                false -> CORE_MEANING_NONE
+                            }
+                        },
+                        true -> {
+                            transition input.has_scoped_operator {
+                                true -> CORE_MEANING_NONE,
+                                false -> {
+                                    transition input.has_core_signature {
+                                        true -> CORE_MEANING_CORE_INT,
+                                        false -> {
+                                            let exact_builtin: bool = input.both_exact_policy && (input.is_shift || input.is_comparison || input.same_carrier);
+                                            transition exact_builtin {
+                                                true -> CORE_MEANING_BUILTIN,
+                                                false -> CORE_MEANING_NONE
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
