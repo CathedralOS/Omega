@@ -177,10 +177,14 @@ machine requirement_key_equals(
 public machine build_requirement_selections(
     entries: @mutable [RequirementSelectionEntry],
     entry_count: u64
-) -> RequirementTableBuildResult
-    terminates?
-{
-    sort_outer(entries, entry_count, 1u64);
+) -> RequirementTableBuildResult {
+    match entry_count > 1u64 && entries.length > 1u64 {
+        true -> {
+            sort_outer(entries, entry_count, 1u64);
+        },
+        false -> {
+        }
+    };
     dedup_and_verify(entries, entry_count, 0u64, 0u64)
 
     machine shift_down(
@@ -188,7 +192,7 @@ public machine build_requirement_selections(
         insert_slot: u64,
         candidate: RequirementSelectionEntry
     )
-        terminates?
+        terminates by insert_slot
     {
         transition insert_slot == 0u64 {
             true -> {
@@ -227,7 +231,8 @@ public machine build_requirement_selections(
         limit: u64,
         sort_index: u64
     )
-        terminates?
+        requires sort_index <= buffer.length
+        terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
             true -> {
@@ -235,7 +240,7 @@ public machine build_requirement_selections(
             false -> {
                 let candidate: RequirementSelectionEntry = buffer[sort_index];
                 shift_down(buffer, sort_index, candidate);
-                sort_outer(buffer, limit, sort_index +% 1u64)
+                sort_outer(buffer, limit, sort_index + 1u64)
             }
         }
     }
@@ -246,7 +251,8 @@ public machine build_requirement_selections(
         scan_index: u64,
         unique_count: u64
     ) -> RequirementTableBuildResult
-        terminates?
+        requires scan_index <= buffer.length
+        terminates by buffer.length - scan_index
     {
         transition scan_index >= limit || scan_index >= buffer.length {
             true -> RequirementTableBuildResult { status: QUESTIONS_OK, unique_entry_count: unique_count },
@@ -255,7 +261,7 @@ public machine build_requirement_selections(
                 transition unique_count == 0u64 {
                     true -> {
                         buffer[0u64] = current;
-                        dedup_and_verify(buffer, limit, scan_index +% 1u64, 1u64)
+                        dedup_and_verify(buffer, limit, scan_index + 1u64, 1u64)
                     },
                     false -> {
                         let last_unique_slot: u64 = unique_count - 1u64;
@@ -271,14 +277,14 @@ public machine build_requirement_selections(
                                                     status: QUESTIONS_ERR_COMPETING_REQUIREMENT_SELECTION,
                                                     unique_entry_count: unique_count
                                                 },
-                                            false -> dedup_and_verify(buffer, limit, scan_index +% 1u64, unique_count)
+                                            false -> dedup_and_verify(buffer, limit, scan_index + 1u64, unique_count)
                                         }
                                     },
                                     false -> {
                                         transition unique_count < buffer.length {
                                             true -> {
                                                 buffer[unique_count] = current;
-                                                dedup_and_verify(buffer, limit, scan_index +% 1u64, unique_count +% 1u64)
+                                                dedup_and_verify(buffer, limit, scan_index + 1u64, unique_count +% 1u64)
                                             },
                                             false -> RequirementTableBuildResult { status: QUESTIONS_OK, unique_entry_count: unique_count }
                                         }
@@ -300,26 +306,29 @@ public machine lookup_requirement_selection(
     caller_machine_id: u32,
     required_contract_id: u32,
     implementation_machine_id: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     let target: RequirementSelectionEntry = RequirementSelectionEntry {
         caller_machine_id: caller_machine_id,
         required_contract_id: required_contract_id,
         implementation_machine_id: implementation_machine_id,
         selection_digest: 0u64
     };
-    search_loop(sorted_entries, target, 0u64, entry_count)
+    let bounded_count: u64 = match entry_count <= sorted_entries.length {
+        true -> entry_count,
+        false -> sorted_entries.length
+    };
+    search_loop(sorted_entries, target, 0u64, bounded_count, bounded_count)
 
     machine search_loop(
         entries: @[RequirementSelectionEntry],
         key: RequirementSelectionEntry,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> 0u64,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -331,8 +340,8 @@ public machine lookup_requirement_selection(
                             true -> entry.selection_digest,
                             false -> {
                                 transition requirement_key_is_less(entry, key) {
-                                    true -> search_loop(entries, key, midpoint +% 1u64, high),
-                                    false -> search_loop(entries, key, low, midpoint)
+                                    true -> search_loop(entries, key, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    false -> search_loop(entries, key, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
                         }
@@ -360,10 +369,8 @@ public machine lookup_call_origin(
     sorted_calls: @[CallOriginRow],
     machine_id: u32,
     site_id: u32
-) -> CallOriginLookupResult
-    terminates?
-{
-    let start_index: u64 = lower_bound(sorted_calls, machine_id, site_id, 0u64, sorted_calls.length);
+) -> CallOriginLookupResult {
+    let start_index: u64 = lower_bound(sorted_calls, machine_id, site_id, 0u64, sorted_calls.length, sorted_calls.length);
     transition start_index >= sorted_calls.length {
         true -> CallOriginLookupResult {
                 status: QUESTIONS_ERR_CALL_ORIGIN_MISSING,
@@ -411,11 +418,12 @@ public machine lookup_call_origin(
         target_machine: u32,
         target_site: u32,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> low,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -424,8 +432,8 @@ public machine lookup_call_origin(
                     false -> {
                         let row: CallOriginRow = calls[midpoint];
                         transition call_origin_key_is_less(row.machine_id, row.site_id, target_machine, target_site) {
-                            true -> lower_bound(calls, target_machine, target_site, midpoint +% 1u64, high),
-                            false -> lower_bound(calls, target_machine, target_site, low, midpoint)
+                            true -> lower_bound(calls, target_machine, target_site, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            false -> lower_bound(calls, target_machine, target_site, low, midpoint, remaining_steps - 1u64)
                         }
                     }
                 }
@@ -440,9 +448,7 @@ public machine collect_invocation_consent(
     has_invocation_scope: bool,
     questions: @[ConsentQuestionRow],
     admitted_question_ids_out: @mutable [u32]
-) -> ConsentCollectionResult
-    terminates?
-{
+) -> ConsentCollectionResult {
     transition has_consent_policy == false {
         true -> ConsentCollectionResult { status: QUESTIONS_OK, admitted_count: 0u64 },
         false -> {
@@ -462,7 +468,8 @@ public machine collect_invocation_consent(
         question_index: u64,
         admitted_count: u64
     ) -> ConsentCollectionResult
-        terminates?
+        requires question_index <= rows.length
+        terminates by rows.length - question_index
     {
         transition question_index >= rows.length {
             true -> ConsentCollectionResult { status: QUESTIONS_OK, admitted_count: admitted_count },
@@ -470,7 +477,7 @@ public machine collect_invocation_consent(
                 let row: ConsentQuestionRow = rows[question_index];
                 let requester_is_unowned_build: bool = row.requester_custody == CUSTODY_UNOWNED_USER && row.requester_purpose == SELECTION_PURPOSE_BUILD;
                 transition requester_is_unowned_build == false {
-                    true -> scan_questions(rows, admitted_out, question_index +% 1u64, admitted_count),
+                    true -> scan_questions(rows, admitted_out, question_index + 1u64, admitted_count),
                     false -> {
                         let is_admitted: bool = match row.selected_ref_kind == SELECTED_REF_DECLARATION && row.question_purpose == SELECTION_PURPOSE_BUILD {
                             true ->
@@ -505,7 +512,7 @@ public machine collect_invocation_consent(
                             },
                             false -> admitted_count
                         };
-                        scan_questions(rows, admitted_out, question_index +% 1u64, next_admitted)
+                        scan_questions(rows, admitted_out, question_index + 1u64, next_admitted)
                     }
                 }
             }
@@ -540,15 +547,14 @@ machine lookup_unique_cleanup_question(
     author_declaration_id: u32,
     authored_occurrence_ordinal: u32,
     selected_declaration_id: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let start_index: u64 = lower_bound(
         sorted_questions,
         author_declaration_id,
         authored_occurrence_ordinal,
         selected_declaration_id,
         0u64,
+        sorted_questions.length,
         sorted_questions.length
     );
     transition start_index >= sorted_questions.length {
@@ -584,11 +590,12 @@ machine lookup_unique_cleanup_question(
         target_occurrence: u32,
         target_decl: u32,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> low,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -604,8 +611,8 @@ machine lookup_unique_cleanup_question(
                                 target_occurrence,
                                 target_decl
                             ) {
-                            true -> lower_bound(questions, target_owner, target_occurrence, target_decl, midpoint +% 1u64, high),
-                            false -> lower_bound(questions, target_owner, target_occurrence, target_decl, low, midpoint)
+                            true -> lower_bound(questions, target_owner, target_occurrence, target_decl, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            false -> lower_bound(questions, target_owner, target_occurrence, target_decl, low, midpoint, remaining_steps - 1u64)
                         }
                     }
                 }
@@ -619,9 +626,7 @@ public machine build_cleanup_bindings(
     sorted_questions: @[PublishedQuestionKeyRow],
     cleanup_requests: @[CleanupCarrierRequest],
     bindings_out: @mutable [CleanupBindingRow]
-) -> CleanupBindingsResult
-    terminates?
-{
+) -> CleanupBindingsResult {
     transition cleanup_requests.length == 0u64 {
         true -> CleanupBindingsResult { status: QUESTIONS_OK, binding_count: 0u64 },
         false -> {
@@ -629,8 +634,18 @@ public machine build_cleanup_bindings(
             transition collected.status != QUESTIONS_OK {
                 true -> collected,
                 false -> {
-                    sort_bindings(bindings_out, collected.binding_count, 1u64);
-                    transition has_duplicate_carrier(bindings_out, collected.binding_count, 1u64) {
+                    match collected.binding_count > 1u64 && bindings_out.length > 1u64 {
+                        true -> {
+                            sort_bindings(bindings_out, collected.binding_count, 1u64);
+                        },
+                        false -> {
+                        }
+                    };
+                    let duplicate_found: bool = match collected.binding_count > 1u64 && bindings_out.length > 1u64 {
+                        true -> has_duplicate_carrier(bindings_out, collected.binding_count, 1u64),
+                        false -> false
+                    };
+                    transition duplicate_found {
                         true -> CleanupBindingsResult {
                                 status: QUESTIONS_ERR_CLEANUP_COMPETING_CARRIER,
                                 binding_count: collected.binding_count
@@ -649,7 +664,8 @@ public machine build_cleanup_bindings(
         request_index: u64,
         binding_count: u64
     ) -> CleanupBindingsResult
-        terminates?
+        requires request_index <= requests.length
+        terminates by requests.length - request_index
     {
         transition request_index >= requests.length {
             true -> CleanupBindingsResult { status: QUESTIONS_OK, binding_count: binding_count },
@@ -679,7 +695,7 @@ public machine build_cleanup_bindings(
                             },
                             false -> binding_count
                         };
-                        collect_loop(questions, requests, output, request_index +% 1u64, next_count)
+                        collect_loop(questions, requests, output, request_index + 1u64, next_count)
                     }
                 }
             }
@@ -691,7 +707,7 @@ public machine build_cleanup_bindings(
         insert_slot: u64,
         candidate: CleanupBindingRow
     )
-        terminates?
+        terminates by insert_slot
     {
         transition insert_slot == 0u64 {
             true -> {
@@ -730,7 +746,8 @@ public machine build_cleanup_bindings(
         limit: u64,
         sort_index: u64
     )
-        terminates?
+        requires sort_index <= buffer.length
+        terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
             true -> {
@@ -738,7 +755,7 @@ public machine build_cleanup_bindings(
             false -> {
                 let candidate: CleanupBindingRow = buffer[sort_index];
                 shift_binding(buffer, sort_index, candidate);
-                sort_bindings(buffer, limit, sort_index +% 1u64)
+                sort_bindings(buffer, limit, sort_index + 1u64)
             }
         }
     }
@@ -748,7 +765,8 @@ public machine build_cleanup_bindings(
         limit: u64,
         pair_index: u64
     ) -> bool
-        terminates?
+        requires pair_index <= buffer.length
+        terminates by buffer.length - pair_index
     {
         transition pair_index == 0u64 || pair_index >= limit || pair_index >= buffer.length {
             true -> false,
@@ -756,7 +774,7 @@ public machine build_cleanup_bindings(
                 let previous_index: u64 = pair_index - 1u64;
                 transition buffer[previous_index].carrier_structural_type_id == buffer[pair_index].carrier_structural_type_id {
                     true -> true,
-                    false -> has_duplicate_carrier(buffer, limit, pair_index +% 1u64)
+                    false -> has_duplicate_carrier(buffer, limit, pair_index + 1u64)
                 }
             }
         }
@@ -769,21 +787,24 @@ public machine verify_cleanup_action(
     binding_count: u64,
     carrier_structural_type_id: u32,
     cleanup_machine_id: u32
-) -> u32
-    terminates?
-{
-    search_binding(sorted_bindings, carrier_structural_type_id, cleanup_machine_id, 0u64, binding_count)
+) -> u32 {
+    let bounded_count: u64 = match binding_count <= sorted_bindings.length {
+        true -> binding_count,
+        false -> sorted_bindings.length
+    };
+    search_binding(sorted_bindings, carrier_structural_type_id, cleanup_machine_id, 0u64, bounded_count, bounded_count)
 
     machine search_binding(
         bindings: @[CleanupBindingRow],
         carrier_id: u32,
         target_machine: u32,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u32
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -800,8 +821,8 @@ public machine verify_cleanup_action(
                             },
                             false -> {
                                 transition binding.carrier_structural_type_id < carrier_id {
-                                    true -> search_binding(bindings, carrier_id, target_machine, midpoint +% 1u64, high),
-                                    false -> search_binding(bindings, carrier_id, target_machine, low, midpoint)
+                                    true -> search_binding(bindings, carrier_id, target_machine, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    false -> search_binding(bindings, carrier_id, target_machine, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
                         }
@@ -851,13 +872,16 @@ machine build_site_key_equals(
 public machine verify_build_sites_unique(
     sites: @mutable [BuildSiteKeyRow],
     site_count: u64
-) -> u32
-    terminates?
-{
-    sort_sites(sites, site_count, 1u64);
-    transition has_duplicate_key(sites, site_count, 1u64) {
-        true -> QUESTIONS_ERR_DUPLICATE_BUILD_SITE,
-        false -> QUESTIONS_OK
+) -> u32 {
+    transition site_count <= 1u64 || sites.length <= 1u64 {
+        true -> QUESTIONS_OK,
+        false -> {
+            sort_sites(sites, site_count, 1u64);
+            transition has_duplicate_key(sites, site_count, 1u64) {
+                true -> QUESTIONS_ERR_DUPLICATE_BUILD_SITE,
+                false -> QUESTIONS_OK
+            }
+        }
     }
 
     machine shift_site(
@@ -865,7 +889,7 @@ public machine verify_build_sites_unique(
         insert_slot: u64,
         candidate: BuildSiteKeyRow
     )
-        terminates?
+        terminates by insert_slot
     {
         transition insert_slot == 0u64 {
             true -> {
@@ -904,7 +928,8 @@ public machine verify_build_sites_unique(
         limit: u64,
         sort_index: u64
     )
-        terminates?
+        requires sort_index <= buffer.length
+        terminates by buffer.length - sort_index
     {
         transition sort_index >= limit || sort_index >= buffer.length {
             true -> {
@@ -912,7 +937,7 @@ public machine verify_build_sites_unique(
             false -> {
                 let candidate: BuildSiteKeyRow = buffer[sort_index];
                 shift_site(buffer, sort_index, candidate);
-                sort_sites(buffer, limit, sort_index +% 1u64)
+                sort_sites(buffer, limit, sort_index + 1u64)
             }
         }
     }
@@ -922,7 +947,8 @@ public machine verify_build_sites_unique(
         limit: u64,
         pair_index: u64
     ) -> bool
-        terminates?
+        requires pair_index <= buffer.length
+        terminates by buffer.length - pair_index
     {
         transition pair_index == 0u64 || pair_index >= limit || pair_index >= buffer.length {
             true -> false,
@@ -930,7 +956,7 @@ public machine verify_build_sites_unique(
                 let previous_index: u64 = pair_index - 1u64;
                 transition build_site_key_equals(buffer[previous_index], buffer[pair_index]) {
                     true -> true,
-                    false -> has_duplicate_key(buffer, limit, pair_index +% 1u64)
+                    false -> has_duplicate_key(buffer, limit, pair_index + 1u64)
                 }
             }
         }
@@ -940,16 +966,18 @@ public machine verify_build_sites_unique(
 // Mirrors questions.rs::retain_physical_joins head ordering check.
 public machine verify_heads_in_block_order(
     heads: @[MachineHeadRow]
-) -> u32
-    terminates?
-{
-    check_order(heads, 1u64)
+) -> u32 {
+    transition heads.length <= 1u64 {
+        true -> QUESTIONS_OK,
+        false -> check_order(heads, 1u64)
+    }
 
     machine check_order(
         rows: @[MachineHeadRow],
         head_index: u64
     ) -> u32
-        terminates?
+        requires head_index <= rows.length
+        terminates by rows.length - head_index
     {
         transition head_index == 0u64 || head_index >= rows.length {
             true -> QUESTIONS_OK,
@@ -957,7 +985,7 @@ public machine verify_heads_in_block_order(
                 let previous_index: u64 = head_index - 1u64;
                 transition rows[previous_index].block_id >= rows[head_index].block_id {
                     true -> QUESTIONS_ERR_HEADS_NOT_IN_BLOCK_ORDER,
-                    false -> check_order(rows, head_index +% 1u64)
+                    false -> check_order(rows, head_index + 1u64)
                 }
             }
         }
@@ -969,10 +997,8 @@ public machine lookup_unique_construction(
     sorted_constructions: @[ConstructionOccurrenceRow],
     machine_id: u32,
     operation_id: u32
-) -> ConstructionLookupResult
-    terminates?
-{
-    let start_index: u64 = lower_bound(sorted_constructions, machine_id, operation_id, 0u64, sorted_constructions.length);
+) -> ConstructionLookupResult {
+    let start_index: u64 = lower_bound(sorted_constructions, machine_id, operation_id, 0u64, sorted_constructions.length, sorted_constructions.length);
     transition start_index >= sorted_constructions.length {
         true -> ConstructionLookupResult {
                 status: QUESTIONS_ERR_CONSTRUCTION_MISSING,
@@ -1020,11 +1046,12 @@ public machine lookup_unique_construction(
         target_machine: u32,
         target_operation: u32,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> low,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -1033,8 +1060,8 @@ public machine lookup_unique_construction(
                     false -> {
                         let row: ConstructionOccurrenceRow = rows[midpoint];
                         transition call_origin_key_is_less(row.machine_id, row.operation_id, target_machine, target_operation) {
-                            true -> lower_bound(rows, target_machine, target_operation, midpoint +% 1u64, high),
-                            false -> lower_bound(rows, target_machine, target_operation, low, midpoint)
+                            true -> lower_bound(rows, target_machine, target_operation, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            false -> lower_bound(rows, target_machine, target_operation, low, midpoint, remaining_steps - 1u64)
                         }
                     }
                 }
@@ -1048,10 +1075,8 @@ public machine match_folded_call_head(
     sorted_successors: @[SuccessorEdgeRow],
     sorted_heads: @[MachineHeadRow],
     folded_edge_id: u32
-) -> FoldedCallMatchResult
-    terminates?
-{
-    let head_block_id: u32 = find_successor(sorted_successors, folded_edge_id, 0u64, sorted_successors.length);
+) -> FoldedCallMatchResult {
+    let head_block_id: u32 = find_successor(sorted_successors, folded_edge_id, 0u64, sorted_successors.length, sorted_successors.length);
     transition head_block_id == QUESTION_ABSENT {
         true -> FoldedCallMatchResult {
                 matched: false,
@@ -1059,7 +1084,7 @@ public machine match_folded_call_head(
                 original_machine_id: QUESTION_ABSENT
             },
         false -> {
-            let original_machine: u32 = find_head(sorted_heads, head_block_id, 0u64, sorted_heads.length);
+            let original_machine: u32 = find_head(sorted_heads, head_block_id, 0u64, sorted_heads.length, sorted_heads.length);
             transition original_machine == QUESTION_ABSENT {
                 true -> FoldedCallMatchResult {
                         matched: false,
@@ -1079,11 +1104,12 @@ public machine match_folded_call_head(
         edges: @[SuccessorEdgeRow],
         target_edge: u32,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u32
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> QUESTION_ABSENT,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -1095,8 +1121,8 @@ public machine match_folded_call_head(
                             true -> row.target_block_id,
                             false -> {
                                 transition row.edge_id < target_edge {
-                                    true -> find_successor(edges, target_edge, midpoint +% 1u64, high),
-                                    false -> find_successor(edges, target_edge, low, midpoint)
+                                    true -> find_successor(edges, target_edge, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    false -> find_successor(edges, target_edge, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
                         }
@@ -1110,11 +1136,12 @@ public machine match_folded_call_head(
         heads: @[MachineHeadRow],
         target_block: u32,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u32
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> QUESTION_ABSENT,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -1126,8 +1153,8 @@ public machine match_folded_call_head(
                             true -> row.original_machine_id,
                             false -> {
                                 transition row.block_id < target_block {
-                                    true -> find_head(heads, target_block, midpoint +% 1u64, high),
-                                    false -> find_head(heads, target_block, low, midpoint)
+                                    true -> find_head(heads, target_block, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    false -> find_head(heads, target_block, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
                         }

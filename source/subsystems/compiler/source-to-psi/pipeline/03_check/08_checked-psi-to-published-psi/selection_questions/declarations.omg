@@ -160,23 +160,21 @@ public machine follow_written_declaration(
     nodes: @[SymbolNodeRow],
     start_slot: u32,
     expected_kind: u32
-) -> SymbolResolutionResult
-    terminates?
-{
+) -> SymbolResolutionResult {
     transition is_valid_symbol_slot(nodes, start_slot) == false {
         true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
-        false -> walk_origin(nodes, start_slot, expected_kind, 0u64)
+        false -> walk_origin(nodes, start_slot, expected_kind, nodes.length)
     }
 
     machine walk_origin(
         table: @[SymbolNodeRow],
         current_slot: u32,
         target_kind: u32,
-        step_count: u64
+        remaining_steps: u64
     ) -> SymbolResolutionResult
-        terminates?
+        terminates by remaining_steps
     {
-        transition step_count > table.length {
+        transition remaining_steps == 0u64 {
             true -> SymbolResolutionResult {
                     status: DECL_ERR_ORIGIN_NOT_EARLIER,
                     resolved_slot: ABSENT_SLOT
@@ -207,7 +205,7 @@ public machine follow_written_declaration(
                                                     false -> {
                                                         transition origin_node.kind != target_kind {
                                                             true -> SymbolResolutionResult { status: DECL_OK, resolved_slot: current_slot },
-                                                            false -> walk_origin(table, origin_slot, target_kind, step_count +% 1u64)
+                                                            false -> walk_origin(table, origin_slot, target_kind, remaining_steps - 1u64)
                                                         }
                                                     }
                                                 }
@@ -228,9 +226,7 @@ public machine follow_written_declaration(
 public machine resolve_dictionary_symbol(
     nodes: @[SymbolNodeRow],
     symbol_slot: u32
-) -> SymbolResolutionResult
-    terminates?
-{
+) -> SymbolResolutionResult {
     transition is_valid_symbol_slot(nodes, symbol_slot) == false {
         true -> SymbolResolutionResult { status: DECL_ERR_INVALID_SYMBOL, resolved_slot: ABSENT_SLOT },
         false -> {
@@ -314,22 +310,32 @@ machine lookup_package_witness_scope(
     declared_owner_slot: u32,
     witness_symbol_slot: u32,
     opening_state_slot: u32
-) -> bool
-    terminates?
-{
-    let start_index: u64 = lower_bound(sorted_witness_scopes, declared_owner_slot, witness_symbol_slot, 0u64, sorted_witness_scopes.length);
-    scan_matches(sorted_witness_scopes, declared_owner_slot, witness_symbol_slot, opening_state_slot, start_index)
+) -> bool {
+    let start_index: u64 = lower_bound(
+        sorted_witness_scopes,
+        declared_owner_slot,
+        witness_symbol_slot,
+        0u64,
+        sorted_witness_scopes.length,
+        sorted_witness_scopes.length
+    );
+    let bounded_start: u64 = match start_index <= sorted_witness_scopes.length {
+        true -> start_index,
+        false -> sorted_witness_scopes.length
+    };
+    scan_matches(sorted_witness_scopes, declared_owner_slot, witness_symbol_slot, opening_state_slot, bounded_start)
 
     machine lower_bound(
         rows: @[PackageWitnessScopeRow],
         target_owner: u32,
         target_witness: u32,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> low,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -338,8 +344,8 @@ machine lookup_package_witness_scope(
                     false -> {
                         let row: PackageWitnessScopeRow = rows[midpoint];
                         transition witness_scope_key_is_less(row.declared_owner_slot, row.witness_symbol_slot, target_owner, target_witness) {
-                            true -> lower_bound(rows, target_owner, target_witness, midpoint +% 1u64, high),
-                            false -> lower_bound(rows, target_owner, target_witness, low, midpoint)
+                            true -> lower_bound(rows, target_owner, target_witness, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            false -> lower_bound(rows, target_owner, target_witness, low, midpoint, remaining_steps - 1u64)
                         }
                     }
                 }
@@ -354,7 +360,8 @@ machine lookup_package_witness_scope(
         target_state: u32,
         scan_index: u64
     ) -> bool
-        terminates?
+        requires scan_index <= rows.length
+        terminates by rows.length - scan_index
     {
         transition scan_index >= rows.length {
             true -> false,
@@ -366,7 +373,7 @@ machine lookup_package_witness_scope(
                     false -> {
                         transition row.opening_state_slot == target_state {
                             true -> true,
-                            false -> scan_matches(rows, target_owner, target_witness, target_state, scan_index +% 1u64)
+                            false -> scan_matches(rows, target_owner, target_witness, target_state, scan_index + 1u64)
                         }
                     }
                 }
@@ -380,10 +387,12 @@ machine slice_contains_u32_in_range(
     start_index: u64,
     end_index: u64,
     target_value: u32
-) -> bool
-    terminates?
-{
-    scan_loop(buffer, start_index, end_index, target_value)
+) -> bool {
+    let bounded_start: u64 = match start_index <= buffer.length {
+        true -> start_index,
+        false -> buffer.length
+    };
+    scan_loop(buffer, bounded_start, end_index, target_value)
 
     machine scan_loop(
         values: @[u32],
@@ -391,14 +400,15 @@ machine slice_contains_u32_in_range(
         limit: u64,
         target: u32
     ) -> bool
-        terminates?
+        requires slot_index <= values.length
+        terminates by values.length - slot_index
     {
         transition slot_index >= limit || slot_index >= values.length {
             true -> false,
             false -> {
                 transition values[slot_index] == target {
                     true -> true,
-                    false -> scan_loop(values, slot_index +% 1u64, limit, target)
+                    false -> scan_loop(values, slot_index + 1u64, limit, target)
                 }
             }
         }
@@ -410,9 +420,7 @@ machine machine_owns_state(
     state_start: u32,
     state_count: u32,
     target_state_slot: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let start_index: u64 = state_start as u64;
     let end_index: u64 = start_index +% (state_count as u64);
     slice_contains_u32_in_range(machine_state_slots, start_index, end_index, target_state_slot)
@@ -423,9 +431,7 @@ machine has_package_binding(
     lexical_owner_slot: u32,
     scope_owner_slot: u32,
     witness_symbol_slot: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     scan_bindings(package_bindings, lexical_owner_slot, scope_owner_slot, witness_symbol_slot, 0u64)
 
     machine scan_bindings(
@@ -435,7 +441,8 @@ machine has_package_binding(
         witness_symbol: u32,
         binding_index: u64
     ) -> bool
-        terminates?
+        requires binding_index <= bindings.length
+        terminates by bindings.length - binding_index
     {
         transition binding_index >= bindings.length {
             true -> false,
@@ -444,7 +451,7 @@ machine has_package_binding(
                 let matches_binding: bool = pair.lexical_owner_slot == lexical_owner && pair.scope_owner_slot == scope_owner && pair.witness_symbol_slot == witness_symbol;
                 transition matches_binding {
                     true -> true,
-                    false -> scan_bindings(bindings, lexical_owner, scope_owner, witness_symbol, binding_index +% 1u64)
+                    false -> scan_bindings(bindings, lexical_owner, scope_owner, witness_symbol, binding_index + 1u64)
                 }
             }
         }
@@ -459,10 +466,8 @@ machine walk_lexical_scopes(
     follow_copied_parents: bool,
     scope_scratch: @mutable [u32],
     first_index: u64
-) -> ScopeWalkOutcome
-    terminates?
-{
-    walk_step(nodes, machine_state_slots, lexical_owner_slot, scope_owner_slot, follow_copied_parents, scope_scratch, first_index, first_index)
+) -> ScopeWalkOutcome {
+    walk_step(nodes, machine_state_slots, lexical_owner_slot, scope_owner_slot, follow_copied_parents, scope_scratch, first_index, first_index, nodes.length)
 
     machine walk_step(
         table: @[SymbolNodeRow],
@@ -472,107 +477,119 @@ machine walk_lexical_scopes(
         follow_copied: bool,
         scratch: @mutable [u32],
         start_offset: u64,
-        visited_count: u64
+        visited_count: u64,
+        remaining_steps: u64
     ) -> ScopeWalkOutcome
-        terminates?
+        terminates by remaining_steps
     {
         transition current_scope == ABSENT_SLOT {
             true -> ScopeWalkOutcome { status: DECL_OK, found: false, visited_count: visited_count },
             false -> {
-                transition is_valid_symbol_slot(table, current_scope) == false {
+                transition remaining_steps == 0u64 {
                     true -> ScopeWalkOutcome {
-                            status: DECL_ERR_INVALID_SYMBOL,
+                            status: DECL_ERR_CYCLIC_LEXICAL_SCOPE,
                             found: false,
                             visited_count: visited_count
                         },
                     false -> {
-                        transition slice_contains_u32_in_range(scratch, start_offset, visited_count, current_scope) {
+                        transition is_valid_symbol_slot(table, current_scope) == false {
                             true -> ScopeWalkOutcome {
-                                    status: DECL_ERR_CYCLIC_LEXICAL_SCOPE,
+                                    status: DECL_ERR_INVALID_SYMBOL,
                                     found: false,
                                     visited_count: visited_count
                                 },
                             false -> {
-                                let next_visited: u64 = match visited_count < scratch.length {
-                                    true -> {
-                                        scratch[visited_count] = current_scope;
-                                        visited_count +% 1u64
-                                    },
-                                    false -> visited_count
-                                };
-                                let scope_index: u64 = current_scope as u64;
-                                transition scope_index >= table.length {
+                                transition slice_contains_u32_in_range(scratch, start_offset, visited_count, current_scope) {
                                     true -> ScopeWalkOutcome {
-                                            status: DECL_ERR_INVALID_SYMBOL,
+                                            status: DECL_ERR_CYCLIC_LEXICAL_SCOPE,
                                             found: false,
-                                            visited_count: next_visited
+                                            visited_count: visited_count
                                         },
                                     false -> {
-                                        let node: SymbolNodeRow = table[scope_index];
-                                        let owns_target: bool = current_scope == target_owner || machine_owns_state(
-                                            state_slots,
-                                            node.machine_state_start,
-                                            node.machine_state_count,
-                                            target_owner
-                                        );
-                                        transition owns_target {
-                                            true -> ScopeWalkOutcome { status: DECL_OK, found: true, visited_count: next_visited },
+                                        let next_visited: u64 = match visited_count < scratch.length {
+                                            true -> {
+                                                scratch[visited_count] = current_scope;
+                                                visited_count +% 1u64
+                                            },
+                                            false -> visited_count
+                                        };
+                                        let scope_index: u64 = current_scope as u64;
+                                        transition scope_index >= table.length {
+                                            true -> ScopeWalkOutcome {
+                                                    status: DECL_ERR_INVALID_SYMBOL,
+                                                    found: false,
+                                                    visited_count: next_visited
+                                                },
                                             false -> {
-                                                transition node.kind == SYMBOL_KIND_CALLABLE_CONTRACT {
-                                                    true -> {
-                                                        transition node.callable_lexical_parent_slot == ABSENT_SLOT {
-                                                            true ->
-                                                                ScopeWalkOutcome {
-                                                                    status: DECL_ERR_CALLABLE_SCOPE_NO_CONTRACT,
-                                                                    found: false,
-                                                                    visited_count: next_visited
-                                                                },
-                                                            false -> {
-                                                                transition node.callable_parent_ambiguous {
+                                                let node: SymbolNodeRow = table[scope_index];
+                                                let owns_target: bool = current_scope == target_owner || machine_owns_state(
+                                                    state_slots,
+                                                    node.machine_state_start,
+                                                    node.machine_state_count,
+                                                    target_owner
+                                                );
+                                                transition owns_target {
+                                                    true -> ScopeWalkOutcome { status: DECL_OK, found: true, visited_count: next_visited },
+                                                    false -> {
+                                                        transition node.kind == SYMBOL_KIND_CALLABLE_CONTRACT {
+                                                            true -> {
+                                                                transition node.callable_lexical_parent_slot == ABSENT_SLOT {
                                                                     true ->
                                                                         ScopeWalkOutcome {
-                                                                            status: DECL_ERR_CALLABLE_SCOPE_AMBIGUOUS_PARENT,
+                                                                            status: DECL_ERR_CALLABLE_SCOPE_NO_CONTRACT,
                                                                             found: false,
                                                                             visited_count: next_visited
                                                                         },
-                                                                    false ->
-                                                                        walk_step(
-                                                                            table,
-                                                                            state_slots,
-                                                                            node.callable_lexical_parent_slot,
-                                                                            target_owner,
-                                                                            follow_copied,
-                                                                            scratch,
-                                                                            start_offset,
-                                                                            next_visited
-                                                                        )
+                                                                    false -> {
+                                                                        transition node.callable_parent_ambiguous {
+                                                                            true ->
+                                                                                ScopeWalkOutcome {
+                                                                                    status: DECL_ERR_CALLABLE_SCOPE_AMBIGUOUS_PARENT,
+                                                                                    found: false,
+                                                                                    visited_count: next_visited
+                                                                                },
+                                                                            false ->
+                                                                                walk_step(
+                                                                                    table,
+                                                                                    state_slots,
+                                                                                    node.callable_lexical_parent_slot,
+                                                                                    target_owner,
+                                                                                    follow_copied,
+                                                                                    scratch,
+                                                                                    start_offset,
+                                                                                    next_visited,
+                                                                                    remaining_steps - 1u64
+                                                                                )
+                                                                        }
+                                                                    }
                                                                 }
+                                                            },
+                                                            false -> {
+                                                                let next_scope: u32 = match node.conformance_owner_slot != ABSENT_SLOT {
+                                                                    true -> node.conformance_owner_slot,
+                                                                    false ->
+                                                                        match follow_copied == false && node.application_template_slot != ABSENT_SLOT {
+                                                                            true -> node.application_template_slot,
+                                                                            false ->
+                                                                                match follow_copied == false && node.closed_requirement_template_slot != ABSENT_SLOT {
+                                                                                    true -> node.closed_requirement_template_slot,
+                                                                                    false -> node.parent_slot
+                                                                                }
+                                                                        }
+                                                                };
+                                                                walk_step(
+                                                                    table,
+                                                                    state_slots,
+                                                                    next_scope,
+                                                                    target_owner,
+                                                                    follow_copied,
+                                                                    scratch,
+                                                                    start_offset,
+                                                                    next_visited,
+                                                                    remaining_steps - 1u64
+                                                                )
                                                             }
                                                         }
-                                                    },
-                                                    false -> {
-                                                        let next_scope: u32 = match node.conformance_owner_slot != ABSENT_SLOT {
-                                                            true -> node.conformance_owner_slot,
-                                                            false ->
-                                                                match follow_copied == false && node.application_template_slot != ABSENT_SLOT {
-                                                                    true -> node.application_template_slot,
-                                                                    false ->
-                                                                        match follow_copied == false && node.closed_requirement_template_slot != ABSENT_SLOT {
-                                                                            true -> node.closed_requirement_template_slot,
-                                                                            false -> node.parent_slot
-                                                                        }
-                                                                }
-                                                        };
-                                                        walk_step(
-                                                            table,
-                                                            state_slots,
-                                                            next_scope,
-                                                            target_owner,
-                                                            follow_copied,
-                                                            scratch,
-                                                            start_offset,
-                                                            next_visited
-                                                        )
                                                     }
                                                 }
                                             }
@@ -631,9 +648,7 @@ public machine verify_local_binding_visibility(
     symbol_slot: u32,
     declared_owner_slot: u32,
     scope_scratch: @mutable [u32]
-) -> LocalBindingResult
-    terminates?
-{
+) -> LocalBindingResult {
     let handles_valid: bool = is_valid_symbol_slot(nodes, symbol_slot) && is_valid_symbol_slot(nodes, lexical_owner_slot) && is_valid_symbol_slot(
         nodes,
         declared_owner_slot
@@ -745,9 +760,7 @@ machine check_fallback_visibility(
     scope_owner_slot: u32,
     scope_scratch: @mutable [u32],
     first_visited_count: u64
-) -> LocalBindingResult
-    terminates?
-{
+) -> LocalBindingResult {
     let try_copied_parents: bool = binding_kind != BINDING_KIND_VALUE && declared_owner_node.application_template_slot != ABSENT_SLOT;
     transition try_copied_parents {
         true -> {
@@ -788,9 +801,7 @@ machine check_package_binding_fallback(
     scope_owner_slot: u32,
     symbol_slot: u32,
     binding_kind: u32
-) -> LocalBindingResult
-    terminates?
-{
+) -> LocalBindingResult {
     let in_package_bindings: bool = binding_kind == BINDING_KIND_TYPE && has_package_binding(
         package_bindings,
         lexical_owner_slot,
@@ -890,10 +901,8 @@ public machine dedup_callable_declaration(
     identity_hash: u64,
     source_span_hash: u64,
     declaration_digest: u64
-) -> CallableDedupResult
-    terminates?
-{
-    let position: u64 = lower_bound(sorted_callables, purpose, identity_hash, 0u64, sorted_callables.length);
+) -> CallableDedupResult {
+    let position: u64 = lower_bound(sorted_callables, purpose, identity_hash, 0u64, sorted_callables.length, sorted_callables.length);
     transition position >= sorted_callables.length {
         true -> CallableDedupResult {
                 status: DECL_OK,
@@ -938,11 +947,12 @@ public machine dedup_callable_declaration(
         target_purpose: u32,
         target_identity: u64,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> low,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -951,8 +961,8 @@ public machine dedup_callable_declaration(
                     false -> {
                         let entry: CallableDeclarationEntry = entries[midpoint];
                         transition callable_key_is_less(entry.purpose, entry.identity_hash, target_purpose, target_identity) {
-                            true -> lower_bound(entries, target_purpose, target_identity, midpoint +% 1u64, high),
-                            false -> lower_bound(entries, target_purpose, target_identity, low, midpoint)
+                            true -> lower_bound(entries, target_purpose, target_identity, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            false -> lower_bound(entries, target_purpose, target_identity, low, midpoint, remaining_steps - 1u64)
                         }
                     }
                 }
