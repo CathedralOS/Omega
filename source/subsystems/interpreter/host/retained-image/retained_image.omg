@@ -1,0 +1,355 @@
+/*
+retained_image.omg:
+1:1 Omega port of retained native-artifact inspection, prepared layout admission,
+target-name resolution, and reusable cohort-session agreement validation from:
+`source-rust/subsystems/interpreter/host/retained-image/retained_image.rs`.
+
+Zero `terminates?`.
+*/
+// Canonical Omega native target identifiers.
+public const TARGET_INVALID: u8 = 0u8;
+public const TARGET_LINUX_X86_64: u8 = 1u8;
+public const TARGET_LINUX_ARM64: u8 = 2u8;
+public const TARGET_MACOS_X86_64: u8 = 3u8;
+public const TARGET_MACOS_ARM64: u8 = 4u8;
+public const TARGET_WINDOWS_X86_64: u8 = 5u8;
+public const TARGET_WINDOWS_ARM64: u8 = 6u8;
+
+public data RetainedImageStatus [copy] {
+    case AdmittedOk;
+    case InvalidProvision;
+    case NativeArtifactInspection;
+}
+
+public data PreparedLayoutMetadata [copy] {
+    manifest_identity: [u8; 32];
+    target_code: u8;
+}
+
+public data RetainedArtifactSummary [copy] {
+    manifest_identity: [u8; 32];
+    view_identity: [u8; 32];
+    image_identity: [u8; 32];
+    target_code: u8;
+}
+
+public data CohortHostProfile [copy] {
+    artifact_handle: u64;
+    terminal_psi_handle: u64;
+    target_code: u8;
+    has_provisions: bool;
+    provisions_handle: u64;
+    x86_flags_fingerprint: u64;
+    cpu_features_fingerprint: u64;
+    memory_ordering_fingerprint: u64;
+}
+
+public data CohortEntryRequest [copy] {
+    has_containment: bool;
+    has_explicit_entry: bool;
+    has_provider_proposal: bool;
+    has_private_entry_ram: bool;
+    artifact_handle: u64;
+    entry_terminal_psi_handle: u64;
+    has_target: bool;
+    target_code: u8;
+    has_provisions: bool;
+    provisions_handle: u64;
+    x86_flags_fingerprint: u64;
+    cpu_features_fingerprint: u64;
+    memory_ordering_fingerprint: u64;
+}
+
+public data NativeCodeRegion [copy] {
+    base: u64;
+    length: u64;
+}
+
+machine bytes_match_loop(
+    left: @[u8],
+    right: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= left.length && left.length == right.length
+    terminates by left.length - byte_index
+{
+    match byte_index < left.length {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                false -> false,
+                true -> bytes_match_loop(left, right, byte_index + 1u64)
+            }
+    }
+}
+
+machine ascii_equals(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        false -> false,
+        true -> bytes_match_loop(left, right, 0u64)
+    }
+}
+
+machine digest_equals_loop(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    match byte_index < 32u64 {
+        false -> true,
+        true ->
+            match left[byte_index] == right[byte_index] {
+                false -> false,
+                true -> digest_equals_loop(left, right, byte_index + 1u64)
+            }
+    }
+}
+
+machine digest_is_all_zero_loop(
+    digest: @[u8; 32],
+    byte_index: u64
+) -> bool
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+{
+    match byte_index < 32u64 {
+        false -> true,
+        true ->
+            match digest[byte_index] != 0u8 {
+                true -> false,
+                false -> digest_is_all_zero_loop(digest, byte_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `target::NativeTarget::from_omega_target_name`.
+public machine parse_omega_target_code(
+    target_name: @[u8]
+) -> u8 {
+    let linux_x64: [u8; 12] = [
+        108u8,
+        105u8,
+        110u8,
+        117u8,
+        120u8,
+        95u8,
+        120u8,
+        56u8,
+        54u8,
+        95u8,
+        54u8,
+        52u8
+    ];
+    let linux_arm64: [u8; 11] = [
+        108u8,
+        105u8,
+        110u8,
+        117u8,
+        120u8,
+        95u8,
+        97u8,
+        114u8,
+        109u8,
+        54u8,
+        52u8
+    ];
+    let macos_x64: [u8; 12] = [
+        109u8,
+        97u8,
+        99u8,
+        111u8,
+        115u8,
+        95u8,
+        120u8,
+        56u8,
+        54u8,
+        95u8,
+        54u8,
+        52u8
+    ];
+    let macos_arm64: [u8; 11] = [
+        109u8,
+        97u8,
+        99u8,
+        111u8,
+        115u8,
+        95u8,
+        97u8,
+        114u8,
+        109u8,
+        54u8,
+        52u8
+    ];
+    let win_x64: [u8; 14] = [
+        119u8,
+        105u8,
+        110u8,
+        100u8,
+        111u8,
+        119u8,
+        115u8,
+        95u8,
+        120u8,
+        56u8,
+        54u8,
+        95u8,
+        54u8,
+        52u8
+    ];
+    let win_arm64: [u8; 13] = [
+        119u8,
+        105u8,
+        110u8,
+        100u8,
+        111u8,
+        119u8,
+        115u8,
+        95u8,
+        97u8,
+        114u8,
+        109u8,
+        54u8,
+        52u8
+    ];
+    transition {
+        ascii_equals(target_name, @linux_x64[..]) -> TARGET_LINUX_X86_64,
+        ascii_equals(target_name, @linux_arm64[..]) -> TARGET_LINUX_ARM64,
+        ascii_equals(target_name, @macos_x64[..]) -> TARGET_MACOS_X86_64,
+        ascii_equals(target_name, @macos_arm64[..]) -> TARGET_MACOS_ARM64,
+        ascii_equals(target_name, @win_x64[..]) -> TARGET_WINDOWS_X86_64,
+        ascii_equals(target_name, @win_arm64[..]) -> TARGET_WINDOWS_ARM64,
+        _ -> TARGET_INVALID
+    }
+}
+
+public machine is_valid_target_code(
+    target_code: u8
+) -> bool {
+    target_code >= TARGET_LINUX_X86_64 && target_code <= TARGET_WINDOWS_ARM64
+}
+
+// Mirrors `retained_image.rs::prepare` target validation and artifact target match.
+public machine validate_prepare_request(
+    artifact_target_code: u8,
+    requested_target_name: @[u8]
+) -> RetainedImageStatus {
+    let selected_target: u8 = parse_omega_target_code(requested_target_name);
+    transition {
+        !is_valid_target_code(selected_target) -> RetainedImageStatus::NativeArtifactInspection,
+        artifact_target_code != selected_target -> RetainedImageStatus::InvalidProvision,
+        _ -> RetainedImageStatus::AdmittedOk
+    }
+}
+
+// Mirrors `retained_image.rs::admit_prepared_installation`:
+// - missing execution target -> InvalidProvision
+// - target matches already-validated prepared target -> skips target re-parse, checks manifest identity
+// - target differs -> validates target name first (invalid -> NativeArtifactInspection), else InvalidProvision.
+public machine validate_prepared_installation_admission(
+    has_request_target: bool,
+    request_target_name: @[u8],
+    has_provisions_target: bool,
+    provisions_target_name: @[u8],
+    request_manifest_identity: @[u8; 32],
+    prepared: @PreparedLayoutMetadata
+) -> RetainedImageStatus {
+    transition {
+        !has_request_target && !has_provisions_target -> RetainedImageStatus::InvalidProvision,
+        _ -> {
+            let resolved_target: u8 = match has_request_target {
+                true -> parse_omega_target_code(request_target_name),
+                false -> parse_omega_target_code(provisions_target_name)
+            };
+            transition {
+                !is_valid_target_code(resolved_target) -> RetainedImageStatus::NativeArtifactInspection,
+                resolved_target != prepared.target_code -> RetainedImageStatus::InvalidProvision,
+                !digest_equals_loop(request_manifest_identity, @prepared.manifest_identity, 0u64) -> RetainedImageStatus::InvalidProvision,
+                _ -> RetainedImageStatus::AdmittedOk
+            }
+        }
+    }
+}
+
+// Mirrors `retained_image.rs::inspect`: checks target presence, target validity,
+// manifest identity, view identity, target agreement, and non-zero linked image identity.
+public machine validate_retained_image_inspection(
+    has_request_target: bool,
+    request_target_name: @[u8],
+    has_provisions_target: bool,
+    provisions_target_name: @[u8],
+    request_manifest_identity: @[u8; 32],
+    request_view_identity: @[u8; 32],
+    image: @RetainedArtifactSummary
+) -> RetainedImageStatus {
+    transition {
+        !has_request_target && !has_provisions_target -> RetainedImageStatus::InvalidProvision,
+        _ -> {
+            let resolved_target: u8 = match has_request_target {
+                true -> parse_omega_target_code(request_target_name),
+                false -> parse_omega_target_code(provisions_target_name)
+            };
+            transition {
+                !is_valid_target_code(resolved_target) -> RetainedImageStatus::NativeArtifactInspection,
+                !digest_equals_loop(@image.manifest_identity, request_manifest_identity, 0u64) -> RetainedImageStatus::InvalidProvision,
+                !digest_equals_loop(@image.view_identity, request_view_identity, 0u64) -> RetainedImageStatus::InvalidProvision,
+                image.target_code != resolved_target -> RetainedImageStatus::InvalidProvision,
+                digest_is_all_zero_loop(@image.image_identity, 0u64) -> RetainedImageStatus::NativeArtifactInspection,
+                _ -> RetainedImageStatus::AdmittedOk
+            }
+        }
+    }
+}
+
+// Mirrors `PreparedCohortSession::execute_entry` 9-way cohort agreement check.
+public machine validate_cohort_entry_request(
+    host: @CohortHostProfile,
+    request: @CohortEntryRequest
+) -> RetainedImageStatus {
+    let profile_mismatch: bool = request.has_containment || request.has_explicit_entry || request.artifact_handle != host.artifact_handle || !request.has_target
+        || request.target_code != host.target_code || request.x86_flags_fingerprint != host.x86_flags_fingerprint || request.cpu_features_fingerprint != host.cpu_features_fingerprint
+        || request.memory_ordering_fingerprint != host.memory_ordering_fingerprint || request.has_provisions != host.has_provisions || (request.has_provisions
+        && request.provisions_handle != host.provisions_handle) || request.has_provider_proposal;
+    let entry_mismatch: bool = request.entry_terminal_psi_handle != host.terminal_psi_handle || request.has_private_entry_ram;
+    transition {
+        profile_mismatch || entry_mismatch -> RetainedImageStatus::InvalidProvision,
+        _ -> RetainedImageStatus::AdmittedOk
+    }
+}
+
+machine validate_code_regions_loop(
+    regions: @[NativeCodeRegion],
+    region_index: u64
+) -> bool
+    requires region_index <= regions.length
+    terminates by regions.length - region_index
+{
+    match region_index < regions.length {
+        false -> true,
+        true -> {
+            let region: NativeCodeRegion = regions[region_index];
+            let max_u64: u64 = 18446744073709551615u64;
+            match region.length == 0u64 || region.length > max_u64 - region.base {
+                true -> false,
+                false -> validate_code_regions_loop(regions, region_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors linked-image region metadata check (`TerminalNativeCodeLayoutEnvironment::linked_image`).
+public machine validate_linked_image_regions(
+    image_identity: @[u8; 32],
+    regions: @[NativeCodeRegion]
+) -> RetainedImageStatus {
+    transition {
+        digest_is_all_zero_loop(image_identity, 0u64) -> RetainedImageStatus::NativeArtifactInspection,
+        !validate_code_regions_loop(regions, 0u64) -> RetainedImageStatus::NativeArtifactInspection,
+        _ -> RetainedImageStatus::AdmittedOk
+    }
+}
