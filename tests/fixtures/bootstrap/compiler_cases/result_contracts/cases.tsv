@@ -16,3 +16,6 @@ unknown-identity	refuse	2
 transition-breaks-promise	refuse	1
 non-result-clause	refuse	2
 empty-unsigned-interval	refuse	1
+saved-sum-floor	exit	42
+stale-sum-floor	refuse	2	0	ensures result > base
+stale-copy-ceiling	refuse	2	0	ensures result < limit

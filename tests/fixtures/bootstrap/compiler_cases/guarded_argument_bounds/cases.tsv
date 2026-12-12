@@ -11,3 +11,12 @@ missing-upper-bound	refuse	2
 different-operand	refuse	2
 written-upper-bound	refuse	2
 inclusive-call-bound	refuse	2
+two-byte-scan	exit	42
+reversed-offset	exit	42
+saved-offset	exit	42
+inclusive-offset	refuse	2	0	take(position + 2, end)
+offset-too-far	refuse	2	0	take(position + 3, end)
+strict-offset	refuse	2	0	take(position + 2, end)
+offset-wrong-base	refuse	2	0	take(end + 2, end)
+changed-offset-base	refuse	2	0	take(next, end)
+construction-operators	exit	42

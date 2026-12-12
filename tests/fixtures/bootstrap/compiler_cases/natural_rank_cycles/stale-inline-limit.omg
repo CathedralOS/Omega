@@ -1,0 +1,15 @@
+machine main() -> u8 {
+    step(0, 4)
+    machine step(i: u64, x: u64) -> u8 requires i <= x terminates by x - i {
+        mutable k: u64 = 0;
+        transition i < x && k <= x {
+            true -> {
+                let saved: u64 = (x - k) - 0;
+                k = 1;
+                let next: u64 = saved;
+                match k >= 1 && i < x && i <= next { true -> step(i, next), _ -> 7 }
+            },
+            _ -> 42
+        }
+    }
+}

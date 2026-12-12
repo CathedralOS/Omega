@@ -827,6 +827,53 @@ machine OmegaScalarCompiler::check_call_bounds(
     }
 }
 
+// A later guard can describe an operand evaluated at this statement or
+// one whose value is stable. Otherwise use the local initializer that read
+// the operand, even when arithmetic was nested or copied through aliases.
+machine OmegaScalarCompiler::operand_current(@mutable self, state: i32, before: i32, operand: i32) -> i32 {
+    return ((self.value_states[operand] == state) && (self.value_befores[operand] == before)) ||
+        (self.stable_predicate(state, operand) == 1);
+}
+
+machine OmegaScalarCompiler::operand_initializer(@mutable self, state: i32, before: i32, operand: i32) -> i32 {
+    let read_before: i32 = self.value_befores[operand];
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (self.value_states[operand] == state) && (read_before >= 0) &&
+        (read_before < before) && (read_before < body.statement_count) {
+        true -> statement(self.parser.statements[body.first_statement + read_before])
+        _ -> return -1
+    }
+    machine statement(row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> return row.item_index
+            _ -> return -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::operand_floor_at_read(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    operand: i32, minimum: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.interval_literal(operand) >= minimum {
+        true -> return 1
+        _ -> check()
+    }
+    machine check() {
+        transition self.operand_current(state, before, operand) {
+            1 -> return self.prove_bound(source, state, before, operand, minimum, -1, guard, truth)
+            _ -> saved(self.operand_initializer(state, before, operand))
+        }
+    }
+    machine saved(slot: i32) {
+        transition slot >= 0 {
+            true -> return self.prove_bound(source, state, self.local_befores[slot], operand, minimum, -1,
+                self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot])
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> return 1

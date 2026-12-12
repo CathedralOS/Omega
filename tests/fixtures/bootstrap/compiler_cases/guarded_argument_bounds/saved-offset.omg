@@ -1,0 +1,14 @@
+machine take(index: u64, end: u64) -> u8 requires index < end { 42 }
+
+machine run(position: u64, end: u64) -> u8
+    requires position <= 60, end <= 64
+{
+    let after: u64 = position + 3;
+    let next: u64 = position + 2;
+    transition after <= end {
+        true -> take(next, end),
+        _ -> 7
+    }
+}
+
+machine main() -> u8 { run(2, 5) }

@@ -24,3 +24,11 @@ stale-nested-increment	refuse	2	0	step(next)
 stale-limit	refuse	2	0	step(i, next)
 helper-descent	exit	42
 helper-restores-fuel	refuse	2	0	walk(left + 1)
+stale-inline-divisor	refuse	2	0	step(next)
+stale-inline-shift	refuse	2	0	step(next)
+stale-inline-decrement	refuse	2	0	step(next)
+stale-chained-divisor	refuse	2	0	step(saved - 0)
+saved-chained-divisor	exit	42
+stale-inline-increment	refuse	2	0	step(next)
+saved-inline-increment	exit	42
+stale-inline-limit	refuse	2	0	step(i, next)

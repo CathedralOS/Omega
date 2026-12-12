@@ -406,7 +406,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                     (self.slice_length_operand(other, slice) == 1) &&
                     ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1))) ||
                     (self.guard_sum_at_length(index, slice, subject, other, strength, strict, scope, scope_truth, depth, use_active, stable_only) == 1) ||
-                    (self.guard_offset_at_length(index, slice, subject, other, strength, strict) == 1) ||
+                    ((self.slice_length_operand(other, slice) == 1) &&
+                        (self.guard_offset_order(index, subject, strict - strength) == 1)) ||
                     ((depth > 0) &&
                         ((self.same_unsigned_value(subject, index) == 1) || (self.same_scalar_place(subject, index) == 1)) &&
                         (self.transitive_guard_ordered(other, slice, 8, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
@@ -435,13 +436,14 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             OmegaGuardGoal::DiffRankStrict{state, next_limit, next_current, caller_limit_kind, caller_limit, current} ->
                 return self.guard_diff_rank_strict(state, next_limit, next_current, caller_limit_kind, caller_limit, current, subject, other, strict)
             OmegaGuardGoal::ValueOrder{state, left, right, strictness} ->
-                return (strict >= strictness) &&
-                    (self.stable_predicate(state, left) == 1) &&
+                return (self.stable_predicate(state, left) == 1) &&
                     (self.stable_predicate(state, right) == 1) &&
                     (self.stable_predicate(state, subject) == 1) &&
                     (self.stable_predicate(state, other) == 1) &&
-                    ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1)) &&
-                    ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1))
+                    ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1)) &&
+                    (((strict >= strictness) &&
+                        ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1))) ||
+                     (self.guard_offset_order(left, subject, strict - strictness) == 1))
             OmegaGuardGoal::SignedI64Bound{root, offset, is_upper, low, high} ->
                 return (self.cell_types[49152 + subject] == 65) && (self.cell_types[49152 + other] == 65) &&
                     (((is_upper == 1) && (self.guard_place(subject, root, offset) == 1) &&
@@ -1974,31 +1976,33 @@ machine OmegaScalarCompiler::match_diff_offset(
     }
 }
 
-// A guarded offset `base + m <=/< slice.length` entails
-// `base + k <=/< slice.length` (or bare `base` when k = 0) whenever
-// `m >= gap` and `k <= m - gap` for `gap = (strength == 1) && (strict == 0)`.
-machine OmegaScalarCompiler::guard_offset_at_length(
-    @mutable self, index: i32, slice: i32, subject: i32, other: i32, strength: i32, strict: i32
+// With a common upper endpoint, a checked guard on base + m proves a
+// bound on base + k when k <= m + guard_strict - required_strict.
+// A copied sum can be decomposed only if its addends are still stable.
+machine OmegaScalarCompiler::guard_offset_order(
+    @mutable self, index: i32, subject: i32, slack: i32
 ) -> i32 {
-    transition self.slice_length_operand(other, slice) {
-        1 -> subject_sum(self.immutable_value_source(subject), strict - strength)
+    let origin: i32 = self.immutable_value_source(subject);
+    transition (omega_unsigned_width(self.cell_types[49152 + origin]) > 0) &&
+        ((origin == subject) || (self.stable_predicate(self.value_states[subject], origin) == 1)) {
+        true -> subject_sum(origin)
         _ -> return 0
     }
-    machine subject_sum(sub: i32, slack: i32) {
+    machine subject_sum(sub: i32) {
         transition self.value_kinds[sub] {
-            OmegaCheckedValueKind::ExactAddition -> subject_addends(self.parser.binary_expressions[self.value_payloads[sub]], slack)
-            OmegaCheckedValueKind::ExactWordArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], slack)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], slack)
+            OmegaCheckedValueKind::ExactAddition -> subject_addends(self.parser.binary_expressions[self.value_payloads[sub]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
             _ -> return 0
         }
     }
-    machine subject_word(row: OmegaBinaryExpressionSyntax, slack: i32) {
+    machine subject_word(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
-            OmegaBinaryOperatorKind::Add -> subject_addends(row, slack)
+            OmegaBinaryOperatorKind::Add -> subject_addends(row)
             _ -> return 0
         }
     }
-    machine subject_addends(row: OmegaBinaryExpressionSyntax, slack: i32) {
+    machine subject_addends(row: OmegaBinaryExpressionSyntax) {
         return (self.match_offset_pair(index, row.left, row.right, slack) == 1) ||
             (self.match_offset_pair(index, row.right, row.left, slack) == 1);
     }
@@ -2013,6 +2017,12 @@ machine OmegaScalarCompiler::match_offset_pair(
         _ -> return 0
     }
     machine index_check(idx: i32, limit: i32) {
+        transition (idx == index) || (self.stable_predicate(self.value_states[index], idx) == 1) {
+            true -> match_base(idx, limit)
+            _ -> return 0
+        }
+    }
+    machine match_base(idx: i32, limit: i32) {
         transition self.same_unsigned_value(idx, sub_base) {
             1 -> return 1
             _ -> index_sum(idx, limit)
