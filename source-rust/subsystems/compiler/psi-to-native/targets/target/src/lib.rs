@@ -22,14 +22,12 @@ program-entry slot declarations. `target_semantics.rs` closes symbolic target
 observations such as the UEFI entry-stack guarantee, `x86_features.rs` binds
 feature requirements and differential receipts to exact profiles, and
 `elf_loader.rs`, `foreign_locator.rs`, and `component_locator.rs` normalize
-loader and import coordinates with length-framed compatibility fingerprints
-from `compatibility_fingerprint.rs`.
+loader and import coordinates. Import identities use the full BLAKE3 digest.
 */
 
 pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
 
-pub mod compatibility_fingerprint;
 mod component_locator;
 mod elf_loader;
 pub mod entry_contract;

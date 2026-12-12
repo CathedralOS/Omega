@@ -1,12 +1,10 @@
 // Validate and seal evaluated foreign binding locators (`NormalizedForeignLocator`)
-// against their exact selected `TargetProfile`, computing both length-framed FNV-1a
-// compatibility fingerprints and domain-separated BLAKE3 identity digests.
+// against their exact selected `TargetProfile`, computing domain-separated BLAKE3 identity digests.
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/targets/target/src/foreign_locator.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
 use {wire}/digest_encoder.omg as dde;
 use target_profile.omg as tp;
-use compatibility_fingerprint.omg as cf;
 use aarch64_features.omg as af;
 
 // ForeignLocatorCandidate tags (1..=5 matching wire/hash tags).
@@ -42,7 +40,6 @@ public data NormalizedForeignLocator [copy] {
     kind: u8;
     target: u8;
     ordinal: u16;
-    non_authoritative_compatibility_fingerprint: u64;
     identity_digest: [u8; 32];
 }
 
@@ -214,7 +211,6 @@ machine err_locator(
         kind: kind,
         target: target,
         ordinal: 0u16,
-        non_authoritative_compatibility_fingerprint: 0u64,
         identity_digest: |af|::digest32_zero()
     }
 }
@@ -257,13 +253,6 @@ public machine normalize_pe_by_name(
                                         true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_EXPORT, exp_nul, FOREIGN_LOC_PE_BY_NAME, target),
                                         _ -> {
                                             let tname: @[u8] = |tp|::profile_target_name(target);
-                                            mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
-                                            |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
-                                            |cf|::cf_bytes(@mutable hash, tname);
-                                            |cf|::cf_byte(@mutable hash, 1u8);
-                                            |cf|::cf_bytes(@mutable hash, library);
-                                            |cf|::cf_bytes(@mutable hash, export_name);
-                                            let fp: u64 = |cf|::cf_finish(hash);
 
                                             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
                                             |dde|::dde_init(enc, @domain[..]);
@@ -280,7 +269,6 @@ public machine normalize_pe_by_name(
                                                 kind: FOREIGN_LOC_PE_BY_NAME,
                                                 target: target,
                                                 ordinal: 0u16,
-                                                non_authoritative_compatibility_fingerprint: fp,
                                                 identity_digest: dig
                                             }
                                         }
@@ -316,13 +304,6 @@ public machine normalize_pe_by_ordinal(
                                 _ -> {
                                     let tname: @[u8] = |tp|::profile_target_name(target);
                                     let ord_bytes: [u8; 2] = |cb|::u16_to_le_bytes(ordinal);
-                                    mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
-                                    |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
-                                    |cf|::cf_bytes(@mutable hash, tname);
-                                    |cf|::cf_byte(@mutable hash, 2u8);
-                                    |cf|::cf_bytes(@mutable hash, library);
-                                    |cf|::cf_bytes(@mutable hash, @ord_bytes[..]);
-                                    let fp: u64 = |cf|::cf_finish(hash);
 
                                     let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
                                     |dde|::dde_init(enc, @domain[..]);
@@ -339,7 +320,6 @@ public machine normalize_pe_by_ordinal(
                                         kind: FOREIGN_LOC_PE_BY_ORDINAL,
                                         target: target,
                                         ordinal: ordinal,
-                                        non_authoritative_compatibility_fingerprint: fp,
                                         identity_digest: dig
                                     }
                                 }
@@ -391,14 +371,6 @@ public machine normalize_elf_versioned(
                                                             ),
                                                         _ -> {
                                                             let tname: @[u8] = |tp|::profile_target_name(target);
-                                                            mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
-                                                            |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
-                                                            |cf|::cf_bytes(@mutable hash, tname);
-                                                            |cf|::cf_byte(@mutable hash, 3u8);
-                                                            |cf|::cf_bytes(@mutable hash, object);
-                                                            |cf|::cf_bytes(@mutable hash, symbol);
-                                                            |cf|::cf_bytes(@mutable hash, version);
-                                                            let fp: u64 = |cf|::cf_finish(hash);
 
                                                             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
                                                             |dde|::dde_init(enc, @domain[..]);
@@ -416,7 +388,6 @@ public machine normalize_elf_versioned(
                                                                 kind: FOREIGN_LOC_ELF_VERSIONED,
                                                                 target: target,
                                                                 ordinal: 0u16,
-                                                                non_authoritative_compatibility_fingerprint: fp,
                                                                 identity_digest: dig
                                                             }
                                                         }
@@ -459,13 +430,6 @@ public machine normalize_macho_dylib_symbol(
                                         true -> err_locator(FOREIGN_LOC_ERR_FORBIDDEN_NUL, COORD_SYMBOL, sym_nul, FOREIGN_LOC_MACHO_DYLIB_SYMBOL, target),
                                         _ -> {
                                             let tname: @[u8] = |tp|::profile_target_name(target);
-                                            mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
-                                            |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
-                                            |cf|::cf_bytes(@mutable hash, tname);
-                                            |cf|::cf_byte(@mutable hash, 4u8);
-                                            |cf|::cf_bytes(@mutable hash, install_name);
-                                            |cf|::cf_bytes(@mutable hash, symbol);
-                                            let fp: u64 = |cf|::cf_finish(hash);
 
                                             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
                                             |dde|::dde_init(enc, @domain[..]);
@@ -482,7 +446,6 @@ public machine normalize_macho_dylib_symbol(
                                                 kind: FOREIGN_LOC_MACHO_DYLIB_SYMBOL,
                                                 target: target,
                                                 ordinal: 0u16,
-                                                non_authoritative_compatibility_fingerprint: fp,
                                                 identity_digest: dig
                                             }
                                         }
@@ -527,13 +490,6 @@ public machine normalize_wasm_import(
                                                         true -> err_locator(FOREIGN_LOC_ERR_INVALID_UTF8, COORD_NAME, 0u64, FOREIGN_LOC_WASM_IMPORT, target),
                                                         _ -> {
                                                             let tname: @[u8] = |tp|::profile_target_name(target);
-                                                            mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
-                                                            |cf|::cf_bytes(@mutable hash, "omega.foreign-locator.v1");
-                                                            |cf|::cf_bytes(@mutable hash, tname);
-                                                            |cf|::cf_byte(@mutable hash, 5u8);
-                                                            |cf|::cf_bytes(@mutable hash, module_name);
-                                                            |cf|::cf_bytes(@mutable hash, import_name);
-                                                            let fp: u64 = |cf|::cf_finish(hash);
 
                                                             let domain: [u8; 32] = "omega.foreign-locator.blake3.v1\0";
                                                             |dde|::dde_init(enc, @domain[..]);
@@ -550,7 +506,6 @@ public machine normalize_wasm_import(
                                                                 kind: FOREIGN_LOC_WASM_IMPORT,
                                                                 target: target,
                                                                 ordinal: 0u16,
-                                                                non_authoritative_compatibility_fingerprint: fp,
                                                                 identity_digest: dig
                                                             }
                                                         }

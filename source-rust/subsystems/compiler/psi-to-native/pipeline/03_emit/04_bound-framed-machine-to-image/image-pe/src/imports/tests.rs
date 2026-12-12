@@ -333,10 +333,7 @@ fn image_with_normalized_import(
     let mut image =
         FinalImage::with_capacity(target, Default::default(), Handle::invalid(), 1, 1, 0);
     let symbol = image.symbol_table.symbols.insert(FinalImageSymbol {
-        name: format!(
-            "__omega_foreign_import_{:016x}",
-            locator.non_authoritative_compatibility_fingerprint()
-        ),
+        name: format!("__omega_foreign_import_{:x}", locator.identity_digest()),
         kind: native_object::SymbolKind::Import,
         ..FinalImageSymbol::default()
     });

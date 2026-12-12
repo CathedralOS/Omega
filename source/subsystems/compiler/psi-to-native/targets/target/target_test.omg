@@ -727,10 +727,45 @@ machine test_foreign_locator(
     satisfies TargetTests::run
     crashes? Trap
 {
-    // Exact Rust golden FNV-1a vector: PeByName("kernel32.dll", "WriteFile") on WindowsX64.
+    // Windows PE by-name imports bind their physical coordinates.
     let pe: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "kernel32.dll", "WriteFile");
     require_true(pe.error == |fl|::FOREIGN_LOC_OK);
-    require_true(pe.non_authoritative_compatibility_fingerprint == 0xd6c345dcfd2cfba0u64);
+    let zero_digest: [u8; 32] = |af|::digest32_zero();
+    let expected_pe: [u8; 32] = [
+        49u8,
+        57u8,
+        42u8,
+        95u8,
+        78u8,
+        151u8,
+        27u8,
+        85u8,
+        219u8,
+        61u8,
+        255u8,
+        84u8,
+        28u8,
+        237u8,
+        217u8,
+        99u8,
+        179u8,
+        15u8,
+        77u8,
+        153u8,
+        26u8,
+        67u8,
+        29u8,
+        248u8,
+        105u8,
+        214u8,
+        172u8,
+        207u8,
+        95u8,
+        75u8,
+        83u8,
+        0u8
+    ];
+    require_true(|af|::digest32_eq(@pe.identity_digest, @expected_pe));
 
     // UEFI is COFF but does NOT import through PE.
     let pe_uefi: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64, "kernel32.dll", "WriteFile");
@@ -744,7 +779,7 @@ machine test_foreign_locator(
 
     // ELF versioned works on Linux x64/arm64 and rejects empty/NUL coordinates.
     let elf_ok: |fl|::NormalizedForeignLocator = |fl|::normalize_elf_versioned(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, "libc.so.6", "memcpy", "GLIBC_2.14");
-    require_true(elf_ok.error == |fl|::FOREIGN_LOC_OK && elf_ok.non_authoritative_compatibility_fingerprint != 0u64);
+    require_true(elf_ok.error == |fl|::FOREIGN_LOC_OK && !|af|::digest32_eq(@elf_ok.identity_digest, @zero_digest));
     let elf_empty: |fl|::NormalizedForeignLocator = |fl|::normalize_elf_versioned(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, "libc.so.6", "", "GLIBC_2.14");
     require_true(elf_empty.error == |fl|::FOREIGN_LOC_ERR_EMPTY_COORDINATE && elf_empty.coordinate == |fl|::COORD_SYMBOL);
 
@@ -831,7 +866,6 @@ machine test_component_locator(
     require_true(loc_x64.error == |cl|::COMP_LOC_OK && loc_arm.error == |cl|::COMP_LOC_OK);
     require_true(loc_uefi.error == |cl|::COMP_LOC_ERR_UNSUPPORTED_TARGET);
     require_true(!|af|::digest32_eq(@loc_x64.identity_digest, @loc_arm.identity_digest));
-    require_true(|cl|::component_locator_compatibility_fingerprint(@loc_x64) != 0u64);
 
     // Zero commitment rejects.
     let zero_loc: |cl|::NormalizedComponentLocator = |cl|::component_locator_new(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, |af|::digest32_zero(), slot);

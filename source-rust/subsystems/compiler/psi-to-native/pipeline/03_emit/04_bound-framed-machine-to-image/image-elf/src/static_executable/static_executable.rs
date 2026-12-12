@@ -49,12 +49,12 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
             ),
             ElfImportLocator::Versioned {
                 target_profile,
-                compatibility_report_identity,
+                locator_digest,
                 object,
                 symbol,
                 version,
             } => format!(
-                "versioned ELF foreign locator report 0x{compatibility_report_identity:016x} for target `{}` reached final emission with object {}, symbol {}, version {}, and {} exact relocation site(s); runnable dynamic ELF emission remains fail-closed before image mutation because no target-owned ELF loader plan carries the exact PT_INTERP bytes",
+                "versioned ELF foreign locator digest 0x{locator_digest:x} for target `{}` reached final emission with object {}, symbol {}, version {}, and {} exact relocation site(s); runnable dynamic ELF emission remains fail-closed before image mutation because no target-owned ELF loader plan carries the exact PT_INTERP bytes",
                 target_profile.target_name(),
                 hex_bytes(object),
                 hex_bytes(symbol),

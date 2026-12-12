@@ -110,10 +110,7 @@ fn normalized_versioned_image(
     let mut image = crate::image_elf::test_support::relocation_image(image_target, 20);
     crate::image_elf::test_support::import_with_text_relocations(
         &mut image,
-        &format!(
-            "__omega_foreign_import_{:016x}",
-            locator.non_authoritative_compatibility_fingerprint()
-        ),
+        &format!("__omega_foreign_import_{:x}", locator.identity_digest()),
         FinalImageImportPlan::Normalized((locator.clone()).into()),
         &[3, 15],
     );
@@ -139,7 +136,7 @@ fn normalized_versioned_request_retains_raw_coordinates_profile_identity_and_sit
         requests[0].locator,
         ElfImportLocator::Versioned {
             target_profile: TargetProfile::LinuxX64,
-            compatibility_report_identity: locator.non_authoritative_compatibility_fingerprint(),
+            locator_digest: target::NormalizedImportLocatorRef::Foreign(&locator).identity_digest(),
             object: object.to_vec(),
             symbol: symbol.to_vec(),
             version: version.to_vec(),

@@ -96,34 +96,23 @@ pub fn private_function_symbol_name(identity: MachineFunctionIdentity) -> Option
 }
 
 pub fn normalized_foreign_import_symbol_name(locator: &NormalizedForeignLocator) -> String {
-    const PREFIX: &[u8; 23] = b"__omega_foreign_import_";
-    let mut symbol_name_bytes = [0u8; 39];
-    symbol_name_bytes[..23].copy_from_slice(PREFIX);
-    let fingerprint = locator.non_authoritative_compatibility_fingerprint();
-    for fingerprint_byte_index in 0..8 {
-        let byte = (fingerprint >> ((7 - fingerprint_byte_index) * 8)) as u8;
-        symbol_name_bytes[23 + fingerprint_byte_index * 2] = HEX[(byte >> 4) as usize];
-        symbol_name_bytes[23 + fingerprint_byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
-    }
-    String::from_utf8(symbol_name_bytes.to_vec()).expect("ASCII hex symbol name")
+    normalized_import_symbol_name(target::NormalizedImportLocatorRef::Foreign(locator))
 }
 
 pub fn normalized_import_symbol_name(locator: target::NormalizedImportLocatorRef<'_>) -> String {
-    match locator {
-        target::NormalizedImportLocatorRef::Foreign(locator) => {
-            normalized_foreign_import_symbol_name(locator)
-        }
-        target::NormalizedImportLocatorRef::Component(locator) => {
-            const PREFIX: &[u8; 25] = b"__omega_component_import_";
-            let mut symbol_name_bytes = [0u8; 89];
-            symbol_name_bytes[..25].copy_from_slice(PREFIX);
-            for (digest_byte_index, &byte) in locator.identity_digest().iter().enumerate() {
-                symbol_name_bytes[25 + digest_byte_index * 2] = HEX[(byte >> 4) as usize];
-                symbol_name_bytes[25 + digest_byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
-            }
-            String::from_utf8(symbol_name_bytes.to_vec()).expect("ASCII hex symbol name")
-        }
+    let prefix: &[u8] = match locator {
+        target::NormalizedImportLocatorRef::Foreign(_) => b"__omega_foreign_import_",
+        target::NormalizedImportLocatorRef::Component(_) => b"__omega_component_import_",
+    };
+    let digest = locator.identity_digest().as_bytes();
+    let total_length = prefix.len() + 64;
+    let mut symbol_name_bytes = [0u8; 89];
+    symbol_name_bytes[..prefix.len()].copy_from_slice(prefix);
+    for (digest_byte_index, &byte) in digest.iter().enumerate() {
+        symbol_name_bytes[prefix.len() + digest_byte_index * 2] = HEX[(byte >> 4) as usize];
+        symbol_name_bytes[prefix.len() + digest_byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
     }
+    String::from_utf8(symbol_name_bytes[..total_length].to_vec()).expect("ASCII hex symbol name")
 }
 
 pub fn object_symbol_name(object: &ObjectPlan, symbol: ObjectSymbolHandle) -> &str {
