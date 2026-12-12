@@ -397,6 +397,52 @@ fn resident_refill_with_an_empty_case_cannot_reintroduce_a_guarded_claim() {
 }
 
 #[test]
+fn return_claim_masks_reset_and_cover_word_boundaries() {
+    use terminal_psi::{StructuralPathSegment as Path, StructuralResultClaimBinding as Binding};
+    for count in [64, 65] {
+        let mut catalogue = (1..count)
+            .map(|case| vec![Path::Case(id(case))])
+            .collect::<Vec<_>>();
+        let required = vec![Path::FixedIndex(0)];
+        catalogue.push(required.clone());
+        let optional = Binding {
+            claim: id(1),
+            path: catalogue[0].clone(),
+        };
+        let mandatory = Binding {
+            claim: id(2),
+            path: required.clone(),
+        };
+        let duplicate = Binding {
+            claim: id(3),
+            path: required,
+        };
+        let both = [optional.clone(), mandatory.clone()];
+        let repeated = [mandatory.clone(), duplicate];
+        for _ in 0..2 {
+            assert!(crate::result_claim_paths_match_returns(
+                &catalogue,
+                [both.as_slice(), std::slice::from_ref(&mandatory)]
+            ));
+            assert!(!crate::result_claim_paths_match_returns(
+                &catalogue,
+                [both.as_slice(), std::slice::from_ref(&optional)]
+            ));
+            assert!(!crate::result_claim_paths_match_returns(
+                &catalogue,
+                [repeated.as_slice()]
+            ));
+            catalogue.reverse();
+        }
+        catalogue.push(catalogue[0].clone());
+        assert!(!crate::result_claim_paths_match_returns(
+            &catalogue,
+            [both.as_slice()]
+        ));
+    }
+}
+
+#[test]
 fn affine_parents_retain_exact_linear_siblings_and_active_case_claims() {
     let mut types = transfer_only_types(false);
     types[2].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
