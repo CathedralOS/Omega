@@ -209,16 +209,21 @@ impl Prover<'_> {
                 }
             }
         }
+        if indices.is_empty() {
+            return None;
+        }
         // Use the recorded fact order for stable conjunction and proof evidence types.
-        indices.sort_unstable();
-        let clauses: Vec<_> = indices
-            .iter()
-            .map(|&i| self.facts[i].proposition().clone())
-            .collect();
-        let premise = match clauses.as_slice() {
-            [] => return None,
-            [one] => one.clone(),
-            _ => Proposition::Conjunction(clauses),
+        if indices.len() > 1 && !indices.is_sorted() {
+            indices.sort_unstable();
+        }
+        let premise = match indices.as_slice() {
+            [one] => self.facts[*one].proposition().clone(),
+            _ => Proposition::Conjunction(
+                indices
+                    .iter()
+                    .map(|&i| self.facts[i].proposition().clone())
+                    .collect(),
+            ),
         };
         let implication = self.closed(Proposition::Implication {
             premise: Box::new(premise.clone()),
@@ -1500,7 +1505,9 @@ impl Prover<'_> {
                 _ => {}
             }
         }
-        definition_axioms.sort_unstable();
+        if definition_axioms.len() > 1 && !definition_axioms.is_sorted() {
+            definition_axioms.sort_unstable();
+        }
         let literal_axioms = vec![None; definition_axioms.len()];
         let witness = IntegerAffineWitness {
             root: target.clone(),

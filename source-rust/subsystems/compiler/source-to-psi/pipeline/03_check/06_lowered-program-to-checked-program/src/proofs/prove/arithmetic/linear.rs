@@ -1508,8 +1508,12 @@ impl Prover<'_> {
             }
             equalities.push(prop.clone());
         }
-        equality_value_ids.sort_unstable();
-        equality_value_ids.dedup();
+        if equality_value_ids.len() > 1 {
+            if !equality_value_ids.is_sorted() {
+                equality_value_ids.sort_unstable();
+            }
+            equality_value_ids.dedup();
+        }
         let has_equalities = !equalities.is_empty();
         let checked_equalities = has_equalities
             .then(|| OwnedCheckedValueEquations::check(self.context, equalities).ok())

@@ -1567,7 +1567,9 @@ impl<'a> Prover<'a> {
             }
         }
         candidates.truncate(INTERVAL_CANDIDATES);
-        candidates.sort_by(|a, b| integer.compare(*a, *b).unwrap_or(Ordering::Equal));
+        if candidates.len() > 1 {
+            candidates.sort_by(|a, b| integer.compare(*a, *b).unwrap_or(Ordering::Equal));
+        }
         let models = if candidates.is_empty() || !self.assumptions.local.is_empty() {
             [None, None]
         } else {

@@ -489,9 +489,20 @@ public machine compute_integer_seeds(
     requires var_count <= intervals.length
     requires cons_count <= constraints.length
 {
-    init_intervals(0u64, var_count, var_bits, intervals);
-    apply_literal_constraints(0u64, cons_count, var_count, constraints, intervals);
-    tighten_exclusions_loop(0u64, var_count, cons_count, constraints, intervals);
-    relax_var_orders_rounds(4u64, cons_count, var_count, constraints, intervals);
-    emit_seeds_loop(0u64, var_count, 0u64, cons_count, is_defined, constraints, intervals, out_seeds)
+    match var_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            init_intervals(0u64, var_count, var_bits, intervals);
+            match cons_count > 0u64 {
+                true -> {
+                    apply_literal_constraints(0u64, cons_count, var_count, constraints, intervals);
+                    tighten_exclusions_loop(0u64, var_count, cons_count, constraints, intervals);
+                    relax_var_orders_rounds(4u64, cons_count, var_count, constraints, intervals);
+                },
+                false -> {
+                }
+            };
+            emit_seeds_loop(0u64, var_count, 0u64, cons_count, is_defined, constraints, intervals, out_seeds)
+        }
+    }
 }
