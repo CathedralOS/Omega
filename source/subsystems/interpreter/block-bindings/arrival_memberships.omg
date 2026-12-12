@@ -106,7 +106,8 @@ machine min_u64(
     }
 }
 
-// Mirrors `present_arrival_memberships` binary search over canonical qualification changes.
+// Mirrors `present_arrival_memberships` binary search over canonical qualification changes,
+// with O(1) empty/range rejection and first-entry fast path.
 public machine present_arrival_memberships(
     catalog: ChangeCatalog,
     machine_id: u64,
@@ -120,21 +121,44 @@ public machine present_arrival_memberships(
 ) -> ArrivalMembershipResult
     requires catalog.len <= 8u64
 {
-    let raw_at: u64 = partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, 0u64, catalog.len);
-    let at: u64 = min_u64(raw_at, 8u64);
-    transition (at >= catalog.len || at >= 8u64) {
+    transition (catalog.len == 0u64) {
         true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
         false -> {
-            let row: QualificationChangeRow = catalog.rows[at];
-            transition (!key_eq(row, machine_id, edge_id, arg_ordinal)) {
+            let first_row: QualificationChangeRow = catalog.rows[0u64];
+            let first_eq: bool = key_eq(first_row, machine_id, edge_id, arg_ordinal);
+            let before_first: bool = !first_eq && !key_less(first_row, machine_id, edge_id, arg_ordinal);
+            transition (before_first) {
                 true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
                 false -> {
-                    let next_idx: u64 = at + 1u64;
-                    let has_dup: bool = check_duplicate_key(catalog, next_idx, machine_id, edge_id, arg_ordinal);
-                    let invalid: bool = has_dup || row.source_place != arg_place || row.dest_place != param_place || arg_path_len != 0u64;
-                    transition (invalid) {
-                        true -> ArrivalMembershipResult { ok: false, cast_applied: false, membership_mask: 0u64 },
-                        false -> ArrivalMembershipResult { ok: true, cast_applied: true, membership_mask: param_mask }
+                    let last_row: QualificationChangeRow = catalog.rows[catalog.len - 1u64];
+                    let after_last: bool = key_less(last_row, machine_id, edge_id, arg_ordinal);
+                    transition (after_last) {
+                        true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
+                        false -> {
+                            let raw_at: u64 = match first_eq {
+                                true -> 0u64,
+                                false -> partition_point_changes(catalog, machine_id, edge_id, arg_ordinal, 0u64, catalog.len)
+                            };
+                            let at: u64 = min_u64(raw_at, 8u64);
+                            transition (at >= catalog.len || at >= 8u64) {
+                                true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
+                                false -> {
+                                    let row: QualificationChangeRow = catalog.rows[at];
+                                    transition (!key_eq(row, machine_id, edge_id, arg_ordinal)) {
+                                        true -> ArrivalMembershipResult { ok: true, cast_applied: false, membership_mask: value_mask },
+                                        false -> {
+                                            let next_idx: u64 = at + 1u64;
+                                            let has_dup: bool = check_duplicate_key(catalog, next_idx, machine_id, edge_id, arg_ordinal);
+                                            let invalid: bool = has_dup || row.source_place != arg_place || row.dest_place != param_place || arg_path_len != 0u64;
+                                            transition (invalid) {
+                                                true -> ArrivalMembershipResult { ok: false, cast_applied: false, membership_mask: 0u64 },
+                                                false -> ArrivalMembershipResult { ok: true, cast_applied: true, membership_mask: param_mask }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

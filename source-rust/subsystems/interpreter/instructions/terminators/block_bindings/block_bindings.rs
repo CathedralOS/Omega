@@ -547,12 +547,37 @@ impl TerminalExecution<'_> {
         mut value: TerminalStructuralValue,
     ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
         let changes = &self.program.catalogs.types.structural_qualification_changes;
+        let Some(first_change) = changes.first() else {
+            return Ok(value);
+        };
         let key = (self.current_machine, edge, parameter.position);
+        let first_key = (
+            first_change.machine,
+            first_change.edge,
+            first_change.argument_ordinal,
+        );
+        if key < first_key {
+            return Ok(value);
+        }
+        let last_change = &changes[changes.len() - 1];
+        let last_key = (
+            last_change.machine,
+            last_change.edge,
+            last_change.argument_ordinal,
+        );
+        if key > last_key {
+            return Ok(value);
+        }
         // The canonical catalog is sorted and unique by this exact key.
         // Reuse it directly for each captured descriptor, without a new
         // index or a repeated walk over every cast in the program.
-        let at = changes
-            .partition_point(|change| (change.machine, change.edge, change.argument_ordinal) < key);
+        let at = if key == first_key {
+            0
+        } else {
+            changes.partition_point(|change| {
+                (change.machine, change.edge, change.argument_ordinal) < key
+            })
+        };
         if let Some(change) = changes
             .get(at)
             .filter(|change| (change.machine, change.edge, change.argument_ordinal) == key)
