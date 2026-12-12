@@ -16,6 +16,7 @@ public const VERIFY_BYTES_OK: u8 = 0u8;
 public const VERIFY_BYTES_ERR_LENGTH: u8 = 1u8;
 public const VERIFY_BYTES_ERR_MISMATCH: u8 = 2u8;
 public const VERIFY_BYTES_ERR_INVALID_SPAN: u8 = 3u8;
+public const VERIFY_BYTES_ERR_PADDING: u8 = 4u8;
 
 public data RelativeBranchError [copy] {
     kind: u8;
@@ -30,11 +31,13 @@ public data CheckedBranchSpan [copy] {
 }
 
 public data CheckedFunctionBranchesSummary [copy] {
-    function_length: u64;
+    body_length: u64;
     rows_start: u64;
     rows_len: u64;
     bytes_start: u64;
     bytes_len: u64;
+    // Start offset within the function's byte slice where canonical alignment padding begins.
+    padding_start: u64;
 }
 
 public data InstalledFunctionBranches [copy] {
@@ -174,16 +177,39 @@ public machine checked_branches_contains(
     }
 }
 
-// Mirrors `CheckedFunctionBranches::verify_bytes`.
+// Mirrors `CheckedFunctionBranches::verify_bytes`:
+// splits `actual` at `body_length`, requires an exact alignment padding suffix
+// matching `expected_pool[padding_start..]`, and keeps branch reads inside `body`.
 public machine checked_branches_verify_bytes(
-    function_length: u64,
+    body_length: u64,
     rows: @[CheckedBranchSpan],
     expected_pool: @[u8],
+    padding_start: u64,
     actual: @[u8]
 ) -> u8 {
-    transition actual.length != function_length {
-        true -> VERIFY_BYTES_ERR_LENGTH,
-        _ -> check_rows(rows, expected_pool, actual, 0u64)
+    transition padding_start <= expected_pool.length {
+        false -> VERIFY_BYTES_ERR_INVALID_SPAN,
+        true -> {
+            transition actual.length < body_length {
+                true -> VERIFY_BYTES_ERR_LENGTH,
+                _ -> {
+                    let expected_padding_len: u64 = expected_pool.length - padding_start;
+                    let actual_padding_len: u64 = actual.length - body_length;
+                    transition actual_padding_len == expected_padding_len {
+                        false -> VERIFY_BYTES_ERR_PADDING,
+                        true -> {
+                            transition bytes_match(expected_pool, padding_start, actual, body_length, expected_padding_len, 0u64) {
+                                false -> VERIFY_BYTES_ERR_PADDING,
+                                true -> {
+                                    let body_slice: @[u8] = actual[0u64..body_length];
+                                    check_rows(rows, expected_pool, body_slice, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine bytes_match(
@@ -192,19 +218,19 @@ public machine checked_branches_verify_bytes(
         actual_buf: @[u8],
         act_start: u64,
         len: u64,
-        k: u64
+        byte_index: u64
     ) -> bool
         requires exp_start <= expected.length
         requires len <= expected.length - exp_start
         requires act_start <= actual_buf.length
         requires len <= actual_buf.length - act_start
-        requires k <= len
-        terminates by len - k
+        requires byte_index <= len
+        terminates by len - byte_index
     {
-        transition k < len {
+        transition byte_index < len {
             true -> {
-                transition expected[exp_start + k] == actual_buf[act_start + k] {
-                    true -> bytes_match(expected, exp_start, actual_buf, act_start, len, k + 1u64),
+                transition expected[exp_start + byte_index] == actual_buf[act_start + byte_index] {
+                    true -> bytes_match(expected, exp_start, actual_buf, act_start, len, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -215,22 +241,22 @@ public machine checked_branches_verify_bytes(
     machine check_rows(
         spans: @[CheckedBranchSpan],
         pool: @[u8],
-        actual_buf: @[u8],
-        i: u64
+        body_buf: @[u8],
+        row_index: u64
     ) -> u8
-        requires i <= spans.length
-        terminates by spans.length - i
+        requires row_index <= spans.length
+        terminates by spans.length - row_index
     {
-        transition i < spans.length {
+        transition row_index < spans.length {
             true -> {
-                let row: CheckedBranchSpan = spans[i];
+                let row: CheckedBranchSpan = spans[row_index];
                 transition row.checked_start <= row.checked_end && row.checked_end <= pool.length {
                     true -> {
                         let span_len: u64 = row.checked_end - row.checked_start;
-                        transition row.offset <= actual_buf.length && span_len <= actual_buf.length - row.offset {
+                        transition row.offset <= body_buf.length && span_len <= body_buf.length - row.offset {
                             true -> {
-                                transition bytes_match(pool, row.checked_start, actual_buf, row.offset, span_len, 0u64) {
-                                    true -> check_rows(spans, pool, actual_buf, i + 1u64),
+                                transition bytes_match(pool, row.checked_start, body_buf, row.offset, span_len, 0u64) {
+                                    true -> check_rows(spans, pool, body_buf, row_index + 1u64),
                                     _ -> VERIFY_BYTES_ERR_MISMATCH
                                 }
                             },

@@ -98,14 +98,26 @@ public machine test_checked_function_branches_and_sorting()
     require_true(!|br|::checked_branches_contains(@spans[..], 2u64));
     require_true(!|br|::checked_branches_contains(@spans[..], 10u64));
 
-    // Verify bytes: exact match, length mismatch, and branch byte mismatch.
+    // Verify bytes: exact match (empty suffix), truncated body, extended suffix, and branch byte mismatch.
     let expected_pool: [u8; 6] = [0xebu8, 0x02u8, 0x74u8, 0x04u8, 0x75u8, 0x06u8];
     let good_code: [u8; 8] = [0xebu8, 0x02u8, 0x75u8, 0x06u8, 0x74u8, 0x04u8, 0xc3u8, 0x90u8];
     let short_code: [u8; 4] = [0xebu8, 0x02u8, 0x75u8, 0x06u8];
+    let extended_code: [u8; 9] = [
+        0xebu8,
+        0x02u8,
+        0x75u8,
+        0x06u8,
+        0x74u8,
+        0x04u8,
+        0xc3u8,
+        0x90u8,
+        0x90u8
+    ];
     let bad_code: [u8; 8] = [0xebu8, 0x02u8, 0x75u8, 0x99u8, 0x74u8, 0x04u8, 0xc3u8, 0x90u8];
-    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], @good_code[..]) == |br|::VERIFY_BYTES_OK);
-    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], @short_code[..]) == |br|::VERIFY_BYTES_ERR_LENGTH);
-    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], @bad_code[..]) == |br|::VERIFY_BYTES_ERR_MISMATCH);
+    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], 6u64, @good_code[..]) == |br|::VERIFY_BYTES_OK);
+    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], 6u64, @short_code[..]) == |br|::VERIFY_BYTES_ERR_LENGTH);
+    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], 6u64, @extended_code[..]) == |br|::VERIFY_BYTES_ERR_PADDING);
+    require_true(|br|::checked_branches_verify_bytes(8u64, @spans[..], @expected_pool[..], 6u64, @bad_code[..]) == |br|::VERIFY_BYTES_ERR_MISMATCH);
 }
 
 public machine test_placed_body_evidence_branch_checks()
@@ -132,22 +144,24 @@ public machine test_placed_body_evidence_branch_checks()
             machine: 1u64,
             error: |br|::branch_error_none(),
             checked: |br|::CheckedFunctionBranchesSummary {
-                function_length: 8u64,
+                body_length: 8u64,
                 rows_start: 0u64,
                 rows_len: 2u64,
                 bytes_start: 0u64,
-                bytes_len: 4u64
+                bytes_len: 4u64,
+                padding_start: 4u64
             }
         },
         |br|::InstalledFunctionBranches {
             machine: 5u64,
             error: |br|::RelativeBranchError { kind: |br|::BRANCH_ERR_BRANCH_BYTES, id: 7u64 },
             checked: |br|::CheckedFunctionBranchesSummary {
-                function_length: 0u64,
+                body_length: 0u64,
                 rows_start: 0u64,
                 rows_len: 0u64,
                 bytes_start: 0u64,
-                bytes_len: 0u64
+                bytes_len: 0u64,
+                padding_start: 0u64
             }
         }
     ];
@@ -189,4 +203,139 @@ public machine test_placed_body_evidence_branch_checks()
     };
     let not_req: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(disabled, @entries[..], @rows[..], @pool[..], 1u64, @good_fn1[..]);
     require_true(not_req.status == |pl|::CHECK_BRANCHES_ERR_NOT_REQUESTED);
+}
+
+// 1:1 port of x86-64 alignment suffix verification & mutation checks from #13498.
+public machine test_installed_branch_alignment_padding_verification()
+    satisfies PlacedBodyTests::run
+    crashes? Trap
+{
+    // Body length 7 bytes with 1 branch at offset 0..2, plus 9-byte canonical x86-64 NOP suffix (total 16).
+    let rows: [|br|::CheckedBranchSpan; 1] = [|br|::CheckedBranchSpan { instruction: 0u64, offset: 0u64, checked_start: 0u64, checked_end: 2u64 }];
+    // Pool: [0xeb, 0x05] branch bytes + [0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00] alignment NOPs.
+    let pool: [u8; 11] = [
+        0xebu8,
+        0x05u8,
+        0x66u8,
+        0x0fu8,
+        0x1fu8,
+        0x84u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8
+    ];
+    let entries: [|br|::InstalledFunctionBranches; 1] = [|br|::InstalledFunctionBranches { machine: 1u64, error: |br|::branch_error_none(), checked: |br|::CheckedFunctionBranchesSummary { body_length: 7u64, rows_start: 0u64, rows_len: 1u64, bytes_start: 0u64, bytes_len: 11u64, padding_start: 2u64 } }];
+    let ev: |pl|::PlacedBodyEvidenceSummary = |pl|::PlacedBodyEvidenceSummary {
+        bindings_digest: sample_digest(3u8),
+        code_digest: sample_digest(4u8),
+        has_installed_branch_checks: true,
+        branches_start: 0u64,
+        branches_len: 1u64
+    };
+
+    let exact_aligned: [u8; 16] = [
+        0xebu8,
+        0x05u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0xc3u8,
+        0x66u8,
+        0x0fu8,
+        0x1fu8,
+        0x84u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8
+    ];
+    let ok_res: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @entries[..], @rows[..], @pool[..], 1u64, @exact_aligned[..]);
+    require_true(ok_res.status == |pl|::CHECK_BRANCHES_OK);
+
+    // Truncating 1 padding byte fails padding verification.
+    let trunc_pad: [u8; 15] = [
+        0xebu8,
+        0x05u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0xc3u8,
+        0x66u8,
+        0x0fu8,
+        0x1fu8,
+        0x84u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8
+    ];
+    let trunc_res: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @entries[..], @rows[..], @pool[..], 1u64, @trunc_pad[..]);
+    require_true(trunc_res.status == |pl|::CHECK_BRANCHES_ERR_PADDING_MISMATCH);
+
+    // Extending by 1 byte fails padding verification.
+    let ext_pad: [u8; 17] = [
+        0xebu8,
+        0x05u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0xc3u8,
+        0x66u8,
+        0x0fu8,
+        0x1fu8,
+        0x84u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x90u8
+    ];
+    let ext_res: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @entries[..], @rows[..], @pool[..], 1u64, @ext_pad[..]);
+    require_true(ext_res.status == |pl|::CHECK_BRANCHES_ERR_PADDING_MISMATCH);
+
+    // Mutating any byte in the alignment suffix fails padding verification.
+    let bad_pad: [u8; 16] = [
+        0xebu8,
+        0x05u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0x90u8,
+        0xc3u8,
+        0x66u8,
+        0x0fu8,
+        0x1fu8,
+        0x84u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8
+    ];
+    let bad_pad_res: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @entries[..], @rows[..], @pool[..], 1u64, @bad_pad[..]);
+    require_true(bad_pad_res.status == |pl|::CHECK_BRANCHES_ERR_PADDING_MISMATCH);
+
+    // Branch span crossing from body into alignment padding is rejected even if bytes match.
+    let crossing_rows: [|br|::CheckedBranchSpan; 1] = [|br|::CheckedBranchSpan { instruction: 0u64, offset: 6u64, checked_start: 0u64, checked_end: 2u64 }];
+    let crossing_pool: [u8; 11] = [
+        0xc3u8,
+        0x66u8,
+        0x66u8,
+        0x0fu8,
+        0x1fu8,
+        0x84u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8
+    ];
+    require_true(|br|::checked_branches_verify_bytes(7u64, @crossing_rows[..], @crossing_pool[..], 2u64, @exact_aligned[..]) == |br|::VERIFY_BYTES_ERR_MISMATCH);
 }
