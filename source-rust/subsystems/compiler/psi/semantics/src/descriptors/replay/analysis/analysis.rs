@@ -113,7 +113,7 @@ pub struct DescriptorAnalysis<'a> {
     storage_queries: StorageQueries,
     flows: Vec<(
         MachineId,
-        std::sync::Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+        std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
     )>,
 }
 
@@ -585,7 +585,7 @@ impl<'a> DescriptorAnalysis<'a> {
     pub(crate) fn install_prepared_flow(
         &mut self,
         identity: MachineId,
-        flow: std::sync::Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+        flow: std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
     ) {
         if self.flows.last().is_none_or(|(id, _)| *id < identity) {
             self.flows.push((identity, flow));

@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn location(number: u64) -> DescriptorLocation {
     DescriptorLocation::whole(PlaceId::new(number).unwrap())
@@ -140,7 +140,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         ..reference.clone()
     };
     let types = vec![referent, reference, array, pointer, nested];
-    let mut flow = BTreeMap::new();
+    let mut flow = FlatIdMap::new();
     for (index, position) in positions.iter().copied().enumerate() {
         let mut step = DescriptorFlowStep::default();
         if let Some(&target) = positions.get(index + 1) {
@@ -718,7 +718,7 @@ fn bare_machine(
         places,
         place_types: place_types.into_iter().collect(),
         entry,
-        flow: BTreeMap::new(),
+        flow: FlatIdMap::new(),
         case_constructors: Default::default(),
         zeroed_case_roots: Default::default(),
         case_successors: Default::default(),
@@ -827,7 +827,7 @@ fn an_unresolved_write_only_invalidates_returns_it_can_reach() {
         ..Default::default()
     };
     machine.normal_exits.push(normal);
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (entry, step(&[normal, write])),
         (write, step(&[exits_process])),
         (normal, step(&[])),
@@ -1344,7 +1344,7 @@ fn absent_normal_body_observations_preserve_continuations_and_forget_results() {
             parameters: Vec::new(),
             bindings: Vec::new(),
         };
-        outer.flow = BTreeMap::from([
+        outer.flow = FlatIdMap::from([
             (
                 at(0),
                 DescriptorFlowStep {
@@ -1724,7 +1724,7 @@ fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
         BTreeMap::from([(returned.root, roster_id), (borrowed.root, borrowed_id)]),
         BTreeSet::from([(point(1), returned.clone(), borrowed.clone())]),
     );
-    caller.flow = BTreeMap::from([
+    caller.flow = FlatIdMap::from([
         (
             point(0),
             DescriptorFlowStep {
@@ -1783,7 +1783,7 @@ fn late_return_summary_cannot_freeze_an_earlier_storage_query() {
         BTreeMap::from([(empty.root, roster_id), (unused_input.root, borrowed_id)]),
         BTreeSet::new(),
     );
-    callee.flow = BTreeMap::from([
+    callee.flow = FlatIdMap::from([
         (
             point(0),
             DescriptorFlowStep {
@@ -1880,7 +1880,7 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
         BTreeMap::from([(location(1).root, scalar), (location(2).root, reference)]),
         BTreeSet::from([(entry, location(1), location(2))]),
     );
-    caller.flow = BTreeMap::from([
+    caller.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -1927,7 +1927,7 @@ fn a_transferred_reference_keeps_its_write_crossing_until_caller_substitution() 
     );
     let mut written = location(1);
     written.path.push(DescriptorPathSegment::Referent);
-    callee.flow = BTreeMap::from([(
+    callee.flow = FlatIdMap::from([(
         entry,
         DescriptorFlowStep {
             definitions: vec![written.clone()],
@@ -1978,7 +1978,7 @@ fn cleanup_actions_replay_in_order_at_their_real_edge_and_normal_exit() {
         (1..=3).map(|raw| (location(raw).root, reference)).collect(),
         BTreeSet::new(),
     );
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -2216,7 +2216,7 @@ fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
         )
     };
     let mut caller = machine(caller_id);
-    caller.flow = BTreeMap::from([
+    caller.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -2245,7 +2245,7 @@ fn a_backedge_cannot_make_a_replaced_descriptor_preserve_its_input() {
         )
         .unwrap();
     let mut callee = machine(callee_id);
-    callee.flow = BTreeMap::from([
+    callee.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -3191,7 +3191,7 @@ fn check_indexed_arrival_capture(contents_available: bool) {
     )
     .unwrap();
     binding.captured_storage = Some((source.clone(), projection.clone()));
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {
@@ -3496,7 +3496,7 @@ fn mixed_storage_arrival() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine
         parameters: vec![parameter],
         bindings: vec![binding],
     };
-    machine.flow = BTreeMap::from([
+    machine.flow = FlatIdMap::from([
         (
             entry,
             DescriptorFlowStep {

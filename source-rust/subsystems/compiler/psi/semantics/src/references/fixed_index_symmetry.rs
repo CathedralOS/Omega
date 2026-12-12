@@ -11,8 +11,8 @@ use crate::descriptor_lifetimes::{
     DescriptorContentsStep, DescriptorFlowBinding, DescriptorFlowSource, DescriptorFlowStep,
     DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
+use crate::descriptor_results::FlatIdMap;
 use arena::BuildIndexHasher;
-use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hash};
 use terminal_psi::StructuralAccess;
 
@@ -155,7 +155,7 @@ enum SegmentsScan {
 
 impl FixedIndexSymmetry {
     pub(crate) fn collect(
-        flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+        flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
         contents: &[(DescriptorPosition, DescriptorLocation)],
     ) -> Self {
         let mut classes = [0u64; 64];
@@ -929,7 +929,7 @@ mod tests {
 
     #[test]
     fn symmetric_call_definitions_and_diagonal_derivations_collapse_into_one_group() {
-        let mut flow = BTreeMap::new();
+        let mut flow = FlatIdMap::new();
         let mut step = DescriptorFlowStep::default();
         for k in 0..32u64 {
             let src = loc(1, vec![field(1), idx(k), field(2)]);
@@ -963,7 +963,7 @@ mod tests {
 
     #[test]
     fn asymmetric_index_and_off_diagonal_derivation_split_out_of_symmetry_class() {
-        let mut flow = BTreeMap::new();
+        let mut flow = FlatIdMap::new();
         let mut step = DescriptorFlowStep::default();
         for k in 0..8u64 {
             step.definitions.push(loc(2, vec![field(1), idx(k)]));
@@ -996,7 +996,7 @@ mod tests {
 
     #[test]
     fn fixed_range_splits_inside_and_outside_indices() {
-        let mut flow = BTreeMap::new();
+        let mut flow = FlatIdMap::new();
         let mut step = DescriptorFlowStep::default();
         step.definitions.push(loc(
             1,

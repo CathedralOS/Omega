@@ -241,7 +241,7 @@ fn adapt_flow(
         places: Vec::new(),
         place_types: FlatIdMap::new(),
         entry: (machine.entry, 0),
-        flow: BTreeMap::new(),
+        flow: FlatIdMap::new(),
         case_constructors: FlatIdMap::new(),
         zeroed_case_roots: FlatIdMap::new(),
         case_successors: FlatIdMap::new(),

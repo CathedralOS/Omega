@@ -23,7 +23,6 @@ use semantic_vocabulary::{
     BlockId, MachineId, PlaceId, StructuralFieldId, StructuralPlaceKind, StructuralTypeId, ValueId,
 };
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use terminal_psi::{
     BoundaryMachineDeclaration, StructuralAccess, StructuralArgument, StructuralPathSegment,
     StructuralTypeDeclaration, StructuralTypeShape,
@@ -344,7 +343,7 @@ fn adapt<'a>(
             .map(|_| Vec::new()),
         places: Vec::new(),
         place_types: Default::default(),
-        flow: BTreeMap::new(),
+        flow: Default::default(),
         case_constructors: Default::default(),
         zeroed_case_roots: Default::default(),
         case_successors: Default::default(),

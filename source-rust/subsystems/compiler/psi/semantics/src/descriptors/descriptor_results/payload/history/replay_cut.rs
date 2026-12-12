@@ -77,7 +77,7 @@ pub(super) fn payload_contract_at_cut(
                 }
             }
             (
-                BTreeMap::from([(machine.entry, initial)]),
+                FlatIdMap::from([(machine.entry, initial)]),
                 VecDeque::from([machine.entry]),
                 None,
             )

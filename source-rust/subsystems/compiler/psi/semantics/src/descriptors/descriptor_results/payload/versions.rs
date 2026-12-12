@@ -1,13 +1,13 @@
 use super::{
     DescriptorAnalysis, DescriptorContentsQuery, DescriptorMachine, DescriptorPayloadTarget,
-    descriptor_machine,
+    FlatIdMap, descriptor_machine,
 };
 use crate::descriptors::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLocation, DescriptorPosition,
 };
 use semantic_vocabulary::MachineId;
 use semantic_vocabulary::ValueId;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use terminal_psi::StructuralTypeDeclaration;
 
 struct ScalarCaptureEdge {
@@ -552,7 +552,7 @@ pub(crate) fn require_completed_scalar_capture(
 }
 
 fn version_flow_from(
-    flow: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     entry: DescriptorPosition,
     start: VersionStart,
     observation: DescriptorPosition,
@@ -560,10 +560,7 @@ fn version_flow_from(
     mut modifies: impl FnMut(DescriptorPosition, &DescriptorFlowStep) -> Result<bool, &'static str>,
     replaces_on_arrival: impl Fn(&crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge) -> bool,
 ) -> Result<bool, &'static str> {
-    let steps = flow
-        .iter()
-        .map(|(&pos, step)| (pos, step))
-        .collect::<Vec<_>>();
+    let steps = flow.as_slice();
     let position_index = |position| {
         steps
             .binary_search_by_key(&position, |(pos, _)| *pos)
@@ -582,7 +579,7 @@ fn version_flow_from(
     let mut pending = VecDeque::from([entry_index]);
     while let Some(current_index) = pending.pop_front() {
         queued[current_index] = false;
-        let (current, step) = steps[current_index];
+        let (current, ref step) = steps[current_index];
         let before = versions[current_index].ok_or("payload version arrival is absent")?;
         let after = if matches!(start, VersionStart::Completed(producer) if current == producer) {
             true

@@ -16,7 +16,7 @@ pub enum ValueIdentitySeed {
 }
 
 type QueryResult<T> = Result<T, &'static str>;
-type IdentityFlow = BTreeMap<DescriptorPosition, DescriptorFlowStep>;
+type IdentityFlow = FlatIdMap<DescriptorPosition, DescriptorFlowStep>;
 
 pub(crate) struct HashIndexMap<K, V> {
     slots: Vec<Option<(K, V)>>,

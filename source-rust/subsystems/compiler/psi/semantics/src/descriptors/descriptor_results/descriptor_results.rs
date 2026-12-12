@@ -1,7 +1,6 @@
 pub(crate) use super::replay;
 
 pub(crate) use crate::exactly_one::exactly_one;
-pub(crate) use std::collections::BTreeMap;
 
 pub(crate) use semantic_vocabulary::{MachineId, PlaceId, StructuralPlaceKind, StructuralTypeId};
 pub(crate) use terminal_psi::{
@@ -493,6 +492,10 @@ impl<K: Ord, V> FlatIdMap<K, V> {
         self.0.iter_mut().map(|(_, value)| value)
     }
 
+    pub fn as_slice(&self) -> &[(K, V)] {
+        &self.0
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.0.iter().map(|(key, value)| (key, value))
     }
@@ -723,7 +726,7 @@ pub struct DescriptorMachine {
     pub places: Vec<DescriptorPlace>,
     pub place_types: FlatIdMap<PlaceId, StructuralTypeId>,
     pub entry: DescriptorPosition,
-    pub flow: BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    pub flow: FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     pub case_constructors: FlatIdMap<DescriptorPosition, Vec<DescriptorCasePredicate>>,
     /// `EstablishZeroedStructural` operations whose result type contains at
     /// least one zero-initialized sum. Kept symbolically as `(place, type)`

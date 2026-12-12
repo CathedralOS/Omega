@@ -126,7 +126,7 @@ pub struct CallLifetimeIndex<'a> {
 }
 
 fn indexed_descriptor_lifetime(
-    flow: &std::collections::BTreeMap<
+    flow: &crate::descriptor_results::FlatIdMap<
         crate::descriptor_lifetimes::DescriptorPosition,
         crate::descriptor_lifetimes::DescriptorFlowStep,
     >,
@@ -167,7 +167,7 @@ fn retain_provider_inputs(
     arguments: &[terminal_psi::StructuralArgument],
     slots: &[crate::descriptor_results::DescriptorResultSlot],
     at: crate::descriptor_lifetimes::DescriptorPosition,
-    flow: &std::collections::BTreeMap<
+    flow: &crate::descriptor_results::FlatIdMap<
         crate::descriptor_lifetimes::DescriptorPosition,
         crate::descriptor_lifetimes::DescriptorFlowStep,
     >,

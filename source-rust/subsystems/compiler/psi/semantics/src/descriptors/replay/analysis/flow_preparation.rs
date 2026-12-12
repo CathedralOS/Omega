@@ -48,7 +48,7 @@ impl<'a> DescriptorAnalysis<'a> {
         &mut self,
         identity: MachineId,
     ) -> Result<
-        std::sync::Arc<BTreeMap<DescriptorPosition, DescriptorFlowStep>>,
+        std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
         DescriptorGraphError,
     > {
         if let Ok(index) = self.flows.binary_search_by_key(&identity, |(id, _)| *id) {
@@ -77,7 +77,7 @@ impl<'a> DescriptorAnalysis<'a> {
     pub fn flow(
         &mut self,
         identity: MachineId,
-    ) -> Result<BTreeMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
+    ) -> Result<FlatIdMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
         self.flow_arc(identity).map(|arc| (*arc).clone())
     }
 
@@ -85,7 +85,7 @@ impl<'a> DescriptorAnalysis<'a> {
         &mut self,
         identity: MachineId,
         rules: &mut crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules,
-    ) -> Result<BTreeMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
+    ) -> Result<FlatIdMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
         let mut formations = std::mem::take(&mut rules.observations);
         formations.extend(
             std::mem::take(&mut rules.captures)
@@ -340,7 +340,7 @@ impl<'a> DescriptorAnalysis<'a> {
         mut residence_rules: Option<
             &mut crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules,
         >,
-    ) -> Result<BTreeMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
+    ) -> Result<FlatIdMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
         let incomplete = |position| DescriptorGraphError::IncompleteMachine {
             machine: identity,
             position,

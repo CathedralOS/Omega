@@ -181,7 +181,7 @@ impl State {
 
 struct CachedHistory {
     relevant: payload_reachability::Reachability,
-    snapshots: BTreeMap<DescriptorPosition, State>,
+    snapshots: FlatIdMap<DescriptorPosition, State>,
 }
 
 #[derive(Default)]

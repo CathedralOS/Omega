@@ -8,7 +8,6 @@ use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlo
 use crate::descriptors::descriptor_results::*;
 use crate::descriptors::replay::engine::{PreparedStateCache, Replay};
 use semantic_vocabulary::{BlockId, OperationId, PlaceId, StructuralTypeId};
-use std::collections::BTreeMap;
 use std::mem::{Discriminant, discriminant};
 use terminal_psi::StructuralTypeShape;
 
@@ -77,7 +76,7 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
             StructuralTypeId::new(2).unwrap(),
         )]),
         entry: point(0),
-        flow: BTreeMap::from([
+        flow: FlatIdMap::from([
             (
                 point(0),
                 DescriptorFlowStep {

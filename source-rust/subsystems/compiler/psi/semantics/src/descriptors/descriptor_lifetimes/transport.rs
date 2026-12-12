@@ -4,13 +4,14 @@
 use super::lifetimes::{FlowPredecessors, root_bit};
 use super::live_positions::{DeadTailCutoff, DescriptorStart, LocationsByPosition};
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
+use crate::descriptor_results::FlatIdMap;
 use arena::BuildIndexHasher;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::BuildHasher;
 
 pub(super) fn transported_locations(
-    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     birth: DescriptorPosition,
     descriptor: &DescriptorLocation,
     start: DescriptorStart,
@@ -802,7 +803,7 @@ fn materialize_loc_sets(
     index: &FlowPredecessors<'_>,
     scratch: &TransportScratch,
     overflow: &OverflowLocations,
-    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     pad_empty_positions: bool,
 ) -> LocationsByPosition {
     let mut out = BTreeMap::new();
@@ -830,7 +831,7 @@ fn materialize_loc_sets(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn transported_locations_with_predecessors(
-    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     predecessors: Option<&FlowPredecessors<'_>>,
     cutoff: Option<&DeadTailCutoff>,
     same_block_max: Option<DescriptorPosition>,
@@ -1241,7 +1242,7 @@ fn transported_locations_compact_with_scratch(
 #[allow(clippy::too_many_arguments)]
 fn transported_locations_with_scratch(
     scratch: &mut TransportScratch,
-    steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    steps: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     index: &FlowPredecessors<'_>,
     cutoff: Option<&DeadTailCutoff>,
     same_block_max: Option<DescriptorPosition>,
