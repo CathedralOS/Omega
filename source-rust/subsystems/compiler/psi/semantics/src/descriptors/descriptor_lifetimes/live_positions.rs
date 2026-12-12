@@ -511,7 +511,7 @@ pub(super) fn location_live_positions_compact_indexed(
         );
         let stamp = scratch.stamp;
         let mut live_pos = scratch.touched_live_pos.clone();
-        if live_pos.len() > 1 {
+        if live_pos.len() > 1 && !live_pos.is_sorted() {
             live_pos.sort_unstable();
         }
         let birth_names = if !has_escape
@@ -640,7 +640,7 @@ fn run_live_positions_with_scratch(
         DescriptorStart::AfterDefinition => {
             if let Some(birth_idx) = index.position_index(birth) {
                 let step = index.steps[birth_idx as usize];
-                let targets = &index.edge_targets[birth_idx as usize];
+                let targets = index.edge_targets_for(birth_idx as usize);
                 for (edge, &target_idx) in step.successors.iter().zip(targets) {
                     if target_idx == u32::MAX {
                         continue;
@@ -699,7 +699,7 @@ fn run_live_positions_with_scratch(
             }
             scratch.derived = derived;
         }
-        let targets = &index.edge_targets[pos_idx as usize];
+        let targets = index.edge_targets_for(pos_idx as usize);
         let out_count = scratch.outputs.len();
         for (edge, &target_idx) in step.successors.iter().zip(targets) {
             if target_idx == u32::MAX {
@@ -779,7 +779,7 @@ fn run_live_positions_with_scratch(
         }
         scratch.escaped_pos_stamp[pos_idx as usize] = stamp;
         scratch.mark_live(pos_idx);
-        for &target_idx in &index.edge_targets[pos_idx as usize] {
+        for &target_idx in index.edge_targets_for(pos_idx as usize) {
             if target_idx != u32::MAX && scratch.escaped_pos_stamp[target_idx as usize] != stamp {
                 scratch.escaped.push(target_idx);
             }

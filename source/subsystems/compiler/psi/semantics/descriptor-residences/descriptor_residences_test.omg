@@ -202,3 +202,32 @@ machine residence_edge_transport_kill_and_escape_test()
     ];
     assert_true(|residences|::compute_residence_live_mask(@steps[..], @derivs[..], @owned_edges[..], 0u64, 0u64, true) == 0u64);
 }
+
+machine flow_predecessors_csr_test()
+    satisfies PsiSemanticsDescriptorResidencesTests::run
+    crashes? Trap
+{
+    // Diamond CFG over 4 nodes:
+    //   0 -> [1, 2], 1 -> [3], 2 -> [3, ABSENT], 3 -> []
+    let forward_offsets: [u64; 5] = [0u64, 2u64, 3u64, 5u64, 5u64];
+    let forward_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, |residences|::FLOW_TARGET_ABSENT];
+    mutable pred_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable write_cursors: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable pred_sources: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let total_preds: u64 = |residences|::build_flow_predecessors_csr(
+        @forward_offsets[..],
+        @forward_targets[..],
+        4u64,
+        @mutable pred_offsets[..],
+        @mutable write_cursors[..],
+        @mutable pred_sources[..]
+    );
+    // Sentinel edge from node 2 is skipped: 4 valid reverse edges.
+    assert_true(total_preds == 4u64);
+    // Node 0 has 0 preds; Node 1 has 1 pred [0]; Node 2 has 1 pred [0]; Node 3 has 2 preds [1, 2].
+    assert_true(pred_offsets[0u64] == 0u64 && pred_offsets[1u64] == 0u64);
+    assert_true(pred_offsets[2u64] == 1u64 && pred_sources[0u64] == 0u64);
+    assert_true(pred_offsets[3u64] == 2u64 && pred_sources[1u64] == 0u64);
+    assert_true(pred_offsets[4u64] == 4u64 && pred_sources[2u64] == 1u64 && pred_sources[3u64] == 2u64);
+}

@@ -768,3 +768,189 @@ public machine compute_residence_live_mask(
         }
     }
 }
+
+public const FLOW_TARGET_ABSENT: u64 = 18446744073709551615u64;
+
+machine zero_u64_slice_loop(
+    buffer: @mutable [u64],
+    count: u64,
+    write_cursor: u64
+)
+    requires count <= buffer.length && write_cursor <= count
+    terminates by count - write_cursor
+{
+    match write_cursor < count {
+        false -> {
+        },
+        true -> {
+            buffer[write_cursor] = 0u64;
+            zero_u64_slice_loop(buffer, count, write_cursor + 1u64)
+        }
+    }
+}
+
+machine count_predecessor_degrees_loop(
+    edge_targets: @[u64],
+    edge_count: u64,
+    edge_cursor: u64,
+    node_count: u64,
+    pred_offsets: @mutable [u64]
+)
+    requires edge_count <= edge_targets.length
+    requires edge_cursor <= edge_count
+    requires node_count < pred_offsets.length
+    requires edge_count <= 1000000000u64
+    terminates by edge_count - edge_cursor
+{
+    match edge_cursor < edge_count {
+        false -> {
+        },
+        true -> {
+            let target_node: u64 = edge_targets[edge_cursor];
+            match target_node < node_count {
+                false -> count_predecessor_degrees_loop(edge_targets, edge_count, edge_cursor + 1u64, node_count, pred_offsets),
+                true -> {
+                    let next_slot: u64 = target_node + 1u64;
+                    match next_slot < pred_offsets.length {
+                        false -> count_predecessor_degrees_loop(edge_targets, edge_count, edge_cursor + 1u64, node_count, pred_offsets),
+                        true -> {
+                            let current_degree: u64 = pred_offsets[next_slot];
+                            match current_degree < 1000000000u64 {
+                                true -> {
+                                    pred_offsets[next_slot] = current_degree + 1u64;
+                                    count_predecessor_degrees_loop(edge_targets, edge_count, edge_cursor + 1u64, node_count, pred_offsets)
+                                },
+                                false -> count_predecessor_degrees_loop(edge_targets, edge_count, edge_cursor + 1u64, node_count, pred_offsets)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_sum_offsets_loop(
+    offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    node_count: u64,
+    node_cursor: u64
+)
+    requires node_count < offsets.length
+    requires node_count <= write_cursors.length
+    requires node_cursor <= node_count
+    terminates by node_count - node_cursor
+{
+    match node_cursor < node_count {
+        false -> {
+        },
+        true -> {
+            let prev_total: u64 = offsets[node_cursor];
+            let degree: u64 = offsets[node_cursor + 1u64];
+            write_cursors[node_cursor] = prev_total;
+            match prev_total <= 1000000000u64 && degree <= 1000000000u64 {
+                true -> {
+                    offsets[node_cursor + 1u64] = prev_total + degree;
+                    prefix_sum_offsets_loop(offsets, write_cursors, node_count, node_cursor + 1u64)
+                },
+                false -> prefix_sum_offsets_loop(offsets, write_cursors, node_count, node_cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine scatter_node_predecessors_loop(
+    source_node: u64,
+    edge_targets: @[u64],
+    edge_cursor: u64,
+    edge_end: u64,
+    node_count: u64,
+    write_cursors: @mutable [u64],
+    pred_sources: @mutable [u64]
+)
+    requires edge_cursor <= edge_end && edge_end <= edge_targets.length
+    requires node_count <= write_cursors.length
+    terminates by edge_end - edge_cursor
+{
+    match edge_cursor < edge_end {
+        false -> {
+        },
+        true -> {
+            let target_node: u64 = edge_targets[edge_cursor];
+            match target_node < node_count && target_node < write_cursors.length {
+                false -> scatter_node_predecessors_loop(source_node, edge_targets, edge_cursor + 1u64, edge_end, node_count, write_cursors, pred_sources),
+                true -> {
+                    let write_slot: u64 = write_cursors[target_node];
+                    match write_slot < pred_sources.length && write_slot < 1000000000u64 {
+                        true -> {
+                            pred_sources[write_slot] = source_node;
+                            write_cursors[target_node] = write_slot + 1u64;
+                            scatter_node_predecessors_loop(source_node, edge_targets, edge_cursor + 1u64, edge_end, node_count, write_cursors, pred_sources)
+                        },
+                        false ->
+                            scatter_node_predecessors_loop(source_node, edge_targets, edge_cursor + 1u64, edge_end, node_count, write_cursors, pred_sources)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scatter_all_predecessors_loop(
+    edge_target_offsets: @[u64],
+    edge_targets: @[u64],
+    node_count: u64,
+    source_node: u64,
+    write_cursors: @mutable [u64],
+    pred_sources: @mutable [u64]
+)
+    requires node_count < edge_target_offsets.length
+    requires node_count <= write_cursors.length
+    requires source_node <= node_count
+    terminates by node_count - source_node
+{
+    match source_node < node_count {
+        false -> {
+        },
+        true -> {
+            let edge_start: u64 = edge_target_offsets[source_node];
+            let edge_end: u64 = edge_target_offsets[source_node + 1u64];
+            match edge_start <= edge_end && edge_end <= edge_targets.length {
+                true -> {
+                    scatter_node_predecessors_loop(source_node, edge_targets, edge_start, edge_end, node_count, write_cursors, pred_sources);
+                    scatter_all_predecessors_loop(edge_target_offsets, edge_targets, node_count, source_node + 1u64, write_cursors, pred_sources)
+                },
+                false -> scatter_all_predecessors_loop(edge_target_offsets, edge_targets, node_count, source_node + 1u64, write_cursors, pred_sources)
+            }
+        }
+    }
+}
+
+// Mirrors Rust `build_pred_edges_csr` in `descriptor_lifetimes/lifetimes.rs`:
+// 2-pass CSR transpose from forward `edge_target_offsets`/`edge_targets` to
+// reverse `pred_offsets`/`pred_sources`, skipping sentinel (`FLOW_TARGET_ABSENT`) edges.
+public machine build_flow_predecessors_csr(
+    edge_target_offsets: @[u64],
+    edge_targets: @[u64],
+    node_count: u64,
+    pred_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    pred_sources: @mutable [u64]
+) -> u64
+    requires node_count < edge_target_offsets.length
+    requires node_count < pred_offsets.length
+    requires node_count <= write_cursors.length
+    requires edge_targets.length <= 1000000000u64
+{
+    let edge_count: u64 = edge_target_offsets[node_count];
+    match edge_count <= edge_targets.length {
+        false -> 0u64,
+        true -> {
+            zero_u64_slice_loop(pred_offsets, node_count + 1u64, 0u64);
+            count_predecessor_degrees_loop(edge_targets, edge_count, 0u64, node_count, pred_offsets);
+            prefix_sum_offsets_loop(pred_offsets, write_cursors, node_count, 0u64);
+            scatter_all_predecessors_loop(edge_target_offsets, edge_targets, node_count, 0u64, write_cursors, pred_sources);
+            pred_offsets[node_count]
+        }
+    }
+}
