@@ -3,6 +3,13 @@ use super::analyze;
 const SPARSE: &str = "valid/sparse/build.omg";
 
 #[test]
+fn brief_output_identifies_the_remaining_finding() {
+    let report = analyze(SPARSE, &[]);
+    assert!(report.contains("1 more (#4)"), "{report}");
+    assert!(report.contains("--finding"), "{report}");
+}
+
+#[test]
 fn indexed_fields_charge_the_union_of_enclosing_fields() {
     let report = analyze(SPARSE, &["--sparse-access", "--details"]);
     assert_eq!(

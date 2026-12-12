@@ -111,7 +111,15 @@ The initial full compiler run hit the 200-second limit at 4,273 MiB.
 Prism CLI hit the same limit at 5,178 MiB. These runs and the interpreter
 and Squalr CLI runs also had an 8 GiB virtual address limit. Incomplete
 runs count as missing data. All completed default rows above reported
-zero exact duplicates.
+zero exact duplicates. The Squalr review below found repeated advice
+across distinct machine entries.
+
+Longer retries removed the virtual address limit and used the first
+shared-cycle grouping build (binary SHA-256 prefix `b1a9cf3b850fa53f`).
+The compiler timed out at 780 seconds with 10,801 MiB peak RSS. Prism CLI
+timed out at 620 seconds with 11,131 MiB peak RSS. Neither produced a
+report. These costs include compilation on a busy host. They do not
+isolate the cost of the rules or establish coverage of either full root.
 
 The allocation package root published no machines. It provides no evidence
 about callers of generic allocation routines. Squalr scanning succeeded
@@ -179,6 +187,19 @@ collapse these three redundant rows. No positive allocation site surfaced
 in the completed rows above. Retain the inclusive request threshold until
 larger workloads can calibrate it. The activation fixtures provide separate
 positive evidence.
+
+The source-aware grouping also checks for a unique file at the reported
+path and matching location, evidence and classifications. A repeat of the
+relaxed scanning command at `8f2565ff34d` (binary SHA-256 prefix
+`efbfef74264adedf`) produced four layout findings and one sparse finding
+per reviewed loop. The report dropped three duplicate rows and occupied
+1,785 bytes. This run took 29.949 seconds at 1,488 MiB peak RSS.
+The same binary reran the full Squalr CLI with default thresholds. It
+kept all three padding observations and a single sparse row at
+`debugger_service.omg:1823`, removing one duplicate. That gives 0.017
+findings per thousand lines. The 3,264-byte report took 119.69 seconds
+at 4,184 MiB peak RSS. Both repeats retained the original type, machine
+and cycle counts. Cache state and competing work varied between runs.
 
 For example, `enode.omg` in Graph interleaves one byte, four 64-bit fields
 and two bytes. Moving `kind` immediately after `imm` in a scratch copy

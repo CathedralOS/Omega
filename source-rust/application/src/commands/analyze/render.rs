@@ -43,25 +43,31 @@ pub(super) fn print(report: &Report, view: View) {
             finding(index + 1, row, matches!(view, View::Details));
         }
         if shown < count && matches!(view, View::Brief) {
-            println!(
-                "    … {} more (#{}–#{})",
-                count - shown,
-                start + shown + 1,
-                start + count
-            );
+            let last = start + count;
+            if count - shown == 1 {
+                println!("    … 1 more (#{last})");
+            } else {
+                let first = start + shown + 1;
+                println!("    … {} more (#{first}–#{last})", count - shown);
+            }
             omitted = true;
         }
         start += count;
     }
     println!(
-        "{} {}   {} duplicates removed",
+        "{} {}   {} {} removed",
         report.findings.len(),
         if report.findings.len() == 1 {
             "finding"
         } else {
             "findings"
         },
-        report.duplicates
+        report.duplicates,
+        if report.duplicates == 1 {
+            "duplicate"
+        } else {
+            "duplicates"
+        }
     );
     if !report.findings.is_empty() && matches!(view, View::Brief) {
         print!("Use --finding <number> for evidence");
