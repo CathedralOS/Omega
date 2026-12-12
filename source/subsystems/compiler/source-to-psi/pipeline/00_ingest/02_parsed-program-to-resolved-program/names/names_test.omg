@@ -1,5 +1,6 @@
 use domain_projections.omg as dp;
 use template_subjects.omg as ts;
+use symbol_table_extension.omg as ste;
 
 public data Stage02NamesBufs [copy] {
     projections: |dp|::DomainProjectionIndex;
@@ -108,5 +109,55 @@ public machine test_template_subjects_tail_insert_and_last_wins(
     let ok: bool = i0 && i1 && i2 && i3 && bufs.subjects.len == 3u64 && l_alpha.found && !|dp|::sym_key_is_valid(l_alpha.subject) && l_beta.found
         && |dp|::sym_key_eq(l_beta.subject, s3) && l_gamma.found && |dp|::sym_key_eq(l_gamma.subject, s2) && !l_delta.found;
 
+    require_true(ok);
+}
+
+public machine test_symbol_table_extension_and_machine_child_planning(
+    bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+{
+    let c_unnamed: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_CONFORMANCE, false, false);
+    let c_named: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_CONFORMANCE, true, false);
+    let m_nested: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_MACHINE, false, true);
+    let m_root: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_MACHINE, false, false);
+    let other: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_OTHER, false, false);
+
+    let nested_plan: |ste|::MachineChildInsertPlan = |ste|::plan_selected_machine_child_insert(true, 42u32, 0u32);
+    let root_plan: |ste|::MachineChildInsertPlan = |ste|::plan_selected_machine_child_insert(false, 0u32, 77u32);
+
+    let ok: bool = c_unnamed == |ste|::EXT_SKIP_UNNAMED_CONFORMANCE && c_named == |ste|::EXT_INSERT_AND_BIND && m_nested == |ste|::EXT_SKIP_NESTED_MACHINE
+        && m_root == |ste|::EXT_INSERT_AND_BIND && other == |ste|::EXT_INSERT_AND_BIND && nested_plan.needs_symbol_writeback && nested_plan.parent_symbol == 42u32
+        && !root_plan.needs_symbol_writeback && root_plan.reuse_symbol == 77u32;
+
+    |dp|::dp_reset(@mutable bufs.projections);
+    require_true(ok);
+}
+
+public machine test_pending_callable_handles_assembly_and_openings(
+    bufs: @mutable Stage02NamesBufs
+)
+    satisfies Stage02NamesTests::run
+    crashes? Trap
+{
+    let valid_flags: [bool; 5] = [true, false, true, false, false];
+    mutable pending: [u64; 5];
+    let count: u64 = |ste|::collect_pending_runtime_callable_handles(@valid_flags[..], 1u64, @mutable pending[..]);
+
+    let no_asm: [bool; 3] = [false, false, false];
+    let has_asm: [bool; 3] = [false, true, false];
+    let prior_openings: [u64; 2] = [111u64, 222u64];
+
+    let dup: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 222u64, false, 0u32, 10u32);
+    let wrong_owner: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, true, 99u32, 10u32);
+    let keep: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, true, 10u32, 10u32);
+    let fresh: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, false, 0u32, 10u32);
+
+    let ok: bool = count == 3u64 && pending[0u64] == 1u64 && pending[1u64] == 3u64 && pending[2u64] == 4u64 && !|ste|::state_has_assembly_graph(@no_asm[..])
+        && |ste|::state_has_assembly_graph(@has_asm[..]) && dup == |ste|::OPENING_ERR_DUPLICATE && wrong_owner == |ste|::OPENING_ERR_WRONG_OWNER
+        && keep == |ste|::OPENING_KEEP_EXISTING && fresh == |ste|::OPENING_BIND_OR_APPEND;
+
+    |ts|::ts_reset(@mutable bufs.subjects);
     require_true(ok);
 }
