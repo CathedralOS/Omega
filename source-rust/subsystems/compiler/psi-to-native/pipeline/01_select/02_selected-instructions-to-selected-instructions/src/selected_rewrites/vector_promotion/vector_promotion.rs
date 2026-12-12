@@ -958,12 +958,46 @@ fn alloc_value_id(next_value_id: &mut u64) -> ValueId {
     id
 }
 
+struct DomBitset {
+    words_per_row: usize,
+    bits: Vec<u64>,
+}
+
+impl DomBitset {
+    fn new(block_count: usize) -> Self {
+        let words_per_row = block_count.div_ceil(64);
+        Self {
+            words_per_row,
+            bits: vec![0u64; block_count * words_per_row],
+        }
+    }
+
+    #[inline]
+    fn row(&self, block: usize) -> &[u64] {
+        let start = block * self.words_per_row;
+        &self.bits[start..start + self.words_per_row]
+    }
+
+    #[inline]
+    fn row_mut(&mut self, block: usize) -> &mut [u64] {
+        let start = block * self.words_per_row;
+        &mut self.bits[start..start + self.words_per_row]
+    }
+
+    #[inline]
+    fn dominates(&self, dominator: usize, block: usize) -> bool {
+        let word = dominator / 64;
+        let bit = 1u64 << (dominator % 64);
+        (self.bits[block * self.words_per_row + word] & bit) != 0
+    }
+}
+
 struct CfgInfo {
     succs: Vec<Vec<(usize, usize)>>,
     incoming_edges: Vec<Vec<(usize, usize)>>,
     rpo: Vec<usize>,
     reachable: Vec<bool>,
-    dom: Vec<Vec<bool>>,
+    dom: DomBitset,
     in_call_cycle: Vec<bool>,
 }
 
@@ -1013,19 +1047,27 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
     postorder.reverse();
     let rpo = postorder;
 
-    // Exact dominator bitsets over reachable nodes (`dom[b][d]` means `d` dominates `b`).
-    let mut dom = vec![vec![false; n]; n];
+    // Exact dominator bitsets over reachable nodes (flat 64-bit word rows).
+    let mut dom = DomBitset::new(n);
     if n > 0 {
-        for b in 0..n {
-            if reachable[b] {
+        let words = dom.words_per_row;
+        let mut reachable_bits = vec![0u64; words];
+        for (b, &is_reach) in reachable.iter().enumerate() {
+            if is_reach {
+                reachable_bits[b / 64] |= 1u64 << (b % 64);
+            }
+        }
+        for (b, &is_reach) in reachable.iter().enumerate() {
+            if is_reach {
+                let row = dom.row_mut(b);
                 if b == entry_idx {
-                    dom[b][b] = true;
+                    row[b / 64] = 1u64 << (b % 64);
                 } else {
-                    dom[b].copy_from_slice(&reachable);
+                    row.copy_from_slice(&reachable_bits);
                 }
             }
         }
-        let mut new_dom = vec![false; n];
+        let mut new_dom = vec![0u64; words];
         let mut changed = true;
         while changed {
             changed = false;
@@ -1033,76 +1075,90 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
                 if b == entry_idx {
                     continue;
                 }
-                new_dom.fill(true);
+                new_dom.fill(u64::MAX);
                 let mut any_pred = false;
                 for &(p, _) in &incoming_edges[b] {
                     if !reachable[p] {
                         continue;
                     }
                     any_pred = true;
-                    for d in 0..n {
-                        new_dom[d] &= dom[p][d];
+                    let pred_row = dom.row(p);
+                    for (dst, &src) in new_dom.iter_mut().zip(pred_row.iter()) {
+                        *dst &= src;
                     }
                 }
                 if !any_pred {
-                    new_dom.fill(false);
+                    new_dom.fill(0);
                 }
-                new_dom[b] = true;
-                if new_dom != dom[b] {
-                    dom[b].copy_from_slice(&new_dom);
+                new_dom[b / 64] |= 1u64 << (b % 64);
+                let cur_row = dom.row_mut(b);
+                if new_dom.as_slice() != cur_row {
+                    cur_row.copy_from_slice(&new_dom);
                     changed = true;
                 }
             }
         }
     }
 
-    let has_call: Vec<bool> = function
-        .blocks
-        .iter()
-        .map(|b| {
-            b.instructions.iter().any(|i| is_call_like_inst(&i.kind))
-                || matches!(
-                    b.terminator,
-                    SelectedTerminator::InvokeNoNormal { .. }
-                        | SelectedTerminator::OperationInvokeNoNormal { .. }
-                )
-        })
-        .collect();
+    let mut has_call = vec![false; n];
+    let mut any_call = false;
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        let block_has_call = block
+            .instructions
+            .iter()
+            .any(|i| is_call_like_inst(&i.kind))
+            || matches!(
+                block.terminator,
+                SelectedTerminator::InvokeNoNormal { .. }
+                    | SelectedTerminator::OperationInvokeNoNormal { .. }
+            );
+        if block_has_call {
+            has_call[block_index] = true;
+            any_call = true;
+        }
+    }
     let mut in_call_cycle = vec![false; n];
-    for c in 0..n {
-        if !has_call[c] {
-            continue;
-        }
+    if any_call {
         let mut fwd = vec![false; n];
-        let mut stack: Vec<usize> = succs[c].iter().map(|&(_, s)| s).collect();
-        while let Some(u) = stack.pop() {
-            if !fwd[u] {
-                fwd[u] = true;
-                for &(_, s) in &succs[u] {
-                    if !fwd[s] {
-                        stack.push(s);
-                    }
-                }
-            }
-        }
-        if !fwd[c] {
-            continue;
-        }
         let mut bwd = vec![false; n];
-        let mut bstack: Vec<usize> = incoming_edges[c].iter().map(|&(p, _)| p).collect();
-        while let Some(u) = bstack.pop() {
-            if !bwd[u] {
-                bwd[u] = true;
-                for &(p, _) in &incoming_edges[u] {
-                    if !bwd[p] {
-                        bstack.push(p);
+        let mut dfs_stack: Vec<usize> = Vec::new();
+        for (c, &block_has_call) in has_call.iter().enumerate() {
+            if !block_has_call {
+                continue;
+            }
+            fwd.fill(false);
+            dfs_stack.clear();
+            dfs_stack.extend(succs[c].iter().map(|&(_, s)| s));
+            while let Some(u) = dfs_stack.pop() {
+                if !fwd[u] {
+                    fwd[u] = true;
+                    for &(_, s) in &succs[u] {
+                        if !fwd[s] {
+                            dfs_stack.push(s);
+                        }
                     }
                 }
             }
-        }
-        for i in 0..n {
-            if fwd[i] && bwd[i] {
-                in_call_cycle[i] = true;
+            if !fwd[c] {
+                continue;
+            }
+            bwd.fill(false);
+            dfs_stack.clear();
+            dfs_stack.extend(incoming_edges[c].iter().map(|&(p, _)| p));
+            while let Some(u) = dfs_stack.pop() {
+                if !bwd[u] {
+                    bwd[u] = true;
+                    for &(p, _) in &incoming_edges[u] {
+                        if !bwd[p] {
+                            dfs_stack.push(p);
+                        }
+                    }
+                }
+            }
+            for i in 0..n {
+                if fwd[i] && bwd[i] {
+                    in_call_cycle[i] = true;
+                }
             }
         }
     }
@@ -1775,7 +1831,7 @@ fn promote_function(
             ctx.ext_store_info.clear();
         } else {
             for (vreg, &(def_b, slot, offset)) in slot_analysis.ptr_to_slot_global.iter() {
-                if def_b != block_idx && cfg.dom[block_idx][def_b] {
+                if def_b != block_idx && cfg.dom.dominates(def_b, block_idx) {
                     ctx.ptr_origin
                         .insert(vreg, PtrOrigin::Local { slot, offset });
                 }
@@ -2916,6 +2972,33 @@ fn insert_module_late_vzeroupper(
         return;
     }
 
+    // 1. Check first whether any function directly dirties upper YMM halves
+    //    (via a VECTOR256 vreg or bulk vector byte op) before building any
+    //    call graph or machine lookup index.
+    let mut may_dirty_ymm = vec![false; n];
+    let mut any_dirty_ymm = false;
+    for (i, func) in functions.iter().enumerate() {
+        let dirty = func
+            .virtual_registers
+            .iter()
+            .any(|vr| vr.class == vec256_class)
+            || func.instructions().any(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::VectorZeroBytes
+                        | SelectedInstructionKind::VectorCopyBytes
+                        | SelectedInstructionKind::StreamingCopy
+                )
+            });
+        if dirty {
+            may_dirty_ymm[i] = true;
+            any_dirty_ymm = true;
+        }
+    }
+    if !any_dirty_ymm {
+        return;
+    }
+
     // Zero-alloc lookup when `functions` is already sorted by `MachineId`.
     let sorted_machines = (!functions.is_sorted_by_key(|func| func.machine)).then(|| {
         let mut index: Vec<(semantic_vocabulary::MachineId, usize)> = functions
@@ -2939,61 +3022,50 @@ fn insert_module_late_vzeroupper(
         }
     };
 
-    // 1. Compute which functions may leave upper YMM halves dirty (either directly
-    //    via a VECTOR256 vreg or transitively by calling a function that does).
-    let mut may_dirty_ymm = vec![false; n];
-    let mut direct_callees: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut tail_callees: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut has_indirect_call = vec![false; n];
+    // Flat CSR call graphs (4 Vecs instead of 2*n heap Vecs).
+    let mut direct_callee_offsets = Vec::with_capacity(n + 1);
+    let mut direct_callee_targets: Vec<usize> = Vec::new();
+    let mut tail_callee_offsets = Vec::with_capacity(n + 1);
+    let mut tail_callee_targets: Vec<usize> = Vec::new();
     for (i, func) in functions.iter().enumerate() {
-        may_dirty_ymm[i] = func
-            .virtual_registers
-            .iter()
-            .any(|vr| vr.class == vec256_class)
-            || func.instructions().any(|inst| {
-                matches!(
-                    inst.kind,
-                    SelectedInstructionKind::VectorZeroBytes
-                        | SelectedInstructionKind::VectorCopyBytes
-                        | SelectedInstructionKind::StreamingCopy
-                )
-            });
+        direct_callee_offsets.push(direct_callee_targets.len());
+        tail_callee_offsets.push(tail_callee_targets.len());
         for block in &func.blocks {
             for inst in &block.instructions {
                 if let Some(m) = direct_call_target(&inst.kind)
                     && let Some(callee_idx) = lookup_machine(m)
                 {
-                    direct_callees[i].push(callee_idx);
+                    direct_callee_targets.push(callee_idx);
                 } else if is_indirect_callable_call(&inst.kind) {
-                    has_indirect_call[i] = true;
+                    may_dirty_ymm[i] = true;
                 }
             }
             let term = terminator_instruction(&block.terminator);
             if let Some(m) = direct_call_target(&term.kind)
                 && let Some(callee_idx) = lookup_machine(m)
             {
-                direct_callees[i].push(callee_idx);
+                direct_callee_targets.push(callee_idx);
                 if matches!(term.kind, SelectedInstructionKind::TailCall { .. }) {
-                    tail_callees[i].push(callee_idx);
+                    tail_callee_targets.push(callee_idx);
                 }
             } else if is_indirect_callable_call(&term.kind) {
-                has_indirect_call[i] = true;
+                may_dirty_ymm[i] = true;
             }
         }
     }
-    let any_dirty_ymm = may_dirty_ymm.iter().any(|&d| d);
-    if !any_dirty_ymm {
-        return;
-    }
-    for i in 0..n {
-        if has_indirect_call[i] {
-            may_dirty_ymm[i] = true;
-        }
-    }
+    direct_callee_offsets.push(direct_callee_targets.len());
+    tail_callee_offsets.push(tail_callee_targets.len());
+
     loop {
         let mut changed = false;
         for i in 0..n {
-            if !may_dirty_ymm[i] && direct_callees[i].iter().any(|&c| may_dirty_ymm[c]) {
+            let start = direct_callee_offsets[i];
+            let end = direct_callee_offsets[i + 1];
+            if !may_dirty_ymm[i]
+                && direct_callee_targets[start..end]
+                    .iter()
+                    .any(|&c| may_dirty_ymm[c])
+            {
                 may_dirty_ymm[i] = true;
                 changed = true;
             }
@@ -3013,10 +3085,8 @@ fn insert_module_late_vzeroupper(
         && let Some(execution) = contracts.execution()
     {
         let mut has_internal_caller = vec![false; n];
-        for callees in &direct_callees {
-            for &callee_idx in callees {
-                has_internal_caller[callee_idx] = true;
-            }
+        for &callee_idx in &direct_callee_targets {
+            has_internal_caller[callee_idx] = true;
         }
         let roots = &execution.callable_invocations().roots;
         for (i, func) in functions.iter().enumerate() {
@@ -3030,20 +3100,24 @@ fn insert_module_late_vzeroupper(
                 returns_to_foreign[i] = true;
             }
         }
-        loop {
-            let mut changed = false;
-            for i in 0..n {
-                if returns_to_foreign[i] {
-                    for &callee in &tail_callees[i] {
-                        if !returns_to_foreign[callee] {
-                            returns_to_foreign[callee] = true;
-                            changed = true;
+        if !tail_callee_targets.is_empty() {
+            loop {
+                let mut changed = false;
+                for i in 0..n {
+                    if returns_to_foreign[i] {
+                        let start = tail_callee_offsets[i];
+                        let end = tail_callee_offsets[i + 1];
+                        for &callee in &tail_callee_targets[start..end] {
+                            if !returns_to_foreign[callee] {
+                                returns_to_foreign[callee] = true;
+                                changed = true;
+                            }
                         }
                     }
                 }
-            }
-            if !changed {
-                break;
+                if !changed {
+                    break;
+                }
             }
         }
     } else {
@@ -3076,6 +3150,19 @@ fn insert_late_vzeroupper(
     vzeroupper_row: &RegisterInstructionConstraint,
     emit_before_return: bool,
 ) -> bool {
+    let any_block_needs = function.blocks.iter().any(|block| {
+        (emit_before_return
+            && matches!(block.terminator, SelectedTerminator::Return { .. })
+            && block.instructions.last().map(|prev| prev.kind)
+                != Some(SelectedInstructionKind::VZeroUpper))
+            || block
+                .instructions
+                .iter()
+                .any(|inst| needs_vzeroupper_before_inst(&inst.kind))
+    });
+    if !any_block_needs {
+        return false;
+    }
     let mut next_inst_id = function
         .blocks
         .iter()
@@ -3105,6 +3192,22 @@ fn insert_late_vzeroupper(
 
     let mut inserted = false;
     for block in &mut function.blocks {
+        let block_needs_call = block
+            .instructions
+            .iter()
+            .any(|inst| needs_vzeroupper_before_inst(&inst.kind));
+        let block_needs_return = emit_before_return
+            && matches!(block.terminator, SelectedTerminator::Return { .. })
+            && block.instructions.last().map(|prev| prev.kind)
+                != Some(SelectedInstructionKind::VZeroUpper);
+        if !block_needs_call && !block_needs_return {
+            continue;
+        }
+        if !block_needs_call {
+            block.instructions.push(make_vzeroupper(&mut next_inst_id));
+            inserted = true;
+            continue;
+        }
         let mut out = Vec::with_capacity(block.instructions.len() + 2);
         for inst in block.instructions.drain(..) {
             if needs_vzeroupper_before_inst(&inst.kind) {
@@ -3169,6 +3272,12 @@ fn fuse_movemask_bitwise_ops(
         .bit_and_u8x16_reg
         .and_then(|k| environment.constraint(k).map(|r| (k, r)));
     if or_pair.is_none() && and_pair.is_none() {
+        return false;
+    }
+    if !function
+        .instructions()
+        .any(|inst| inst.kind == SelectedInstructionKind::PackedMovemaskU8x16Reg)
+    {
         return false;
     }
 
@@ -3302,8 +3411,10 @@ fn fuse_movemask_bitwise_ops(
             any_changed = true;
             let orig = std::mem::take(&mut block.instructions);
             let mut rebuilt = Vec::with_capacity(orig.len());
-            for (i_idx, inst) in orig.iter().enumerate() {
+            let mut deleted_provs: Vec<(usize, SelectedInstructionProvenance)> = Vec::new();
+            for (i_idx, inst) in orig.into_iter().enumerate() {
                 if deleted.contains(i_idx as u32) {
+                    deleted_provs.push((i_idx, inst.provenance));
                     continue;
                 }
                 if let Some((del_idxs, vec_kind, vec_key, vec_row, va, vb, dst)) =
@@ -3334,12 +3445,15 @@ fn fuse_movemask_bitwise_ops(
                         clobbers: vec_row.clobbers.clone(),
                         provenance: SelectedInstructionProvenance::default(),
                     });
-                    let mut merged_prov = inst.provenance.clone();
+                    let mut merged_prov = inst.provenance;
                     for &d_idx in del_idxs {
-                        cleanup::merge_provenance_into(
-                            &mut merged_prov,
-                            orig[d_idx].provenance.clone(),
-                        );
+                        if let Ok(pos) = deleted_provs.binary_search_by_key(&d_idx, |&(idx, _)| idx)
+                        {
+                            cleanup::merge_provenance_into(
+                                &mut merged_prov,
+                                deleted_provs[pos].1.clone(),
+                            );
+                        }
                     }
                     rebuilt.push(SelectedInstruction {
                         id: inst.id,
@@ -3352,7 +3466,7 @@ fn fuse_movemask_bitwise_ops(
                         provenance: merged_prov,
                     });
                 } else {
-                    rebuilt.push(inst.clone());
+                    rebuilt.push(inst);
                 }
             }
             block.instructions = rebuilt;
