@@ -42,6 +42,12 @@ pub(super) struct AliasIndex {
     pub(super) indirect: Arc<Vec<DescriptorLocation>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlotWrite {
+    Insert,
+    ReplaceSubtrees,
+}
+
 enum AliasEdit<'batch, Row> {
     Keep(Row),
     Remove,
@@ -101,80 +107,45 @@ impl AliasIndex {
         }
     }
 
-    /// Merge all redirecting keys from a strictly sorted batch into `self.indirect`
-    /// in a single O(M + N) pass, leaving `self.indirect` untouched without cloning
-    /// when every redirecting key is already present.
-    fn insert_indirect_sorted<V>(&mut self, entries: &[(DescriptorLocation, V)]) {
+    // Count sparse insertions without walking untouched stretches of the
+    // index. The input is strictly ordered, so each hit advances the search.
+    fn missing_alias_count<Value>(&self, entries: &[(DescriptorLocation, Value)]) -> usize {
         let mut may_redirect = Self::cached_redirect_check(&self.independent);
-        let existing = self.indirect.as_slice();
-        let mut cursor = 0usize;
-        let mut missing: Vec<&DescriptorLocation> = Vec::new();
+        let mut remaining = self.indirect.as_slice();
+        let mut missing = 0;
         for (location, _) in entries {
             if !may_redirect(location) {
                 continue;
             }
-            if cursor < existing.len() && existing[cursor] < *location {
-                cursor += existing[cursor..].partition_point(|key| key < location);
+            if remaining.first().is_some_and(|key| key < location) {
+                remaining = &remaining[remaining.partition_point(|key| key < location)..];
             }
-            if existing.get(cursor) == Some(location) {
-                cursor += 1;
+            if remaining.first() == Some(location) {
+                remaining = &remaining[1..];
             } else {
-                missing.push(location);
+                missing += 1;
             }
         }
-        if missing.is_empty() {
-            return;
-        }
-        if let Some(owned) = Arc::get_mut(&mut self.indirect) {
-            let old = std::mem::take(owned);
-            let mut merged = Vec::with_capacity(old.len() + missing.len());
-            let mut left = old.into_iter().peekable();
-            let mut right = missing.into_iter().peekable();
-            while let (Some(lk), Some(&rk)) = (left.peek(), right.peek()) {
-                if lk < rk {
-                    merged.push(left.next().expect("peeked"));
-                } else {
-                    merged.push(right.next().expect("peeked").clone());
-                }
-            }
-            merged.extend(left);
-            merged.extend(right.cloned());
-            *owned = merged;
-        } else {
-            let existing = self.indirect.as_slice();
-            let mut merged = Vec::with_capacity(existing.len() + missing.len());
-            let (mut li, mut ri) = (0usize, 0usize);
-            while li < existing.len() && ri < missing.len() {
-                if existing[li] < *missing[ri] {
-                    merged.push(existing[li].clone());
-                    li += 1;
-                } else {
-                    merged.push(missing[ri].clone());
-                    ri += 1;
-                }
-            }
-            merged.extend(existing[li..].iter().cloned());
-            merged.extend(missing[ri..].iter().map(|loc| (*loc).clone()));
-            self.indirect = Arc::new(merged);
-        }
+        missing
     }
 
-    /// Each replacement removes strict descendants, then adds its own key if
-    /// it can redirect. Both inputs are strictly sorted by root and path.
-    fn replacement_edits<'batch, Value, Row: std::borrow::Borrow<DescriptorLocation>>(
+    // Only subtree replacements cover descendants. Both operations add
+    // missing keys that can redirect.
+    fn alias_edits<'batch, Value, Row: std::borrow::Borrow<DescriptorLocation>>(
         independent: &[(PlaceId, RootStorage)],
         existing: impl Iterator<Item = Row>,
         entries: &'batch [(DescriptorLocation, Value)],
+        operation: SlotWrite,
     ) -> impl Iterator<Item = AliasEdit<'batch, Row>> {
         let mut may_redirect = Self::cached_redirect_check(independent);
         let mut existing = existing.peekable();
-        let mut replacements = entries.iter().map(|(location, _)| location).peekable();
+        let mut updates = entries.iter().map(|(location, _)| location).peekable();
         // A subtree is contiguous. A nested write can restore its own key,
         // but the outermost replacement still covers its later siblings.
         let mut outermost: Option<&DescriptorLocation> = None;
         std::iter::from_fn(move || {
             loop {
-                let order = match (existing.peek(), replacements.peek()) {
+                let order = match (existing.peek(), updates.peek()) {
                     (Some(row), Some(next)) => row.borrow().cmp(next),
                     (Some(_), None) => std::cmp::Ordering::Less,
                     (None, Some(_)) => std::cmp::Ordering::Greater,
@@ -191,58 +162,90 @@ impl AliasIndex {
                     );
                 }
 
-                let replacement = replacements.next()?;
-                let covered = outermost.is_some_and(|prefix| prefix.contains(replacement));
-                if !covered {
-                    outermost = Some(replacement);
+                let update = updates.next()?;
+                let covered = outermost.is_some_and(|prefix| prefix.contains(update));
+                if operation == SlotWrite::ReplaceSubtrees && !covered {
+                    outermost = Some(update);
                 }
                 if order.is_eq() {
                     let row = existing.next().expect("matching alias");
-                    return Some(if covered && !may_redirect(replacement) {
+                    return Some(if covered && !may_redirect(update) {
                         AliasEdit::Remove
                     } else {
                         AliasEdit::Keep(row)
                     });
                 }
-                if may_redirect(replacement) {
-                    return Some(AliasEdit::Insert(replacement));
+                if may_redirect(update) {
+                    return Some(AliasEdit::Insert(update));
                 }
             }
         })
     }
 
-    fn replace_subtrees_sorted<Value>(&mut self, entries: &[(DescriptorLocation, Value)]) {
-        if entries.is_empty() {
+    fn apply_sorted<Value>(
+        &mut self,
+        entries: &[(DescriptorLocation, Value)],
+        operation: SlotWrite,
+    ) {
+        let Some((first, _)) = entries.first() else {
             return;
-        }
-
-        // Only this range can change. Size the result before detaching a snapshot.
-        let first = &entries[0].0;
-        let last_root = entries[entries.len() - 1].0.root;
-        let start = self.indirect.partition_point(|key| key < first);
-        let end = self.indirect.partition_point(|key| key.root <= last_root);
-        let affected = &self.indirect[start..end];
-        let mut changed = false;
-        let mut count = self.indirect.len();
-        for edit in Self::replacement_edits(&self.independent, affected.iter(), entries) {
-            match edit {
-                AliasEdit::Keep(_) => continue,
-                AliasEdit::Remove => count -= 1,
-                AliasEdit::Insert(_) => count += 1,
+        };
+        let count = match operation {
+            SlotWrite::Insert => {
+                let missing = self.missing_alias_count(entries);
+                if missing == 0 {
+                    return;
+                }
+                self.indirect.len() + missing
             }
-            changed = true;
-        }
-        if !changed {
-            return;
-        }
-        let mut merged = Vec::with_capacity(count);
+            SlotWrite::ReplaceSubtrees => {
+                // A replacement can change the keys without changing their count.
+                let last_root = entries[entries.len() - 1].0.root;
+                let start = self.indirect.partition_point(|key| key < first);
+                let end = self.indirect.partition_point(|key| key.root <= last_root);
+                let affected = &self.indirect[start..end];
+                let mut changed = false;
+                let mut count = self.indirect.len();
+                for edit in
+                    Self::alias_edits(&self.independent, affected.iter(), entries, operation)
+                {
+                    match edit {
+                        AliasEdit::Keep(_) => continue,
+                        AliasEdit::Remove => count -= 1,
+                        AliasEdit::Insert(_) => count += 1,
+                    }
+                    changed = true;
+                }
+                if !changed {
+                    return;
+                }
+                count
+            }
+        };
+
         if let Some(owned) = Arc::get_mut(&mut self.indirect) {
+            if owned.last().is_none_or(|last| last < first) {
+                // All additions follow the existing keys, so even a subtree
+                // replacement cannot remove an old descendant.
+                let mut may_redirect = Self::cached_redirect_check(&self.independent);
+                owned.reserve(count - owned.len());
+                owned.extend(
+                    entries
+                        .iter()
+                        .filter(|(location, _)| may_redirect(location))
+                        .map(|(location, _)| location.clone()),
+                );
+                return;
+            }
             let existing = std::mem::take(owned);
-            let edits = Self::replacement_edits(&self.independent, existing.into_iter(), entries);
-            merged.extend(edits.filter_map(|edit| edit.into_key(std::convert::identity)));
-            *owned = merged;
+            let edits =
+                Self::alias_edits(&self.independent, existing.into_iter(), entries, operation);
+            owned.reserve_exact(count);
+            owned.extend(edits.filter_map(|edit| edit.into_key(std::convert::identity)));
         } else {
-            let edits = Self::replacement_edits(&self.independent, self.indirect.iter(), entries);
+            let edits =
+                Self::alias_edits(&self.independent, self.indirect.iter(), entries, operation);
+            let mut merged = Vec::with_capacity(count);
             merged.extend(edits.filter_map(|edit| edit.into_key(Clone::clone)));
             self.indirect = Arc::new(merged);
         }
@@ -350,41 +353,53 @@ impl Slots {
         );
     }
 
-    /// Insert a strictly sorted, deduplicated batch of slot updates in O(N + M)
-    /// per touched page, maintaining `unknown_projected_roots` and `alias_index`
-    /// identically to sequential `insert`.
+    /// Apply strictly sorted, unique slot updates using the same operation
+    /// for the value map and the indirect alias index.
+    fn apply_sorted_batch(
+        &mut self,
+        entries: Vec<(DescriptorLocation, Value)>,
+        operation: SlotWrite,
+    ) {
+        if entries.len() <= 4 {
+            for (location, value) in entries {
+                match operation {
+                    SlotWrite::Insert => self.insert(location, value),
+                    SlotWrite::ReplaceSubtrees => self.replace_subtree(location, value),
+                }
+            }
+            return;
+        }
+        let mut last_unknown_root = None;
+        let mut unknown = None;
+        let updates: Vec<_> = entries
+            .into_iter()
+            .map(|(location, value)| {
+                let shared = if value.is_none() {
+                    if !location.path.is_empty() && last_unknown_root != Some(location.root) {
+                        self.record_unknown_projected(location.root);
+                        last_unknown_root = Some(location.root);
+                    }
+                    Arc::clone(unknown.get_or_insert_with(shared_none_value))
+                } else {
+                    Arc::new(value)
+                };
+                (location, shared)
+            })
+            .collect();
+        if let Some(index) = &mut self.alias_index {
+            index.apply_sorted(&updates, operation);
+        }
+        match operation {
+            SlotWrite::Insert => self.values.extend_sorted(updates),
+            SlotWrite::ReplaceSubtrees => self.values.replace_subtrees_sorted(updates),
+        }
+    }
+
     pub(in crate::descriptors::dataflow) fn insert_sorted_batch(
         &mut self,
         entries: Vec<(DescriptorLocation, Value)>,
     ) {
-        if entries.len() <= 4 {
-            for (location, value) in entries {
-                self.insert(location, value);
-            }
-            return;
-        }
-        let none = shared_none_value();
-        let mut last_unknown_root: Option<PlaceId> = None;
-        let mut arc_entries = Vec::with_capacity(entries.len());
-        for (location, value) in entries {
-            if !location.path.is_empty()
-                && value.is_none()
-                && last_unknown_root != Some(location.root)
-            {
-                self.record_unknown_projected(location.root);
-                last_unknown_root = Some(location.root);
-            }
-            let wrapped = if value.is_none() {
-                Arc::clone(&none)
-            } else {
-                Arc::new(value)
-            };
-            arc_entries.push((location, wrapped));
-        }
-        if let Some(index) = &mut self.alias_index {
-            index.insert_indirect_sorted(&arc_entries);
-        }
-        self.values.extend_sorted(arc_entries);
+        self.apply_sorted_batch(entries, SlotWrite::Insert);
     }
 
     fn record_unknown_projected(&mut self, root: PlaceId) {
@@ -632,31 +647,7 @@ impl Slots {
         &mut self,
         entries: Vec<(DescriptorLocation, Value)>,
     ) {
-        if entries.len() <= 4 {
-            for (root, value) in entries {
-                self.replace_subtree(root, value);
-            }
-            return;
-        }
-        let none = shared_none_value();
-        let mut last_unknown_root: Option<PlaceId> = None;
-        let mut arc_entries = Vec::with_capacity(entries.len());
-        for (root, value) in entries {
-            if !root.path.is_empty() && value.is_none() && last_unknown_root != Some(root.root) {
-                self.record_unknown_projected(root.root);
-                last_unknown_root = Some(root.root);
-            }
-            let wrapped = if value.is_none() {
-                Arc::clone(&none)
-            } else {
-                Arc::new(value)
-            };
-            arc_entries.push((root, wrapped));
-        }
-        if let Some(index) = &mut self.alias_index {
-            index.replace_subtrees_sorted(&arc_entries);
-        }
-        self.values.replace_subtrees_sorted(arc_entries);
+        self.apply_sorted_batch(entries, SlotWrite::ReplaceSubtrees);
     }
 }
 
@@ -1521,61 +1512,44 @@ mod tests {
         }
     }
 
-    fn assert_insert_sorted_matches_sequential(
-        initial: Vec<DescriptorLocation>,
-        batch: Vec<DescriptorLocation>,
+    fn assert_sorted_matches_sequential(
+        initial: &[DescriptorLocation],
+        batch: &[DescriptorLocation],
         shared: bool,
     ) {
-        let mut seq = make_alias_index(initial.clone());
-        let mut fast = make_alias_index(initial);
-        let _keep_shared = shared.then(|| Arc::clone(&fast.indirect));
-        let ptr_before = Arc::as_ptr(&fast.indirect);
-
-        for location in &batch {
-            if seq.may_redirect(location) {
-                seq.insert_indirect(location);
+        let entries: Vec<_> = batch.iter().cloned().map(|key| (key, ())).collect();
+        for operation in [SlotWrite::Insert, SlotWrite::ReplaceSubtrees] {
+            let mut sequential = make_alias_index(initial.to_vec());
+            let mut actual = make_alias_index(initial.to_vec());
+            let snapshot = shared.then(|| Arc::clone(&actual.indirect));
+            let original = Arc::as_ptr(&actual.indirect);
+            for location in batch {
+                if operation == SlotWrite::ReplaceSubtrees {
+                    sequential.remove_descendants_strict(location);
+                }
+                if sequential.may_redirect(location) {
+                    sequential.insert_indirect(location);
+                }
             }
-        }
-        let entries: Vec<_> = batch.into_iter().map(|k| (k, ())).collect();
-        fast.insert_indirect_sorted(&entries);
+            let unchanged = sequential.indirect == actual.indirect;
+            actual.apply_sorted(&entries, operation);
 
-        assert_eq!(fast.indirect.as_slice(), seq.indirect.as_slice());
-        if shared && fast.indirect.as_slice() == make_alias_index(vec![]).indirect.as_slice() {
-            let _ = ptr_before;
-        }
-    }
-
-    fn assert_replace_sorted_matches_sequential(
-        initial: Vec<DescriptorLocation>,
-        batch: Vec<DescriptorLocation>,
-        shared: bool,
-    ) {
-        let mut sequential = make_alias_index(initial.clone());
-        let mut actual = make_alias_index(initial);
-        let _keep_shared = shared.then(|| Arc::clone(&actual.indirect));
-        let original = Arc::as_ptr(&actual.indirect);
-        for root in &batch {
-            sequential.remove_descendants_strict(root);
-            if sequential.may_redirect(root) {
-                sequential.insert_indirect(root);
+            assert_eq!(actual.indirect, sequential.indirect, "{operation:?}");
+            if unchanged {
+                assert_eq!(
+                    Arc::as_ptr(&actual.indirect),
+                    original,
+                    "unchanged batch detached its snapshot"
+                );
             }
-        }
-        let unchanged = sequential.indirect == actual.indirect;
-        let entries: Vec<_> = batch.into_iter().map(|key| (key, ())).collect();
-        actual.replace_subtrees_sorted(&entries);
-
-        assert_eq!(actual.indirect, sequential.indirect);
-        if unchanged {
-            assert_eq!(
-                Arc::as_ptr(&actual.indirect),
-                original,
-                "unchanged batch detached its snapshot"
-            );
+            if let Some(snapshot) = snapshot {
+                assert_eq!(snapshot.as_slice(), initial);
+            }
         }
     }
 
     #[test]
-    fn nested_alias_replacements_keep_outer_coverage_across_siblings() {
+    fn nested_alias_batches_preserve_siblings_only_on_insertion() {
         let initial = vec![
             loc(2, &[field(1)]),
             loc(2, &[field(1), field(1)]),
@@ -1603,14 +1577,14 @@ mod tests {
                 .map(|(_, key)| key.clone())
                 .collect();
             for shared in [false, true] {
-                assert_replace_sorted_matches_sequential(initial.clone(), batch.clone(), shared);
+                assert_sorted_matches_sequential(&initial, &batch, shared);
             }
         }
     }
 
     #[test]
     fn alias_index_sorted_batches_match_sequential_updates() {
-        let initial = vec![
+        let mut initial = vec![
             loc(1, &[field(1), DescriptorPathSegment::Referent]),
             loc(1, &[field(1), DescriptorPathSegment::Referent, field(2)]),
             loc(2, &[field(1)]),
@@ -1620,6 +1594,7 @@ mod tests {
             loc(3, &[field(1)]),
             loc(3, &[field(2)]),
         ];
+        initial.sort();
         let mut unchanged_batch = vec![
             loc(1, &[field(1)]),
             loc(1, &[field(1), DescriptorPathSegment::Referent, field(2)]),
@@ -1629,7 +1604,7 @@ mod tests {
         ];
         unchanged_batch.sort();
 
-        let mut nested_replace_batch = vec![
+        let mut nested_batch = vec![
             loc(1, &[field(1)]),
             loc(1, &[field(1), DescriptorPathSegment::Referent]),
             loc(1, &[field(2), DescriptorPathSegment::UnknownContents]),
@@ -1639,40 +1614,56 @@ mod tests {
             loc(3, &[field(1)]),
             loc(3, &[field(5)]),
         ];
-        nested_replace_batch.sort();
+        nested_batch.sort();
 
         for shared in [false, true] {
-            assert_insert_sorted_matches_sequential(
-                initial.clone(),
-                unchanged_batch.clone(),
-                shared,
-            );
-            assert_insert_sorted_matches_sequential(
-                initial.clone(),
-                nested_replace_batch.clone(),
-                shared,
-            );
-            assert_insert_sorted_matches_sequential(
-                Vec::new(),
-                nested_replace_batch.clone(),
-                shared,
-            );
+            assert_sorted_matches_sequential(&initial, &unchanged_batch, shared);
+            assert_sorted_matches_sequential(&initial, &nested_batch, shared);
+            assert_sorted_matches_sequential(&[], &nested_batch, shared);
+            assert_sorted_matches_sequential(&initial[..2], &nested_batch[3..], shared);
+        }
+    }
 
-            assert_replace_sorted_matches_sequential(
-                initial.clone(),
-                unchanged_batch.clone(),
-                shared,
+    #[test]
+    fn sorted_slot_writes_keep_values_aliases_and_unknown_roots_in_sync() {
+        let child = loc(3, &[field(1), field(1)]);
+        let mut initial = Slots {
+            alias_index: Some(make_alias_index(Vec::new())),
+            ..Slots::default()
+        };
+        initial.insert(child.clone(), Some(OriginSet::new()));
+        let updates = vec![
+            (loc(1, &[field(1)]), None),
+            (loc(1, &[field(2)]), None),
+            (loc(2, &[]), None),
+            (loc(2, &[field(1)]), Some(OriginSet::new())),
+            (loc(3, &[field(1)]), None),
+            (loc(3, &[field(2)]), None),
+        ];
+        for operation in [SlotWrite::Insert, SlotWrite::ReplaceSubtrees] {
+            let mut sequential = initial.clone();
+            let mut actual = initial.clone();
+            for (location, value) in updates.clone() {
+                match operation {
+                    SlotWrite::Insert => sequential.insert(location, value),
+                    SlotWrite::ReplaceSubtrees => sequential.replace_subtree(location, value),
+                }
+            }
+            match operation {
+                SlotWrite::Insert => actual.insert_sorted_batch(updates.clone()),
+                SlotWrite::ReplaceSubtrees => actual.replace_subtrees_sorted(updates.clone()),
+            }
+            assert_eq!(actual.get(&child).is_some(), operation == SlotWrite::Insert);
+            assert_eq!(actual, sequential);
+            assert_eq!(
+                actual.unknown_projected_roots,
+                sequential.unknown_projected_roots
             );
-            assert_replace_sorted_matches_sequential(
-                initial.clone(),
-                nested_replace_batch.clone(),
-                shared,
+            assert_eq!(
+                actual.alias_index.unwrap().indirect,
+                sequential.alias_index.unwrap().indirect
             );
-            assert_replace_sorted_matches_sequential(
-                Vec::new(),
-                nested_replace_batch.clone(),
-                shared,
-            );
+            assert_eq!(initial.get(&child), Some(&Some(OriginSet::new())));
         }
     }
 
