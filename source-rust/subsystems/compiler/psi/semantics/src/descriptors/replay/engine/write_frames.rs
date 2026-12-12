@@ -1093,7 +1093,7 @@ impl<'a> Replay<'a> {
         &self,
         machine: &DescriptorMachine,
         before: &State,
-        states: &BTreeMap<DescriptorPosition, State>,
+        states: &States,
         call: &DescriptorInvocation,
         callee_structural_count: usize,
         callee_scalar_ids: &[ValueId],
