@@ -149,12 +149,25 @@ pub fn validate_debug_map(
     }
     let mut subject_index = (debug_map.sites.len() > 8).then(ModuleSubjectIndex::default);
     for site in &debug_map.sites {
-        let Ok(file_index) = debug_map
-            .files
-            .binary_search_by_key(&site.span.file, |file| file.id)
-        else {
-            return Err(DebugMapError::UnknownFile(site.span.file));
-        };
+        let file_index = site
+            .span
+            .file
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            .filter(|&slot| {
+                debug_map
+                    .files
+                    .get(slot)
+                    .is_some_and(|file| file.id == site.span.file)
+            })
+            .or_else(|| {
+                debug_map
+                    .files
+                    .binary_search_by_key(&site.span.file, |file| file.id)
+                    .ok()
+            })
+            .ok_or(DebugMapError::UnknownFile(site.span.file))?;
         let file = &debug_map.files[file_index];
         if site.span.start > site.span.end || site.span.end > file.byte_len {
             return Err(DebugMapError::InvalidSpan(site.span));
@@ -259,40 +272,36 @@ impl ModuleSubjectIndex {
     fn contains(&mut self, module: &TerminalModule, subject: DebugSubject) -> bool {
         match subject {
             DebugSubject::Machine(id) => module.machine(id).is_some(),
-            DebugSubject::Block(id) => self
-                .blocks
-                .get_or_insert_with(|| {
+            DebugSubject::Block(id) => {
+                let ids = self.blocks.get_or_insert_with(|| {
                     let mut ids: Vec<_> = module.blocks().map(|block| block.id).collect();
                     finalize_sorted(&mut ids);
                     ids
-                })
-                .binary_search(&id)
-                .is_ok(),
-            DebugSubject::Operation(id) => self
-                .operations
-                .get_or_insert_with(|| {
+                });
+                contains_id(ids, id, id.get())
+            }
+            DebugSubject::Operation(id) => {
+                let ids = self.operations.get_or_insert_with(|| {
                     let mut ids: Vec<_> =
                         module.operations().map(|operation| operation.id).collect();
                     finalize_sorted(&mut ids);
                     ids
-                })
-                .binary_search(&id)
-                .is_ok(),
-            DebugSubject::Edge(id) => self
-                .edges
-                .get_or_insert_with(|| {
+                });
+                contains_id(ids, id, id.get())
+            }
+            DebugSubject::Edge(id) => {
+                let ids = self.edges.get_or_insert_with(|| {
                     let mut ids: Vec<_> = module
                         .blocks()
                         .flat_map(|block| block.terminator.edges())
                         .collect();
                     finalize_sorted(&mut ids);
                     ids
-                })
-                .binary_search(&id)
-                .is_ok(),
-            DebugSubject::Value(id) => self
-                .values
-                .get_or_insert_with(|| {
+                });
+                contains_id(ids, id, id.get())
+            }
+            DebugSubject::Value(id) => {
+                let ids = self.values.get_or_insert_with(|| {
                     let mut ids = Vec::new();
                     for machine in &module.machines {
                         if let Some(result) = machine.result.scalar() {
@@ -310,28 +319,26 @@ impl ModuleSubjectIndex {
                     }
                     finalize_sorted(&mut ids);
                     ids
-                })
-                .binary_search(&id)
-                .is_ok(),
-            DebugSubject::Contract(id) => {
-                module.declaration_contract(id).is_some()
-                    || self
-                        .machine_contracts
-                        .get_or_insert_with(|| {
-                            let mut ids: Vec<_> = module
-                                .machines
-                                .iter()
-                                .map(|machine| machine.contract.id)
-                                .collect();
-                            finalize_sorted(&mut ids);
-                            ids
-                        })
-                        .binary_search(&id)
-                        .is_ok()
+                });
+                contains_id(ids, id, id.get())
             }
-            DebugSubject::Obligation(id) => self
-                .obligations
-                .get_or_insert_with(|| {
+            DebugSubject::Contract(id) => {
+                if module.declaration_contract(id).is_some() {
+                    return true;
+                }
+                let ids = self.machine_contracts.get_or_insert_with(|| {
+                    let mut ids: Vec<_> = module
+                        .machines
+                        .iter()
+                        .map(|machine| machine.contract.id)
+                        .collect();
+                    finalize_sorted(&mut ids);
+                    ids
+                });
+                contains_id(ids, id, id.get())
+            }
+            DebugSubject::Obligation(id) => {
+                let ids = self.obligations.get_or_insert_with(|| {
                     let mut ids: Vec<_> = module
                         .machines
                         .iter()
@@ -340,12 +347,11 @@ impl ModuleSubjectIndex {
                         .collect();
                     finalize_sorted(&mut ids);
                     ids
-                })
-                .binary_search(&id)
-                .is_ok(),
-            DebugSubject::Place(id) => self
-                .places
-                .get_or_insert_with(|| {
+                });
+                contains_id(ids, id, id.get())
+            }
+            DebugSubject::Place(id) => {
+                let ids = self.places.get_or_insert_with(|| {
                     let mut ids: Vec<_> = module
                         .machines
                         .iter()
@@ -354,12 +360,21 @@ impl ModuleSubjectIndex {
                         .collect();
                     finalize_sorted(&mut ids);
                     ids
-                })
-                .binary_search(&id)
-                .is_ok(),
+                });
+                contains_id(ids, id, id.get())
+            }
             DebugSubject::Claim { .. } => subject_exists(module, subject),
         }
     }
+}
+
+fn contains_id<T: Copy + Ord>(ids: &[T], target: T, raw: u64) -> bool {
+    if let Some(slot) = raw.checked_sub(1).and_then(|s| usize::try_from(s).ok())
+        && ids.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    ids.binary_search(&target).is_ok()
 }
 
 fn finalize_sorted<T: Ord>(values: &mut [T]) {

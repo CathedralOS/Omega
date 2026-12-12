@@ -60,7 +60,9 @@ impl CarrierIndex {
             }
         }
         if sparse.len() > 1 {
-            sparse.sort_unstable();
+            if !sparse.is_sorted() {
+                sparse.sort_unstable();
+            }
             sparse.dedup();
         }
         Self { dense, sparse }
@@ -106,6 +108,15 @@ impl CarrierIndex {
 }
 
 fn find_block_by_id(blocks: &[Block], id: semantic_vocabulary::BlockId) -> Option<&Block> {
+    if let Some(slot) = id
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(block) = blocks.get(slot)
+        && block.id == id
+    {
+        return Some(block);
+    }
     let position = blocks.partition_point(|block| block.id < id);
     match blocks.get(position) {
         Some(block) if block.id == id => Some(block),

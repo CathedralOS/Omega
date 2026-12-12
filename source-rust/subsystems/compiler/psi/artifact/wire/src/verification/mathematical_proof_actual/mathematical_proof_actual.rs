@@ -111,6 +111,12 @@ fn prepare_mathematical_proof_actual(
 }
 
 pub(crate) fn grant_contains(granted: &[u32], sorted: bool, id: u32) -> bool {
+    if usize::try_from(id)
+        .ok()
+        .is_some_and(|slot| granted.get(slot) == Some(&id))
+    {
+        return true;
+    }
     if sorted {
         granted.binary_search(&id).is_ok()
     } else {
@@ -269,13 +275,22 @@ pub fn verify_module_mathematical_actuals(
     if actual_slots.len() != expected_slots.len() {
         return Err(Error::SourceCarrierMismatch);
     }
-    expected_slots.sort_unstable_by_key(|slot| slot.key);
+    if expected_slots.len() > 1 && !expected_slots.is_sorted_by_key(|slot| slot.key) {
+        expected_slots.sort_unstable_by_key(|slot| slot.key);
+    }
     let expected_carriers_by_id = index_carriers_by_id(&expected.types.mathematical_carriers);
     let actual_carriers_by_text = index_carriers_by_text(module);
     let mut pending = Vec::new();
     let mut matched = vec![false; expected_slots.len()];
-    for actual in &actual_slots {
-        let ordinal = expected_slots.partition_point(|slot| slot.key < actual.key);
+    for (idx, actual) in actual_slots.iter().enumerate() {
+        let ordinal = if expected_slots
+            .get(idx)
+            .is_some_and(|slot| slot.key == actual.key)
+        {
+            idx
+        } else {
+            expected_slots.partition_point(|slot| slot.key < actual.key)
+        };
         let Some(trusted) = expected_slots
             .get(ordinal)
             .filter(|slot| slot.key == actual.key)

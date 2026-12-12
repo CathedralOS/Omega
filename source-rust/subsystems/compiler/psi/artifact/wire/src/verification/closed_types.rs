@@ -39,8 +39,12 @@ impl ClosedTypeCatalog {
             .filter(|contract| module.execution.callables.contract(contract.id).is_some())
             .map(|contract| contract.id)
             .collect();
-        self.callables.sort_unstable();
-        self.callables.dedup();
+        if self.callables.len() > 1 {
+            if !self.callables.is_sorted() {
+                self.callables.sort_unstable();
+            }
+            self.callables.dedup();
+        }
     }
 
     pub fn scalar(&self, scalar: ScalarType) -> Result<ClosedScalarType, CodecError> {
@@ -49,11 +53,18 @@ impl ClosedTypeCatalog {
             ScalarType::Integer(integer) => ClosedScalarType::Integer(self.integer(integer)?),
             ScalarType::IeeeFloat(format) => ClosedScalarType::IeeeFloat(format),
             ScalarType::Callable(contract) => {
-                self.callables.binary_search(&contract).map_err(|_| {
-                    CodecError::MalformedStructuralFoundation(
-                        "callable contract is not retained by this closed module",
-                    )
-                })?;
+                let dense = contract
+                    .get()
+                    .checked_sub(1)
+                    .and_then(|slot| usize::try_from(slot).ok())
+                    .is_some_and(|slot| self.callables.get(slot) == Some(&contract));
+                if !dense {
+                    self.callables.binary_search(&contract).map_err(|_| {
+                        CodecError::MalformedStructuralFoundation(
+                            "callable contract is not retained by this closed module",
+                        )
+                    })?;
+                }
                 ClosedScalarType::Callable(contract)
             }
         })

@@ -383,13 +383,26 @@ public machine citation_range_for_site(
     }
 }
 
-// O(log N) binary-search membership check in a sorted `ClosedTypeCatalog`
-// callable contract table. Mirrors `ClosedTypeCatalog::scalar`.
+// O(1) dense 1-based probe with O(log N) binary-search fallback in a sorted
+// `ClosedTypeCatalog` callable contract table. Mirrors `ClosedTypeCatalog::scalar`.
 public machine closed_callable_contains(
     sorted_callables: @[u64],
     contract_id: u64
 ) -> bool {
-    search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+    match contract_id > 0u64 {
+        true -> {
+            let probe: u64 = contract_id - 1u64;
+            transition probe < sorted_callables.length {
+                true ->
+                    match sorted_callables[probe] == contract_id {
+                        true -> true,
+                        _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+                    },
+                _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+            }
+        },
+        _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+    }
 
     machine search(
         arr: @[u64],
