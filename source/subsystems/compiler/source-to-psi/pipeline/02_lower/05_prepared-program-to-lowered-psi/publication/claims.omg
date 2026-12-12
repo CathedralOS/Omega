@@ -1,9 +1,8 @@
 // Stage 05 (`05_prepared-program-to-lowered-psi`) static claim read-set closure.
 // Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/claims.rs`.
 //
-// Adopts dense ordinal index fast-path checking, O(1) generation-stamped visited
-// tables (eliminating O(M*T) and O(M^2) zero-fills), leaf-machine empty fast paths,
-// and reusable flat DFS stacks.
+// Type dependencies use a linked stack. Each packed machine row doubles
+// as its work queue until the closure is complete and ready for sorting.
 
 public data MachineOrdinalPair [copy] {
     machine_id: u64;
@@ -727,6 +726,7 @@ machine build_direct_csr_loop(
     requires type_count <= cleanup_slots.length
     requires edge_cursor <= direct_edge_buf.length
     requires index <= machine_count
+    ensures result <= direct_edge_buf.length
     terminates by machine_count - index
 {
     match index < machine_count {
@@ -766,326 +766,130 @@ machine build_direct_csr_loop(
     }
 }
 
-public data ExpandNodeOut [copy] {
-    sp: u64;
+data ReadProgress [copy] {
+    complete: bool;
     written: u64;
 }
 
-data ExpandDirectStep [copy] {
-    sp: u64;
-    written: u64;
-    rem_unvisited: u64;
-}
-
-machine expand_direct_edges_loop(
-    direct_edge_buf: @[u64],
-    start: u64,
-    count: u64,
-    offset: u64,
-    machines: @[MachineClaimDirectInput],
-    machine_count: u64,
-    visited_stamp: @mutable [u64],
+// The uncommitted row is also the work queue. Schedule each callee once,
+// keeping its ordinal until we have expanded the preceding machine.
+machine queue_callees(
+    edges: @[u64],
+    index: u64,
+    remaining: u64,
+    stamps: @mutable [u64],
     stamp: u64,
-    stack: @mutable [u64],
-    sp: u64,
-    out_closures: @mutable [u64],
-    written: u64,
-    rem_unvisited: u64
-) -> ExpandDirectStep
-    requires start <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    requires stack.length <= 1048576u64
-    requires sp <= stack.length
-    requires written <= out_closures.length
-    requires rem_unvisited <= 1048576u64
-    ensures result.sp <= stack.length
-    ensures result.written <= out_closures.length
-    ensures result.rem_unvisited <= rem_unvisited
-    terminates by count - offset
+    reads: @mutable [u64],
+    written: u64
+) -> ReadProgress
+    requires written <= reads.length
+    ensures result.written <= reads.length
+    terminates by remaining
 {
-    match offset < count {
-        false -> ExpandDirectStep { sp: sp, written: written, rem_unvisited: rem_unvisited },
-        true -> {
-            let idx: u64 = start + offset;
-            match idx < direct_edge_buf.length {
-                false ->
-                    expand_direct_edges_loop(
-                        direct_edge_buf,
-                        start,
-                        count,
-                        offset + 1u64,
-                        machines,
-                        machine_count,
-                        visited_stamp,
-                        stamp,
-                        stack,
-                        sp,
-                        out_closures,
-                        written,
-                        rem_unvisited
-                    ),
-                true -> {
-                    let next_ord: u64 = direct_edge_buf[idx];
-                    match next_ord < machine_count && next_ord < visited_stamp.length && next_ord < machines.length {
-                        false ->
-                            expand_direct_edges_loop(
-                                direct_edge_buf,
-                                start,
-                                count,
-                                offset + 1u64,
-                                machines,
-                                machine_count,
-                                visited_stamp,
-                                stamp,
-                                stack,
-                                sp,
-                                out_closures,
-                                written,
-                                rem_unvisited
-                            ),
-                        true ->
-                            match visited_stamp[next_ord] == stamp || rem_unvisited == 0u64 {
-                                true ->
-                                    expand_direct_edges_loop(
-                                        direct_edge_buf,
-                                        start,
-                                        count,
-                                        offset + 1u64,
-                                        machines,
-                                        machine_count,
-                                        visited_stamp,
-                                        stamp,
-                                        stack,
-                                        sp,
-                                        out_closures,
-                                        written,
-                                        rem_unvisited
-                                    ),
-                                false -> {
-                                    visited_stamp[next_ord] = stamp;
-                                    let next_sp: u64 = match sp < stack.length {
-                                        true -> {
-                                            stack[sp] = next_ord;
-                                            sp + 1u64
-                                        },
-                                        false -> sp
-                                    };
-                                    let next_w: u64 = match written < out_closures.length {
-                                        true -> {
-                                            out_closures[written] = machines[next_ord].machine_id;
-                                            written + 1u64
-                                        },
-                                        false -> written
-                                    };
-                                    expand_direct_edges_loop(
-                                        direct_edge_buf,
-                                        start,
-                                        count,
-                                        offset + 1u64,
-                                        machines,
-                                        machine_count,
-                                        visited_stamp,
-                                        stamp,
-                                        stack,
-                                        next_sp,
-                                        out_closures,
-                                        next_w,
-                                        rem_unvisited - 1u64
-                                    )
-                                }
-                            }
-                    }
+    transition {
+        remaining == 0u64 -> ReadProgress { complete: true, written: written },
+        index >= edges.length -> ReadProgress { complete: false, written: written },
+        _ -> {
+            let callee: u64 = edges[index];
+            transition {
+                callee >= stamps.length -> ReadProgress { complete: false, written: written },
+                stamps[callee] == stamp -> queue_callees(edges, index + 1u64, remaining - 1u64, stamps, stamp, reads, written),
+                written == reads.length -> ReadProgress { complete: false, written: written },
+                _ -> {
+                    stamps[callee] = stamp;
+                    reads[written] = callee;
+                    queue_callees(edges, index + 1u64, remaining - 1u64, stamps, stamp, reads, written + 1u64)
                 }
             }
         }
     }
 }
 
-machine closure_dfs_loop(
-    direct_headers: @[ClosureRowHeader],
-    direct_edge_buf: @[u64],
+// Replace each queued ordinal with its published ID as it is consumed.
+// The root starts outside the queue so it never appears in its own row.
+machine collect_machine_reads(
+    direct: @[ClosureRowHeader],
+    edges: @[u64],
     machines: @[MachineClaimDirectInput],
-    machine_count: u64,
-    visited_stamp: @mutable [u64],
+    stamps: @mutable [u64],
     stamp: u64,
-    stack: @mutable [u64],
-    sp: u64,
-    out_closures: @mutable [u64],
-    written: u64,
-    rem_unvisited: u64
-) -> TypeCleanupOut
-    requires machine_count <= direct_headers.length
-    requires stack.length <= 1048576u64
-    requires sp <= stack.length
-    requires written <= out_closures.length
-    requires rem_unvisited <= 1048576u64
-    terminates by rem_unvisited + sp
+    current: u64,
+    reads: @mutable [u64],
+    cursor: u64,
+    written: u64
+) -> ReadProgress
+    requires current < direct.length && cursor <= reads.length && written <= reads.length
+    ensures result.written <= reads.length
+    terminates by reads.length - cursor
 {
-    match sp == 0u64 {
-        true -> TypeCleanupOut { ok: true, written: written },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let node: u64 = stack[top];
-            match node < machine_count {
-                false -> TypeCleanupOut { ok: false, written: written },
-                true -> {
-                    let hdr: ClosureRowHeader = direct_headers[node];
-                    match hdr.complete {
-                        false -> TypeCleanupOut { ok: false, written: written },
+    let row: ClosureRowHeader = direct[current];
+    transition row.complete {
+        false -> ReadProgress { complete: false, written: written },
+        true -> {
+            let queued: ReadProgress = queue_callees(edges, row.start, row.count, stamps, stamp, reads, written);
+            transition {
+                !queued.complete || cursor == queued.written -> queued,
+                cursor < queued.written && cursor < reads.length -> {
+                    let callee: u64 = reads[cursor];
+                    transition callee < machines.length && callee < direct.length {
+                        false -> ReadProgress { complete: false, written: written },
                         true -> {
-                            let step: ExpandDirectStep = match hdr.start <= 1048576u64 && hdr.count <= 1048576u64 {
-                                true ->
-                                    expand_direct_edges_loop(
-                                        direct_edge_buf,
-                                        hdr.start,
-                                        hdr.count,
-                                        0u64,
-                                        machines,
-                                        machine_count,
-                                        visited_stamp,
-                                        stamp,
-                                        stack,
-                                        top,
-                                        out_closures,
-                                        written,
-                                        rem_unvisited
-                                    ),
-                                false -> ExpandDirectStep { sp: top, written: written, rem_unvisited: rem_unvisited }
-                            };
-                            match (step.rem_unvisited + step.sp) < (rem_unvisited + sp) {
-                                true ->
-                                    closure_dfs_loop(
-                                        direct_headers,
-                                        direct_edge_buf,
-                                        machines,
-                                        machine_count,
-                                        visited_stamp,
-                                        stamp,
-                                        stack,
-                                        step.sp,
-                                        out_closures,
-                                        step.written,
-                                        step.rem_unvisited
-                                    ),
-                                false -> TypeCleanupOut { ok: true, written: step.written }
-                            }
+                            reads[cursor] = machines[callee].machine_id;
+                            collect_machine_reads(direct, edges, machines, stamps, stamp, callee, reads, cursor + 1u64, queued.written)
                         }
                     }
-                }
+                },
+                _ -> ReadProgress { complete: false, written: written }
             }
         }
     }
 }
 
+// Commit only complete rows. A short buffer or an unresolved transitive
+// dependency leaves the cursor in place for the next machine.
 machine compute_all_closures_loop(
-    direct_headers: @[ClosureRowHeader],
-    direct_edge_buf: @[u64],
+    direct: @[ClosureRowHeader],
+    edges: @[u64],
     machines: @[MachineClaimDirectInput],
-    machine_count: u64,
-    visited_stamp: @mutable [u64],
-    stack: @mutable [u64],
-    out_headers: @mutable [ClosureRowHeader],
-    out_closures: @mutable [u64],
+    stamps: @mutable [u64],
+    headers: @mutable [ClosureRowHeader],
+    reads: @mutable [u64],
     cursor: u64,
     root: u64
 ) -> u64
-    requires machine_count <= direct_headers.length
-    requires machine_count <= visited_stamp.length
-    requires machine_count <= out_headers.length
-    requires cursor <= out_closures.length
-    requires root <= machine_count
-    terminates by machine_count - root
+    requires stamps.length <= direct.length && stamps.length <= headers.length
+    requires root <= stamps.length && cursor <= reads.length
+    terminates by stamps.length - root
 {
-    match root < machine_count {
+    transition root < stamps.length {
         false -> cursor,
         true -> {
-            let hdr: ClosureRowHeader = direct_headers[root];
-            let next_cursor: u64 = match !hdr.complete {
+            let row: ClosureRowHeader = direct[root];
+            let progress: ReadProgress = match row.complete && row.count > 0u64 {
+                false -> ReadProgress { complete: row.complete, written: cursor },
                 true -> {
-                    out_headers[root] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
+                    let stamp: u64 = root + 1u64;
+                    stamps[root] = stamp;
+                    collect_machine_reads(direct, edges, machines, stamps, stamp, root, reads, cursor, cursor)
+                }
+            };
+            let end: u64 = match progress.complete && progress.written >= cursor && progress.written <= reads.length {
+                false -> {
+                    headers[root] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
                     cursor
                 },
-                false ->
-                    // Leaf machine fast path: zero stamp update or DFS work.
-                    match hdr.count == 0u64 {
-                        true -> {
-                            out_headers[root] = ClosureRowHeader { complete: true, start: cursor, count: 0u64 };
-                            cursor
-                        },
-                        false ->
-                            match stack.length == 0u64 || stack.length > 1048576u64 {
-                                true -> {
-                                    out_headers[root] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
-                                    cursor
-                                },
-                                false -> {
-                                    let stamp: u64 = root + 1u64;
-                                    visited_stamp[root] = stamp;
-                                    stack[0u64] = root;
-                                    let init_rem: u64 = match machine_count <= 1048576u64 {
-                                        true -> machine_count,
-                                        false -> 1048576u64
-                                    };
-                                    let res: TypeCleanupOut = closure_dfs_loop(
-                                        direct_headers,
-                                        direct_edge_buf,
-                                        machines,
-                                        machine_count,
-                                        visited_stamp,
-                                        stamp,
-                                        stack,
-                                        1u64,
-                                        out_closures,
-                                        cursor,
-                                        init_rem
-                                    );
-                                    match res.ok {
-                                        false -> {
-                                            out_headers[root] = ClosureRowHeader { complete: false, start: cursor, count: 0u64 };
-                                            cursor
-                                        },
-                                        true -> {
-                                            let safe_end: u64 = match res.written <= out_closures.length {
-                                                true ->
-                                                    match res.written >= cursor {
-                                                        true -> res.written,
-                                                        false -> cursor
-                                                    },
-                                                false -> cursor
-                                            };
-                                            let len: u64 = safe_end - cursor;
-                                            match len > 1u64 {
-                                                true -> {
-                                                    sort_slice_range_loop(out_closures, cursor, safe_end, cursor + 1u64);
-                                                },
-                                                false -> {
-                                                }
-                                            };
-                                            out_headers[root] = ClosureRowHeader { complete: true, start: cursor, count: len };
-                                            safe_end
-                                        }
-                                    }
-                                }
-                            }
-                    }
+                true -> {
+                    let count: u64 = progress.written - cursor;
+                    match count > 1u64 {
+                        true -> sort_slice_range_loop(reads, cursor, progress.written, cursor + 1u64),
+                        false -> {
+                        }
+                    };
+                    headers[root] = ClosureRowHeader { complete: true, start: cursor, count: count };
+                    progress.written
+                }
             };
-            let clamped_cursor: u64 = match next_cursor <= out_closures.length {
-                true -> next_cursor,
-                false -> out_closures.length
-            };
-            compute_all_closures_loop(
-                direct_headers,
-                direct_edge_buf,
-                machines,
-                machine_count,
-                visited_stamp,
-                stack,
-                out_headers,
-                out_closures,
-                clamped_cursor,
-                root + 1u64
-            )
+            compute_all_closures_loop(direct, edges, machines, stamps, headers, reads, end, root + 1u64)
         }
     }
 }
@@ -1338,7 +1142,7 @@ public machine compute_static_claim_read_sets(
                 0u64,
                 0u64
             ];
-            let _: u64 = build_direct_csr_loop(
+            let edge_count: u64 = build_direct_csr_loop(
                 machines,
                 machine_count,
                 direct_callee_pool,
@@ -1353,81 +1157,12 @@ public machine compute_static_claim_read_sets(
                 0u64,
                 0u64
             );
-            mutable visited_machine_stamp: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable dfs_stack: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
+            mutable stamps: [u64; 32];
             compute_all_closures_loop(
                 @direct_headers[..],
-                @direct_edge_buf[..],
-                machines,
-                machine_count,
-                @mutable visited_machine_stamp[..],
-                @mutable dfs_stack[..],
+                @direct_edge_buf[0u64..edge_count],
+                @machines[0u64..machine_count],
+                @mutable stamps[0u64..machine_count],
                 out_headers,
                 out_closures,
                 0u64,

@@ -146,14 +146,79 @@ fn collect_type_cleanup_machines(
     true
 }
 
+// Each row starts at the preceding end. An incomplete row consumes no
+// storage, but must stay distinguishable from a complete leaf.
+struct ClaimReadRow {
+    end: usize,
+    complete: bool,
+}
+
+#[derive(Default)]
+struct ClaimReadSets {
+    rows: Box<[ClaimReadRow]>,
+    reads: Box<[MachineId]>,
+}
+
+impl ClaimReadSets {
+    fn get(&self, ordinal: usize) -> Option<&[MachineId]> {
+        let row = self.rows.get(ordinal)?;
+        if !row.complete {
+            return None;
+        }
+        let start = if ordinal == 0 {
+            0
+        } else {
+            self.rows[ordinal - 1].end
+        };
+        Some(&self.reads[start..row.end])
+    }
+}
+
+// Both links and stamps are one-based machine positions. Zero ends the
+// pending stack and marks a slot that has never been scheduled.
+#[derive(Clone, Copy, Default)]
+struct ClaimVisit {
+    stamp: usize,
+    previous: usize,
+}
+
+fn collect_machine_reads(
+    machines: &[TerminalMachine],
+    direct: &[Option<Vec<usize>>],
+    root: usize,
+    visits: &mut [ClaimVisit],
+    reads: &mut Vec<MachineId>,
+) -> bool {
+    let stamp = root + 1;
+    visits[root] = ClaimVisit { stamp, previous: 0 };
+    let mut pending = stamp;
+    while let Some(machine) = pending.checked_sub(1) {
+        let Some(edges) = &direct[machine] else {
+            return false;
+        };
+        pending = visits[machine].previous;
+        for &callee in edges {
+            if visits[callee].stamp != stamp {
+                visits[callee] = ClaimVisit {
+                    stamp,
+                    previous: pending,
+                };
+                pending = callee + 1;
+                reads.push(machines[callee].id);
+            }
+        }
+    }
+    true
+}
+
 /// Build the static transitive callee/cleanup closure that
 /// `MachineAffine::plan_claims` can read from `module` for each machine.
 /// An incomplete row falls back to reading the whole module. This includes
 /// unresolved calls and missing or ambiguous cleanup dependencies.
-fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>> {
+fn static_claim_read_sets(module: &TerminalModule) -> ClaimReadSets {
     let count = module.machines.len();
     let Some(ordinals) = machine_ordinal_index(module) else {
-        return vec![None; count];
+        return ClaimReadSets::default();
     };
     let mut cleanup_types = cleanup_slots(&module.types.structural_types);
     let mut direct: Vec<Option<Vec<usize>>> = Vec::with_capacity(count);
@@ -221,52 +286,38 @@ fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>
         }
     }
 
-    let mut closures = Vec::with_capacity(count);
-    let mut visited = vec![0u32; count];
-    let mut visit_stamp = 0u32;
-    let mut stack = Vec::new();
-    for root in 0..count {
-        let Some(root_edges) = &direct[root] else {
-            closures.push(None);
-            continue;
-        };
-        if root_edges.is_empty() {
-            closures.push(Some(Vec::new()));
-            continue;
-        }
-        visit_stamp = visit_stamp.wrapping_add(1);
-        if visit_stamp == 0 {
-            visited.fill(0);
-            visit_stamp = 1;
-        }
-        visited[root] = visit_stamp;
-        stack.clear();
-        stack.push(root);
-        let mut reachable = Vec::new();
-        let mut complete = true;
-        while let Some(node) = stack.pop() {
-            let Some(edges) = &direct[node] else {
-                complete = false;
-                break;
-            };
-            for &next in edges {
-                if visited[next] != visit_stamp {
-                    visited[next] = visit_stamp;
-                    stack.push(next);
-                    reachable.push(module.machines[next].id);
+    let mut reads = Vec::new();
+    let mut visits: Box<[ClaimVisit]> = Box::default();
+    let rows = direct
+        .iter()
+        .enumerate()
+        .map(|(root, edges)| {
+            let start = reads.len();
+            let complete = match edges.as_deref() {
+                None => false,
+                Some([]) => true,
+                Some(_) => {
+                    if visits.is_empty() {
+                        visits = vec![ClaimVisit::default(); count].into_boxed_slice();
+                    }
+                    collect_machine_reads(&module.machines, &direct, root, &mut visits, &mut reads)
                 }
+            };
+            if complete {
+                reads[start..].sort_unstable();
+            } else {
+                reads.truncate(start);
             }
-        }
-        if complete {
-            if reachable.len() > 1 {
-                reachable.sort_unstable();
+            ClaimReadRow {
+                end: reads.len(),
+                complete,
             }
-            closures.push(Some(reachable));
-        } else {
-            closures.push(None);
-        }
+        })
+        .collect();
+    ClaimReadSets {
+        rows,
+        reads: reads.into_boxed_slice(),
     }
-    closures
 }
 
 /// One claim list in a machine's blocks that `ClaimsPlan::install`
@@ -725,9 +776,7 @@ pub(crate) fn publish(
                         plan: Ok(None),
                     };
                 }
-                let reads = slot
-                    .and_then(|slot| read_sets.get(slot))
-                    .and_then(Option::as_deref);
+                let reads = slot.and_then(|slot| read_sets.get(slot));
                 let plan = walks
                     .affine(machine.id)
                     .and_then(|walks| walks.plan_claims())
@@ -883,10 +932,44 @@ mod tests {
         ];
 
         let sets = static_claim_read_sets(&module);
-        assert_eq!(sets[0], Some(vec![id(2), id(3)]));
-        assert_eq!(sets[1], Some(vec![id(3)]));
-        assert_eq!(sets[2], Some(Vec::new()));
-        assert_eq!(sets[3], None);
+        assert_eq!(sets.get(0).unwrap(), [id(2), id(3)]);
+        assert_eq!(sets.get(1).unwrap(), [id(3)]);
+        assert!(sets.get(2).unwrap().is_empty());
+        assert_eq!(sets.get(3), None);
+    }
+
+    #[test]
+    fn packed_claim_reads_discard_partial_rows_and_exclude_the_root_in_cycles() {
+        let calls = |callee| {
+            Operation::unsuspended(
+                id::<OperationId>(1),
+                OperationResult::Unit,
+                OperationKind::Call {
+                    callee: id(callee),
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+            )
+        };
+        let mut module = TerminalModule::declarations();
+        module.machines = vec![
+            unit_machine(1, vec![calls(4)]),
+            unit_machine(2, vec![calls(3)]),
+            unit_machine(3, vec![calls(9)]),
+            unit_machine(4, vec![calls(1)]),
+            unit_machine(5, Vec::new()),
+        ];
+
+        let sets = static_claim_read_sets(&module);
+        assert_eq!(sets.get(0).unwrap(), [id(4)]);
+        assert_eq!(sets.get(1), None);
+        assert_eq!(sets.get(2), None);
+        assert_eq!(sets.get(3).unwrap(), [id(1)]);
+        assert!(sets.get(4).unwrap().is_empty());
+        assert_eq!(&*sets.reads, &[id(4), id(1)]);
     }
 
     #[test]
@@ -1196,8 +1279,8 @@ mod tests {
         assert_eq!(lookup_ordinal(&index, id(9)), None);
 
         let sets = static_claim_read_sets(&module);
-        assert_eq!(sets[0], Some(vec![id(1), id(2)]));
-        assert_eq!(sets[1], Some(Vec::new()));
-        assert_eq!(sets[2], Some(vec![id(1)]));
+        assert_eq!(sets.get(0).unwrap(), [id(1), id(2)]);
+        assert!(sets.get(1).unwrap().is_empty());
+        assert_eq!(sets.get(2).unwrap(), [id(1)]);
     }
 }
