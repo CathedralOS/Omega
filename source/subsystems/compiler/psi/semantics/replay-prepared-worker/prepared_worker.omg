@@ -37,8 +37,7 @@ public data BodyResultSlot [copy] {
     origin_count: u64;
 }
 
-// Only entry-argument position 0, literal, and empty origins can be preserved
-// across worker preparation (1:1 port of lines 42-49 in `prepared_worker.rs`).
+// Only the entry argument, literals and empty storage survive preparation.
 public machine origin_allowed_in_prepared_worker(
     origin_kind: u8,
     incoming_position: u32
@@ -92,53 +91,48 @@ public machine find_activation_backing_coordinate(
     }
 }
 
-// Binary search over flat sorted `worker_result_paths` (1:1 port of
-// `ActivationBacking::worker_result_get` / `worker_result_contains`).
-public machine find_worker_result_path(
+machine worker_path_lower_bound(
+    paths: @[u64],
+    start: u64,
+    span: u64,
+    target: u64
+) -> u64
+    reaches none
+    requires start <= paths.length && span <= paths.length - start
+    ensures result <= paths.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> start,
+        false -> {
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= remaining && half < paths.length - start {
+                true -> {
+                    let middle: u64 = start + half;
+                    match paths[middle] < target {
+                        true -> worker_path_lower_bound(paths, middle + 1u64, remaining - half, target),
+                        false -> worker_path_lower_bound(paths, start, half, target)
+                    }
+                },
+                false -> start
+            }
+        }
+    }
+}
+
+// One-based index in the sorted packet, or zero if the path is absent.
+public machine worker_result_handle(
     worker_result_paths: @[u64],
     target_path_id: u64
 ) -> u64
     reaches none
     ensures result <= worker_result_paths.length
 {
-    let pos: u64 = lower_bound(worker_result_paths, 0u64, worker_result_paths.length, target_path_id);
-    match pos < worker_result_paths.length {
-        true ->
-            match worker_result_paths[pos] == target_path_id {
-                true -> pos,
-                _ -> worker_result_paths.length
-            },
-        _ -> worker_result_paths.length
-    }
-
-    machine lower_bound(
-        paths: @[u64],
-        lo: u64,
-        span: u64,
-        target: u64
-    ) -> u64
-        reaches none
-        requires lo <= paths.length && span <= paths.length - lo
-        ensures result <= paths.length
-        terminates by span
-    {
-        match span == 0u64 {
-            true -> lo,
-            false -> {
-                let span_m1: u64 = span - 1u64;
-                let half: u64 = span / 2u64;
-                match half <= span_m1 && half < paths.length - lo {
-                    true -> {
-                        let mid: u64 = lo + half;
-                        match paths[mid] < target {
-                            true -> lower_bound(paths, mid + 1u64, span_m1 - half, target),
-                            false -> lower_bound(paths, lo, half, target)
-                        }
-                    },
-                    false -> lo
-                }
-            }
-        }
+    let position: u64 = worker_path_lower_bound(worker_result_paths, 0u64, worker_result_paths.length, target_path_id);
+    match position < worker_result_paths.length && worker_result_paths[position] == target_path_id {
+        true -> position + 1u64,
+        false -> 0u64
     }
 }
 
@@ -153,85 +147,56 @@ public machine build_sorted_worker_result_paths(
 {
     insert_loop(raw_paths, 0u64, out_paths, 0u64)
 
-    machine lower_bound_mut(
-        paths: @[u64],
-        lo: u64,
-        span: u64,
-        target: u64
-    ) -> u64
-        reaches none
-        requires lo <= paths.length && span <= paths.length - lo
-        terminates by span
-    {
-        match span == 0u64 {
-            true -> lo,
-            false -> {
-                let span_m1: u64 = span - 1u64;
-                let half: u64 = span / 2u64;
-                match half <= span_m1 && half < paths.length - lo {
-                    true -> {
-                        let mid: u64 = lo + half;
-                        match paths[mid] < target {
-                            true -> lower_bound_mut(paths, mid + 1u64, span_m1 - half, target),
-                            false -> lower_bound_mut(paths, lo, half, target)
-                        }
-                    },
-                    false -> lo
-                }
-            }
-        }
-    }
-
     machine shift_right(
-        buf: @mutable [u64],
-        pos: u64,
-        cur: u64
+        paths: @mutable [u64],
+        position: u64,
+        cursor: u64
     )
         reaches none
-        requires pos <= cur && cur < buf.length
-        terminates by cur - pos
+        requires position <= cursor && cursor < paths.length
+        terminates by cursor - position
     {
-        match cur == pos {
+        match cursor == position {
             true -> {
             },
             false -> {
-                let prev: u64 = cur - 1u64;
-                buf[cur] = buf[prev];
-                shift_right(buf, pos, prev)
+                let previous: u64 = cursor - 1u64;
+                paths[cursor] = paths[previous];
+                shift_right(paths, position, previous)
             }
         }
     }
 
     machine insert_loop(
-        raw: @[u64],
-        idx: u64,
-        out: @mutable [u64],
-        out_len: u64
+        input: @[u64],
+        index: u64,
+        paths: @mutable [u64],
+        count: u64
     ) -> u64
         reaches none
-        requires idx <= raw.length
-        requires out_len <= out.length
-        ensures result <= out.length
-        terminates by raw.length - idx
+        requires index <= input.length
+        requires count <= paths.length
+        ensures result <= paths.length
+        terminates by input.length - index
     {
-        match idx >= raw.length {
-            true -> out_len,
+        match index >= input.length {
+            true -> count,
             false -> {
-                let path_id: u64 = raw[idx];
-                let pos: u64 = lower_bound_mut(out, 0u64, out_len, path_id);
-                let exists: bool = match pos < out_len && pos < out.length {
-                    true -> out[pos] == path_id,
+                let path_id: u64 = input[index];
+                let position: u64 = worker_path_lower_bound(paths, 0u64, count, path_id);
+                let exists: bool = match position < count && position < paths.length {
+                    true -> paths[position] == path_id,
                     false -> false
                 };
                 match exists {
-                    true -> insert_loop(raw, idx + 1u64, out, out_len),
+                    true -> insert_loop(input, index + 1u64, paths, count),
                     false ->
-                        match out_len < out.length && pos <= out_len {
-                            false -> insert_loop(raw, idx + 1u64, out, out_len),
+                        match count < paths.length && position <= count {
+                            false -> insert_loop(input, index + 1u64, paths, count),
                             true -> {
-                                shift_right(out, pos, out_len);
-                                out[pos] = path_id;
-                                insert_loop(raw, idx + 1u64, out, out_len + 1u64)
+                                shift_right(paths, position, count);
+                                paths[position] = path_id;
+                                insert_loop(input, index + 1u64, paths, count + 1u64)
                             }
                         }
                 }
@@ -302,49 +267,82 @@ machine all_entries_non_empty(
     }
 }
 
-// Validate a prepared-worker summary transfer (1:1 port of `prepared_worker_summary`).
+machine copy_coverage(
+    source: @[bool],
+    destination: @mutable [bool],
+    index: u64
+) -> u64
+    reaches none
+    requires source.length == destination.length
+    requires index <= source.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        false -> index,
+        true -> {
+            destination[index] = source[index];
+            copy_coverage(source, destination, index + 1u64)
+        }
+    }
+}
+
+// Start every attempt with the packet's existing bindings. Publish the
+// scratch coverage only when every path and origin has been validated.
 public machine validate_prepared_worker_summary(
     body_has_unknown: bool,
     has_activation_backing: bool,
     worker_result_paths: @[u64],
     worker_result_non_empty: @mutable [bool],
     body_slots: @[BodyResultSlot],
-    body_origins: @[BodyOriginEntry]
+    body_origins: @[BodyOriginEntry],
+    coverage: @mutable [bool]
 ) -> u8
     reaches none
     requires worker_result_paths.length == worker_result_non_empty.length
+    requires worker_result_paths.length == coverage.length
 {
-    match body_has_unknown {
+    transition body_has_unknown {
         true -> WORKER_SUMMARY_UNKNOWN_RESULT,
-        _ ->
-            match !has_activation_backing {
-                true -> WORKER_SUMMARY_NO_ACTIVATION_BACKING,
-                _ -> validate_slots(worker_result_paths, worker_result_non_empty, body_slots, body_origins, 0u64)
+        false -> {
+            transition has_activation_backing {
+                false -> WORKER_SUMMARY_NO_ACTIVATION_BACKING,
+                true -> {
+                    _ = copy_coverage(@worker_result_non_empty[..], coverage, 0u64);
+                    let status: u8 = validate_slots(worker_result_paths, coverage, body_slots, body_origins, 0u64);
+                    transition status == WORKER_SUMMARY_ACCEPTED {
+                        false -> status,
+                        true -> {
+                            _ = copy_coverage(@coverage[..], worker_result_non_empty, 0u64);
+                            status
+                        }
+                    }
+                }
             }
+        }
     }
 
     machine validate_slots(
         worker_result_paths: @[u64],
-        worker_result_non_empty: @mutable [bool],
+        covered: @mutable [bool],
         body_slots: @[BodyResultSlot],
         body_origins: @[BodyOriginEntry],
         slot_index: u64
     ) -> u8
         reaches none
-        requires worker_result_paths.length == worker_result_non_empty.length
+        requires worker_result_paths.length == covered.length
         requires slot_index <= body_slots.length
         terminates by body_slots.length - slot_index
     {
         transition slot_index < body_slots.length {
             false ->
-                match all_entries_non_empty(@worker_result_non_empty[..]) {
+                match all_entries_non_empty(@covered[..]) {
                     true -> WORKER_SUMMARY_ACCEPTED,
                     _ -> WORKER_SUMMARY_EMPTY_RESULT_ENTRY
                 },
             true -> {
                 let slot: BodyResultSlot = body_slots[slot_index];
-                let matched_path_index: u64 = find_worker_result_path(worker_result_paths, slot.path_id);
-                match matched_path_index < worker_result_paths.length {
+                let handle: u64 = worker_result_handle(worker_result_paths, slot.path_id);
+                match handle > 0u64 && handle - 1u64 < covered.length {
                     false -> WORKER_SUMMARY_MISSING_RESULT_PATH,
                     _ -> {
                         let range_valid: bool = slot.origin_start <= body_origins.length && slot.origin_count <= body_origins.length - slot.origin_start;
@@ -357,12 +355,12 @@ public machine validate_prepared_worker_summary(
                             _ -> {
                                 match slot.origin_count > 0u64 {
                                     true -> {
-                                        worker_result_non_empty[matched_path_index] = true;
+                                        covered[handle - 1u64] = true;
                                     },
                                     _ -> {
                                     }
                                 };
-                                validate_slots(worker_result_paths, worker_result_non_empty, body_slots, body_origins, slot_index + 1u64)
+                                validate_slots(worker_result_paths, covered, body_slots, body_origins, slot_index + 1u64)
                             }
                         }
                     }

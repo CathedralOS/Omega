@@ -16,7 +16,7 @@ pub(super) fn prepared_worker_summary(
     if !body.result.unknown().is_empty() {
         return None;
     }
-    let (packet_slot_index, packet_origin_index, packet_ref) =
+    let (packet_slot_index, packet_origin_index, backing) =
         contents.iter().enumerate().find_map(|(slot_index, slot)| {
             slot.origins
                 .iter()
@@ -29,21 +29,27 @@ pub(super) fn prepared_worker_summary(
                     Some((slot_index, origin_index, backing))
                 })
         })?;
-    let body_slots = || {
-        body.result
-            .slots()
-            .into_iter()
-            .flatten()
-            .chain(body.result.contents())
+    let slots = body.result.slots().map_or(&[][..], Vec::as_slice);
+    let body_contents = body.result.contents();
+    let body_slots = || slots.iter().chain(body_contents);
+
+    // Resolve each path once. One scratch slice holds the destination of
+    // each body slot and the number of additional origins per packet row.
+    let slot_count = slots.len() + body_contents.len();
+    let scratch_len = slot_count + backing.worker_result.len();
+    let mut inline = [0usize; 16];
+    let mut larger;
+    let scratch = if scratch_len <= inline.len() {
+        &mut inline[..scratch_len]
+    } else {
+        larger = vec![0; scratch_len];
+        larger.as_mut_slice()
     };
-    let mut has_any_origin = false;
-    for slot in body_slots() {
-        if !packet_ref.worker_result_contains(&slot.path) {
-            return None;
-        }
+    let (destinations, additions) = scratch.split_at_mut(slot_count);
+    for (slot, destination) in body_slots().zip(destinations.iter_mut()) {
+        let index = backing.worker_result_index(&slot.path)?;
+        // Preparation retains entry values and independent storage only.
         for origin in &slot.origins {
-            // These denote actual entry values, or independent literal/empty
-            // storage. Other origins can be created or modified while running.
             if !matches!(
                 origin,
                 DescriptorStoredOrigin::IncomingSlot { position: 0, .. }
@@ -52,12 +58,20 @@ pub(super) fn prepared_worker_summary(
             ) {
                 return None;
             }
-            has_any_origin = true;
         }
+        *destination = index;
+        additions[index] += slot.origins.len();
     }
-    if !has_any_origin && packet_ref.has_empty_worker_result() {
+    if backing
+        .worker_result
+        .iter()
+        .zip(additions.iter())
+        .any(|((_, sources), &count)| sources.is_empty() && count == 0)
+    {
         return None;
     }
+
+    // Every result is covered. The clone preserves the packet's row order.
     let mut contents = contents.clone();
     let DescriptorStoredOrigin::ProducedContents(owner) =
         &mut contents[packet_slot_index].origins[packet_origin_index]
@@ -65,12 +79,13 @@ pub(super) fn prepared_worker_summary(
         return None;
     };
     let packet = owner.activation_backing.as_mut()?;
-    for slot in body_slots() {
-        let binding = packet.worker_result_get_mut(&slot.path)?;
-        binding.extend(slot.origins.iter().cloned());
+    for ((_, sources), &count) in packet.worker_result.iter_mut().zip(additions.iter()) {
+        sources.reserve_exact(count);
     }
-    if packet.has_empty_worker_result() {
-        return None;
+    for (slot, &destination) in body_slots().zip(destinations.iter()) {
+        packet.worker_result[destination]
+            .1
+            .extend_from_slice(&slot.origins);
     }
     Some(Summary {
         result: ResultObservations::Observed {
@@ -90,10 +105,10 @@ mod tests {
     use super::*;
     use semantic_vocabulary::{BoundaryMachineId, OperationId};
 
-    #[test]
-    fn only_the_selected_workers_entry_loans_can_be_returned_by_preparation() {
+    fn worker_target(
+        worker_result: Vec<(Vec<DescriptorPathSegment>, Vec<DescriptorStoredOrigin>)>,
+    ) -> DescriptorInvocationTarget {
         let worker = MachineId::new(1).unwrap();
-        let value_path = Vec::new();
         let owner = ProducedContents {
             producer: DescriptorInvocationSite {
                 machine: MachineId::new(2).unwrap(),
@@ -105,17 +120,23 @@ mod tests {
             activation_backing: Some(ActivationBacking {
                 preparation: BoundaryMachineId::new(1).unwrap(),
                 sources: vec![],
-                worker_result: vec![(value_path.clone(), Vec::new())],
+                worker_result,
             }),
         };
-        let target = DescriptorInvocationTarget::PrepareWorker {
+        DescriptorInvocationTarget::PrepareWorker {
             worker,
             results: Vec::new(),
             contents: vec![DescriptorResultSlot {
                 path: owner.path.clone(),
                 origins: vec![DescriptorStoredOrigin::ProducedContents(owner)],
             }],
-        };
+        }
+    }
+
+    #[test]
+    fn only_the_selected_workers_entry_loans_can_be_returned_by_preparation() {
+        let value_path = Vec::new();
+        let target = worker_target(vec![(value_path.clone(), Vec::new())]);
         let body = |position| Summary {
             result: ResultObservations::Observed {
                 slots: Some(vec![DescriptorResultSlot {
@@ -170,5 +191,76 @@ mod tests {
             storage_frame: StorageFrame::unknown(),
         };
         assert!(prepared_worker_summary(&target, &empty_body).is_none());
+    }
+
+    #[test]
+    fn worker_bindings_cover_each_path_before_reusing_the_packet() {
+        let path = |index| vec![DescriptorPathSegment::FixedIndex(index)];
+        for count in [2, 10] {
+            let target = worker_target((0..count).map(|index| (path(index), Vec::new())).collect());
+            let partial = |index| DescriptorResultSlot {
+                path: path(index),
+                origins: vec![DescriptorStoredOrigin::Empty],
+            };
+            let body = |slots, contents| Summary {
+                result: ResultObservations::Observed {
+                    slots: Some(slots),
+                    contents,
+                    unknown: Vec::new(),
+                },
+                result_cases: Default::default(),
+                effects: EffectObservations::Observed(Vec::new()),
+                invalidates_contents: false,
+                storage_frame: StorageFrame::unknown(),
+            };
+            let prefix = || (0..count - 1).rev().map(partial).collect();
+            assert!(prepared_worker_summary(&target, &body(prefix(), vec![])).is_none());
+            assert!(
+                prepared_worker_summary(&target, &body(vec![], vec![partial(count - 1)])).is_none()
+            );
+            assert!(
+                prepared_worker_summary(&target, &body(prefix(), vec![partial(count)])).is_none()
+            );
+
+            let repeated = DescriptorResultSlot {
+                path: path(0),
+                origins: vec![DescriptorStoredOrigin::IncomingSlot {
+                    position: 0,
+                    path: vec![],
+                }],
+            };
+            let complete = body(prefix(), vec![partial(count - 1), repeated]);
+            let summary = prepared_worker_summary(&target, &complete).unwrap();
+            let DescriptorStoredOrigin::ProducedContents(owner) =
+                &summary.result.contents()[0].origins[0]
+            else {
+                panic!("prepared owner")
+            };
+            let backing = owner.activation_backing.as_ref().unwrap();
+            assert!(matches!(
+                backing.worker_result_get(&path(0)).unwrap(),
+                [
+                    DescriptorStoredOrigin::Empty,
+                    DescriptorStoredOrigin::IncomingSlot { position: 0, .. }
+                ]
+            ));
+            for index in 1..count {
+                assert!(matches!(
+                    backing.worker_result_get(&path(index)).unwrap(),
+                    [DescriptorStoredOrigin::Empty]
+                ));
+            }
+
+            let prefilled = worker_target(vec![
+                (path(0), vec![DescriptorStoredOrigin::Empty]),
+                (path(1), Vec::new()),
+            ]);
+            assert!(prepared_worker_summary(&prefilled, &body(vec![partial(1)], vec![])).is_some());
+            let mut unknown = complete;
+            if let ResultObservations::Observed { unknown, .. } = &mut unknown.result {
+                unknown.push(path(0));
+            }
+            assert!(prepared_worker_summary(&target, &unknown).is_none());
+        }
     }
 }
