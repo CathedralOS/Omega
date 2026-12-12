@@ -1,5 +1,6 @@
 use call_and_transition_targets.omg;
 use domain_homes_and_static_namespaces.omg;
+use static_argument_and_build_routing.omg as sabr;
 
 public trait Stage02DeclarationTargetsAndDomainsTests {
     machine run()
@@ -174,4 +175,160 @@ public machine test_terminal_transition_target_and_binder_role_routing()
         |call_and_transition_targets|::select_static_argument_lookup_plan(|call_and_transition_targets|::BINDER_ROLE_VALUE),
         |call_and_transition_targets|::LOOKUP_PLAN_VALUE_OR_VARIANT
     );
+}
+
+// 5. Role-strict static machine argument resolution, including Const vs Type ambiguity refusal.
+public machine test_static_machine_argument_role_and_ambiguity_refusal()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Under Declaration role, matching BOTH Const and BuiltinType/Data refuses with CALL_SYM_INVALID.
+    let ambiguous_decl: |sabr|::StaticArgResolutionInputs = |sabr|::StaticArgResolutionInputs {
+        has_owner: false,
+        role: |sabr|::ROLE_DECLARATION,
+        machine_type_param: |sabr|::CALL_SYM_INVALID,
+        machine_callable_param: |sabr|::CALL_SYM_INVALID,
+        machine_conformance_param: |sabr|::CALL_SYM_INVALID,
+        top_builtin_or_data: 100u32,
+        top_value_decl: 200u32,
+        top_impl_decl: |sabr|::CALL_SYM_INVALID,
+        top_const: 200u32,
+        top_conformance: |sabr|::CALL_SYM_INVALID,
+        top_trait: 300u32,
+        top_machine_entry: 400u32,
+        owner_data_variant: 500u32,
+        lexical_machine_status: |sabr|::LOOKUP_NOT_FOUND,
+        lexical_machine_entry: |sabr|::CALL_SYM_INVALID,
+        free_machine_entry: |sabr|::CALL_SYM_INVALID
+    };
+    assert_equal_u32(|sabr|::resolve_static_machine_argument(ambiguous_decl), |sabr|::CALL_SYM_INVALID);
+
+    // Under Value role with qualified owner (Data::Variant), falls back to owner_data_variant (500).
+    let qualified_variant: |sabr|::StaticArgResolutionInputs = |sabr|::StaticArgResolutionInputs {
+        has_owner: true,
+        role: |sabr|::ROLE_VALUE,
+        machine_type_param: |sabr|::CALL_SYM_INVALID,
+        machine_callable_param: |sabr|::CALL_SYM_INVALID,
+        machine_conformance_param: |sabr|::CALL_SYM_INVALID,
+        top_builtin_or_data: |sabr|::CALL_SYM_INVALID,
+        top_value_decl: |sabr|::CALL_SYM_INVALID,
+        top_impl_decl: |sabr|::CALL_SYM_INVALID,
+        top_const: |sabr|::CALL_SYM_INVALID,
+        top_conformance: |sabr|::CALL_SYM_INVALID,
+        top_trait: |sabr|::CALL_SYM_INVALID,
+        top_machine_entry: |sabr|::CALL_SYM_INVALID,
+        owner_data_variant: 500u32,
+        lexical_machine_status: |sabr|::LOOKUP_NOT_FOUND,
+        lexical_machine_entry: |sabr|::CALL_SYM_INVALID,
+        free_machine_entry: |sabr|::CALL_SYM_INVALID
+    };
+    assert_equal_u32(|sabr|::resolve_static_machine_argument(qualified_variant), 500u32);
+
+    // Under Callable role, lexical ambiguity refuses rather than falling back to Const.
+    let callable_ambig: |sabr|::StaticArgResolutionInputs = |sabr|::StaticArgResolutionInputs {
+        has_owner: false,
+        role: |sabr|::ROLE_CALLABLE,
+        machine_type_param: |sabr|::CALL_SYM_INVALID,
+        machine_callable_param: |sabr|::CALL_SYM_INVALID,
+        machine_conformance_param: |sabr|::CALL_SYM_INVALID,
+        top_builtin_or_data: |sabr|::CALL_SYM_INVALID,
+        top_value_decl: |sabr|::CALL_SYM_INVALID,
+        top_impl_decl: |sabr|::CALL_SYM_INVALID,
+        top_const: 200u32,
+        top_conformance: |sabr|::CALL_SYM_INVALID,
+        top_trait: |sabr|::CALL_SYM_INVALID,
+        top_machine_entry: |sabr|::CALL_SYM_INVALID,
+        owner_data_variant: |sabr|::CALL_SYM_INVALID,
+        lexical_machine_status: |sabr|::LOOKUP_AMBIGUOUS,
+        lexical_machine_entry: |sabr|::CALL_SYM_INVALID,
+        free_machine_entry: 400u32
+    };
+    assert_equal_u32(|sabr|::resolve_static_machine_argument(callable_ambig), |sabr|::CALL_SYM_INVALID);
+}
+
+// 6. Build-operation and data-layout-query operand routing.
+public machine test_build_operation_and_layout_query_routing()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(
+        |sabr|::route_call_machine_argument(|sabr|::BUILD_OP_PROVIDER_READINESS, false, 0u64) as u32,
+        |sabr|::ROUTE_PROVIDER_WITH_NESTED_APP as u32
+    );
+    assert_equal_u32(
+        |sabr|::route_call_machine_argument(|sabr|::BUILD_OP_REPRESENTATION_SELECTION, false, 0u64) as u32,
+        |sabr|::ROUTE_REPRESENTATION_OPAQUE as u32
+    );
+    assert_equal_u32(
+        |sabr|::route_call_machine_argument(|sabr|::BUILD_OP_REPRESENTATION_SELECTION, false, 1u64) as u32,
+        |sabr|::ROUTE_REPRESENTATION_CONFORMANCE as u32
+    );
+    assert_equal_u32(|sabr|::route_call_machine_argument(|sabr|::BUILD_OP_PROVIDER_SELECTION, false, 0u64) as u32, |sabr|::ROUTE_PROVIDER_ALLOW_FAMILY as u32);
+    assert_equal_u32(|sabr|::route_call_machine_argument(|sabr|::BUILD_OP_PROVIDER_SELECTION, false, 1u64) as u32, |sabr|::ROUTE_PROVIDER_EXACT as u32);
+    assert_equal_u32(|sabr|::route_call_machine_argument(|sabr|::BUILD_OP_NONE, true, 0u64) as u32, |sabr|::ROUTE_DATA_LAYOUT_QUERY as u32);
+    assert_equal_u32(|sabr|::route_call_machine_argument(|sabr|::BUILD_OP_NONE, true, 1u64) as u32, |sabr|::ROUTE_ORDINARY_CALL as u32);
+}
+
+// 7. Lazy runtime-subject evaluation for role arguments and proposition scope chain walking.
+public machine test_role_argument_lazy_subject_and_proposition_scope_walk()
+    satisfies Stage02DeclarationTargetsAndDomainsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable binders: [|sabr|::RoleBinderEntry; 2];
+    binders[0u64] = |sabr|::RoleBinderEntry {
+        symbol: 10u32,
+        name_hash: 42u64,
+        kind: |sabr|::BINDER_KIND_CONST,
+        introduces_type: false
+    };
+    binders[1u64] = |sabr|::RoleBinderEntry {
+        symbol: 11u32,
+        name_hash: 42u64,
+        kind: |sabr|::BINDER_KIND_TYPE,
+        introduces_type: true
+    };
+
+    // Value role hits Const binder (10) directly WITHOUT consulting runtime subject!
+    let hit_binder: |sabr|::RoleArgOutcome = |sabr|::resolve_role_argument(@binders[..], true, false, true, 42u64, |sabr|::ROLE_VALUE, 99u32, 88u32);
+    assert_equal_u32(hit_binder.selected_symbol, 10u32);
+    assert_equal_u32(
+        match hit_binder.consulted_runtime_subject {
+            true -> 1u32,
+            false -> 0u32
+        },
+        0u32
+    );
+
+    // Type role skips Const binder (10) and selects Type binder (11).
+    let hit_type: |sabr|::RoleArgOutcome = |sabr|::resolve_role_argument(@binders[..], true, false, true, 42u64, |sabr|::ROLE_TYPE, 99u32, 88u32);
+    assert_equal_u32(hit_type.selected_symbol, 11u32);
+
+    // Value role miss falls through to runtime subject (99).
+    let hit_subject: |sabr|::RoleArgOutcome = |sabr|::resolve_role_argument(@binders[..], true, false, true, 77u64, |sabr|::ROLE_VALUE, 99u32, 88u32);
+    assert_equal_u32(hit_subject.selected_symbol, 99u32);
+    assert_equal_u32(
+        match hit_subject.consulted_runtime_subject {
+            true -> 1u32,
+            false -> 0u32
+        },
+        1u32
+    );
+
+    // Proposition scope chain: inner scope (0) has no binder -> walks to parent (1) -> finds 300.
+    mutable scopes: [|sabr|::ScopeChainNode; 2];
+    scopes[0u64] = |sabr|::ScopeChainNode {
+        parent_idx: 1u32,
+        lexical_binder_sym: |sabr|::CALL_SYM_INVALID
+    };
+    scopes[1u64] = |sabr|::ScopeChainNode {
+        parent_idx: |sabr|::CALL_SYM_INVALID,
+        lexical_binder_sym: 300u32
+    };
+
+    assert_equal_u32(|sabr|::resolve_proposition_binder_argument(@scopes[..], 0u32, true, 400u32, 500u32), 300u32);
+    // Multi-segment bypasses lexical walk and goes straight to static declaration (500).
+    assert_equal_u32(|sabr|::resolve_proposition_binder_argument(@scopes[..], 0u32, false, 400u32, 500u32), 500u32);
 }
