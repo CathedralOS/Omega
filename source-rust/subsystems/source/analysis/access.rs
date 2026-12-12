@@ -1,7 +1,7 @@
 //! Direct, indexed field observations over a published Psi control cycle.
 mod induction;
 
-use crate::{Confidence, Config, Evidence, Finding, Origins, Sparse, layout::Layouts};
+use super::{Confidence, Config, Evidence, Finding, Origins, Sparse, layout::Layouts};
 use semantic_vocabulary::{
     BlockId, OperationId, PlaceId, StructuralFieldId, StructuralTypeId, ValueId,
 };
@@ -49,7 +49,7 @@ pub(super) fn findings(
         };
         output.push(Finding {
             subject_id: machine.id.get(),
-            subject: crate::machine_name(module, machine, origins),
+            subject: super::machine_name(module, machine, origins),
             location: origins
                 .operation_location(machine.id, site.operation)
                 .or_else(|| origins.block_location(machine.id, site.block)),
@@ -88,7 +88,7 @@ fn summarize(
         }
         if group.iter().any(|access| access.field == field.id) {
             accessed_bytes = accessed_bytes.checked_add(layouts.field_size(element, field.id)?)?;
-            fields.push(crate::field_name(module, record, ordinal, origins));
+            fields.push(super::field_name(module, record, ordinal, origins));
         } else {
             skipped = true;
         }
@@ -103,7 +103,7 @@ fn summarize(
     }
     Some(Sparse {
         element: element.get(),
-        name: crate::record_name(module, record, origins),
+        name: super::record_name(module, record, origins),
         cycle: cycle.get(),
         element_size,
         accessed_bytes,

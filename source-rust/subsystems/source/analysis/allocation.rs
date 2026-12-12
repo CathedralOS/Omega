@@ -2,7 +2,7 @@
 mod lifetime;
 mod visits;
 
-use crate::{
+use super::{
     Allocation, AllocationKind, Confidence, Config, Evidence, Finding, Lifetime, Origins,
     machine_name,
 };

@@ -1,7 +1,7 @@
 # Omega analysis wire format, version 1
 
 `omega source analyze build.omg --wire findings.omanalysis` writes one
-self-contained report. Rust consumers use `omega_analysis::wire::decode(&bytes)`
+self-contained report. Rust consumers use `omega_source::analysis::wire::decode(&bytes)`
 to recover the same `Report` the CLI displays. The [codec](wire.rs) uses
 the foundation wire cursor and fixed-width byte helpers. This schema has its
 own version and adds no sections to Psi.
@@ -77,5 +77,5 @@ limit the total expanded text in the owned report to 64 MiB so repeated
 references cannot cause unbounded text expansion. Structural validation
 does not establish that evidence came from a particular source program.
 
-Run `timeout 180 mbx test -p omega-analysis --lib wire::tests < /dev/null`
+Run `timeout 180 mbx test -p omega-source --features analysis --lib analysis::wire::tests < /dev/null`
 to check round trips, malformed inputs and byte stability.

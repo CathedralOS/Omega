@@ -65,6 +65,6 @@ array and nested records, unavoidable tail padding, threshold boundaries,
 a selected provider contract and a C layout consumer.
 
 ```sh
-timeout 180 mbx test -p omega-analysis --lib layout::tests < /dev/null
-timeout 180 mbx test -p omega --test checks source_analyze::layout < /dev/null
+timeout 180 mbx test -p omega-source --features analysis --lib analysis::layout::tests < /dev/null
+timeout 180 mbx test -p omega --test source_analyze layout:: < /dev/null
 ```

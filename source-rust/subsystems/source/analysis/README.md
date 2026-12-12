@@ -31,7 +31,7 @@ The [binary report](wire.md) is created at a new path. Narrowing the text view l
 
 ## Isolation and extension
 
-The application owns argument parsing, product selection, text and file output. The separate `omega-analysis` crate has no dependency on the source driver, optimizer, interpreter or build planner. It accepts a borrowed checked module, an optional origin provider (`&()` for a saved module), a target and a configuration. Only this command constructs the analysis context. Geometry is shared between the two storage rules. The two loop rules share the existing Psi control graph analysis once per machine. Allocation-only runs skip layout, and padding-only runs skip cycle analysis. There is no runtime registration or plugin discovery.
+The application owns argument parsing, product selection, text and file output. The optional `analysis` module in the existing `omega-source` tooling crate has no dependency on the source driver, optimizer, interpreter or build planner. It accepts a borrowed checked module, an optional origin provider (`&()` for a saved module), a target and a configuration. Only this command constructs the analysis context. Geometry is shared between the two storage rules. The two loop rules share the existing Psi control graph analysis once per machine. Allocation-only runs skip layout, and padding-only runs skip cycle analysis. There is no runtime registration or plugin discovery.
 
 To add a rule, extend `Rule`, `Evidence` and the configuration in [model.rs](model.rs). Add a query over declared inputs to [analysis.rs](analysis.rs), its own ordering, presentation and positive and negative fixtures. Change the wire version when changing the byte contract. Cover both source and saved modules where the evidence exists in Psi.
 

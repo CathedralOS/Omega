@@ -13,7 +13,7 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
-use crate::{
+use super::{
     Confidence, Config, Evidence, Field, Finding, Origins, Padding, field_name, record_name,
 };
 

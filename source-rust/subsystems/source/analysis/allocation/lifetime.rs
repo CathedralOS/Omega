@@ -1,4 +1,4 @@
-use crate::Lifetime;
+use super::super::Lifetime;
 use semantic_vocabulary::{BlockId, StructuralCaseId};
 use terminal_psi::{
     Block, Operation, OperationKind, StructuralAccess, StructuralArgument,

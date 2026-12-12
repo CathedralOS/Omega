@@ -117,7 +117,7 @@ fn standalone_psi_preserves_the_field_identity_and_respects_fixed_storage() {
             requires: Vec::new(),
         });
     let analyze = |module: &Psi| {
-        crate::analyze(module, TargetProfile::LinuxX64, &(), Config::default()).unwrap()
+        super::super::analyze(module, TargetProfile::LinuxX64, &(), Config::default()).unwrap()
     };
     let report = analyze(&module);
     let [finding] = report.findings.as_slice() else {
