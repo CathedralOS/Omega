@@ -377,107 +377,141 @@ public machine canonical_stage03_append_checked(
                                     }
                                 }
                             },
-                            ins.op == |psi|::OP_CONST_INT -> {
+                            _ -> {
                                 let st: |scalar|::ScalarType = map_scalar_type(resolve_inst_type(ir, ins));
                                 let ocount: u64 = module.input.op_count;
-                                transition st.tag != 0u8 && st.tag != 255u8 && !|scalar|::is_boolean(st) && ins.dst > 0u64 && ins.dst < |psi|::MAX_VALS
-                                        && ocount < |canon|::CANONICAL_MAX_OPS && next_val_id < |psi|::MAX_VALS && next_op_id < |psi|::MAX_INSTS {
+                                transition st.tag != 0 && st.tag != 255 && ins.dst > 0 && ins.dst < |psi|::MAX_VALS && ocount < |canon|::CANONICAL_MAX_OPS
+                                        && next_val_id < |psi|::MAX_VALS && next_op_id < |psi|::MAX_INSTS {
                                     true -> {
-                                        module.input.ops[ocount] = |scalar|::ScalarOperation {
+                                        mutable row: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
                                             id: next_op_id,
                                             result: |scalar|::ScalarValue { id: next_val_id, scalar_type: st },
-                                            kind: |scalar|::INTEGER_CONSTANT,
-                                            constant: ins.imm,
-                                            callee: 0u64,
-                                            argument_count: 0u64,
-                                            argument_start: 0u64,
-                                            left: 0u64,
-                                            right: 0u64
+                                            kind: 0,
+                                            constant: 0,
+                                            callee: 0,
+                                            argument_count: 0,
+                                            argument_start: 0,
+                                            left: 0,
+                                            right: 0
                                         };
-                                        module.input.op_count = ocount + 1u64;
-                                        val_map[ins.dst] = next_val_id;
-                                        lower_insts(module, ir, place_to_val, val_map, spec, inst_id + 1u64, next_val_id + 1u64, next_op_id + 1u64, false)
+                                        let ok: bool = match ins.op == |psi|::OP_CALL {
+                                            true -> fill_call(module, ir, val_map, ins, @mutable row),
+                                            _ -> fill_leaf(ir, val_map, ins, @mutable row)
+                                        };
+                                        transition ok {
+                                            true -> {
+                                                module.input.ops[ocount] = row;
+                                                module.input.op_count = ocount + 1;
+                                                val_map[ins.dst] = next_val_id;
+                                                lower_insts(module, ir, place_to_val, val_map, spec, inst_id + 1, next_val_id + 1, next_op_id + 1, false)
+                                            },
+                                            _ -> false
+                                        }
                                     },
                                     _ -> false
                                 }
-                            },
-                            ins.op == |psi|::OP_ADD_WRAP || (ins.op == |psi|::OP_ADD_TRAP && ins.imm == |psi|::ARITH_WRAP) || ins.op == |psi|::OP_CMP_EQ -> {
-                                let st: |scalar|::ScalarType = match ins.op == |psi|::OP_CMP_EQ {
-                                    true -> |scalar|::boolean_type(),
-                                    _ -> map_scalar_type(resolve_inst_type(ir, ins))
-                                };
-                                let kind: u8 = match ins.op == |psi|::OP_CMP_EQ {
-                                    true -> |scalar|::INTEGER_EQUAL,
-                                    _ -> |scalar|::WRAPPING_INTEGER_ADD
-                                };
-                                let ocount: u64 = module.input.op_count;
-                                transition st.tag != 0u8 && st.tag != 255u8 && ins.dst > 0u64 && ins.dst < |psi|::MAX_VALS && ins.arg0 > 0u64
-                                        && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0u64 && ins.arg1 < |psi|::MAX_VALS && val_map[ins.arg0] != 0u64
-                                        && val_map[ins.arg1] != 0u64 && ocount < |canon|::CANONICAL_MAX_OPS && next_val_id < |psi|::MAX_VALS && next_op_id < |psi|::MAX_INSTS {
-                                    true -> {
-                                        module.input.ops[ocount] = |scalar|::ScalarOperation {
-                                            id: next_op_id,
-                                            result: |scalar|::ScalarValue { id: next_val_id, scalar_type: st },
-                                            kind: kind,
-                                            constant: 0u64,
-                                            callee: 0u64,
-                                            argument_count: 0u64,
-                                            argument_start: 0u64,
-                                            left: val_map[ins.arg0],
-                                            right: val_map[ins.arg1]
-                                        };
-                                        module.input.op_count = ocount + 1u64;
-                                        val_map[ins.dst] = next_val_id;
-                                        lower_insts(module, ir, place_to_val, val_map, spec, inst_id + 1u64, next_val_id + 1u64, next_op_id + 1u64, false)
-                                    },
-                                    _ -> false
-                                }
-                            },
-                            ins.op == |psi|::OP_CALL -> {
-                                let callee_mid: u64 = match ins.arg0 > 0u64 && ins.arg0 < |arena|::MAX_DECLS {
-                                    true -> module.decl_to_machine_id[ins.arg0],
-                                    _ -> 0u64
-                                };
-                                let st: |scalar|::ScalarType = map_scalar_type(resolve_inst_type(ir, ins));
-                                let ocount: u64 = module.input.op_count;
-                                let arg_start: u64 = module.input.arg_count;
-                                transition callee_mid != 0u64 && st.tag != 0u8 && st.tag != 255u8 && ins.dst > 0u64 && ins.dst < |psi|::MAX_VALS
-                                        && ocount < |canon|::CANONICAL_MAX_OPS && next_val_id < |psi|::MAX_VALS && next_op_id < |psi|::MAX_INSTS
-                                        && ins.arg1 <= |psi|::MAX_CALL_ARGS && ins.imm <= |psi|::MAX_CALL_ARGS - ins.arg1 && arg_start <= |canon|::CANONICAL_MAX_ARGS
-                                        && ins.imm <= |canon|::CANONICAL_MAX_ARGS - arg_start && copy_call_args(
-                                        module,
-                                        ir,
-                                        val_map,
-                                        ins.arg1,
-                                        arg_start,
-                                        ins.imm,
-                                        0u64
-                                    ) {
-                                    true -> {
-                                        module.input.arg_count = arg_start + ins.imm;
-                                        module.input.ops[ocount] = |scalar|::ScalarOperation {
-                                            id: next_op_id,
-                                            result: |scalar|::ScalarValue { id: next_val_id, scalar_type: st },
-                                            kind: |scalar|::SCALAR_CALL,
-                                            constant: 0u64,
-                                            callee: callee_mid,
-                                            argument_count: ins.imm,
-                                            argument_start: arg_start,
-                                            left: 0u64,
-                                            right: 0u64
-                                        };
-                                        module.input.op_count = ocount + 1u64;
-                                        val_map[ins.dst] = next_val_id;
-                                        lower_insts(module, ir, place_to_val, val_map, spec, inst_id + 1u64, next_val_id + 1u64, next_op_id + 1u64, false)
-                                    },
-                                    _ -> false
-                                }
-                            },
-                            _ -> false
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine fill_call(
+        module: @mutable CanonicalStage03Module,
+        ir: @|psi|::TerminalMachine,
+        val_map: @[u64; 1024],
+        ins: |psi|::Inst,
+        row: @mutable |scalar|::ScalarOperation
+    ) -> bool {
+        let start: u64 = module.input.arg_count;
+        transition {
+            ins.arg0 == 0 || ins.arg0 >= |arena|::MAX_DECLS -> false,
+            module.decl_to_machine_id[ins.arg0] == 0 -> false,
+            ins.arg1 > |psi|::MAX_CALL_ARGS || ins.imm > |psi|::MAX_CALL_ARGS - ins.arg1 -> false,
+            start > |canon|::CANONICAL_MAX_ARGS || ins.imm > |canon|::CANONICAL_MAX_ARGS - start -> false,
+            !copy_call_args(module, ir, val_map, ins.arg1, start, ins.imm, 0) -> false,
+            _ -> {
+                row.kind = |scalar|::SCALAR_CALL;
+                row.callee = module.decl_to_machine_id[ins.arg0];
+                row.argument_count = ins.imm;
+                row.argument_start = start;
+                module.input.arg_count = start + ins.imm;
+                true
+            }
+        }
+    }
+
+    machine fill_leaf(
+        ir: @|psi|::TerminalMachine,
+        val_map: @[u64; 1024],
+        ins: |psi|::Inst,
+        row: @mutable |scalar|::ScalarOperation
+    ) -> bool {
+        let left: |scalar|::ScalarType = operand_type(ir, ins.arg0);
+        let right: |scalar|::ScalarType = operand_type(ir, ins.arg1);
+        row.kind = leaf_kind(ins, left, row.result.scalar_type);
+        let arity: u8 = |scalar|::leaf_arity(row.kind);
+        transition {
+            row.kind == 0 -> false,
+            arity == 0 -> {
+                row.constant = ins.imm;
+                |scalar|::valid_leaf(row, left, right)
+            },
+            ins.arg0 >= |psi|::MAX_VALS || val_map[ins.arg0] == 0 -> false,
+            arity == 2 && (ins.arg1 >= |psi|::MAX_VALS || val_map[ins.arg1] == 0) -> false,
+            _ -> {
+                row.left = val_map[ins.arg0];
+                match arity == 2 {
+                    true -> {
+                        row.right = val_map[ins.arg1];
+                    },
+                    _ -> {
+                    }
+                };
+                |scalar|::valid_leaf(row, left, right)
+            }
+        }
+    }
+
+    machine operand_type(
+        ir: @|psi|::TerminalMachine,
+        id: u64
+    ) -> |scalar|::ScalarType {
+        transition id > 0 && id < |psi|::MAX_VALS {
+            true -> map_scalar_type(ir.vals[id].type_id),
+            _ -> |scalar|::unknown_type()
+        }
+    }
+
+    machine leaf_kind(
+        ins: |psi|::Inst,
+        left: |scalar|::ScalarType,
+        result: |scalar|::ScalarType
+    ) -> u8 {
+        transition {
+            ins.op == |psi|::OP_CONST_INT && |scalar|::is_boolean(result) -> |scalar|::BOOLEAN_CONSTANT,
+            ins.op == |psi|::OP_CONST_INT -> |scalar|::INTEGER_CONSTANT,
+            ins.op == |psi|::OP_LOG_NOT -> |scalar|::BOOLEAN_NOT,
+            ins.op == |psi|::OP_CMP_EQ && |scalar|::is_boolean(left) -> |scalar|::BOOLEAN_EQUAL,
+            ins.op == |psi|::OP_CMP_EQ -> |scalar|::INTEGER_EQUAL,
+            ins.op == |psi|::OP_CMP_LT -> |scalar|::INTEGER_LESS_THAN,
+            ins.op == |psi|::OP_CMP_LE -> |scalar|::INTEGER_LESS_OR_EQUAL,
+            ins.op == |psi|::OP_BIT_AND -> |scalar|::INTEGER_BITWISE_AND,
+            ins.op == |psi|::OP_BIT_OR -> |scalar|::INTEGER_BITWISE_OR,
+            ins.op == |psi|::OP_BIT_XOR -> |scalar|::INTEGER_BITWISE_XOR,
+            ins.op == |psi|::OP_BIT_NOT -> |scalar|::INTEGER_BITWISE_NOT,
+            ins.op == |psi|::OP_CAST -> |scalar|::INTEGER_WIDEN,
+            ins.op == |psi|::OP_ADD_WRAP || (ins.op == |psi|::OP_ADD_TRAP && ins.imm == |psi|::ARITH_WRAP) -> |scalar|::WRAPPING_INTEGER_ADD,
+            ins.op == |psi|::OP_SUB_WRAP || (ins.op == |psi|::OP_SUB_TRAP && ins.imm == |psi|::ARITH_WRAP) -> |scalar|::WRAPPING_INTEGER_SUBTRACT,
+            ins.op == |psi|::OP_MUL_TRAP && ins.imm == |psi|::ARITH_WRAP -> |scalar|::WRAPPING_INTEGER_MULTIPLY,
+            ins.op == |psi|::OP_ADD_TRAP && ins.imm == |psi|::ARITH_SAT -> |scalar|::SATURATING_INTEGER_ADD,
+            ins.op == |psi|::OP_SUB_TRAP && ins.imm == |psi|::ARITH_SAT -> |scalar|::SATURATING_INTEGER_SUBTRACT,
+            ins.op == |psi|::OP_MUL_TRAP && ins.imm == |psi|::ARITH_SAT -> |scalar|::SATURATING_INTEGER_MULTIPLY,
+            ins.op == |psi|::OP_SHL && ins.imm == |psi|::ARITH_WRAP -> |scalar|::WRAPPING_INTEGER_SHIFT_LEFT,
+            ins.op == |psi|::OP_SHR && ins.imm == |psi|::ARITH_WRAP -> |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT,
+            _ -> 0
         }
     }
 

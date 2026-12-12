@@ -10,11 +10,75 @@ use {psi_callable_encoding}/contracts.omg as contract;
 use terminator_wire/terminator_wire.omg as terminator;
 use block_wire/block_wire.omg as blocks;
 
+// Operation tags from the public BlockRow schema. Proof-bearing operations
+// need their obligations and cannot be encoded as ordinary scalar leaves.
 public const INTEGER_CONSTANT: u8 = 1;
+public const BOOLEAN_CONSTANT: u8 = 2;
 public const WRAPPING_INTEGER_ADD: u8 = 3;
+public const SATURATING_INTEGER_ADD: u8 = 4;
+public const WRAPPING_INTEGER_SUBTRACT: u8 = 5;
+public const SATURATING_INTEGER_SUBTRACT: u8 = 6;
+public const WRAPPING_INTEGER_MULTIPLY: u8 = 7;
+public const SATURATING_INTEGER_MULTIPLY: u8 = 8;
+public const BOOLEAN_NOT: u8 = 9;
+public const BOOLEAN_EQUAL: u8 = 10;
 public const INTEGER_EQUAL: u8 = 11;
+public const INTEGER_LESS_THAN: u8 = 12;
+public const INTEGER_LESS_OR_EQUAL: u8 = 13;
+public const INTEGER_BITWISE_AND: u8 = 14;
+public const INTEGER_BITWISE_OR: u8 = 15;
+public const INTEGER_BITWISE_XOR: u8 = 16;
+public const WRAPPING_INTEGER_SHIFT_LEFT: u8 = 17;
+public const WRAPPING_INTEGER_SHIFT_RIGHT: u8 = 18;
+public const INTEGER_BITWISE_NOT: u8 = 19;
+public const INTEGER_WIDEN: u8 = 20;
 public const SCALAR_CALL: u8 = 33;
 const UNIT_RESULT: u8 = 255;
+
+public data ScalarLeafOperands [copy] {
+    case IntegerLiteral;
+    case BooleanLiteral;
+    case UnaryBoolean;
+    case BinaryBoolean;
+    case UnaryInteger;
+    case BinaryInteger;
+    case IntegerComparison;
+    case WideningInteger;
+    case IntegerShift;
+    case Unsupported;
+}
+
+public machine leaf_operands(
+    kind: u8
+) -> ScalarLeafOperands {
+    transition {
+        kind == INTEGER_CONSTANT -> ScalarLeafOperands::IntegerLiteral,
+        kind == BOOLEAN_CONSTANT -> ScalarLeafOperands::BooleanLiteral,
+        kind == BOOLEAN_NOT -> ScalarLeafOperands::UnaryBoolean,
+        kind == BOOLEAN_EQUAL -> ScalarLeafOperands::BinaryBoolean,
+        kind == INTEGER_BITWISE_NOT -> ScalarLeafOperands::UnaryInteger,
+        kind == INTEGER_WIDEN -> ScalarLeafOperands::WideningInteger,
+        kind >= INTEGER_EQUAL && kind <= INTEGER_LESS_OR_EQUAL -> ScalarLeafOperands::IntegerComparison,
+        kind == WRAPPING_INTEGER_SHIFT_LEFT || kind == WRAPPING_INTEGER_SHIFT_RIGHT -> ScalarLeafOperands::IntegerShift,
+        (kind >= WRAPPING_INTEGER_ADD && kind <= SATURATING_INTEGER_MULTIPLY) || (kind >= INTEGER_BITWISE_AND && kind <= INTEGER_BITWISE_XOR) ->
+            ScalarLeafOperands::BinaryInteger,
+        _ -> ScalarLeafOperands::Unsupported
+    }
+}
+
+public machine leaf_arity(
+    kind: u8
+) -> u8 {
+    transition leaf_operands(kind) {
+        ScalarLeafOperands::IntegerLiteral -> 0,
+        ScalarLeafOperands::BooleanLiteral -> 0,
+        ScalarLeafOperands::UnaryBoolean -> 1,
+        ScalarLeafOperands::UnaryInteger -> 1,
+        ScalarLeafOperands::WideningInteger -> 1,
+        ScalarLeafOperands::Unsupported -> 0,
+        _ -> 2
+    }
+}
 
 public data DirectCallSite [copy] {
     block: u64;
@@ -329,7 +393,9 @@ machine write_op_operands(
                 _ -> w1
             }
         },
-        op.kind == WRAPPING_INTEGER_ADD || op.kind == INTEGER_EQUAL -> {
+        op.kind == BOOLEAN_CONSTANT && op.constant <= 1 && is_boolean(op.result.scalar_type) -> |codec_bytes|::write_byte(out, offset, op.constant as u8),
+        leaf_arity(op.kind) == 1 && op.left != 0 -> |codec_bytes|::write_u64(out, offset, op.left),
+        leaf_arity(op.kind) == 2 && op.left != 0 && op.right != 0 -> {
             let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, op.left);
             match w0.ok {
                 true -> |codec_bytes|::write_u64(out, w0.next_pos, op.right),
@@ -478,23 +544,31 @@ machine operands(
             let literal: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             let low: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             let high: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            let result_type: ScalarType = op.result.scalar_type;
             op.constant = low.value;
-            transition {
-                !literal.ok || !low.ok || !high.ok || !fixed_integer(result_type) -> false,
-                !result_type.signed -> (literal.value == 2 && high.value == 0 && constant_fits(low.value, result_type.width)),
-                literal.value != 1 || result_type.width == 0 -> false,
-                high.value == 0 -> constant_fits(low.value, result_type.width - 1),
-                high.value == 18446744073709551615u64 -> constant_fits(18446744073709551615u64 - low.value, result_type.width - 1),
-                _ -> false
-            }
+            let signed: bool = op.result.scalar_type.signed;
+            let expected_high: u64 = match signed && low.value > 9223372036854775807u64 {
+                true -> 18446744073709551615u64,
+                _ -> 0
+            };
+            literal.ok && low.ok && high.ok && high.value == expected_high && ((signed && literal.value == 1) || (!signed && literal.value == 2))
         },
-        op.kind == WRAPPING_INTEGER_ADD || op.kind == INTEGER_EQUAL -> {
+        op.kind == BOOLEAN_CONSTANT -> {
+            let literal: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+            op.constant = literal.value as u64;
+            literal.ok && literal.value <= 1
+        },
+        leaf_arity(op.kind) > 0 -> {
             let left: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            let right: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             op.left = left.value;
-            op.right = right.value;
-            left.value != 0 && right.value != 0
+            transition {
+                !left.ok || left.value == 0 -> false,
+                leaf_arity(op.kind) == 1 -> true,
+                _ -> {
+                    let right: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                    op.right = right.value;
+                    right.ok && right.value != 0
+                }
+            }
         },
         op.kind == SCALAR_CALL && site.operation == op.id && site.callee != 0 -> {
             let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
@@ -737,6 +811,7 @@ machine value_type(
     terminates by op_count
 {
     transition {
+        id == 0 -> unknown_type(),
         op_count == 0 -> parameter_type(params, n, id),
         op_count > ops.length -> unknown_type(),
         ops[op_count - 1].result.id == id -> ops[op_count - 1].result.scalar_type,
@@ -776,7 +851,7 @@ machine check_values(
             let op: ScalarOperation = ops[op_index];
             transition {
                 known_op(ops, op_index, op.id) || value_type(params, body.parameter_count, ops, op_index, op.result.id).tag != 0 -> false,
-                (op.kind == WRAPPING_INTEGER_ADD || op.kind == INTEGER_EQUAL) && !binary_types(op, value_type(params, body.parameter_count, ops, op_index, op.left), value_type(params, body.parameter_count, ops, op_index, op.right)) ->
+                op.kind != SCALAR_CALL && !valid_leaf(@op, value_type(params, body.parameter_count, ops, op_index, op.left), value_type(params, body.parameter_count, ops, op_index, op.right)) ->
                     false,
                 _ -> check_values(body, params, ops, op_index + 1)
             }
@@ -784,16 +859,32 @@ machine check_values(
     }
 }
 
-machine binary_types(
-    op: ScalarOperation,
+// A count carries its own integer type. Only the shifted value shares the
+// result carrier. Fixed integer comparisons can also mix operand widths.
+public machine valid_leaf(
+    operation: @ScalarOperation,
     left: ScalarType,
     right: ScalarType
 ) -> bool {
-    transition {
-        !fixed_integer(left) || !fixed_integer(right) -> false,
-        op.kind == INTEGER_EQUAL -> is_boolean(op.result.scalar_type),
-        op.kind == WRAPPING_INTEGER_ADD -> (same_type(left, right) && same_type(left, op.result.scalar_type)),
-        _ -> false
+    let result: ScalarType = operation.result.scalar_type;
+    transition leaf_operands(operation.kind) {
+        ScalarLeafOperands::IntegerLiteral -> {
+            transition {
+                !fixed_integer(result) || result.width == 0 -> false,
+                !result.signed -> constant_fits(operation.constant, result.width),
+                operation.constant <= 9223372036854775807u64 -> constant_fits(operation.constant, result.width - 1),
+                _ -> constant_fits(~operation.constant, result.width - 1)
+            }
+        },
+        ScalarLeafOperands::BooleanLiteral -> (is_boolean(result) && operation.constant <= 1),
+        ScalarLeafOperands::UnaryBoolean -> (is_boolean(left) && is_boolean(result)),
+        ScalarLeafOperands::BinaryBoolean -> (is_boolean(left) && is_boolean(right) && is_boolean(result)),
+        ScalarLeafOperands::UnaryInteger -> (fixed_integer(left) && same_type(left, result)),
+        ScalarLeafOperands::BinaryInteger -> (fixed_integer(left) && same_type(left, right) && same_type(left, result)),
+        ScalarLeafOperands::IntegerComparison -> (fixed_integer(left) && fixed_integer(right) && is_boolean(result)),
+        ScalarLeafOperands::WideningInteger -> (fixed_integer(left) && fixed_integer(result) && left.width < result.width && (!left.signed || result.signed)),
+        ScalarLeafOperands::IntegerShift -> (fixed_integer(left) && fixed_integer(right) && same_type(left, result)),
+        ScalarLeafOperands::Unsupported -> false
     }
 }
 

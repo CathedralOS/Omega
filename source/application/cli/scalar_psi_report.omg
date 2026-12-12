@@ -204,6 +204,38 @@ machine print_parameters(
     }
 }
 
+machine print_operation_name(
+    kind: u8
+)
+    reaches |process_authority|::StandardOutput
+{
+    |console|::Console::write(" kind=");
+    match kind {
+        |scalar|::INTEGER_CONSTANT -> |console|::Console::write("IntegerConstant"),
+        |scalar|::BOOLEAN_CONSTANT -> |console|::Console::write("BooleanConstant"),
+        |scalar|::WRAPPING_INTEGER_ADD -> |console|::Console::write("WrappingIntegerAdd"),
+        |scalar|::SATURATING_INTEGER_ADD -> |console|::Console::write("SaturatingIntegerAdd"),
+        |scalar|::WRAPPING_INTEGER_SUBTRACT -> |console|::Console::write("WrappingIntegerSubtract"),
+        |scalar|::SATURATING_INTEGER_SUBTRACT -> |console|::Console::write("SaturatingIntegerSubtract"),
+        |scalar|::WRAPPING_INTEGER_MULTIPLY -> |console|::Console::write("WrappingIntegerMultiply"),
+        |scalar|::SATURATING_INTEGER_MULTIPLY -> |console|::Console::write("SaturatingIntegerMultiply"),
+        |scalar|::BOOLEAN_NOT -> |console|::Console::write("BooleanNot"),
+        |scalar|::BOOLEAN_EQUAL -> |console|::Console::write("BooleanEqual"),
+        |scalar|::INTEGER_EQUAL -> |console|::Console::write("IntegerEqual"),
+        |scalar|::INTEGER_LESS_THAN -> |console|::Console::write("IntegerLessThan"),
+        |scalar|::INTEGER_LESS_OR_EQUAL -> |console|::Console::write("IntegerLessOrEqual"),
+        |scalar|::INTEGER_BITWISE_AND -> |console|::Console::write("IntegerBitwiseAnd"),
+        |scalar|::INTEGER_BITWISE_OR -> |console|::Console::write("IntegerBitwiseOr"),
+        |scalar|::INTEGER_BITWISE_XOR -> |console|::Console::write("IntegerBitwiseXor"),
+        |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> |console|::Console::write("WrappingIntegerShiftLeft"),
+        |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> |console|::Console::write("WrappingIntegerShiftRight"),
+        |scalar|::INTEGER_BITWISE_NOT -> |console|::Console::write("IntegerBitwiseNot"),
+        |scalar|::INTEGER_WIDEN -> |console|::Console::write("IntegerWiden"),
+        |scalar|::SCALAR_CALL -> |console|::Console::write("Call"),
+        _ -> |console|::Console::write("Unknown")
+    }
+}
+
 machine print_operations(
     ops: @[|scalar|::ScalarOperation],
     machine: u64,
@@ -219,11 +251,12 @@ machine print_operations(
             locator("operation", machine, block);
             |console|::Console::write(" id=operation:");
             |output|::write_u64(ops[i].id);
+            print_operation_name(ops[i].kind);
             match ops[i].kind {
                 |scalar|::INTEGER_CONSTANT -> {
                     match ops[i].result.scalar_type.signed {
-                        true -> |console|::Console::write(" kind=IntegerConstant { value: Signed("),
-                        _ -> |console|::Console::write(" kind=IntegerConstant { value: Unsigned(")
+                        true -> |console|::Console::write(" { value: Signed("),
+                        _ -> |console|::Console::write(" { value: Unsigned(")
                     };
                     match ops[i].result.scalar_type.signed && ops[i].constant > 9223372036854775807u64 {
                         true -> {
@@ -235,20 +268,41 @@ machine print_operations(
                     |console|::Console::write_line(") }");
                 },
                 |scalar|::SCALAR_CALL -> {
-                    |console|::Console::write(" kind=Call { callee: MachineId(");
+                    |console|::Console::write(" { callee: MachineId(");
                     |output|::write_u64(ops[i].callee);
                     |console|::Console::write("), arguments: [");
                     print_call_arguments(arguments, ops[i].argument_count, ops[i].argument_start, 0);
                     |console|::Console::write_line("], erased_arguments: [], erased_proof_arguments: [], requirement_obligations: [], crash_continuations: [] }");
                 },
+                |scalar|::BOOLEAN_CONSTANT -> {
+                    match ops[i].constant == 1 {
+                        true -> |console|::Console::write_line(" { value: true }"),
+                        _ -> |console|::Console::write_line(" { value: false }")
+                    };
+                },
                 _ -> {
-                    match ops[i].kind == |scalar|::INTEGER_EQUAL {
-                        true -> |console|::Console::write(" kind=IntegerEqual { left: ValueId("),
-                        _ -> |console|::Console::write(" kind=WrappingIntegerAdd { left: ValueId(")
+                    let unary: bool = |scalar|::leaf_arity(ops[i].kind) == 1;
+                    let shift: bool = match |scalar|::leaf_operands(ops[i].kind) {
+                        |scalar|::ScalarLeafOperands::IntegerShift -> true,
+                        _ -> false
+                    };
+                    match {
+                        unary -> |console|::Console::write(" { operand: ValueId("),
+                        shift -> |console|::Console::write(" { value: ValueId("),
+                        _ -> |console|::Console::write(" { left: ValueId(")
                     };
                     |output|::write_u64(ops[i].left);
-                    |console|::Console::write("), right: ValueId(");
-                    |output|::write_u64(ops[i].right);
+                    match !unary {
+                        true -> {
+                            match shift {
+                                true -> |console|::Console::write("), count: ValueId("),
+                                _ -> |console|::Console::write("), right: ValueId(")
+                            };
+                            |output|::write_u64(ops[i].right);
+                        },
+                        _ -> {
+                        }
+                    };
                     |console|::Console::write_line(") }");
                 }
             };
