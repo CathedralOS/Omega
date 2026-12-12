@@ -1,0 +1,370 @@
+// Port of Stage 02 static call-argument resolution, Build-operation operand routing,
+// role-scoped argument binding, and proposition-binder resolution from:
+// - source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/targets/calls.rs
+//
+// Pure tail-recursive Omega over flat dense tables (zero dynamic allocation).
+
+public const CALL_SYM_INVALID: u32 = 4294967295u32;
+
+public const ROLE_TYPE: u8 = 0u8;
+public const ROLE_VALUE: u8 = 1u8;
+public const ROLE_CALLABLE: u8 = 2u8;
+public const ROLE_IMPLEMENTATION: u8 = 3u8;
+public const ROLE_DECLARATION: u8 = 4u8;
+
+public const LOOKUP_NOT_FOUND: u8 = 0u8;
+public const LOOKUP_UNIQUE: u8 = 1u8;
+public const LOOKUP_AMBIGUOUS: u8 = 2u8;
+
+public const BUILD_OP_NONE: u8 = 0u8;
+public const BUILD_OP_PROVIDER_READINESS: u8 = 1u8;
+public const BUILD_OP_SERVICE_DESCRIPTION: u8 = 2u8;
+public const BUILD_OP_TEST_GROUP_REGISTRATION: u8 = 3u8;
+public const BUILD_OP_REPRESENTATION_SELECTION: u8 = 4u8;
+public const BUILD_OP_PROVIDER_SELECTION: u8 = 5u8;
+public const BUILD_OP_PROVIDER_EXPORT: u8 = 6u8;
+public const BUILD_OP_BOUNDARY_ACCEPTANCE: u8 = 7u8;
+
+public const ROUTE_ORDINARY_CALL: u8 = 0u8;
+public const ROUTE_PROVIDER_WITH_NESTED_APP: u8 = 1u8;
+public const ROUTE_TEST_GROUP_REQUIREMENT: u8 = 2u8;
+public const ROUTE_REPRESENTATION_OPAQUE: u8 = 3u8;
+public const ROUTE_REPRESENTATION_CONFORMANCE: u8 = 4u8;
+public const ROUTE_PROVIDER_ALLOW_FAMILY: u8 = 5u8;
+public const ROUTE_PROVIDER_EXACT: u8 = 6u8;
+public const ROUTE_DATA_LAYOUT_QUERY: u8 = 7u8;
+
+public const BINDER_KIND_TYPE: u8 = 0u8;
+public const BINDER_KIND_CONST: u8 = 1u8;
+public const BINDER_KIND_VALUE: u8 = 2u8;
+public const BINDER_KIND_MACHINE: u8 = 3u8;
+public const BINDER_KIND_PROOF: u8 = 4u8;
+public const BINDER_KIND_IMPLEMENTATION: u8 = 5u8;
+
+public data StaticArgResolutionInputs [copy] {
+    has_owner: bool;
+    role: u8;
+    // Unqualified machine-scoped bindings
+    machine_type_param: u32;
+    machine_callable_param: u32;
+    machine_conformance_param: u32;
+    // Top-level lookup results by role category
+    top_builtin_or_data: u32;
+    top_value_decl: u32;
+    top_impl_decl: u32;
+    top_const: u32;
+    top_conformance: u32;
+    top_trait: u32;
+    top_machine_entry: u32;
+    // Qualified Data::Variant child
+    owner_data_variant: u32;
+    // Lexical machine lookup (unqualified)
+    lexical_machine_status: u8;
+    lexical_machine_entry: u32;
+    free_machine_entry: u32;
+}
+
+public data RoleBinderEntry [copy] {
+    symbol: u32;
+    name_hash: u64;
+    kind: u8;
+    introduces_type: bool;
+}
+
+public data RoleArgOutcome [copy] {
+    selected_symbol: u32;
+    consulted_runtime_subject: bool;
+}
+
+public data ScopeChainNode [copy] {
+    parent_idx: u32;
+    lexical_binder_sym: u32;
+}
+
+// Mirrors `calls.rs::resolve_static_machine_argument_symbol`:
+// Role-strict declaration lookup. Under `Declaration` role, a spelling that matches
+// BOTH a `Const` and a `BuiltinType|Data` refuses with `CALL_SYM_INVALID` rather than guessing.
+public machine resolve_static_machine_argument(
+    inp: StaticArgResolutionInputs
+) -> u32 {
+    match inp.role == ROLE_TYPE {
+        true -> inp.top_builtin_or_data,
+        false ->
+            match inp.role == ROLE_VALUE {
+                true ->
+                    match inp.top_value_decl != CALL_SYM_INVALID || !inp.has_owner {
+                        true -> inp.top_value_decl,
+                        false -> inp.owner_data_variant
+                    },
+                false ->
+                    match inp.role == ROLE_IMPLEMENTATION {
+                        true ->
+                            match !inp.has_owner && inp.machine_conformance_param != CALL_SYM_INVALID {
+                                true -> inp.machine_conformance_param,
+                                false -> inp.top_impl_decl
+                            },
+                        false ->
+                            match inp.role == ROLE_CALLABLE {
+                                true ->
+                                    match !inp.has_owner {
+                                        true ->
+                                            match inp.machine_callable_param != CALL_SYM_INVALID {
+                                                true -> inp.machine_callable_param,
+                                                false ->
+                                                    match inp.lexical_machine_status == LOOKUP_AMBIGUOUS {
+                                                        true -> CALL_SYM_INVALID,
+                                                        false -> {
+                                                            let local_m: u32 = match inp.lexical_machine_status == LOOKUP_UNIQUE {
+                                                                true -> inp.lexical_machine_entry,
+                                                                false -> inp.free_machine_entry
+                                                            };
+                                                            match local_m != CALL_SYM_INVALID {
+                                                                true -> local_m,
+                                                                false -> inp.top_const
+                                                            }
+                                                        }
+                                                    }
+                                            },
+                                        false ->
+                                            match inp.top_machine_entry != CALL_SYM_INVALID {
+                                                true -> inp.top_machine_entry,
+                                                false -> inp.top_const
+                                            }
+                                    },
+                                false -> {
+                                    // ROLE_DECLARATION
+                                    let local_param: u32 = match !inp.has_owner {
+                                        false -> CALL_SYM_INVALID,
+                                        true ->
+                                            match inp.machine_type_param != CALL_SYM_INVALID {
+                                                true -> inp.machine_type_param,
+                                                false ->
+                                                    match inp.machine_callable_param != CALL_SYM_INVALID {
+                                                        true -> inp.machine_callable_param,
+                                                        false -> inp.machine_conformance_param
+                                                    }
+                                            }
+                                    };
+                                    match local_param != CALL_SYM_INVALID {
+                                        true -> local_param,
+                                        false ->
+                                            match inp.top_conformance != CALL_SYM_INVALID {
+                                                true -> inp.top_conformance,
+                                                false ->
+                                                    match inp.top_const != CALL_SYM_INVALID && inp.top_builtin_or_data != CALL_SYM_INVALID {
+                                                        true -> CALL_SYM_INVALID,
+                                                        false ->
+                                                            match inp.top_const != CALL_SYM_INVALID {
+                                                                true -> inp.top_const,
+                                                                false ->
+                                                                    match inp.top_builtin_or_data != CALL_SYM_INVALID {
+                                                                        true -> inp.top_builtin_or_data,
+                                                                        false ->
+                                                                            match !inp.has_owner {
+                                                                                true ->
+                                                                                    match inp.lexical_machine_status == LOOKUP_AMBIGUOUS {
+                                                                                        true -> CALL_SYM_INVALID,
+                                                                                        false -> {
+                                                                                            let local_m: u32 = match inp.lexical_machine_status == LOOKUP_UNIQUE {
+                                                                                                true -> inp.lexical_machine_entry,
+                                                                                                false -> inp.free_machine_entry
+                                                                                            };
+                                                                                            match local_m != CALL_SYM_INVALID {
+                                                                                                true -> local_m,
+                                                                                                false -> inp.top_trait
+                                                                                            }
+                                                                                        }
+                                                                                    },
+                                                                                false ->
+                                                                                    match inp.top_machine_entry != CALL_SYM_INVALID {
+                                                                                        true -> inp.top_machine_entry,
+                                                                                        false -> inp.top_trait
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `calls.rs::assign_call_machine_argument_symbols` operand dispatch.
+public machine route_call_machine_argument(
+    build_op: u8,
+    is_layout_query: bool,
+    arg_index: u64
+) -> u8 {
+    match build_op == BUILD_OP_NONE {
+        true ->
+            match is_layout_query && arg_index == 0u64 {
+                true -> ROUTE_DATA_LAYOUT_QUERY,
+                false -> ROUTE_ORDINARY_CALL
+            },
+        false ->
+            match (build_op == BUILD_OP_PROVIDER_READINESS || build_op == BUILD_OP_SERVICE_DESCRIPTION) && arg_index == 0u64 {
+                true -> ROUTE_PROVIDER_WITH_NESTED_APP,
+                false ->
+                    match build_op == BUILD_OP_TEST_GROUP_REGISTRATION {
+                        true -> ROUTE_TEST_GROUP_REQUIREMENT,
+                        false ->
+                            match build_op == BUILD_OP_REPRESENTATION_SELECTION {
+                                true ->
+                                    match arg_index == 0u64 {
+                                        true -> ROUTE_REPRESENTATION_OPAQUE,
+                                        false -> ROUTE_REPRESENTATION_CONFORMANCE
+                                    },
+                                false -> {
+                                    let allow_family: bool = (build_op == BUILD_OP_PROVIDER_SELECTION || build_op == BUILD_OP_PROVIDER_EXPORT
+                                        || build_op == BUILD_OP_PROVIDER_READINESS || build_op == BUILD_OP_BOUNDARY_ACCEPTANCE) && arg_index == 0u64;
+                                    match allow_family {
+                                        true -> ROUTE_PROVIDER_ALLOW_FAMILY,
+                                        false -> ROUTE_PROVIDER_EXACT
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine binder_matches_role(
+    entry: RoleBinderEntry,
+    role: u8
+) -> bool {
+    match role == ROLE_TYPE {
+        true -> entry.introduces_type,
+        false ->
+            match role == ROLE_VALUE {
+                true -> entry.kind == BINDER_KIND_CONST || entry.kind == BINDER_KIND_VALUE || entry.kind == BINDER_KIND_IMPLEMENTATION,
+                false ->
+                    match role == ROLE_IMPLEMENTATION {
+                        true -> entry.kind == BINDER_KIND_IMPLEMENTATION || entry.kind == BINDER_KIND_CONST,
+                        false ->
+                            match role == ROLE_CALLABLE {
+                                true -> entry.kind == BINDER_KIND_MACHINE || entry.kind == BINDER_KIND_PROOF,
+                                false -> true
+                            }
+                    }
+            }
+    }
+}
+
+machine find_role_binder(
+    binders: @[RoleBinderEntry],
+    idx: u64,
+    name_hash: u64,
+    role: u8
+) -> u32
+    requires idx <= binders.length
+    terminates by binders.length - idx
+{
+    match idx < binders.length {
+        false -> CALL_SYM_INVALID,
+        true -> {
+            let entry: RoleBinderEntry = binders[idx];
+            match entry.name_hash == name_hash && binder_matches_role(entry, role) {
+                true -> entry.symbol,
+                false -> find_role_binder(binders, idx + 1u64, name_hash, role)
+            }
+        }
+    }
+}
+
+// Mirrors `calls.rs::assign_role_argument_symbol` with lazy runtime-subject evaluation:
+// Only consults `runtime_subject_sym` when local binder lookup misses under `ROLE_VALUE`
+// for a single-segment unapplied name.
+public machine resolve_role_argument(
+    binders: @[RoleBinderEntry],
+    is_single_segment: bool,
+    has_application: bool,
+    has_valid_subjects: bool,
+    name_hash: u64,
+    role: u8,
+    runtime_subject_sym: u32,
+    static_fallback_sym: u32
+) -> RoleArgOutcome {
+    let binder_sym: u32 = match is_single_segment {
+        true -> find_role_binder(binders, 0u64, name_hash, role),
+        false -> CALL_SYM_INVALID
+    };
+    match binder_sym != CALL_SYM_INVALID {
+        true -> RoleArgOutcome {
+                selected_symbol: binder_sym,
+                consulted_runtime_subject: false
+            },
+        false ->
+            match role == ROLE_VALUE && is_single_segment && has_valid_subjects && !has_application {
+                true ->
+                    match runtime_subject_sym != CALL_SYM_INVALID {
+                        true -> RoleArgOutcome {
+                                selected_symbol: runtime_subject_sym,
+                                consulted_runtime_subject: true
+                            },
+                        false -> RoleArgOutcome {
+                                selected_symbol: static_fallback_sym,
+                                consulted_runtime_subject: true
+                            }
+                    },
+                false -> RoleArgOutcome {
+                        selected_symbol: static_fallback_sym,
+                        consulted_runtime_subject: false
+                    }
+            }
+    }
+}
+
+machine walk_proposition_scope_chain(
+    scopes: @[ScopeChainNode],
+    cur_idx: u32,
+    budget: u64
+) -> u32
+    terminates by budget
+{
+    match budget == 0u64 || cur_idx == CALL_SYM_INVALID {
+        true -> CALL_SYM_INVALID,
+        false -> {
+            let idx_u64: u64 = cur_idx as u64;
+            match idx_u64 < scopes.length {
+                false -> CALL_SYM_INVALID,
+                true -> {
+                    let node: ScopeChainNode = scopes[idx_u64];
+                    match node.lexical_binder_sym != CALL_SYM_INVALID {
+                        true -> node.lexical_binder_sym,
+                        false -> walk_proposition_scope_chain(scopes, node.parent_idx, budget - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `calls.rs::resolve_proposition_binder_argument_symbol`:
+// Single-segment paths walk the lexical parent chain for binders, then top-level concrete types,
+// then static Declaration fallback. Multi-segment paths go straight to Declaration fallback.
+public machine resolve_proposition_binder_argument(
+    scopes: @[ScopeChainNode],
+    start_scope_idx: u32,
+    is_single_segment: bool,
+    concrete_type_sym: u32,
+    static_declaration_sym: u32
+) -> u32 {
+    match !is_single_segment {
+        true -> static_declaration_sym,
+        false -> {
+            let lexical: u32 = walk_proposition_scope_chain(scopes, start_scope_idx, scopes.length +% 1u64);
+            match lexical != CALL_SYM_INVALID {
+                true -> lexical,
+                false ->
+                    match concrete_type_sym != CALL_SYM_INVALID {
+                        true -> concrete_type_sym,
+                        false -> static_declaration_sym
+                    }
+            }
+        }
+    }
+}

@@ -393,10 +393,10 @@ pub(in crate::names) fn resolve_static_machine_argument_symbol(
         return SymbolHandle::invalid();
     };
     let reference = diagnostic_path_source_span(path);
-    let rendered: std::borrow::Cow<'_, str> = if owner.is_empty() {
-        std::borrow::Cow::Borrowed(target.as_str())
-    } else {
-        std::borrow::Cow::Owned(format!("{}::{}", owner.joined_path(), target.as_str()))
+    let rendered: std::borrow::Cow<'_, str> = match owner {
+        [] => std::borrow::Cow::Borrowed(target.as_str()),
+        [single] => std::borrow::Cow::Owned(format!("{}::{}", single.as_str(), target.as_str())),
+        _ => std::borrow::Cow::Owned(format!("{}::{}", owner.joined_path(), target.as_str())),
     };
     let top_level = |kinds: &[SymbolKind]| {
         symbols
@@ -414,8 +414,12 @@ pub(in crate::names) fn resolve_static_machine_argument_symbol(
             if named.is_valid() || owner.is_empty() {
                 return named;
             }
+            let owner_path: std::borrow::Cow<'_, str> = match owner {
+                [single] => std::borrow::Cow::Borrowed(single.as_str()),
+                _ => std::borrow::Cow::Owned(owner.joined_path()),
+            };
             let Some(data) = symbols.find_top_level_by_name_and_kinds_from_source(
-                &owner.joined_path(),
+                owner_path.as_ref(),
                 &[SymbolKind::Data],
                 diagnostic_path_source_span(owner),
             ) else {
@@ -695,28 +699,33 @@ fn assign_role_argument_symbol(
                     }
             })
         });
-        let subject = match (role, name) {
-            (BinderRole::Value, Some(name))
-                if subjects.is_valid() && argument.application.is_none() =>
-            {
-                child_symbol_by_kinds(
-                    symbols,
-                    subjects,
-                    &[SymbolKind::Parameter, SymbolKind::Local],
-                    name.as_str(),
-                )
-            }
-            _ => SymbolHandle::invalid(),
-        };
         argument.symbol = match binder {
             Some(binder) => binder.symbol,
-            None if subject.is_valid() => subject,
-            None => resolve_static_machine_argument_symbol(
-                symbols,
-                machine.symbol,
-                &argument.path,
-                role,
-            ),
+            None => {
+                let subject = match (role, name) {
+                    (BinderRole::Value, Some(name))
+                        if subjects.is_valid() && argument.application.is_none() =>
+                    {
+                        child_symbol_by_kinds(
+                            symbols,
+                            subjects,
+                            &[SymbolKind::Parameter, SymbolKind::Local],
+                            name.as_str(),
+                        )
+                    }
+                    _ => SymbolHandle::invalid(),
+                };
+                if subject.is_valid() {
+                    subject
+                } else {
+                    resolve_static_machine_argument_symbol(
+                        symbols,
+                        machine.symbol,
+                        &argument.path,
+                        role,
+                    )
+                }
+            }
         };
     }
     if let Some(application) = &mut argument.application {
@@ -957,6 +966,9 @@ pub(in crate::names) fn assign_call_machine_argument_symbols(
     has_receiver: bool,
     machine_arguments: &mut [StaticMachineArgument],
 ) {
+    if machine_arguments.is_empty() {
+        return;
+    }
     let operand_route = build_operand_route(symbols, target, target_symbol);
     let layout_query = language_core::data_layout_queries::is_data_layout_query_spelling(
         target.as_str(),
@@ -1071,19 +1083,23 @@ fn build_operand_route(
 
 /*
     A bound selection argument (already carrying a type reference, evidence,
-    const, or application payload) takes no symbol; unbound ones render their
-    qualified path for name resolution.
+    const, or application payload) takes no symbol; unbound ones borrow a
+    single-segment spelling or render their qualified path for name resolution.
 */
-fn selection_argument_rendered_path(argument: &mut StaticMachineArgument) -> Option<String> {
+fn selection_argument_rendered_path(
+    argument: &StaticMachineArgument,
+) -> Option<std::borrow::Cow<'_, str>> {
     if argument.type_reference.is_valid()
         || argument.evidence_projection.is_some()
         || argument.const_literal.is_some()
         || argument.application.is_some()
     {
-        argument.symbol = SymbolHandle::invalid();
         return None;
     }
-    Some(argument.path.joined_path())
+    Some(match argument.path.as_ref() {
+        [single] => std::borrow::Cow::Borrowed(single.as_str()),
+        _ => std::borrow::Cow::Owned(argument.path.joined_path()),
+    })
 }
 
 /*
@@ -1165,9 +1181,6 @@ pub(in crate::names) fn assign_provider_selection_argument_symbol(
     argument: &mut StaticMachineArgument,
     allow_operator_family: bool,
 ) {
-    let Some(rendered) = selection_argument_rendered_path(argument) else {
-        return;
-    };
     let kinds: &[SymbolKind] = if allow_operator_family {
         &[
             SymbolKind::Trait,
@@ -1185,30 +1198,40 @@ pub(in crate::names) fn assign_provider_selection_argument_symbol(
             SymbolKind::BuiltinType,
         ]
     };
-    let Some(name) = argument.path.last() else {
-        argument.symbol = SymbolHandle::invalid();
-        return;
+    let selected = {
+        let Some(rendered) = selection_argument_rendered_path(argument) else {
+            argument.symbol = SymbolHandle::invalid();
+            return;
+        };
+        let Some(name) = argument.path.last() else {
+            drop(rendered);
+            argument.symbol = SymbolHandle::invalid();
+            return;
+        };
+        let reference = name.source_span();
+        let lookup = symbols.lookup_top_level_by_name_and_kinds_from_source_matching(
+            rendered.as_ref(),
+            kinds,
+            reference,
+            |_| true,
+        );
+        // An overloaded operator family is several same-path declarations;
+        // its own resolver decides whether they form one family.
+        let family = (allow_operator_family && !matches!(lookup, SymbolLookup::Unique(_)))
+            .then(|| {
+                symbols.find_top_level_declaration_or_operator_family_from_source(
+                    rendered.as_ref(),
+                    kinds,
+                    reference,
+                )
+            })
+            .flatten();
+        match family {
+            Some(family) => family,
+            None => selection_symbol(symbols, argument, kinds, lookup),
+        }
     };
-    let reference = name.source_span();
-    let lookup = symbols.lookup_top_level_by_name_and_kinds_from_source_matching(
-        &rendered,
-        kinds,
-        reference,
-        |_| true,
-    );
-    // An overloaded operator family is several same-path declarations;
-    // its own resolver decides whether they form one family.
-    let family = (allow_operator_family && !matches!(lookup, SymbolLookup::Unique(_)))
-        .then(|| {
-            symbols.find_top_level_declaration_or_operator_family_from_source(
-                &rendered, kinds, reference,
-            )
-        })
-        .flatten();
-    argument.symbol = match family {
-        Some(family) => family,
-        None => selection_symbol(symbols, argument, kinds, lookup),
-    };
+    argument.symbol = selected;
 }
 
 /*
@@ -1219,21 +1242,26 @@ pub(in crate::names) fn assign_build_requirement_argument_symbol(
     symbols: &SymbolTable,
     argument: &mut StaticMachineArgument,
 ) {
-    let Some(rendered) = selection_argument_rendered_path(argument) else {
-        return;
-    };
     let kinds = &[SymbolKind::State, SymbolKind::Machine];
-    let Some(name) = argument.path.last() else {
-        argument.symbol = SymbolHandle::invalid();
-        return;
+    let selected = {
+        let Some(rendered) = selection_argument_rendered_path(argument) else {
+            argument.symbol = SymbolHandle::invalid();
+            return;
+        };
+        let Some(name) = argument.path.last() else {
+            drop(rendered);
+            argument.symbol = SymbolHandle::invalid();
+            return;
+        };
+        let lookup = symbols.lookup_top_level_by_name_and_kinds_from_source_matching(
+            rendered.as_ref(),
+            kinds,
+            name.source_span(),
+            |_| true,
+        );
+        selection_symbol(symbols, argument, kinds, lookup)
     };
-    let lookup = symbols.lookup_top_level_by_name_and_kinds_from_source_matching(
-        &rendered,
-        kinds,
-        name.source_span(),
-        |_| true,
-    );
-    argument.symbol = selection_symbol(symbols, argument, kinds, lookup);
+    argument.symbol = selected;
 }
 
 /*
@@ -1245,28 +1273,33 @@ pub(in crate::names) fn assign_representation_selection_argument_symbol(
     argument: &mut StaticMachineArgument,
     opaque_argument: bool,
 ) {
-    let Some(rendered) = selection_argument_rendered_path(argument) else {
-        return;
-    };
     let kinds = if opaque_argument {
         &[SymbolKind::Data][..]
     } else {
         &[SymbolKind::Conformance][..]
     };
-    let candidates = symbols
-        .symbols()
-        .nodes()
-        .iter()
-        .filter(|(handle, _)| kinds.contains(&symbols.get(*handle).kind))
-        .map(|(handle, _)| (handle, true))
-        .collect::<Vec<_>>();
-    argument.symbol = argument
-        .path
-        .last()
-        .and_then(|name| {
-            symbols.find_product_declaration_from_source(&rendered, name.source_span(), candidates)
-        })
-        .unwrap_or_else(SymbolHandle::invalid);
+    let selected = {
+        let Some(rendered) = selection_argument_rendered_path(argument) else {
+            argument.symbol = SymbolHandle::invalid();
+            return;
+        };
+        let Some(name) = argument.path.last() else {
+            drop(rendered);
+            argument.symbol = SymbolHandle::invalid();
+            return;
+        };
+        let candidates = symbols
+            .symbols()
+            .nodes()
+            .iter()
+            .filter(|(_, node)| kinds.contains(&node.kind))
+            .map(|(handle, _)| (handle, true))
+            .collect::<Vec<_>>();
+        symbols
+            .find_product_declaration_from_source(rendered.as_ref(), name.source_span(), candidates)
+            .unwrap_or_else(SymbolHandle::invalid)
+    };
+    argument.symbol = selected;
 }
 
 /*
