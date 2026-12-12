@@ -235,8 +235,12 @@ pub(crate) fn validate_access_view_catalog(
             collect_accessor_chain(declarations, field.accessor, &mut admitted_storage_types);
         }
     }
-    admitted_storage_types.sort_unstable();
-    admitted_storage_types.dedup();
+    if admitted_storage_types.len() > 1 {
+        if !admitted_storage_types.is_sorted() {
+            admitted_storage_types.sort_unstable();
+        }
+        admitted_storage_types.dedup();
+    }
     for declaration in declarations {
         if matches!(
             declaration.shape,
@@ -572,7 +576,9 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
         .enumerate()
         .map(|(idx, plan)| (plan.carrier, idx))
         .collect::<Vec<_>>();
-    carriers.sort_unstable_by_key(|(carrier, _)| *carrier);
+    if carriers.len() > 1 && !carriers.is_sorted_by_key(|(carrier, _)| *carrier) {
+        carriers.sort_unstable_by_key(|(carrier, _)| *carrier);
+    }
     // The encoding page fixes one canonical order for this roster; strict
     // order also rejects a second row for the same structural formal.
     if let Some(pair) = module.access.access_view_inputs.windows(2).find(|pair| {

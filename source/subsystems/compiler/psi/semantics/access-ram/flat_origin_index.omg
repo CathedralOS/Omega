@@ -196,6 +196,25 @@ machine has_non_provider_origin(
     }
 }
 
+machine origins_strictly_ascending(
+    rows: @[FlatAccessOrigin],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length
+    requires idx >= 1u64 && idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true ->
+            match compare_origins(rows[idx - 1u64], rows[idx]) < 0i8 {
+                true -> origins_strictly_ascending(rows, len, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
 // Mirrors flat origin canonicalization and carrier uniformity check in `boundary_formations` / `resolve`.
 public machine canonicalize_access_origins(
     rows: @mutable [FlatAccessOrigin],
@@ -211,8 +230,13 @@ public machine canonicalize_access_origins(
                 needs_plan_correspondence: false
             },
         false -> {
-            sort_origins_from(rows, len, 1u64);
-            let unique_count: u64 = dedup_sorted_origins(rows, len, 1u64, 1u64);
+            let unique_count: u64 = match len == 1u64 || origins_strictly_ascending(rows, len, 1u64) {
+                true -> len,
+                false -> {
+                    sort_origins_from(rows, len, 1u64);
+                    dedup_sorted_origins(rows, len, 1u64, 1u64)
+                }
+            };
             let uniform: bool = check_uniform_carrier(rows, unique_count, expected_carrier, 0u64);
             let needs_corr: bool = has_non_provider_origin(rows, unique_count, 0u64);
             CanonicalOriginsResult {

@@ -399,6 +399,15 @@ machine flat_access_origins_and_caller_index_test()
     let c_prov: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable prov_only[..], 2u64, 42u32);
     expect(c_prov.valid && c_prov.unique_count == 1u64 && !c_prov.needs_plan_correspondence);
 
+    // Single-origin and already strictly-ascending fast paths preserve exact order without rewriting.
+    mutable single_origin: [|foi|::FlatAccessOrigin; 1] = [o_a];
+    let c_single: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable single_origin[..], 1u64, 42u32);
+    expect(c_single.valid && c_single.unique_count == 1u64 && c_single.needs_plan_correspondence);
+    mutable sorted_origins: [|foi|::FlatAccessOrigin; 2] = [o_a, o_p];
+    let c_sorted: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable sorted_origins[..], 2u64, 42u32);
+    expect(c_sorted.valid && c_sorted.unique_count == 2u64 && c_sorted.needs_plan_correspondence);
+    expect(sorted_origins[0u64].kind == |aro|::ORIGIN_FORMATION && sorted_origins[1u64].kind == |aro|::ORIGIN_PROVIDER_FORMATION);
+
     // 2. Negative twins: empty origin list or mismatched carrier is rejected.
     let c_empty: |foi|::CanonicalOriginsResult = |foi|::canonicalize_access_origins(@mutable origins[..], 0u64, 42u32);
     expect(!c_empty.valid && c_empty.unique_count == 0u64);

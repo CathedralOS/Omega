@@ -64,7 +64,9 @@ impl<'a> AccessRamOriginAnalysis<'a> {
     ) -> Self {
         let mut reachable = reachable.into_iter().copied().collect::<Vec<_>>();
         if reachable.len() > 1 {
-            reachable.sort_unstable();
+            if !reachable.is_sorted() {
+                reachable.sort_unstable();
+            }
             reachable.dedup();
         }
         Self {
@@ -123,10 +125,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
             return None;
         };
         let current = self.module.machine(machine)?;
-        let root = current
-            .structural_places
-            .iter()
-            .find(|place| place.id == argument.place)?;
+        let root = current.structural_place(argument.place)?;
         let root_type = match root.kind {
             semantic_vocabulary::StructuralPlaceKind::OperationResult {
                 structural_type, ..
@@ -219,7 +218,14 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         self.callers_by_callee.get_or_insert_with(|| {
             let mut edges = Vec::new();
             for caller in graph {
-                if reachable.binary_search(&caller.id).is_err() {
+                let in_reachable = caller
+                    .id
+                    .get()
+                    .checked_sub(1)
+                    .and_then(|slot| usize::try_from(slot).ok())
+                    .is_some_and(|slot| reachable.get(slot) == Some(&caller.id))
+                    || reachable.binary_search(&caller.id).is_ok();
+                if !in_reachable {
                     continue;
                 }
                 for (position, call) in caller.known_invocations() {
@@ -228,7 +234,9 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                     }
                 }
             }
-            edges.sort_unstable_by_key(|&(callee, _, _, _)| callee);
+            if edges.len() > 1 && !edges.is_sorted_by_key(|&(callee, _, _, _)| callee) {
+                edges.sort_unstable_by_key(|&(callee, _, _, _)| callee);
+            }
             edges
         })
     }
