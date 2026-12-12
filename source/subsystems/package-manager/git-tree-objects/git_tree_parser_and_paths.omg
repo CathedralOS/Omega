@@ -139,16 +139,17 @@ public machine is_dot_gitmodules(
 machine find_dot_loop(
     src: @[u8; 32],
     idx: u64,
-    end: u64,
-    rem: u64
+    end: u64
 ) -> u64
-    terminates by rem
+    requires idx <= end
+    requires end <= 32u64
+    terminates by end - idx
 {
-    transition (rem > 0u64 && idx < end && end <= 32u64) {
+    transition idx < end {
         true -> {
             transition (src[idx] == 46u8) {
                 true -> idx,
-                false -> find_dot_loop(src, idx + 1u64, end, rem - 1u64)
+                false -> find_dot_loop(src, idx + 1u64, end)
             }
         },
         false -> end
@@ -211,16 +212,17 @@ machine is_reserved_device_stem(
 machine check_forbidden_loop(
     src: @[u8; 32],
     idx: u64,
-    end: u64,
-    rem: u64
+    end: u64
 ) -> bool
-    terminates by rem
+    requires idx <= end
+    requires end <= 32u64
+    terminates by end - idx
 {
-    transition (rem > 0u64 && idx < end && end <= 32u64) {
+    transition idx < end {
         true -> {
             transition (is_forbidden_win_char(src[idx])) {
                 true -> true,
-                false -> check_forbidden_loop(src, idx + 1u64, end, rem - 1u64)
+                false -> check_forbidden_loop(src, idx + 1u64, end)
             }
         },
         false -> false
@@ -234,15 +236,14 @@ public machine validate_portable_component(
 ) -> u64 {
     transition (start < end && end <= 32u64) {
         true -> {
-            let clen: u64 = end - start;
-            transition (check_forbidden_loop(src, start, end, clen)) {
+            transition (check_forbidden_loop(src, start, end)) {
                 true -> ERR_FORBIDDEN_CHAR,
                 false -> {
                     let last: u8 = src[end - 1u64];
                     transition (last == 46u8 || last == 32u8) {
                         true -> ERR_TRAILING_DOT_SPACE,
                         false -> {
-                            let stem_end: u64 = find_dot_loop(src, start, end, clen);
+                            let stem_end: u64 = find_dot_loop(src, start, end);
                             transition (is_reserved_device_stem(src, start, stem_end)) {
                                 true -> ERR_RESERVED_DEVICE,
                                 false -> GIT_OK
@@ -260,16 +261,17 @@ machine has_byte_loop(
     src: @[u8; 32],
     needle: u8,
     idx: u64,
-    end: u64,
-    rem: u64
+    end: u64
 ) -> bool
-    terminates by rem
+    requires idx <= end
+    requires end <= 32u64
+    terminates by end - idx
 {
-    transition (rem > 0u64 && idx < end && end <= 32u64) {
+    transition idx < end {
         true -> {
             transition (src[idx] == needle) {
                 true -> true,
-                false -> has_byte_loop(src, needle, idx + 1u64, end, rem - 1u64)
+                false -> has_byte_loop(src, needle, idx + 1u64, end)
             }
         },
         false -> false
@@ -279,16 +281,18 @@ machine has_byte_loop(
 machine find_slash_loop(
     src: @[u8; 32],
     idx: u64,
-    end: u64,
-    rem: u64
+    end: u64
 ) -> u64
-    terminates by rem
+    requires idx <= end
+    requires end <= 32u64
+    ensures result >= idx && result <= end
+    terminates by end - idx
 {
-    transition (rem > 0u64 && idx < end && end <= 32u64) {
+    transition idx < end {
         true -> {
             transition (src[idx] == 47u8) {
                 true -> idx,
-                false -> find_slash_loop(src, idx + 1u64, end, rem - 1u64)
+                false -> find_slash_loop(src, idx + 1u64, end)
             }
         },
         false -> end
@@ -358,7 +362,9 @@ machine advance_cursor(
 
 machine clamp32(
     v: u64
-) -> u64 {
+) -> u64
+    ensures result <= 32u64
+{
     transition (v <= 32u64) {
         true -> v,
         false -> 32u64
@@ -367,7 +373,9 @@ machine clamp32(
 
 machine clamp16_u64(
     v: u64
-) -> u64 {
+) -> u64
+    ensures result <= 16u64
+{
     transition (v <= 16u64) {
         true -> v,
         false -> 16u64
@@ -419,12 +427,13 @@ machine validate_git_path_loop(
     cursor: u64,
     end: u64,
     components: u64,
-    max_depth: u64,
-    rem: u64
+    max_depth: u64
 ) -> u64
-    terminates by rem
+    requires cursor <= end
+    requires end <= 32u64
+    terminates by end - cursor
 {
-    transition (rem == 0u64 || cursor >= end || end > 32u64) {
+    transition cursor >= end {
         true -> {
             let depth: u64 = sat_sub1(components);
             transition (depth > max_depth) {
@@ -433,7 +442,7 @@ machine validate_git_path_loop(
             }
         },
         false -> {
-            let seg_end: u64 = find_slash_loop(src, cursor, end, end - cursor);
+            let seg_end: u64 = find_slash_loop(src, cursor, end);
             transition (seg_end <= cursor || seg_end > end || is_dot_or_dotdot(src, cursor, seg_end)) {
                 true -> ERR_TRAVERSAL_COMPONENT,
                 false -> {
@@ -446,9 +455,10 @@ machine validate_git_path_loop(
                                 false -> {
                                     transition (components < 64u64) {
                                         true -> {
-                                            transition (seg_end < end) {
-                                                true -> validate_git_path_loop(src, seg_end + 1u64, end, components + 1u64, max_depth, rem - 1u64),
-                                                false -> validate_git_path_loop(src, seg_end, end, components + 1u64, max_depth, rem - 1u64)
+                                            let next_cur: u64 = advance_cursor(seg_end, end);
+                                            transition (next_cur <= end && end - next_cur < end - cursor) {
+                                                true -> validate_git_path_loop(src, next_cur, end, components + 1u64, max_depth),
+                                                false -> ERR_TRAVERSAL_COMPONENT
                                             }
                                         },
                                         false -> ERR_TOO_DEEP
@@ -470,9 +480,9 @@ public machine validate_git_path(
     transition (path.len == 0u64 || path.len > 32u64 || path.bytes[0u64] == 47u8 || path.bytes[path.len - 1u64] == 47u8) {
         true -> ERR_EMPTY_OR_EDGE_SLASH,
         false -> {
-            transition (has_byte_loop(@path.bytes, 92u8, 0u64, path.len, path.len)) {
+            transition (has_byte_loop(@path.bytes, 92u8, 0u64, path.len)) {
                 true -> ERR_BACKSLASH,
-                false -> validate_git_path_loop(@path.bytes, 0u64, path.len, 0u64, max_depth, path.len)
+                false -> validate_git_path_loop(@path.bytes, 0u64, path.len, 0u64, max_depth)
             }
         }
     }
@@ -482,16 +492,17 @@ public machine count_slashes_loop(
     src: @[u8; 32],
     idx: u64,
     end: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires idx <= end
+    requires end <= 32u64
+    terminates by end - idx
 {
-    transition (rem > 0u64 && idx < end && end <= 32u64 && acc < 32u64) {
+    transition (idx < end && acc < 32u64) {
         true -> {
             transition (src[idx] == 47u8) {
-                true -> count_slashes_loop(src, idx + 1u64, end, acc + 1u64, rem - 1u64),
-                false -> count_slashes_loop(src, idx + 1u64, end, acc, rem - 1u64)
+                true -> count_slashes_loop(src, idx + 1u64, end, acc + 1u64),
+                false -> count_slashes_loop(src, idx + 1u64, end, acc)
             }
         },
         false -> acc
@@ -502,27 +513,29 @@ machine validate_symlink_loop(
     src: @[u8; 32],
     cursor: u64,
     end: u64,
-    depth: u64,
-    rem: u64
+    depth: u64
 ) -> u64
-    terminates by rem
+    requires cursor <= end
+    requires end <= 32u64
+    terminates by end - cursor
 {
-    transition (rem == 0u64 || cursor >= end || end > 32u64) {
+    transition cursor >= end {
         true -> GIT_OK,
         false -> {
-            let seg_end: u64 = find_slash_loop(src, cursor, end, end - cursor);
-            transition (seg_end <= end) {
+            let seg_end: u64 = find_slash_loop(src, cursor, end);
+            let clen: u64 = sat_diff(seg_end, cursor);
+            let next_cur: u64 = advance_cursor(seg_end, end);
+            transition (next_cur <= end && end - next_cur < end - cursor) {
+                false -> GIT_OK,
                 true -> {
-                    let clen: u64 = sat_diff(seg_end, cursor);
-                    let next_cur: u64 = advance_cursor(seg_end, end);
                     transition (clen == 0u64 || (clen == 1u64 && src[cursor] == 46u8)) {
-                        true -> validate_symlink_loop(src, next_cur, end, depth, rem - 1u64),
+                        true -> validate_symlink_loop(src, next_cur, end, depth),
                         false -> {
                             transition (clen == 2u64 && cursor <= 30u64 && src[cursor] == 46u8 && src[cursor + 1u64] == 46u8) {
                                 true -> {
                                     transition (depth == 0u64) {
                                         true -> ERR_SYMLINK_ESCAPE,
-                                        false -> validate_symlink_loop(src, next_cur, end, depth - 1u64, rem - 1u64)
+                                        false -> validate_symlink_loop(src, next_cur, end, depth - 1u64)
                                     }
                                 },
                                 false -> {
@@ -534,7 +547,7 @@ machine validate_symlink_loop(
                                                 true -> cerr,
                                                 false -> {
                                                     transition (depth < 64u64) {
-                                                        true -> validate_symlink_loop(src, next_cur, end, depth + 1u64, rem - 1u64),
+                                                        true -> validate_symlink_loop(src, next_cur, end, depth + 1u64),
                                                         false -> ERR_TOO_DEEP
                                                     }
                                                 }
@@ -545,8 +558,7 @@ machine validate_symlink_loop(
                             }
                         }
                     }
-                },
-                false -> GIT_OK
+                }
             }
         }
     }
@@ -556,15 +568,15 @@ public machine validate_git_symlink_target(
     link: GitPath32,
     target: GitPath32
 ) -> u64 {
-    transition (target.len == 0u64 || target.len > 32u64 || target.bytes[0u64] == 47u8 || has_byte_loop(@target.bytes, 0u8, 0u64, target.len, target.len)) {
+    transition (target.len == 0u64 || target.len > 32u64 || target.bytes[0u64] == 47u8 || has_byte_loop(@target.bytes, 0u8, 0u64, target.len)) {
         true -> ERR_EMPTY_OR_EDGE_SLASH,
         false -> {
-            transition (has_byte_loop(@target.bytes, 92u8, 0u64, target.len, target.len)) {
+            transition (has_byte_loop(@target.bytes, 92u8, 0u64, target.len)) {
                 true -> ERR_BACKSLASH,
                 false -> {
                     let link_len: u64 = clamp32(link.len);
-                    let start_depth: u64 = count_slashes_loop(@link.bytes, 0u64, link_len, 0u64, link_len);
-                    validate_symlink_loop(@target.bytes, 0u64, target.len, start_depth, target.len)
+                    let start_depth: u64 = count_slashes_loop(@link.bytes, 0u64, link_len, 0u64);
+                    validate_symlink_loop(@target.bytes, 0u64, target.len, start_depth)
                 }
             }
         }
@@ -576,12 +588,12 @@ public machine cmp_git_path_loop(
     a_len: u64,
     b: @[u8; 32],
     b_len: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= 32u64
+    terminates by 32u64 - idx
 {
-    transition (rem == 0u64 || idx >= a_len || idx >= b_len || idx >= 32u64) {
+    transition (idx >= a_len || idx >= b_len || idx >= 32u64) {
         true -> {
             transition (a_len < b_len) {
                 true -> 0u64,
@@ -601,7 +613,7 @@ public machine cmp_git_path_loop(
                 false -> {
                     transition (ba > bb) {
                         true -> 2u64,
-                        false -> cmp_git_path_loop(a, a_len, b, b_len, idx + 1u64, rem - 1u64)
+                        false -> cmp_git_path_loop(a, a_len, b, b_len, idx + 1u64)
                     }
                 }
             }
@@ -613,13 +625,13 @@ public machine cmp_git_path(
     a: GitPath32,
     b: GitPath32
 ) -> u64 {
-    cmp_git_path_loop(@a.bytes, a.len, @b.bytes, b.len, 0u64, 32u64)
+    cmp_git_path_loop(@a.bytes, a.len, @b.bytes, b.len, 0u64)
 }
 
 machine ingest_entries_loop(
     rows: @[GitEntryRow; 16],
     idx: u64,
-    rem: u64,
+    count: u64,
     max_entries: u64,
     max_bytes: u64,
     max_depth: u64,
@@ -627,9 +639,11 @@ machine ingest_entries_loop(
     blob_bytes: u64,
     sorted: bool
 ) -> TreeIngestResult
-    terminates by rem
+    requires idx <= count
+    requires count <= 16u64
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= 16u64) {
+    transition idx >= count {
         true ->
             TreeIngestResult {
                 err: GIT_OK,
@@ -696,7 +710,7 @@ machine ingest_entries_loop(
                                             ingest_entries_loop(
                                                 rows,
                                                 idx + 1u64,
-                                                rem - 1u64,
+                                                count,
                                                 max_entries,
                                                 max_bytes,
                                                 max_depth,

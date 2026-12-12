@@ -15,20 +15,17 @@ machine has_prefix_loop(
     path: @[u8; 32],
     prefix: @[u8; 32],
     idx: u64,
-    rem: u64
+    prefix_len: u64
 ) -> bool
-    terminates by rem
+    requires idx <= prefix_len
+    requires prefix_len <= 32u64
+    terminates by prefix_len - idx
 {
-    transition (rem == 0u64) {
-        true -> true,
-        false -> {
-            transition (idx < 32u64) {
-                true -> {
-                    transition (path[idx] == prefix[idx]) {
-                        true -> has_prefix_loop(path, prefix, idx + 1u64, rem - 1u64),
-                        false -> false
-                    }
-                },
+    transition idx < prefix_len {
+        false -> true,
+        true -> {
+            transition (path[idx] == prefix[idx]) {
+                true -> has_prefix_loop(path, prefix, idx + 1u64, prefix_len),
                 false -> false
             }
         }
@@ -50,17 +47,29 @@ machine partition_point_loop(
     entries: @[|gp|::GitEntryRow; 16],
     lo: u64,
     hi: u64,
-    prefix: |gp|::GitPath32,
-    rem: u64
+    prefix: |gp|::GitPath32
 ) -> u64
-    terminates by rem
+    requires lo <= hi
+    requires hi <= 16u64
+    ensures result <= 16u64
+    terminates by hi - lo
 {
-    transition (rem > 0u64 && lo < hi && hi <= 16u64) {
+    transition lo < hi {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             transition (|gp|::cmp_git_path(entries[mid].path, prefix) == 0u64) {
-                true -> partition_point_loop(entries, mid + 1u64, hi, prefix, rem - 1u64),
-                false -> partition_point_loop(entries, lo, mid, prefix, rem - 1u64)
+                true -> {
+                    transition (mid < hi && hi - (mid + 1u64) < hi - lo) {
+                        true -> partition_point_loop(entries, mid + 1u64, hi, prefix),
+                        false -> lo
+                    }
+                },
+                false -> {
+                    transition (mid >= lo && mid - lo < hi - lo) {
+                        true -> partition_point_loop(entries, lo, mid, prefix),
+                        false -> lo
+                    }
+                }
             }
         },
         false -> lo
@@ -71,16 +80,17 @@ machine count_slashes_from_loop(
     src: @[u8; 32],
     idx: u64,
     end: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires idx <= end
+    requires end <= 32u64
+    terminates by end - idx
 {
-    transition (rem > 0u64 && idx < end && end <= 32u64 && acc < 32u64) {
+    transition (idx < end && acc < 32u64) {
         true -> {
             transition (src[idx] == 47u8) {
-                true -> count_slashes_from_loop(src, idx + 1u64, end, acc + 1u64, rem - 1u64),
-                false -> count_slashes_from_loop(src, idx + 1u64, end, acc, rem - 1u64)
+                true -> count_slashes_from_loop(src, idx + 1u64, end, acc + 1u64),
+                false -> count_slashes_from_loop(src, idx + 1u64, end, acc)
             }
         },
         false -> acc
@@ -96,12 +106,13 @@ machine project_slice_loop(
     max_depth: u64,
     projected: u64,
     scanned: u64,
-    first_depth: u64,
-    rem: u64
+    first_depth: u64
 ) -> ProjectionResult
-    terminates by rem
+    requires idx <= total_len
+    requires total_len <= 16u64
+    terminates by total_len - idx
 {
-    transition (rem == 0u64 || idx >= total_len || idx >= 16u64 || scanned >= 1000u64 || projected >= 16u64) {
+    transition (idx >= total_len || scanned >= 1000u64 || projected >= 16u64) {
         true -> ProjectionResult {
                 err: |gp|::GIT_OK,
                 projected_count: projected,
@@ -129,7 +140,7 @@ machine project_slice_loop(
                         false -> {
                             transition (prefix.len <= entry.path.len && entry.path.len <= 32u64) {
                                 true -> {
-                                    let depth: u64 = count_slashes_from_loop(@entry.path.bytes, prefix.len, entry.path.len, 0u64, entry.path.len - prefix.len);
+                                    let depth: u64 = count_slashes_from_loop(@entry.path.bytes, prefix.len, entry.path.len, 0u64);
                                     transition (depth > max_depth) {
                                         true ->
                                             ProjectionResult {
@@ -158,8 +169,7 @@ machine project_slice_loop(
                                                         max_depth,
                                                         projected + 1u64,
                                                         scanned + 1u64,
-                                                        next_first_depth,
-                                                        rem - 1u64
+                                                        next_first_depth
                                                     )
                                                 }
                                             }
@@ -195,7 +205,9 @@ machine pick_first_depth(
 
 machine clamp16(
     v: u64
-) -> u64 {
+) -> u64
+    ensures result <= 16u64
+{
     transition (v <= 16u64) {
         true -> v,
         false -> 16u64
@@ -210,9 +222,9 @@ public machine project_member_subtree(
     max_depth: u64
 ) -> ProjectionResult {
     let bounded: u64 = clamp16(count);
-    let start: u64 = partition_point_loop(entries, 0u64, bounded, member_prefix, 6u64);
+    let start: u64 = partition_point_loop(entries, 0u64, bounded, member_prefix);
     transition (start <= bounded) {
-        true -> project_slice_loop(entries, start, bounded, member_prefix, max_entries, max_depth, 0u64, 0u64, 0u64, bounded - start),
+        true -> project_slice_loop(entries, start, bounded, member_prefix, max_entries, max_depth, 0u64, 0u64, 0u64),
         false -> ProjectionResult {
                 err: |gp|::GIT_OK,
                 projected_count: 0u64,
