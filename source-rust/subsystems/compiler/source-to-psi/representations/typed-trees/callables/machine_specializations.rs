@@ -121,8 +121,14 @@ impl MachineSpecializations {
         }
         let rows = &self.rows;
         // Stable, so equal instances keep row order.
-        self.by_instance
-            .sort_by_key(|&row| instance_order(rows[row].instance));
+        if self.by_instance.len() > 1
+            && !self
+                .by_instance
+                .is_sorted_by_key(|&row| instance_order(rows[row].instance))
+        {
+            self.by_instance
+                .sort_by_key(|&row| instance_order(rows[row].instance));
+        }
     }
 
     /// Every receipt recorded for `instance`, with its row number, in

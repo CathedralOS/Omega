@@ -101,7 +101,9 @@ impl DeclarationSelection {
     pub fn from_symbols(symbols: impl IntoIterator<Item = SymbolHandle>) -> Self {
         let mut symbols = symbols.into_iter().collect::<Vec<_>>();
         if symbols.len() > 1 {
-            symbols.sort_unstable_by_key(|symbol| constant_key(*symbol));
+            if !symbols.is_sorted_by_key(|symbol| constant_key(*symbol)) {
+                symbols.sort_unstable_by_key(|symbol| constant_key(*symbol));
+            }
             symbols.dedup();
         }
         Self {
@@ -153,9 +155,22 @@ impl DeclarationSelection {
     }
 
     pub fn include(&mut self, symbol: SymbolHandle) {
+        let key = constant_key(symbol);
+        if !self.excluded
+            && let Some(&last) = self.symbols.last()
+        {
+            match constant_key(last).cmp(&key) {
+                std::cmp::Ordering::Less => {
+                    self.symbols.push(symbol);
+                    return;
+                }
+                std::cmp::Ordering::Equal => return,
+                std::cmp::Ordering::Greater => {}
+            }
+        }
         let position = self
             .symbols
-            .binary_search_by_key(&constant_key(symbol), |symbol| constant_key(*symbol));
+            .binary_search_by_key(&key, |symbol| constant_key(*symbol));
         match (self.excluded, position) {
             (false, Err(position)) => self.symbols.insert(position, symbol),
             (true, Ok(position)) => {
@@ -192,7 +207,7 @@ fn collect_supplied_method_calls(
             calls.push((requirement.signature.symbol, receipt.instance));
         }
     }
-    if calls.len() > 1 {
+    if calls.len() > 1 && !calls.is_sorted_by_key(|(requirement, _)| constant_key(*requirement)) {
         calls.sort_unstable_by_key(|(requirement, _)| constant_key(*requirement));
     }
     Ok(calls)
@@ -380,14 +395,17 @@ impl ComputationDependencies {
             dependencies.extend(self.current.symbols.iter().copied());
             dependencies.extend(described.iter().copied());
             if !described.is_empty() {
-                if described.len() > 1 {
+                if described.len() > 1
+                    && !described.is_sorted_by_key(|symbol| constant_key(*symbol))
+                {
                     described.sort_unstable_by_key(|symbol| constant_key(*symbol));
                 }
                 self.descriptions_only.push((self.owner, described));
             }
             dependencies
         };
-        if dependencies.len() > 1 {
+        if dependencies.len() > 1 && !dependencies.is_sorted_by_key(|symbol| constant_key(*symbol))
+        {
             dependencies.sort_unstable_by_key(|symbol| constant_key(*symbol));
         }
         self.rows.push((self.owner, dependencies));
@@ -420,13 +438,29 @@ impl TypedReferences for ComputationDependencies {
             _ => None,
         };
         if head == Some(declaration) {
-            if let Err(index) = self
+            let key = (reference.arena_index(), reference.generation());
+            let inserted = match self
                 .described_types
-                .binary_search_by_key(&(reference.arena_index(), reference.generation()), |item| {
-                    (item.arena_index(), item.generation())
-                })
+                .last()
+                .map(|last| (last.arena_index(), last.generation()).cmp(&key))
             {
-                self.described_types.insert(index, reference);
+                None | Some(std::cmp::Ordering::Less) => {
+                    self.described_types.push(reference);
+                    true
+                }
+                Some(std::cmp::Ordering::Equal) => false,
+                Some(std::cmp::Ordering::Greater) => match self
+                    .described_types
+                    .binary_search_by_key(&key, |item| (item.arena_index(), item.generation()))
+                {
+                    Ok(_) => false,
+                    Err(index) => {
+                        self.described_types.insert(index, reference);
+                        true
+                    }
+                },
+            };
+            if inserted {
                 visit_type_reference_with_described_head(program, self, reference, head);
             }
         } else {
@@ -523,7 +557,7 @@ pub struct ComputationDependencyRows {
 impl ComputationDependencyRows {
     pub fn of(program: &TypedTrees) -> Self {
         let mut entries = declarations::collect_computation_declaration_units(program);
-        if entries.len() > 1 {
+        if entries.len() > 1 && !entries.is_sorted_by_key(|(symbol, _)| constant_key(*symbol)) {
             entries.sort_by_key(|(symbol, _)| constant_key(*symbol));
         }
         let mut units = Vec::with_capacity(entries.len());
@@ -635,12 +669,20 @@ impl ComputationDependencyRows {
             }
         }
         extra.finish();
-        if extra.rows.len() > 1 {
+        if extra.rows.len() > 1
+            && !extra
+                .rows
+                .is_sorted_by_key(|(symbol, _)| constant_key(*symbol))
+        {
             extra
                 .rows
                 .sort_unstable_by_key(|(symbol, _)| constant_key(*symbol));
         }
-        if extra.descriptions_only.len() > 1 {
+        if extra.descriptions_only.len() > 1
+            && !extra
+                .descriptions_only
+                .is_sorted_by_key(|(symbol, _)| constant_key(*symbol))
+        {
             extra
                 .descriptions_only
                 .sort_unstable_by_key(|(symbol, _)| constant_key(*symbol));
@@ -745,7 +787,7 @@ pub(super) fn constant_key(symbol: SymbolHandle) -> (u32, u32) {
 
 impl<Include: FnMut(SymbolHandle) -> bool> ConstantUses<Include> {
     pub fn new(mut constants: Vec<SymbolHandle>, include: Include) -> Self {
-        if constants.len() > 1 {
+        if constants.len() > 1 && !constants.is_sorted_by_key(|symbol| constant_key(*symbol)) {
             constants.sort_unstable_by_key(|symbol| constant_key(*symbol));
         }
         Self {
@@ -790,5 +832,34 @@ impl<Include: FnMut(SymbolHandle) -> bool> TypedReferences for ConstantUses<Incl
     fn expression(&mut self, expression: ExpressionHandle) -> bool {
         self.expression = expression;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declaration_selection_include_handles_tail_duplicate_and_out_of_order_inserts() {
+        let s = |index, generation| SymbolHandle::from_parts(index, generation);
+        let mut selection = DeclarationSelection::from_symbols([]);
+        selection.include(s(2, 1));
+        selection.include(s(5, 1));
+        selection.include(s(5, 1));
+        selection.include(s(5, 2));
+        selection.include(s(1, 1));
+        selection.include(s(3, 1));
+        assert_eq!(
+            selection.explicit_symbols(),
+            Some(&[s(1, 1), s(2, 1), s(3, 1), s(5, 1), s(5, 2)][..])
+        );
+        assert!(selection.contains(s(3, 1)));
+        assert!(!selection.contains(s(4, 1)));
+
+        let mut excluded = DeclarationSelection::all().excluding(&selection);
+        assert!(!excluded.contains(s(3, 1)));
+        assert!(excluded.contains(s(4, 1)));
+        excluded.include(s(3, 1));
+        assert!(excluded.contains(s(3, 1)));
     }
 }

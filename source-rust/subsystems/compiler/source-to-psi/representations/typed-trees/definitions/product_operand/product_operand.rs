@@ -187,7 +187,14 @@ impl ProductDeclarationIndex {
         if first >= rows.len() || rows[first].name.as_ref() != name {
             return None;
         }
-        let last = first + rows[first..].partition_point(|row| row.name.as_ref() == name);
+        let last = if rows
+            .get(first + 1)
+            .is_none_or(|row| row.name.as_ref() != name)
+        {
+            first + 1
+        } else {
+            first + 2 + rows[first + 2..].partition_point(|row| row.name.as_ref() == name)
+        };
         let occurrence = symbols.rejoin_product_occurrence(occurrence);
         symbols.find_build_subject_declaration_from_source(
             path,
@@ -273,7 +280,7 @@ impl TypedTrees {
             }
         }
         // Stable sorting retains the original representative of an operator family.
-        if rows.len() > 1 {
+        if rows.len() > 1 && !rows.is_sorted_by(|left, right| left.name <= right.name) {
             rows.sort_by(|left, right| left.name.cmp(&right.name));
         }
         rows
@@ -720,7 +727,7 @@ fn collect_request_authors(program: &TypedTrees) -> Vec<(source_text::SourceSpan
             authors.push((span, machine.symbol));
         }
     }
-    if authors.len() > 1 {
+    if authors.len() > 1 && !authors.is_sorted_by_key(|(span, _)| source_span_key(*span)) {
         authors.sort_unstable_by_key(|(span, _)| source_span_key(*span));
     }
     authors
