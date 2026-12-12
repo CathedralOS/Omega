@@ -225,40 +225,21 @@ public machine route_verify_with_claims(
 public machine validate_transfer_source_memberships(
     spec: TransferSpec
 ) -> u64 {
-    transition (!spec.has_structural_result) {
-        true -> XFER_OK,
-        false -> {
-            let active: bool = spec.op_kind == OP_MOVE_STRUCTURAL || (spec.op_kind == OP_LEAF_COPY && spec.result_domain_mask != 0u64);
-            transition (!active) {
-                true -> XFER_OK,
-                false -> {
-                    transition (spec.current_carrier != spec.result_type) {
-                        true -> {
-                            transition (spec.moved_owner_carries) {
-                                true -> XFER_OK,
-                                false -> XFER_ERR_CARRIER_MISMATCH
-                            }
-                        },
-                        false -> {
-                            // Every requested result domain must be declared.
-                            let undeclared: u64 = spec.result_domain_mask & (spec.result_domain_mask ^ spec.declared_domain_mask);
-                            transition (undeclared != 0u64) {
-                                true -> XFER_ERR_DOMAIN_ABSENT,
-                                false -> {
-                                    // Missing domains: requested by result but not supplied by source.
-                                    let missing: u64 = spec.result_domain_mask & (spec.result_domain_mask ^ spec.supplied_domain_mask);
-                                    // Only missing domains with establishment routes require proof.
-                                    let pending_routed: u64 = missing & spec.routed_domain_mask;
-                                    let unproved: u64 = pending_routed & (pending_routed ^ spec.proved_routed_mask);
-                                    transition (unproved == 0u64) {
-                                        true -> XFER_OK,
-                                        false -> XFER_ERR_ROUTED_UNPROVED
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    let moving: bool = spec.op_kind == OP_MOVE_STRUCTURAL;
+    let requested: u64 = spec.result_domain_mask;
+    transition {
+        !spec.has_structural_result -> XFER_OK,
+        !moving && (spec.op_kind != OP_LEAF_COPY || requested == 0u64) -> XFER_OK,
+        // Only a consuming projection can substitute an opened carrier.
+        spec.current_carrier != spec.result_type && moving && spec.moved_owner_carries -> XFER_OK,
+        spec.current_carrier != spec.result_type -> XFER_ERR_CARRIER_MISMATCH,
+        (requested & spec.declared_domain_mask) != requested -> XFER_ERR_DOMAIN_ABSENT,
+        _ -> {
+            let required: u64 = requested & spec.routed_domain_mask;
+            let available: u64 = spec.supplied_domain_mask | spec.proved_routed_mask;
+            transition {
+                (required & available) == required -> XFER_OK,
+                _ -> XFER_ERR_ROUTED_UNPROVED
             }
         }
     }
