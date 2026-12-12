@@ -154,12 +154,18 @@ impl<'a> Signatures<'a> {
         routes: &[CrashRouteBucket],
         reached_cause: impl Fn(CrashCause) -> bool,
     ) -> Vec<CrashRouteBucket> {
+        if routes.is_empty() {
+            return Vec::new();
+        }
         let Some(relax) = self
             .binder_crash_relaxations
             .and_then(|table| table.get(machine))
         else {
             return routes.to_vec();
         };
+        if !relax[0] && !relax[1] {
+            return routes.to_vec();
+        }
         routes
             .iter()
             .filter(|bucket| {
@@ -347,22 +353,24 @@ impl Signature {
     }
 
     pub fn is_erased(&self, position: usize) -> bool {
-        self.erased.binary_search(&position).is_ok()
+        !self.erased.is_empty() && self.erased.binary_search(&position).is_ok()
     }
 
     pub(crate) fn runtime_parameter_position(&self, source: usize) -> Option<usize> {
         self.parameters.get(source)?;
-        if self.is_erased(source) {
-            return None;
+        if self.erased.is_empty() {
+            return Some(source);
         }
-        Some(
-            (0..source)
-                .filter(|position| !self.is_erased(*position))
-                .count(),
-        )
+        let Err(erased_before) = self.erased.binary_search(&source) else {
+            return None;
+        };
+        Some(source - erased_before)
     }
 
     pub(crate) fn source_parameter_position(&self, runtime: usize) -> Option<usize> {
+        if self.erased.is_empty() {
+            return (runtime < self.parameters.len()).then_some(runtime);
+        }
         (0..self.parameters.len())
             .filter(|position| !self.is_erased(*position))
             .nth(runtime)
@@ -370,6 +378,9 @@ impl Signature {
 
     /// Returns borrow metadata if the formal at `position` is passed by reference.
     pub fn borrowed(&self, position: usize) -> Option<&Borrowed> {
+        if self.borrowed.is_empty() {
+            return None;
+        }
         self.borrowed
             .binary_search_by_key(&position, |borrowed| borrowed.position)
             .ok()
@@ -435,6 +446,7 @@ pub(crate) fn formal_positions(
                 || {
                     usize::from(
                         !matches!(ty, ValueType::Record(..))
+                            || erased.is_empty()
                             || erased.binary_search(&position).is_err(),
                     )
                 },
@@ -453,10 +465,14 @@ pub(crate) fn formal_reference_values(
 ) -> Vec<Option<ValueId>> {
     terminal_check_tables::contracts::formal_value_columns(
         parameters.enumerate().map(|(position, (ty, erased))| {
-            let reference = borrowed
-                .binary_search_by_key(&position, |formal| formal.position)
-                .ok()
-                .map(|index| &borrowed[index]);
+            let reference = if borrowed.is_empty() {
+                None
+            } else {
+                borrowed
+                    .binary_search_by_key(&position, |formal| formal.position)
+                    .ok()
+                    .map(|index| &borrowed[index])
+            };
             terminal_check_tables::contracts::FormalScalars::new(
                 ty.declared().is_some(),
                 erased,
@@ -524,20 +540,24 @@ impl Signature {
             ValueType::Record(record, _, _) => StaticValueType::Record(record),
             ValueType::Rigid(rigid) => StaticValueType::Rigid(rigid),
         };
-        let ensures = terminal_codec::contract_forms::clauses(
-            self.ensures
-                .iter()
-                .filter(|clause| {
-                    !matches!(
-                        clause,
-                        semantic_vocabulary::Proposition::ContentConservation(_)
-                    )
-                })
-                .cloned()
-                .collect(),
-            terminal_codec::contract_forms::RepeatedClauses::Merge,
-        )
-        .unwrap_or_else(|_| self.ensures.clone());
+        let ensures = if self.ensures.is_empty() {
+            Vec::new()
+        } else {
+            terminal_codec::contract_forms::clauses(
+                self.ensures
+                    .iter()
+                    .filter(|clause| {
+                        !matches!(
+                            clause,
+                            semantic_vocabulary::Proposition::ContentConservation(_)
+                        )
+                    })
+                    .cloned()
+                    .collect(),
+                terminal_codec::contract_forms::RepeatedClauses::Merge,
+            )
+            .unwrap_or_else(|_| self.ensures.clone())
+        };
         StaticSignature {
             parameters: self.parameters.iter().copied().map(carrier).collect(),
             erased: self.erased.clone(),
