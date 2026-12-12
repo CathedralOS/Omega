@@ -288,7 +288,18 @@ impl TypedTrees {
         }
         let uses = &mut refusal.missing_names;
         let key = |site: &SourceSpan| (site.source_id.0, site.span.start, site.span.end);
-        if let Err(position) = uses.binary_search_by_key(&key(&occurrence), key) {
+        let target_key = key(&occurrence);
+        if let Some(last_site) = uses.last() {
+            match key(last_site).cmp(&target_key) {
+                std::cmp::Ordering::Less => {
+                    uses.push(occurrence);
+                    return;
+                }
+                std::cmp::Ordering::Equal => return,
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+        if let Err(position) = uses.binary_search_by_key(&target_key, key) {
             uses.insert(position, occurrence);
         }
     }

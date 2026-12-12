@@ -1014,6 +1014,16 @@ impl ScopeList {
         let extra = self
             .extra
             .get_or_insert_with(|| Box::new(Vec::with_capacity(2)));
+        if let Some(&last_scope) = extra.last() {
+            match last_scope.cmp(&scope) {
+                std::cmp::Ordering::Less => {
+                    extra.push(scope);
+                    return true;
+                }
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Greater => {}
+            }
+        }
         match extra.binary_search(&scope) {
             Ok(_) => false,
             Err(position) => {
