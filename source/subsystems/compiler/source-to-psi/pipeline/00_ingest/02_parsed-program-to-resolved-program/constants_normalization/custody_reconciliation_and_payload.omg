@@ -1,0 +1,492 @@
+// Stage 02 constant initializer payload resolution, declaration integer chains,
+// custody reconciliation, missing dependency prefixes, and lane replacement.
+
+public const TYPE_REF_NAMED: u8 = 0u8;
+public const TYPE_REF_CONSTRAINED: u8 = 1u8;
+public const TYPE_REF_ALIAS_USE: u8 = 2u8;
+public const TYPE_REF_GENERIC: u8 = 3u8;
+public const TYPE_REF_FIXED_ARRAY: u8 = 4u8;
+
+public const PAYLOAD_OK: u8 = 0u8;
+public const PAYLOAD_CYCLE: u8 = 1u8;
+public const PAYLOAD_INVALID_REF: u8 = 2u8;
+public const PAYLOAD_DEPTH_EXCEEDED: u8 = 3u8;
+
+public const CONST_INIT_INTEGER: u8 = 0u8;
+public const CONST_INIT_NAME: u8 = 1u8;
+public const CONST_INIT_OTHER: u8 = 2u8;
+
+public const DECL_INT_OK: u8 = 0u8;
+public const DECL_INT_MISSING: u8 = 1u8;
+public const DECL_INT_CYCLE: u8 = 2u8;
+public const DECL_INT_CARRIER_MISMATCH: u8 = 3u8;
+public const DECL_INT_NOT_INTEGER: u8 = 4u8;
+
+public const SELECTION_KIND_CALL: u8 = 0u8;
+public const SELECTION_KIND_OPERATOR: u8 = 1u8;
+public const SELECTION_KIND_STATIC_PATH_SEGMENT: u8 = 2u8;
+public const SELECTION_KIND_OTHER: u8 = 3u8;
+
+public const SYMBOL_KIND_CONST: u8 = 0u8;
+public const SYMBOL_KIND_OTHER: u8 = 1u8;
+
+public const MISSING_PREFIX_CAP: u32 = 4u32;
+
+public data PayloadTypeRefNode [copy] {
+    kind: u8;
+    symbol: u32;
+    inner: u32;
+}
+
+public data PayloadBindingEntry [copy] {
+    parameter: u32;
+    actual_ref: u32;
+    actual_frame: u32;
+}
+
+public data PayloadOperand [copy] {
+    type_ref: u32;
+    frame: u32;
+}
+
+public data PayloadUnwrapResult [copy] {
+    status: u8;
+    type_ref: u32;
+    frame: u32;
+}
+
+public data ConstDeclChainNode [copy] {
+    symbol: u32;
+    carrier_atom: u8;
+    init_kind: u8;
+    init_int_value: u64;
+    init_target_symbol: u32;
+}
+
+public data DeclarationIntResult [copy] {
+    status: u8;
+    value: u64;
+}
+
+public data MissingPrefixSummary [copy] {
+    total_missing: u32;
+    prefix_written: u32;
+}
+
+public data ExistingSelectionEntry [copy] {
+    occurrence_id: u32;
+    selection_kind: u8;
+    target_is_resolved: bool;
+    target_symbol_kind: u8;
+}
+
+// Search bindings[0..limit] in reverse for the innermost binding of `parameter`.
+// Returns index + 1 when found, or 0u64 when absent.
+machine find_binding_reverse(
+    bindings: @[PayloadBindingEntry],
+    limit: u64,
+    parameter: u32
+) -> u64
+    requires limit <= bindings.length
+    terminates by limit
+{
+    match limit == 0u64 {
+        true -> 0u64,
+        false -> {
+            let idx: u64 = limit - 1u64;
+            match bindings[idx].parameter == parameter {
+                true -> limit,
+                false -> find_binding_reverse(bindings, idx, parameter)
+            }
+        }
+    }
+}
+
+machine resolve_bound_operand_loop(
+    type_nodes: @[PayloadTypeRefNode],
+    bindings: @[PayloadBindingEntry],
+    type_ref: u32,
+    frame: u32,
+    remaining: u64
+) -> PayloadUnwrapResult
+    terminates by remaining
+{
+    let ref_idx: u64 = type_ref as u64;
+    match ref_idx < type_nodes.length {
+        false -> PayloadUnwrapResult {
+                status: PAYLOAD_INVALID_REF,
+                type_ref: type_ref,
+                frame: frame
+            },
+        true -> {
+            let node: PayloadTypeRefNode = type_nodes[ref_idx];
+            match node.kind == TYPE_REF_NAMED {
+                false -> PayloadUnwrapResult { status: PAYLOAD_OK, type_ref: type_ref, frame: frame },
+                true -> {
+                    let raw_limit: u64 = frame as u64;
+                    let limit: u64 = match raw_limit <= bindings.length {
+                        true -> raw_limit,
+                        false -> bindings.length
+                    };
+                    let found_plus_one: u64 = find_binding_reverse(bindings, limit, node.symbol);
+                    match found_plus_one == 0u64 {
+                        true -> PayloadUnwrapResult { status: PAYLOAD_OK, type_ref: type_ref, frame: frame },
+                        false ->
+                            match remaining == 0u64 {
+                                true -> PayloadUnwrapResult { status: PAYLOAD_CYCLE, type_ref: type_ref, frame: frame },
+                                false -> {
+                                    let binding_idx: u64 = found_plus_one - 1u64;
+                                    match binding_idx < bindings.length {
+                                        true -> {
+                                            let bound: PayloadBindingEntry = bindings[binding_idx];
+                                            resolve_bound_operand_loop(type_nodes, bindings, bound.actual_ref, bound.actual_frame, remaining - 1u64)
+                                        },
+                                        false -> PayloadUnwrapResult {
+                                                status: PAYLOAD_INVALID_REF,
+                                                type_ref: type_ref,
+                                                frame: frame
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_bound_operand(
+    type_nodes: @[PayloadTypeRefNode],
+    bindings: @[PayloadBindingEntry],
+    operand: PayloadOperand
+) -> PayloadUnwrapResult {
+    resolve_bound_operand_loop(type_nodes, bindings, operand.type_ref, operand.frame, bindings.length)
+}
+
+machine unwrap_unconstrained_loop(
+    type_nodes: @[PayloadTypeRefNode],
+    bindings: @[PayloadBindingEntry],
+    type_ref: u32,
+    frame: u32,
+    remaining: u64
+) -> PayloadUnwrapResult
+    terminates by remaining
+{
+    let resolved: PayloadUnwrapResult = resolve_bound_operand_loop(type_nodes, bindings, type_ref, frame, bindings.length);
+    match resolved.status == PAYLOAD_OK {
+        false -> resolved,
+        true -> {
+            let ref_idx: u64 = resolved.type_ref as u64;
+            match ref_idx < type_nodes.length {
+                false -> PayloadUnwrapResult {
+                        status: PAYLOAD_INVALID_REF,
+                        type_ref: resolved.type_ref,
+                        frame: resolved.frame
+                    },
+                true -> {
+                    let node: PayloadTypeRefNode = type_nodes[ref_idx];
+                    let is_wrapper: bool = node.kind == TYPE_REF_CONSTRAINED || node.kind == TYPE_REF_ALIAS_USE;
+                    match is_wrapper {
+                        false -> resolved,
+                        true ->
+                            match remaining == 0u64 {
+                                true -> PayloadUnwrapResult {
+                                        status: PAYLOAD_DEPTH_EXCEEDED,
+                                        type_ref: resolved.type_ref,
+                                        frame: resolved.frame
+                                    },
+                                false -> unwrap_unconstrained_loop(type_nodes, bindings, node.inner, resolved.frame, remaining - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unwrap_unconstrained_operand(
+    type_nodes: @[PayloadTypeRefNode],
+    bindings: @[PayloadBindingEntry],
+    operand: PayloadOperand,
+    max_steps: u64
+) -> PayloadUnwrapResult {
+    unwrap_unconstrained_loop(type_nodes, bindings, operand.type_ref, operand.frame, max_steps)
+}
+
+machine clear_visited_flags(
+    visited: @mutable [u8],
+    index: u64
+) -> u64
+    requires index <= visited.length
+    terminates by visited.length - index
+{
+    match index < visited.length {
+        false -> index,
+        true -> {
+            visited[index] = 0u8;
+            clear_visited_flags(visited, index + 1u64)
+        }
+    }
+}
+
+machine find_const_decl_index(
+    decls: @[ConstDeclChainNode],
+    symbol: u32,
+    index: u64
+) -> u64
+    requires index <= decls.length
+    terminates by decls.length - index
+{
+    match index < decls.length {
+        false -> decls.length,
+        true ->
+            match decls[index].symbol == symbol {
+                true -> index,
+                false -> find_const_decl_index(decls, symbol, index + 1u64)
+            }
+    }
+}
+
+machine walk_declaration_integer_chain(
+    decls: @[ConstDeclChainNode],
+    current_symbol: u32,
+    expected_atom: u8,
+    visited: @mutable [u8],
+    remaining: u64
+) -> DeclarationIntResult
+    terminates by remaining
+{
+    let idx: u64 = find_const_decl_index(decls, current_symbol, 0u64);
+    match idx < decls.length {
+        false -> DeclarationIntResult { status: DECL_INT_MISSING, value: 0u64 },
+        true ->
+            match idx < visited.length {
+                false -> DeclarationIntResult { status: DECL_INT_CYCLE, value: 0u64 },
+                true ->
+                    match visited[idx] != 0u8 {
+                        true -> DeclarationIntResult { status: DECL_INT_CYCLE, value: 0u64 },
+                        false -> {
+                            visited[idx] = 1u8;
+                            let decl: ConstDeclChainNode = decls[idx];
+                            match decl.carrier_atom == expected_atom {
+                                false -> DeclarationIntResult { status: DECL_INT_CARRIER_MISMATCH, value: 0u64 },
+                                true ->
+                                    match decl.init_kind == CONST_INIT_INTEGER {
+                                        true -> DeclarationIntResult { status: DECL_INT_OK, value: decl.init_int_value },
+                                        false ->
+                                            match decl.init_kind == CONST_INIT_NAME {
+                                                false -> DeclarationIntResult { status: DECL_INT_NOT_INTEGER, value: 0u64 },
+                                                true ->
+                                                    match remaining == 0u64 {
+                                                        true -> DeclarationIntResult { status: DECL_INT_CYCLE, value: 0u64 },
+                                                        false ->
+                                                            walk_declaration_integer_chain(
+                                                                decls,
+                                                                decl.init_target_symbol,
+                                                                expected_atom,
+                                                                visited,
+                                                                remaining - 1u64
+                                                            )
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine resolve_declaration_integer(
+    decls: @[ConstDeclChainNode],
+    start_symbol: u32,
+    expected_atom: u8,
+    visited: @mutable [u8]
+) -> DeclarationIntResult {
+    _ = clear_visited_flags(visited, 0u64);
+    walk_declaration_integer_chain(decls, start_symbol, expected_atom, visited, decls.length)
+}
+
+machine slice_contains_u64(
+    values: @[u64],
+    limit: u64,
+    needle: u64,
+    index: u64
+) -> bool
+    requires limit <= values.length
+    requires index <= limit
+    terminates by limit - index
+{
+    match index < limit {
+        false -> false,
+        true ->
+            match values[index] == needle {
+                true -> true,
+                false -> slice_contains_u64(values, limit, needle, index + 1u64)
+            }
+    }
+}
+
+machine has_duplicate_u64_loop(
+    values: @[u64],
+    index: u64
+) -> bool
+    requires index <= values.length
+    terminates by values.length - index
+{
+    match index < values.length {
+        false -> false,
+        true ->
+            match slice_contains_u64(values, index, values[index], 0u64) {
+                true -> true,
+                false -> has_duplicate_u64_loop(values, index + 1u64)
+            }
+    }
+}
+
+public machine has_duplicate_u64(
+    values: @[u64]
+) -> bool {
+    has_duplicate_u64_loop(values, 0u64)
+}
+
+machine all_contained_u64_loop(
+    lhs: @[u64],
+    rhs: @[u64],
+    index: u64
+) -> bool
+    requires index <= lhs.length
+    terminates by lhs.length - index
+{
+    match index < lhs.length {
+        false -> true,
+        true ->
+            match slice_contains_u64(rhs, rhs.length, lhs[index], 0u64) {
+                false -> false,
+                true -> all_contained_u64_loop(lhs, rhs, index + 1u64)
+            }
+    }
+}
+
+public machine same_custody_u64_set(
+    expected: @[u64],
+    actual: @[u64]
+) -> bool {
+    match expected.length == actual.length {
+        false -> false,
+        true -> all_contained_u64_loop(expected, actual, 0u64) && all_contained_u64_loop(actual, expected, 0u64)
+    }
+}
+
+machine missing_prefix_loop(
+    required: @[u64],
+    available: @[u64],
+    out_prefix: @mutable [u64],
+    index: u64,
+    total_missing: u32,
+    written: u32
+) -> MissingPrefixSummary
+    requires index <= required.length
+    terminates by required.length - index
+{
+    match index < required.length {
+        false -> MissingPrefixSummary { total_missing: total_missing, prefix_written: written },
+        true -> {
+            let item: u64 = required[index];
+            match slice_contains_u64(available, available.length, item, 0u64) {
+                true -> missing_prefix_loop(required, available, out_prefix, index + 1u64, total_missing, written),
+                false -> {
+                    let next_total: u32 = total_missing +% 1u32;
+                    let slot: u64 = written as u64;
+                    let can_write: bool = written < MISSING_PREFIX_CAP && slot < out_prefix.length;
+                    let next_written: u32 = match can_write {
+                        true -> {
+                            out_prefix[slot] = item;
+                            written +% 1u32
+                        },
+                        false -> written
+                    };
+                    missing_prefix_loop(required, available, out_prefix, index + 1u64, next_total, next_written)
+                }
+            }
+        }
+    }
+}
+
+public machine collect_missing_dependency_prefix(
+    required: @[u64],
+    available: @[u64],
+    out_prefix: @mutable [u64]
+) -> MissingPrefixSummary {
+    missing_prefix_loop(required, available, out_prefix, 0u64, 0u32, 0u32)
+}
+
+public machine is_initializer_custody_lane(
+    selection_kind: u8,
+    target_is_resolved: bool,
+    target_symbol_kind: u8
+) -> bool {
+    selection_kind == SELECTION_KIND_CALL || selection_kind == SELECTION_KIND_OPERATOR || (selection_kind == SELECTION_KIND_STATIC_PATH_SEGMENT
+        && target_is_resolved && target_symbol_kind == SYMBOL_KIND_CONST)
+}
+
+machine keep_non_initializer_lanes(
+    existing: @[ExistingSelectionEntry],
+    out_ids: @mutable [u32],
+    index: u64,
+    written: u64
+) -> u64
+    requires index <= existing.length
+    terminates by existing.length - index
+{
+    match index < existing.length {
+        false -> written,
+        true -> {
+            let entry: ExistingSelectionEntry = existing[index];
+            let is_lane: bool = is_initializer_custody_lane(entry.selection_kind, entry.target_is_resolved, entry.target_symbol_kind);
+            match is_lane {
+                true -> keep_non_initializer_lanes(existing, out_ids, index + 1u64, written),
+                false ->
+                    match written < out_ids.length {
+                        true -> {
+                            out_ids[written] = entry.occurrence_id;
+                            keep_non_initializer_lanes(existing, out_ids, index + 1u64, written + 1u64)
+                        },
+                        false -> keep_non_initializer_lanes(existing, out_ids, index + 1u64, written)
+                    }
+            }
+        }
+    }
+}
+
+machine append_owner_occurrences(
+    owner_ids: @[u32],
+    out_ids: @mutable [u32],
+    index: u64,
+    written: u64
+) -> u64
+    requires index <= owner_ids.length
+    terminates by owner_ids.length - index
+{
+    match index < owner_ids.length {
+        false -> written,
+        true ->
+            match written < out_ids.length {
+                true -> {
+                    out_ids[written] = owner_ids[index];
+                    append_owner_occurrences(owner_ids, out_ids, index + 1u64, written + 1u64)
+                },
+                false -> append_owner_occurrences(owner_ids, out_ids, index + 1u64, written)
+            }
+    }
+}
+
+public machine replace_initializer_selection_lanes(
+    existing: @[ExistingSelectionEntry],
+    owner_ids: @[u32],
+    out_ids: @mutable [u32]
+) -> u64 {
+    let retained_count: u64 = keep_non_initializer_lanes(existing, out_ids, 0u64, 0u64);
+    append_owner_occurrences(owner_ids, out_ids, 0u64, retained_count)
+}
