@@ -16,7 +16,9 @@ pub fn encode_hosted_entry<Origin>(
     let (contract, operations) = plan.into_parts();
     let mut bytes = Vec::with_capacity(operations.len() * 8);
     let mut fixups = Vec::new();
-    let mut failures = Vec::new();
+    let mut inline_failures = [0usize; 8];
+    let mut inline_failure_count = 0usize;
+    let mut overflow_failures = Vec::new();
     let mut failed = None;
     for operation in operations {
         match operation {
@@ -53,6 +55,8 @@ pub fn encode_hosted_entry<Origin>(
                 destination,
                 contents,
             } => {
+                bytes.reserve(contents.len() * 7);
+                fixups.reserve(contents.len());
                 for (offset, byte) in contents.into_iter().enumerate() {
                     bytes.extend([0xc6, 0x05]);
                     x86_reference(&mut bytes, &mut fixups, destination, offset as i64 - 1);
@@ -99,7 +103,13 @@ pub fn encode_hosted_entry<Origin>(
                             FailureCondition::AboveOrEqual => 0x83,
                         },
                     ]);
-                    failures.push(bytes.len());
+                    let offset = bytes.len();
+                    if inline_failure_count < inline_failures.len() {
+                        inline_failures[inline_failure_count] = offset;
+                        inline_failure_count += 1;
+                    } else {
+                        overflow_failures.push(offset);
+                    }
                     bytes.extend([0; 4]);
                 } else {
                     // Skip the unconditional branch when the failure condition
@@ -110,7 +120,13 @@ pub fn encode_hosted_entry<Origin>(
                         FailureCondition::AboveOrEqual => 0x3, // b.lo +8
                     };
                     words(&mut bytes, &[0x5400_0040 | skip_condition]);
-                    failures.push(bytes.len());
+                    let offset = bytes.len();
+                    if inline_failure_count < inline_failures.len() {
+                        inline_failures[inline_failure_count] = offset;
+                        inline_failure_count += 1;
+                    } else {
+                        overflow_failures.push(offset);
+                    }
                     words(&mut bytes, &[0x1400_0000]);
                 }
             }
@@ -128,6 +144,7 @@ pub fn encode_hosted_entry<Origin>(
                 destination,
                 contents,
             } => {
+                bytes.reserve(8 + contents.len() * 12);
                 a64_address(&mut bytes, &mut fixups, 9, destination);
                 for byte in contents {
                     words(
@@ -163,19 +180,24 @@ pub fn encode_hosted_entry<Origin>(
             }
         }
     }
-    for offset in failures {
+    if inline_failure_count > 0 {
         let target = failed.ok_or("hosted failure branch lost its target")?;
-        if contract.target.architecture == Architecture::X86_64 {
-            let delta = i32::try_from(target as i128 - offset as i128 - 4)
-                .map_err(|_| "hosted failure branch exceeds rel32")?;
-            bytes[offset..offset + 4].copy_from_slice(&delta.to_le_bytes());
-        } else {
-            let delta = target as i128 - offset as i128;
-            if delta % 4 != 0 || !(-134_217_728..134_217_728).contains(&delta) {
-                return Err("hosted failure branch exceeds AArch64 imm26");
+        for &offset in inline_failures[..inline_failure_count]
+            .iter()
+            .chain(overflow_failures.iter())
+        {
+            if contract.target.architecture == Architecture::X86_64 {
+                let delta = i32::try_from(target as i128 - offset as i128 - 4)
+                    .map_err(|_| "hosted failure branch exceeds rel32")?;
+                bytes[offset..offset + 4].copy_from_slice(&delta.to_le_bytes());
+            } else {
+                let delta = target as i128 - offset as i128;
+                if delta % 4 != 0 || !(-134_217_728..134_217_728).contains(&delta) {
+                    return Err("hosted failure branch exceeds AArch64 imm26");
+                }
+                let branch = 0x1400_0000 | ((delta / 4) as u32 & 0x03ff_ffff);
+                bytes[offset..offset + 4].copy_from_slice(&branch.to_le_bytes());
             }
-            let branch = 0x1400_0000 | ((delta / 4) as u32 & 0x03ff_ffff);
-            bytes[offset..offset + 4].copy_from_slice(&branch.to_le_bytes());
         }
     }
     Ok(EncodedHostedEntry {
