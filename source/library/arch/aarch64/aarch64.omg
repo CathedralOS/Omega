@@ -1,0 +1,1392 @@
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+
+// Layer 1 AArch64 SIMD core 64-bit (`D`) and 128-bit (`Q`) vector register types,
+// multi-vector structure types, constructors, zero-cost register views, lane splits/joins,
+// and checked-slice memory bridges.
+// All register types are `[copy]` value types with zero `Unsafe`.
+
+// --- 64-bit (`D`-register) vector types ---
+
+public data Uint8x8 [copy] {
+    lanes: [u8; 8];
+}
+
+public data Int8x8 [copy] {
+    lanes: [i8; 8];
+}
+
+public data Uint16x4 [copy] {
+    lanes: [u16; 4];
+}
+
+public data Int16x4 [copy] {
+    lanes: [i16; 4];
+}
+
+public data Uint32x2 [copy] {
+    lanes: [u32; 2];
+}
+
+public data Int32x2 [copy] {
+    lanes: [i32; 2];
+}
+
+public data Uint64x1 [copy] {
+    lanes: [u64; 1];
+}
+
+public data Int64x1 [copy] {
+    lanes: [i64; 1];
+}
+
+public data Float32x2 [copy] {
+    lanes: [f32; 2];
+}
+
+public data Float64x1 [copy] {
+    lanes: [f64; 1];
+}
+
+// --- 128-bit (`Q`-register) vector types ---
+
+public data Uint8x16 [copy] {
+    lanes: [u8; 16];
+}
+
+public data Int8x16 [copy] {
+    lanes: [i8; 16];
+}
+
+public data Uint16x8 [copy] {
+    lanes: [u16; 8];
+}
+
+public data Int16x8 [copy] {
+    lanes: [i16; 8];
+}
+
+public data Uint32x4 [copy] {
+    lanes: [u32; 4];
+}
+
+public data Int32x4 [copy] {
+    lanes: [i32; 4];
+}
+
+public data Uint64x2 [copy] {
+    lanes: [u64; 2];
+}
+
+public data Int64x2 [copy] {
+    lanes: [i64; 2];
+}
+
+public data Float32x4 [copy] {
+    lanes: [f32; 4];
+}
+
+public data Float64x2 [copy] {
+    lanes: [f64; 2];
+}
+
+// --- Multi-vector structure types (NEON `ld3`/`st3`/`ld4`/`st4`) ---
+
+public data Uint8x16x3 [copy] {
+    plane0: Uint8x16;
+    plane1: Uint8x16;
+    plane2: Uint8x16;
+}
+
+public data Uint8x16x4 [copy] {
+    plane0: Uint8x16;
+    plane1: Uint8x16;
+    plane2: Uint8x16;
+    plane3: Uint8x16;
+}
+
+public data Uint8x8x4 [copy] {
+    plane0: Uint8x8;
+    plane1: Uint8x8;
+    plane2: Uint8x8;
+    plane3: Uint8x8;
+}
+
+// --- Zero-cost 128-bit register-view casts (`vreinterpretq_*`) ---
+
+public machine vreinterpretq_s8_u8(
+    vector: @Uint8x16
+) -> Int8x16 {
+    Int8x16 {
+        lanes: [
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[0]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[1]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[2]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[3]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[4]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[5]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[6]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[7]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[8]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[9]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[10]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[11]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[12]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[13]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[14]),
+            |convert|::narrow_u8_to_i8_wrapping(vector.lanes[15])
+        ]
+    }
+}
+
+public machine vreinterpretq_u8_s8(
+    vector: @Int8x16
+) -> Uint8x16 {
+    Uint8x16 {
+        lanes: [
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[0]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[1]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[2]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[3]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[4]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[5]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[6]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[7]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[8]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[9]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[10]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[11]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[12]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[13]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[14]),
+            |convert|::narrow_i8_to_u8_wrapping(vector.lanes[15])
+        ]
+    }
+}
+
+public machine vreinterpretq_s16_u8(
+    vector: @Uint8x16
+) -> Int16x8 {
+    mutable output: [i16; 8];
+    asm { vload_le_i16x8 output, vector.lanes }
+    Int16x8 { lanes: output }
+}
+
+public machine vreinterpretq_u8_s16(
+    vector: @Int16x8
+) -> Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vstore_le_i16x8 output, vector.lanes }
+    Uint8x16 { lanes: output }
+}
+
+public machine vreinterpretq_u16_u8(
+    vector: @Uint8x16
+) -> Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vload_le_u16x8 output, vector.lanes }
+    Uint16x8 { lanes: output }
+}
+
+public machine vreinterpretq_u8_u16(
+    vector: @Uint16x8
+) -> Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vstore_le_u16x8 output, vector.lanes }
+    Uint8x16 { lanes: output }
+}
+
+public machine vreinterpretq_s16_u16(
+    vector: @Uint16x8
+) -> Int16x8 {
+    mutable output: [i16; 8];
+    asm { vcast_u16x8_to_i16x8 output, vector.lanes }
+    Int16x8 { lanes: output }
+}
+
+public machine vreinterpretq_u16_s16(
+    vector: @Int16x8
+) -> Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vcast_i16x8_to_u16x8 output, vector.lanes }
+    Uint16x8 { lanes: output }
+}
+
+public machine vreinterpretq_s32_u8(
+    vector: @Uint8x16
+) -> Int32x4 {
+    mutable output: [i32; 4];
+    asm { vload_le_i32x4 output, vector.lanes }
+    Int32x4 { lanes: output }
+}
+
+public machine vreinterpretq_u8_s32(
+    vector: @Int32x4
+) -> Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vstore_le_i32x4 output, vector.lanes }
+    Uint8x16 { lanes: output }
+}
+
+public machine vreinterpretq_u32_u8(
+    vector: @Uint8x16
+) -> Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vload_le_u32x4 output, vector.lanes }
+    Uint32x4 { lanes: output }
+}
+
+public machine vreinterpretq_u8_u32(
+    vector: @Uint32x4
+) -> Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vstore_le_u32x4 output, vector.lanes }
+    Uint8x16 { lanes: output }
+}
+
+public machine vreinterpretq_s32_u32(
+    vector: @Uint32x4
+) -> Int32x4 {
+    mutable output: [i32; 4];
+    asm { vcast_u32x4_to_i32x4 output, vector.lanes }
+    Int32x4 { lanes: output }
+}
+
+public machine vreinterpretq_u32_s32(
+    vector: @Int32x4
+) -> Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vcast_i32x4_to_u32x4 output, vector.lanes }
+    Uint32x4 { lanes: output }
+}
+
+public machine vreinterpretq_u64_u8(
+    vector: @Uint8x16
+) -> Uint64x2 {
+    mutable output: [u64; 2];
+    asm { vcast_u8x16_to_u64x2 output, vector.lanes }
+    Uint64x2 { lanes: output }
+}
+
+public machine vreinterpretq_u8_u64(
+    vector: @Uint64x2
+) -> Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vcast_u64x2_to_u8x16 output, vector.lanes }
+    Uint8x16 { lanes: output }
+}
+
+public machine vreinterpretq_s64_u64(
+    vector: @Uint64x2
+) -> Int64x2 {
+    Int64x2 {
+        lanes: [
+            |convert|::narrow_u64_to_i64_wrapping(vector.lanes[0]),
+            |convert|::narrow_u64_to_i64_wrapping(vector.lanes[1])
+        ]
+    }
+}
+
+public machine vreinterpretq_u64_s64(
+    vector: @Int64x2
+) -> Uint64x2 {
+    Uint64x2 {
+        lanes: [
+            |convert|::narrow_i64_to_u64_wrapping(vector.lanes[0]),
+            |convert|::narrow_i64_to_u64_wrapping(vector.lanes[1])
+        ]
+    }
+}
+
+public machine vreinterpretq_f32_u8(
+    vector: @Uint8x16
+) -> Float32x4 {
+    mutable output: [f32; 4];
+    asm { vload_le_f32x4 output, vector.lanes }
+    Float32x4 { lanes: output }
+}
+
+public machine vreinterpretq_u8_f32(
+    vector: @Float32x4
+) -> Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vstore_le_f32x4 output, vector.lanes }
+    Uint8x16 { lanes: output }
+}
+
+public machine vreinterpretq_f32_u32(
+    vector: @Uint32x4
+) -> Float32x4 {
+    let bytes: Uint8x16 = vreinterpretq_u8_u32(vector);
+    vreinterpretq_f32_u8(@bytes)
+}
+
+public machine vreinterpretq_u32_f32(
+    vector: @Float32x4
+) -> Uint32x4 {
+    let bytes: Uint8x16 = vreinterpretq_u8_f32(vector);
+    vreinterpretq_u32_u8(@bytes)
+}
+
+public machine vreinterpretq_f64_u8(
+    vector: @Uint8x16
+) -> Float64x2 {
+    mutable output: [f64; 2];
+    asm { vload_le_f64x2 output, vector.lanes }
+    Float64x2 { lanes: output }
+}
+
+public machine vreinterpretq_u8_f64(
+    vector: @Float64x2
+) -> Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vstore_le_f64x2 output, vector.lanes }
+    Uint8x16 { lanes: output }
+}
+
+public machine vreinterpretq_f64_u64(
+    vector: @Uint64x2
+) -> Float64x2 {
+    let bytes: Uint8x16 = vreinterpretq_u8_u64(vector);
+    vreinterpretq_f64_u8(@bytes)
+}
+
+public machine vreinterpretq_u64_f64(
+    vector: @Float64x2
+) -> Uint64x2 {
+    let bytes: Uint8x16 = vreinterpretq_u8_f64(vector);
+    vreinterpretq_u64_u8(@bytes)
+}
+
+// --- Lane splits and joins (`vget_low_*`, `vget_high_*`, `vcombine_*`) ---
+
+public machine vget_low_u8(
+    vector: @Uint8x16
+) -> Uint8x8 {
+    Uint8x8 {
+        lanes: [
+            vector.lanes[0],
+            vector.lanes[1],
+            vector.lanes[2],
+            vector.lanes[3],
+            vector.lanes[4],
+            vector.lanes[5],
+            vector.lanes[6],
+            vector.lanes[7]
+        ]
+    }
+}
+
+public machine vget_high_u8(
+    vector: @Uint8x16
+) -> Uint8x8 {
+    Uint8x8 {
+        lanes: [
+            vector.lanes[8],
+            vector.lanes[9],
+            vector.lanes[10],
+            vector.lanes[11],
+            vector.lanes[12],
+            vector.lanes[13],
+            vector.lanes[14],
+            vector.lanes[15]
+        ]
+    }
+}
+
+public machine vcombine_u8(
+    low: @Uint8x8,
+    high: @Uint8x8
+) -> Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vconcat_u8x8 output, low.lanes, high.lanes }
+    Uint8x16 { lanes: output }
+}
+
+public machine vget_low_s8(
+    vector: @Int8x16
+) -> Int8x8 {
+    Int8x8 {
+        lanes: [
+            vector.lanes[0],
+            vector.lanes[1],
+            vector.lanes[2],
+            vector.lanes[3],
+            vector.lanes[4],
+            vector.lanes[5],
+            vector.lanes[6],
+            vector.lanes[7]
+        ]
+    }
+}
+
+public machine vget_high_s8(
+    vector: @Int8x16
+) -> Int8x8 {
+    Int8x8 {
+        lanes: [
+            vector.lanes[8],
+            vector.lanes[9],
+            vector.lanes[10],
+            vector.lanes[11],
+            vector.lanes[12],
+            vector.lanes[13],
+            vector.lanes[14],
+            vector.lanes[15]
+        ]
+    }
+}
+
+public machine vcombine_s8(
+    low: @Int8x8,
+    high: @Int8x8
+) -> Int8x16 {
+    Int8x16 {
+        lanes: [
+            low.lanes[0],
+            low.lanes[1],
+            low.lanes[2],
+            low.lanes[3],
+            low.lanes[4],
+            low.lanes[5],
+            low.lanes[6],
+            low.lanes[7],
+            high.lanes[0],
+            high.lanes[1],
+            high.lanes[2],
+            high.lanes[3],
+            high.lanes[4],
+            high.lanes[5],
+            high.lanes[6],
+            high.lanes[7]
+        ]
+    }
+}
+
+public machine vget_low_u16(
+    vector: @Uint16x8
+) -> Uint16x4 {
+    Uint16x4 {
+        lanes: [
+            vector.lanes[0],
+            vector.lanes[1],
+            vector.lanes[2],
+            vector.lanes[3]
+        ]
+    }
+}
+
+public machine vget_high_u16(
+    vector: @Uint16x8
+) -> Uint16x4 {
+    Uint16x4 {
+        lanes: [
+            vector.lanes[4],
+            vector.lanes[5],
+            vector.lanes[6],
+            vector.lanes[7]
+        ]
+    }
+}
+
+public machine vcombine_u16(
+    low: @Uint16x4,
+    high: @Uint16x4
+) -> Uint16x8 {
+    Uint16x8 {
+        lanes: [
+            low.lanes[0],
+            low.lanes[1],
+            low.lanes[2],
+            low.lanes[3],
+            high.lanes[0],
+            high.lanes[1],
+            high.lanes[2],
+            high.lanes[3]
+        ]
+    }
+}
+
+public machine vget_low_s16(
+    vector: @Int16x8
+) -> Int16x4 {
+    Int16x4 {
+        lanes: [
+            vector.lanes[0],
+            vector.lanes[1],
+            vector.lanes[2],
+            vector.lanes[3]
+        ]
+    }
+}
+
+public machine vget_high_s16(
+    vector: @Int16x8
+) -> Int16x4 {
+    Int16x4 {
+        lanes: [
+            vector.lanes[4],
+            vector.lanes[5],
+            vector.lanes[6],
+            vector.lanes[7]
+        ]
+    }
+}
+
+public machine vcombine_s16(
+    low: @Int16x4,
+    high: @Int16x4
+) -> Int16x8 {
+    Int16x8 {
+        lanes: [
+            low.lanes[0],
+            low.lanes[1],
+            low.lanes[2],
+            low.lanes[3],
+            high.lanes[0],
+            high.lanes[1],
+            high.lanes[2],
+            high.lanes[3]
+        ]
+    }
+}
+
+public machine vget_low_u32(
+    vector: @Uint32x4
+) -> Uint32x2 {
+    Uint32x2 { lanes: [vector.lanes[0], vector.lanes[1]] }
+}
+
+public machine vget_high_u32(
+    vector: @Uint32x4
+) -> Uint32x2 {
+    Uint32x2 { lanes: [vector.lanes[2], vector.lanes[3]] }
+}
+
+public machine vcombine_u32(
+    low: @Uint32x2,
+    high: @Uint32x2
+) -> Uint32x4 {
+    Uint32x4 {
+        lanes: [low.lanes[0], low.lanes[1], high.lanes[0], high.lanes[1]]
+    }
+}
+
+public machine vget_low_s32(
+    vector: @Int32x4
+) -> Int32x2 {
+    Int32x2 { lanes: [vector.lanes[0], vector.lanes[1]] }
+}
+
+public machine vget_high_s32(
+    vector: @Int32x4
+) -> Int32x2 {
+    Int32x2 { lanes: [vector.lanes[2], vector.lanes[3]] }
+}
+
+public machine vcombine_s32(
+    low: @Int32x2,
+    high: @Int32x2
+) -> Int32x4 {
+    Int32x4 {
+        lanes: [low.lanes[0], low.lanes[1], high.lanes[0], high.lanes[1]]
+    }
+}
+
+public machine vget_low_u64(
+    vector: @Uint64x2
+) -> Uint64x1 {
+    Uint64x1 { lanes: [vector.lanes[0]] }
+}
+
+public machine vget_high_u64(
+    vector: @Uint64x2
+) -> Uint64x1 {
+    Uint64x1 { lanes: [vector.lanes[1]] }
+}
+
+public machine vcombine_u64(
+    low: @Uint64x1,
+    high: @Uint64x1
+) -> Uint64x2 {
+    Uint64x2 { lanes: [low.lanes[0], high.lanes[0]] }
+}
+
+public machine vget_low_f32(
+    vector: @Float32x4
+) -> Float32x2 {
+    Float32x2 { lanes: [vector.lanes[0], vector.lanes[1]] }
+}
+
+public machine vget_high_f32(
+    vector: @Float32x4
+) -> Float32x2 {
+    Float32x2 { lanes: [vector.lanes[2], vector.lanes[3]] }
+}
+
+public machine vcombine_f32(
+    low: @Float32x2,
+    high: @Float32x2
+) -> Float32x4 {
+    Float32x4 {
+        lanes: [low.lanes[0], low.lanes[1], high.lanes[0], high.lanes[1]]
+    }
+}
+
+public machine vget_low_f64(
+    vector: @Float64x2
+) -> Float64x1 {
+    Float64x1 { lanes: [vector.lanes[0]] }
+}
+
+public machine vget_high_f64(
+    vector: @Float64x2
+) -> Float64x1 {
+    Float64x1 { lanes: [vector.lanes[1]] }
+}
+
+public machine vcombine_f64(
+    low: @Float64x1,
+    high: @Float64x1
+) -> Float64x2 {
+    Float64x2 { lanes: [low.lanes[0], high.lanes[0]] }
+}
+
+// --- Constructors (`vdup_n_*`, `vdupq_n_*`) ---
+
+public machine vdup_n_u8(
+    value: u8
+) -> Uint8x8 {
+    Uint8x8 {
+        lanes: [value, value, value, value, value, value, value, value]
+    }
+}
+
+public machine vdupq_n_u8(
+    value: u8
+) -> Uint8x16 {
+    Uint8x16 {
+        lanes: [
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value
+        ]
+    }
+}
+
+public machine vdup_n_s8(
+    value: i8
+) -> Int8x8 {
+    Int8x8 {
+        lanes: [value, value, value, value, value, value, value, value]
+    }
+}
+
+public machine vdupq_n_s8(
+    value: i8
+) -> Int8x16 {
+    Int8x16 {
+        lanes: [
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value,
+            value
+        ]
+    }
+}
+
+public machine vdup_n_u16(
+    value: u16
+) -> Uint16x4 {
+    Uint16x4 { lanes: [value, value, value, value] }
+}
+
+public machine vdupq_n_u16(
+    value: u16
+) -> Uint16x8 {
+    Uint16x8 {
+        lanes: [value, value, value, value, value, value, value, value]
+    }
+}
+
+public machine vdup_n_s16(
+    value: i16
+) -> Int16x4 {
+    Int16x4 { lanes: [value, value, value, value] }
+}
+
+public machine vdupq_n_s16(
+    value: i16
+) -> Int16x8 {
+    Int16x8 {
+        lanes: [value, value, value, value, value, value, value, value]
+    }
+}
+
+public machine vdup_n_u32(
+    value: u32
+) -> Uint32x2 {
+    Uint32x2 { lanes: [value, value] }
+}
+
+public machine vdupq_n_u32(
+    value: u32
+) -> Uint32x4 {
+    Uint32x4 { lanes: [value, value, value, value] }
+}
+
+public machine vdup_n_s32(
+    value: i32
+) -> Int32x2 {
+    Int32x2 { lanes: [value, value] }
+}
+
+public machine vdupq_n_s32(
+    value: i32
+) -> Int32x4 {
+    Int32x4 { lanes: [value, value, value, value] }
+}
+
+public machine vdup_n_u64(
+    value: u64
+) -> Uint64x1 {
+    Uint64x1 { lanes: [value] }
+}
+
+public machine vdupq_n_u64(
+    value: u64
+) -> Uint64x2 {
+    Uint64x2 { lanes: [value, value] }
+}
+
+public machine vdup_n_s64(
+    value: i64
+) -> Int64x1 {
+    Int64x1 { lanes: [value] }
+}
+
+public machine vdupq_n_s64(
+    value: i64
+) -> Int64x2 {
+    Int64x2 { lanes: [value, value] }
+}
+
+public machine vdup_n_f32(
+    value: f32
+) -> Float32x2 {
+    Float32x2 { lanes: [value, value] }
+}
+
+public machine vdupq_n_f32(
+    value: f32
+) -> Float32x4 {
+    Float32x4 { lanes: [value, value, value, value] }
+}
+
+public machine vdup_n_f64(
+    value: f64
+) -> Float64x1 {
+    Float64x1 { lanes: [value] }
+}
+
+public machine vdupq_n_f64(
+    value: f64
+) -> Float64x2 {
+    Float64x2 { lanes: [value, value] }
+}
+
+// --- Checked-slice single-vector load/store bridges (`vld1*`, `vst1*`, zero `Unsafe`) ---
+
+public machine vld1_u8(
+    source: @[u8],
+    offset: u64
+) -> Uint8x8
+    requires source.length >= 8u64 && offset <= source.length - 8u64
+{
+    let slice_array: @[u8; 8] = @source[offset..(offset + 8u64)] as @[u8; 8];
+    Uint8x8 { lanes: $slice_array }
+}
+
+public machine vst1_u8(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @Uint8x8
+)
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
+{
+    let slice_array: @mutable [u8; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [u8; 8];
+    $slice_array = value.lanes;
+}
+
+public machine vld1q_u8(
+    source: @[u8],
+    offset: u64
+) -> Uint8x16
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
+    let slice_array: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
+    Uint8x16 { lanes: $slice_array }
+}
+
+public machine vst1q_u8(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @Uint8x16
+)
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
+    let slice_array: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
+    $slice_array = value.lanes;
+}
+
+public machine vld1_s8(
+    source: @[i8],
+    offset: u64
+) -> Int8x8
+    requires source.length >= 8u64 && offset <= source.length - 8u64
+{
+    let slice_array: @[i8; 8] = @source[offset..(offset + 8u64)] as @[i8; 8];
+    Int8x8 { lanes: $slice_array }
+}
+
+public machine vst1_s8(
+    destination: @mutable [i8],
+    offset: u64,
+    value: @Int8x8
+)
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
+{
+    let slice_array: @mutable [i8; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [i8; 8];
+    $slice_array = value.lanes;
+}
+
+public machine vld1q_s8(
+    source: @[i8],
+    offset: u64
+) -> Int8x16
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
+    let slice_array: @[i8; 16] = @source[offset..(offset + 16u64)] as @[i8; 16];
+    Int8x16 { lanes: $slice_array }
+}
+
+public machine vst1q_s8(
+    destination: @mutable [i8],
+    offset: u64,
+    value: @Int8x16
+)
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
+    let slice_array: @mutable [i8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [i8; 16];
+    $slice_array = value.lanes;
+}
+
+public machine vld1_u16(
+    source: @[u16],
+    offset: u64
+) -> Uint16x4
+    requires source.length >= 4u64 && offset <= source.length - 4u64
+{
+    let slice_array: @[u16; 4] = @source[offset..(offset + 4u64)] as @[u16; 4];
+    Uint16x4 { lanes: $slice_array }
+}
+
+public machine vst1_u16(
+    destination: @mutable [u16],
+    offset: u64,
+    value: @Uint16x4
+)
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
+{
+    let slice_array: @mutable [u16; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [u16; 4];
+    $slice_array = value.lanes;
+}
+
+public machine vld1q_u16(
+    source: @[u16],
+    offset: u64
+) -> Uint16x8
+    requires source.length >= 8u64 && offset <= source.length - 8u64
+{
+    let slice_array: @[u16; 8] = @source[offset..(offset + 8u64)] as @[u16; 8];
+    Uint16x8 { lanes: $slice_array }
+}
+
+public machine vst1q_u16(
+    destination: @mutable [u16],
+    offset: u64,
+    value: @Uint16x8
+)
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
+{
+    let slice_array: @mutable [u16; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [u16; 8];
+    $slice_array = value.lanes;
+}
+
+public machine vld1_s16(
+    source: @[i16],
+    offset: u64
+) -> Int16x4
+    requires source.length >= 4u64 && offset <= source.length - 4u64
+{
+    let slice_array: @[i16; 4] = @source[offset..(offset + 4u64)] as @[i16; 4];
+    Int16x4 { lanes: $slice_array }
+}
+
+public machine vst1_s16(
+    destination: @mutable [i16],
+    offset: u64,
+    value: @Int16x4
+)
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
+{
+    let slice_array: @mutable [i16; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [i16; 4];
+    $slice_array = value.lanes;
+}
+
+public machine vld1q_s16(
+    source: @[i16],
+    offset: u64
+) -> Int16x8
+    requires source.length >= 8u64 && offset <= source.length - 8u64
+{
+    let slice_array: @[i16; 8] = @source[offset..(offset + 8u64)] as @[i16; 8];
+    Int16x8 { lanes: $slice_array }
+}
+
+public machine vst1q_s16(
+    destination: @mutable [i16],
+    offset: u64,
+    value: @Int16x8
+)
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
+{
+    let slice_array: @mutable [i16; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [i16; 8];
+    $slice_array = value.lanes;
+}
+
+public machine vld1_u32(
+    source: @[u32],
+    offset: u64
+) -> Uint32x2
+    requires source.length >= 2u64 && offset <= source.length - 2u64
+{
+    let slice_array: @[u32; 2] = @source[offset..(offset + 2u64)] as @[u32; 2];
+    Uint32x2 { lanes: $slice_array }
+}
+
+public machine vst1_u32(
+    destination: @mutable [u32],
+    offset: u64,
+    value: @Uint32x2
+)
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64
+{
+    let slice_array: @mutable [u32; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [u32; 2];
+    $slice_array = value.lanes;
+}
+
+public machine vld1q_u32(
+    source: @[u32],
+    offset: u64
+) -> Uint32x4
+    requires source.length >= 4u64 && offset <= source.length - 4u64
+{
+    let slice_array: @[u32; 4] = @source[offset..(offset + 4u64)] as @[u32; 4];
+    Uint32x4 { lanes: $slice_array }
+}
+
+public machine vst1q_u32(
+    destination: @mutable [u32],
+    offset: u64,
+    value: @Uint32x4
+)
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
+{
+    let slice_array: @mutable [u32; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [u32; 4];
+    $slice_array = value.lanes;
+}
+
+public machine vld1_s32(
+    source: @[i32],
+    offset: u64
+) -> Int32x2
+    requires source.length >= 2u64 && offset <= source.length - 2u64
+{
+    let slice_array: @[i32; 2] = @source[offset..(offset + 2u64)] as @[i32; 2];
+    Int32x2 { lanes: $slice_array }
+}
+
+public machine vst1_s32(
+    destination: @mutable [i32],
+    offset: u64,
+    value: @Int32x2
+)
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64
+{
+    let slice_array: @mutable [i32; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [i32; 2];
+    $slice_array = value.lanes;
+}
+
+public machine vld1q_s32(
+    source: @[i32],
+    offset: u64
+) -> Int32x4
+    requires source.length >= 4u64 && offset <= source.length - 4u64
+{
+    let slice_array: @[i32; 4] = @source[offset..(offset + 4u64)] as @[i32; 4];
+    Int32x4 { lanes: $slice_array }
+}
+
+public machine vst1q_s32(
+    destination: @mutable [i32],
+    offset: u64,
+    value: @Int32x4
+)
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
+{
+    let slice_array: @mutable [i32; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [i32; 4];
+    $slice_array = value.lanes;
+}
+
+public machine vld1q_u64(
+    source: @[u64],
+    offset: u64
+) -> Uint64x2
+    requires source.length >= 2u64 && offset <= source.length - 2u64
+{
+    let slice_array: @[u64; 2] = @source[offset..(offset + 2u64)] as @[u64; 2];
+    Uint64x2 { lanes: $slice_array }
+}
+
+public machine vst1q_u64(
+    destination: @mutable [u64],
+    offset: u64,
+    value: @Uint64x2
+)
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64
+{
+    let slice_array: @mutable [u64; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [u64; 2];
+    $slice_array = value.lanes;
+}
+
+public machine vld1q_f32(
+    source: @[f32],
+    offset: u64
+) -> Float32x4
+    requires source.length >= 4u64 && offset <= source.length - 4u64
+{
+    let slice_array: @[f32; 4] = @source[offset..(offset + 4u64)] as @[f32; 4];
+    Float32x4 { lanes: $slice_array }
+}
+
+public machine vst1q_f32(
+    destination: @mutable [f32],
+    offset: u64,
+    value: @Float32x4
+)
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
+{
+    let slice_array: @mutable [f32; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [f32; 4];
+    $slice_array = value.lanes;
+}
+
+public machine vld1q_f64(
+    source: @[f64],
+    offset: u64
+) -> Float64x2
+    requires source.length >= 2u64 && offset <= source.length - 2u64
+{
+    let slice_array: @[f64; 2] = @source[offset..(offset + 2u64)] as @[f64; 2];
+    Float64x2 { lanes: $slice_array }
+}
+
+public machine vst1q_f64(
+    destination: @mutable [f64],
+    offset: u64,
+    value: @Float64x2
+)
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64
+{
+    let slice_array: @mutable [f64; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [f64; 2];
+    $slice_array = value.lanes;
+}
+
+// --- Checked-slice multi-vector structure load/store bridges (`vld3q`/`vst3q`/`vld4q`/`vst4q`/`vst4`) ---
+
+public machine vld3q_u8(
+    source: @[u8],
+    offset: u64
+) -> Uint8x16x3
+    requires source.length >= 48u64 && offset <= source.length - 48u64
+{
+    let slice_array: @[u8; 48] = @source[offset..(offset + 48u64)] as @[u8; 48];
+    let packed: [u8; 48] = $slice_array;
+    mutable planes: [u8; 48];
+    asm { vdeinterleave3_u8x16 planes, packed }
+    let plane0_slice: @[u8; 16] = @planes[0u64..16u64] as @[u8; 16];
+    let plane1_slice: @[u8; 16] = @planes[16u64..32u64] as @[u8; 16];
+    let plane2_slice: @[u8; 16] = @planes[32u64..48u64] as @[u8; 16];
+    Uint8x16x3 {
+        plane0: Uint8x16 { lanes: $plane0_slice },
+        plane1: Uint8x16 { lanes: $plane1_slice },
+        plane2: Uint8x16 { lanes: $plane2_slice }
+    }
+}
+
+public machine vst3q_u8(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @Uint8x16x3
+)
+    requires destination.length >= 48u64 && offset <= destination.length - 48u64
+{
+    mutable planes: [u8; 48] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let plane0_slice: @mutable [u8; 16] = @mutable planes[0u64..16u64] as @mutable [u8; 16];
+    $plane0_slice = value.plane0.lanes;
+    let plane1_slice: @mutable [u8; 16] = @mutable planes[16u64..32u64] as @mutable [u8; 16];
+    $plane1_slice = value.plane1.lanes;
+    let plane2_slice: @mutable [u8; 16] = @mutable planes[32u64..48u64] as @mutable [u8; 16];
+    $plane2_slice = value.plane2.lanes;
+    mutable interleaved: [u8; 48];
+    asm { vinterleave3_u8x16 interleaved, planes }
+    let target_slice: @mutable [u8; 48] = @mutable destination[offset..(offset + 48u64)] as @mutable [u8; 48];
+    $target_slice = interleaved;
+}
+
+public machine vld4q_u8(
+    source: @[u8],
+    offset: u64
+) -> Uint8x16x4
+    requires source.length >= 64u64 && offset <= source.length - 64u64
+{
+    let slice_array: @[u8; 64] = @source[offset..(offset + 64u64)] as @[u8; 64];
+    let packed: [u8; 64] = $slice_array;
+    mutable planes: [u8; 64];
+    asm { vdeinterleave4_u8x16 planes, packed }
+    let plane0_slice: @[u8; 16] = @planes[0u64..16u64] as @[u8; 16];
+    let plane1_slice: @[u8; 16] = @planes[16u64..32u64] as @[u8; 16];
+    let plane2_slice: @[u8; 16] = @planes[32u64..48u64] as @[u8; 16];
+    let plane3_slice: @[u8; 16] = @planes[48u64..64u64] as @[u8; 16];
+    Uint8x16x4 {
+        plane0: Uint8x16 { lanes: $plane0_slice },
+        plane1: Uint8x16 { lanes: $plane1_slice },
+        plane2: Uint8x16 { lanes: $plane2_slice },
+        plane3: Uint8x16 { lanes: $plane3_slice }
+    }
+}
+
+public machine vst4q_u8(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @Uint8x16x4
+)
+    requires destination.length >= 64u64 && offset <= destination.length - 64u64
+{
+    mutable planes: [u8; 64] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let plane0_slice: @mutable [u8; 16] = @mutable planes[0u64..16u64] as @mutable [u8; 16];
+    $plane0_slice = value.plane0.lanes;
+    let plane1_slice: @mutable [u8; 16] = @mutable planes[16u64..32u64] as @mutable [u8; 16];
+    $plane1_slice = value.plane1.lanes;
+    let plane2_slice: @mutable [u8; 16] = @mutable planes[32u64..48u64] as @mutable [u8; 16];
+    $plane2_slice = value.plane2.lanes;
+    let plane3_slice: @mutable [u8; 16] = @mutable planes[48u64..64u64] as @mutable [u8; 16];
+    $plane3_slice = value.plane3.lanes;
+    mutable interleaved: [u8; 64];
+    asm { vinterleave4_u8x16 interleaved, planes }
+    let target_slice: @mutable [u8; 64] = @mutable destination[offset..(offset + 64u64)] as @mutable [u8; 64];
+    $target_slice = interleaved;
+}
+
+public machine vst4_u8(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @Uint8x8x4
+)
+    requires destination.length >= 32u64 && offset <= destination.length - 32u64
+{
+    mutable planes: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let plane0_slice: @mutable [u8; 8] = @mutable planes[0u64..8u64] as @mutable [u8; 8];
+    $plane0_slice = value.plane0.lanes;
+    let plane1_slice: @mutable [u8; 8] = @mutable planes[8u64..16u64] as @mutable [u8; 8];
+    $plane1_slice = value.plane1.lanes;
+    let plane2_slice: @mutable [u8; 8] = @mutable planes[16u64..24u64] as @mutable [u8; 8];
+    $plane2_slice = value.plane2.lanes;
+    let plane3_slice: @mutable [u8; 8] = @mutable planes[24u64..32u64] as @mutable [u8; 8];
+    $plane3_slice = value.plane3.lanes;
+    mutable interleaved: [u8; 32];
+    asm { vinterleave4_u8x8 interleaved, planes }
+    let target_slice: @mutable [u8; 32] = @mutable destination[offset..(offset + 32u64)] as @mutable [u8; 32];
+    $target_slice = interleaved;
+}

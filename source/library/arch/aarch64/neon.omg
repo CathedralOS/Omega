@@ -1,0 +1,1629 @@
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use aarch64/aarch64.omg as reg;
+
+// Layer 1 AArch64 AdvSIMD (NEON) baseline vector instructions (64-bit and 128-bit integer,
+// saturating/halving arithmetic, bitwise, shifts, table lookup, byte extract, zip/interleave,
+// widening/narrowing, horizontal reductions, and IEEE-754 binary16/binary32/binary64 floats).
+// AdvSIMD (`Feature::Neon`) is architectural baseline on all AArch64 targets; every wrapper
+// is 100% safe with zero `Unsafe`.
+
+// --- 8-bit integer arithmetic, saturating ops, abs, min/max, rounding average, comparisons ---
+
+public machine vaddq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpaddb output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vsubq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpsubb output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vqaddq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpaddusb output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vqsubq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpsubusb output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vqaddq_s8(
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Int8x16 {
+    let left_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(left);
+    let right_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(right);
+    mutable output: [u8; 16];
+    asm { vpaddsb output, left_raw.lanes, right_raw.lanes }
+    let packed: |reg|::Uint8x16 = |reg|::Uint8x16 { lanes: output };
+    |reg|::vreinterpretq_s8_u8(@packed)
+}
+
+public machine vqsubq_s8(
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Int8x16 {
+    let left_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(left);
+    let right_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(right);
+    mutable output: [u8; 16];
+    asm { vpsubsb output, left_raw.lanes, right_raw.lanes }
+    let packed: |reg|::Uint8x16 = |reg|::Uint8x16 { lanes: output };
+    |reg|::vreinterpretq_s8_u8(@packed)
+}
+
+public machine vabsq_s8(
+    source: @|reg|::Int8x16
+) -> |reg|::Int8x16 {
+    let source_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(source);
+    mutable output: [u8; 16];
+    asm { vpabsb output, source_raw.lanes }
+    let packed: |reg|::Uint8x16 = |reg|::Uint8x16 { lanes: output };
+    |reg|::vreinterpretq_s8_u8(@packed)
+}
+
+public machine vminq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpminub output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vmaxq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpmaxub output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vminq_s8(
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Int8x16 {
+    let left_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(left);
+    let right_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(right);
+    mutable output: [u8; 16];
+    asm { vpminsb output, left_raw.lanes, right_raw.lanes }
+    let packed: |reg|::Uint8x16 = |reg|::Uint8x16 { lanes: output };
+    |reg|::vreinterpretq_s8_u8(@packed)
+}
+
+public machine vmaxq_s8(
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Int8x16 {
+    let left_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(left);
+    let right_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(right);
+    mutable output: [u8; 16];
+    asm { vpmaxsb output, left_raw.lanes, right_raw.lanes }
+    let packed: |reg|::Uint8x16 = |reg|::Uint8x16 { lanes: output };
+    |reg|::vreinterpretq_s8_u8(@packed)
+}
+
+public machine vrhaddq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpavgb output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vrhadd_u8(
+    left: @|reg|::Uint8x8,
+    right: @|reg|::Uint8x8
+) -> |reg|::Uint8x8 {
+    mutable output: [u8; 8];
+    asm { vpavgb_u8x8 output, left.lanes, right.lanes }
+    |reg|::Uint8x8 { lanes: output }
+}
+
+public machine vceqq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpcmpeqb output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vcgtq_s8(
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Uint8x16 {
+    let left_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(left);
+    let right_raw: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(right);
+    mutable output: [u8; 16];
+    asm { vpcmpgtb output, left_raw.lanes, right_raw.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vcltq_s8(
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Uint8x16 {
+    vcgtq_s8(right, left)
+}
+
+// --- 16-bit integer arithmetic, saturating/halving ops, abs, abdiff, min/max, multiply, shifts, comparisons ---
+
+public machine vaddq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpaddw output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vsubq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpsubw output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vqaddq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpaddsw output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vqsubq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpsubsw output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vqaddq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    let left_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(left);
+    let right_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(right);
+    mutable output: [i16; 8];
+    asm { vpaddusw output, left_raw.lanes, right_raw.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+public machine vqsubq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    let left_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(left);
+    let right_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(right);
+    mutable output: [i16; 8];
+    asm { vpsubusw output, left_raw.lanes, right_raw.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+public machine vhsubq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vuhsubw output, left.lanes, right.lanes }
+    |reg|::Uint16x8 { lanes: output }
+}
+
+public machine vabsq_s16(
+    source: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpabsw output, source.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vabdq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpabsdiffw output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vminq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpminsw output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vmaxq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpmaxsw output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vminq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    let left_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(left);
+    let right_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(right);
+    mutable output: [i16; 8];
+    asm { vpminuw output, left_raw.lanes, right_raw.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+public machine vmaxq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    let left_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(left);
+    let right_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(right);
+    mutable output: [i16; 8];
+    asm { vpmaxuw output, left_raw.lanes, right_raw.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+public machine vrhaddq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    let left_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(left);
+    let right_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(right);
+    mutable output: [i16; 8];
+    asm { vpavgw output, left_raw.lanes, right_raw.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+public machine vmulq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpmullw output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+// Multiply-accumulate: `accumulator + left * right` (wrapping mod 2^16).
+public machine vmlaq_s16(
+    accumulator: @|reg|::Int16x8,
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpmuladdw output, left.lanes, right.lanes, accumulator.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+// Multiply-subtract: `accumulator - left * right` (wrapping mod 2^16).
+public machine vmlsq_s16(
+    accumulator: @|reg|::Int16x8,
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpmulsubw output, left.lanes, right.lanes, accumulator.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+// Q15 saturating rounding doubling high multiply (`sqrdmulh.8h`).
+public machine vqrdmulhq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpmulhrsw output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vshlq_n_s16<const Count: u64>(
+    source: @|reg|::Int16x8
+) -> |reg|::Int16x8
+    requires Count < 16u64
+{
+    mutable output: [i16; 8];
+    asm { vpsllw output, source.lanes, Count }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vshrq_n_s16<const Count: u64>(
+    source: @|reg|::Int16x8
+) -> |reg|::Int16x8
+    requires Count < 16u64
+{
+    mutable output: [i16; 8];
+    asm { vpsraw output, source.lanes, Count }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vshrq_n_u16<const Count: u64>(
+    source: @|reg|::Uint16x8
+) -> |reg|::Uint16x8
+    requires Count < 16u64
+{
+    let source_raw: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(source);
+    mutable output: [i16; 8];
+    asm { vpsrlw output, source_raw.lanes, Count }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+// Signed per-lane variable shift (`sshl.8h`): positive shifts left, negative shifts arithmetic right.
+public machine vshlq_s16(
+    values: @|reg|::Int16x8,
+    shifts: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vsshlw output, values.lanes, shifts.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+// Unsigned per-lane variable shift (`ushl.8h`): positive shifts left, negative shifts logical right.
+public machine vshlq_u16(
+    values: @|reg|::Uint16x8,
+    shifts: @|reg|::Int16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vushlw output, values.lanes, shifts.lanes }
+    |reg|::Uint16x8 { lanes: output }
+}
+
+public machine vceqq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [i16; 8];
+    asm { vpcmpeqw output, left.lanes, right.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+public machine vcgtq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [i16; 8];
+    asm { vpcmpgtw output, left.lanes, right.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+public machine vcltq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Uint16x8 {
+    vcgtq_s16(right, left)
+}
+
+public machine vcgeq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vpcmpgeuw output, left.lanes, right.lanes }
+    |reg|::Uint16x8 { lanes: output }
+}
+
+public machine vcgtq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vpcmpgtuw output, left.lanes, right.lanes }
+    |reg|::Uint16x8 { lanes: output }
+}
+
+// --- 32-bit integer arithmetic, abs, min/max, multiply, shifts, rounding shift, comparisons ---
+
+public machine vaddq_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpaddd output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vsubq_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpsubd output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vaddq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpaddd_i32 output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vsubq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpsubd_i32 output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vmulq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpmulld output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vabsq_s32(
+    source: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpabsd output, source.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vminq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpminsd output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vmaxq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpmaxsd output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vminq_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpminud output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vmaxq_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpmaxud output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vshlq_n_u32<const Count: u64>(
+    source: @|reg|::Uint32x4
+) -> |reg|::Uint32x4
+    requires Count < 32u64
+{
+    mutable output: [u32; 4];
+    asm { vpslld output, source.lanes, Count }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vshrq_n_u32<const Count: u64>(
+    source: @|reg|::Uint32x4
+) -> |reg|::Uint32x4
+    requires Count < 32u64
+{
+    mutable output: [u32; 4];
+    asm { vpsrld output, source.lanes, Count }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vshlq_n_s32<const Count: u64>(
+    source: @|reg|::Int32x4
+) -> |reg|::Int32x4
+    requires Count < 32u64
+{
+    mutable output: [i32; 4];
+    asm { vpslld_i32x4 output, source.lanes, Count }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vshrq_n_s32<const Count: u64>(
+    source: @|reg|::Int32x4
+) -> |reg|::Int32x4
+    requires Count < 32u64
+{
+    mutable output: [i32; 4];
+    asm { vpsrad output, source.lanes, Count }
+    |reg|::Int32x4 { lanes: output }
+}
+
+// Rounding signed arithmetic right shift (`srshr.4s`).
+public machine vrshrq_n_s32<const Count: u64>(
+    source: @|reg|::Int32x4
+) -> |reg|::Int32x4
+    requires Count < 32u64
+{
+    mutable output: [i32; 4];
+    asm { vsrshrd output, source.lanes, Count }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vceqq_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpcmpeqd output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vcgtq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [i32; 4];
+    asm { vpcmpgtd output, left.lanes, right.lanes }
+    let packed: |reg|::Int32x4 = |reg|::Int32x4 { lanes: output };
+    |reg|::vreinterpretq_u32_s32(@packed)
+}
+
+public machine vcltq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Uint32x4 {
+    vcgtq_s32(right, left)
+}
+
+// --- 64-bit integer arithmetic, shifts, comparisons ---
+
+public machine vaddq_u64(
+    left: @|reg|::Uint64x2,
+    right: @|reg|::Uint64x2
+) -> |reg|::Uint64x2 {
+    mutable output: [u64; 2];
+    asm { vpaddq output, left.lanes, right.lanes }
+    |reg|::Uint64x2 { lanes: output }
+}
+
+public machine vsubq_u64(
+    left: @|reg|::Uint64x2,
+    right: @|reg|::Uint64x2
+) -> |reg|::Uint64x2 {
+    mutable output: [u64; 2];
+    asm { vpsubq output, left.lanes, right.lanes }
+    |reg|::Uint64x2 { lanes: output }
+}
+
+public machine vshlq_n_u64<const Count: u64>(
+    source: @|reg|::Uint64x2
+) -> |reg|::Uint64x2
+    requires Count < 64u64
+{
+    mutable output: [u64; 2];
+    asm { vpsllq output, source.lanes, Count }
+    |reg|::Uint64x2 { lanes: output }
+}
+
+public machine vshrq_n_u64<const Count: u64>(
+    source: @|reg|::Uint64x2
+) -> |reg|::Uint64x2
+    requires Count < 64u64
+{
+    mutable output: [u64; 2];
+    asm { vpsrlq output, source.lanes, Count }
+    |reg|::Uint64x2 { lanes: output }
+}
+
+public machine vceqq_u64(
+    left: @|reg|::Uint64x2,
+    right: @|reg|::Uint64x2
+) -> |reg|::Uint64x2 {
+    mutable output: [u64; 2];
+    asm { vpcmpeqq output, left.lanes, right.lanes }
+    |reg|::Uint64x2 { lanes: output }
+}
+
+public machine vcgtq_s64(
+    left: @|reg|::Int64x2,
+    right: @|reg|::Int64x2
+) -> |reg|::Uint64x2 {
+    let left_raw: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(left);
+    let right_raw: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(right);
+    mutable output: [u64; 2];
+    asm { vpcmpgtq output, left_raw.lanes, right_raw.lanes }
+    |reg|::Uint64x2 { lanes: output }
+}
+
+public machine vcltq_s64(
+    left: @|reg|::Int64x2,
+    right: @|reg|::Int64x2
+) -> |reg|::Uint64x2 {
+    vcgtq_s64(right, left)
+}
+
+// --- Bitwise operations (`vandq`, `vorrq`, `veorq`, `vbicq`, `vbslq`) ---
+
+public machine vandq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpand_u8x16 output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vorrq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpor output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine veorq_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpxor output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+// Bitwise clear: `value & !clear_mask` (`bic.16b`).
+public machine vbicq_u8(
+    value: @|reg|::Uint8x16,
+    clear_mask: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpandn_u8x16 output, clear_mask.lanes, value.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vandq_s8(
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Int8x16 {
+    mutable output: [i8; 16];
+    asm { vpand_i8x16 output, left.lanes, right.lanes }
+    |reg|::Int8x16 { lanes: output }
+}
+
+public machine vorrq_s8(
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Int8x16 {
+    mutable output: [i8; 16];
+    asm { vpor_i8x16 output, left.lanes, right.lanes }
+    |reg|::Int8x16 { lanes: output }
+}
+
+public machine veorq_s8(
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
+) -> |reg|::Int8x16 {
+    mutable output: [i8; 16];
+    asm { vpxor_i8x16 output, left.lanes, right.lanes }
+    |reg|::Int8x16 { lanes: output }
+}
+
+public machine vbicq_s8(
+    value: @|reg|::Int8x16,
+    clear_mask: @|reg|::Int8x16
+) -> |reg|::Int8x16 {
+    mutable output: [i8; 16];
+    asm { vpandn_i8x16 output, clear_mask.lanes, value.lanes }
+    |reg|::Int8x16 { lanes: output }
+}
+
+public machine vandq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpand output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vorrq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpor_i16x8 output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine veorq_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpxor_i16x8 output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vbicq_s16(
+    value: @|reg|::Int16x8,
+    clear_mask: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpandn output, clear_mask.lanes, value.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vandq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vpand_u16x8 output, left.lanes, right.lanes }
+    |reg|::Uint16x8 { lanes: output }
+}
+
+public machine vorrq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vpor_u16x8 output, left.lanes, right.lanes }
+    |reg|::Uint16x8 { lanes: output }
+}
+
+public machine veorq_u16(
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vpxor_u16x8 output, left.lanes, right.lanes }
+    |reg|::Uint16x8 { lanes: output }
+}
+
+public machine vbicq_u16(
+    value: @|reg|::Uint16x8,
+    clear_mask: @|reg|::Uint16x8
+) -> |reg|::Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vpandn_u16x8 output, clear_mask.lanes, value.lanes }
+    |reg|::Uint16x8 { lanes: output }
+}
+
+public machine vandq_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpand_u32x4 output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vorrq_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpor_u32x4 output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine veorq_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpxor_u32x4 output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vbicq_u32(
+    value: @|reg|::Uint32x4,
+    clear_mask: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpandn_u32x4 output, clear_mask.lanes, value.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vandq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpand_i32x4 output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vorrq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpor_i32x4 output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine veorq_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpxor_i32x4 output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vbicq_s32(
+    value: @|reg|::Int32x4,
+    clear_mask: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpandn_i32x4 output, clear_mask.lanes, value.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+// Bitwise select (`bsl.16b`): `(mask & when_true) | (!mask & when_false)`.
+public machine vbslq_f32(
+    mask: @|reg|::Uint32x4,
+    when_true: @|reg|::Float32x4,
+    when_false: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vbslps output, mask.lanes, when_true.lanes, when_false.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+// --- Table lookup (`tbl`), byte extract (`ext`), and zip/interleave (`zip1`/`zip2`) ---
+
+// Single-register 16-byte table lookup (`tbl.16b`): `indices[i] < 16 ? table[indices[i]] : 0`.
+public machine vqtbl1q_u8(
+    table: @|reg|::Uint8x16,
+    indices: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpshufb output, table.lanes, indices.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+// Two-register 32-byte table lookup (`tbl.16b Vd, {Vn, Vn+1}, Vm`):
+// `indices[i] < 16 ? table0[k] : (indices[i] < 32 ? table1[k - 16] : 0)`.
+public machine vqtbl2q_u8(
+    table0: @|reg|::Uint8x16,
+    table1: @|reg|::Uint8x16,
+    indices: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vtbl2_u8x16 output, table0.lanes, table1.lanes, indices.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+// Byte extract (`ext.16b`): extracts 16 bytes starting at byte `Offset` from `(high:low)`.
+public machine vextq_u8<const Offset: u64>(
+    low: @|reg|::Uint8x16,
+    high: @|reg|::Uint8x16
+) -> |reg|::Uint8x16
+    requires Offset < 16u64
+{
+    mutable output: [u8; 16];
+    asm { vpalignr output, high.lanes, low.lanes, Offset }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vzip1q_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpunpcklbw_u8x16 output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vzip2q_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint8x16 {
+    mutable output: [u8; 16];
+    asm { vpunpckhbw_u8x16 output, left.lanes, right.lanes }
+    |reg|::Uint8x16 { lanes: output }
+}
+
+public machine vzip1q_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpunpcklwd output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vzip2q_s16(
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
+) -> |reg|::Int16x8 {
+    mutable output: [i16; 8];
+    asm { vpunpckhwd output, left.lanes, right.lanes }
+    |reg|::Int16x8 { lanes: output }
+}
+
+public machine vzip1q_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpunpckldq_u32x4 output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vzip2q_u32(
+    left: @|reg|::Uint32x4,
+    right: @|reg|::Uint32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vpunpckhdq_u32x4 output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vzip1q_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpunpckldq_i32x4 output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vzip2q_s32(
+    left: @|reg|::Int32x4,
+    right: @|reg|::Int32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpunpckhdq_i32x4 output, left.lanes, right.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+public machine vzip1q_u64(
+    left: @|reg|::Uint64x2,
+    right: @|reg|::Uint64x2
+) -> |reg|::Uint64x2 {
+    let left_bytes: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_u64(left);
+    let right_bytes: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_u64(right);
+    mutable output: [u8; 16];
+    asm { vpunpcklqdq_u8x16 output, left_bytes.lanes, right_bytes.lanes }
+    let packed: |reg|::Uint8x16 = |reg|::Uint8x16 { lanes: output };
+    |reg|::vreinterpretq_u64_u8(@packed)
+}
+
+public machine vzip2q_u64(
+    left: @|reg|::Uint64x2,
+    right: @|reg|::Uint64x2
+) -> |reg|::Uint64x2 {
+    let left_bytes: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_u64(left);
+    let right_bytes: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_u64(right);
+    mutable output: [u8; 16];
+    asm { vpunpckhqdq_u8x16 output, left_bytes.lanes, right_bytes.lanes }
+    let packed: |reg|::Uint8x16 = |reg|::Uint8x16 { lanes: output };
+    |reg|::vreinterpretq_u64_u8(@packed)
+}
+
+// --- Widening, narrowing, and saturating rounding narrowing shifts ---
+
+// Zero-extend eight u8 lanes to eight u16 lanes (`uxtl.8h`).
+public machine vmovl_u8(
+    source: @|reg|::Uint8x8
+) -> |reg|::Uint16x8 {
+    mutable widened: [i16; 8];
+    asm { vpmovzxbw widened, source.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: widened };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+// Widening unsigned byte add (`uaddl.8h`).
+public machine vaddl_u8(
+    left: @|reg|::Uint8x8,
+    right: @|reg|::Uint8x8
+) -> |reg|::Uint16x8 {
+    mutable sum: [i16; 8];
+    asm { vuaddl_u8x8 sum, left.lanes, right.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: sum };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+// Widening unsigned byte add on low 8 lanes of 128-bit vectors (`uaddl.8h`).
+public machine vaddl_low_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint16x8 {
+    mutable sum: [i16; 8];
+    asm { vuaddl_low_u8x16 sum, left.lanes, right.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: sum };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+// Widening unsigned byte add on high 8 lanes of 128-bit vectors (`uaddl2.8h`).
+public machine vaddl_high_u8(
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+) -> |reg|::Uint16x8 {
+    mutable sum: [i16; 8];
+    asm { vuaddl_high_u8x16 sum, left.lanes, right.lanes }
+    let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: sum };
+    |reg|::vreinterpretq_u16_s16(@packed)
+}
+
+// Widening unsigned 8x8 -> 16-bit lane multiply (`umull.8h`).
+public machine vmull_u8(
+    left: @|reg|::Uint8x8,
+    right: @|reg|::Uint8x8
+) -> |reg|::Uint16x8 {
+    mutable product: [u16; 8];
+    asm { vumull_u8x8 product, left.lanes, right.lanes }
+    |reg|::Uint16x8 { lanes: product }
+}
+
+// Widening unsigned 8x8 -> 16-bit lane multiply-accumulate (`umlal.8h`).
+public machine vmlal_u8(
+    accumulator: @|reg|::Uint16x8,
+    left: @|reg|::Uint8x8,
+    right: @|reg|::Uint8x8
+) -> |reg|::Uint16x8 {
+    mutable output: [u16; 8];
+    asm { vumlal_u8x8 output, left.lanes, right.lanes, accumulator.lanes }
+    |reg|::Uint16x8 { lanes: output }
+}
+
+// Sign-extend four i16 lanes to four i32 lanes (`sxtl.4s`).
+public machine vmovl_s16(
+    source: @|reg|::Int16x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vpmovsxwd_low4 output, source.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+// Sign-extend low four i16 lanes of a 128-bit vector to four i32 lanes (`sxtl.4s`).
+public machine vmovl_low_s16(
+    source: @|reg|::Int16x8
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vwiden_low_i16x8 output, source.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+// Sign-extend high four i16 lanes of a 128-bit vector to four i32 lanes (`sxtl2.4s`).
+public machine vmovl_high_s16(
+    source: @|reg|::Int16x8
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vwiden_high_i16x8 output, source.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+// Saturating signed-to-unsigned narrow of eight i16 lanes to eight u8 lanes (`sqxtun.8b`).
+public machine vqmovun_s16(
+    source: @|reg|::Int16x8
+) -> |reg|::Uint8x8 {
+    mutable output: [u8; 8];
+    asm { vpackuswb output, source.lanes }
+    |reg|::Uint8x8 { lanes: output }
+}
+
+// Saturating signed narrow of four i32 lanes to four i16 lanes (`sqxtn.4h`).
+public machine vqmovn_s32(
+    source: @|reg|::Int32x4
+) -> |reg|::Int16x4 {
+    mutable output: [i16; 4];
+    asm { vpackssdw_low4 output, source.lanes }
+    |reg|::Int16x4 { lanes: output }
+}
+
+// Unsigned saturating rounding narrowing right shift (`uqrshrn.8b` / `uqxtn.8b` for Count == 0).
+public machine vqrshrn_n_u16<const Count: u64>(
+    source: @|reg|::Uint16x8
+) -> |reg|::Uint8x8
+    requires Count < 9u64
+{
+    mutable output: [u8; 8];
+    asm { vuqrshrn_u16x8 output, source.lanes, Count }
+    |reg|::Uint8x8 { lanes: output }
+}
+
+// Signed-to-unsigned saturating rounding narrowing right shift (`sqrshrun.8b` / `sqxtun.8b` for Count == 0).
+public machine vqrshrun_n_s16<const Count: u64>(
+    source: @|reg|::Int16x8
+) -> |reg|::Uint8x8
+    requires Count < 9u64
+{
+    mutable output: [u8; 8];
+    asm { vsqrshrun_i16x8 output, source.lanes, Count }
+    |reg|::Uint8x8 { lanes: output }
+}
+
+// --- Horizontal reductions (`vaddvq_*`, `vminvq_*`, `vmaxvq_*`, `vminnmvq_*`, `vmaxnmvq_*`) ---
+
+public machine vaddvq_u8(
+    source: @|reg|::Uint8x16
+) -> u8 {
+    mutable scalar: [u32; 1];
+    asm { vaddv_u8x16 scalar, source.lanes }
+    |convert|::narrow_u32_to_u8_wrapping(scalar[0])
+}
+
+public machine vminvq_u8(
+    source: @|reg|::Uint8x16
+) -> u8 {
+    mutable scalar: [u32; 1];
+    asm { vuminv_u8x16 scalar, source.lanes }
+    |convert|::narrow_u32_to_u8_wrapping(scalar[0])
+}
+
+public machine vmaxvq_u8(
+    source: @|reg|::Uint8x16
+) -> u8 {
+    mutable scalar: [u32; 1];
+    asm { vumaxv_u8x16 scalar, source.lanes }
+    |convert|::narrow_u32_to_u8_wrapping(scalar[0])
+}
+
+public machine vaddvq_s16(
+    source: @|reg|::Int16x8
+) -> i16 {
+    mutable scalar: [u32; 1];
+    asm { vaddv_i16x8 scalar, source.lanes }
+    |convert|::narrow_u32_to_i16_wrapping(scalar[0])
+}
+
+public machine vminvq_s16(
+    source: @|reg|::Int16x8
+) -> i16 {
+    mutable scalar: [u32; 1];
+    asm { vsminv_i16x8 scalar, source.lanes }
+    |convert|::narrow_u32_to_i16_wrapping(scalar[0])
+}
+
+public machine vmaxvq_s16(
+    source: @|reg|::Int16x8
+) -> i16 {
+    mutable scalar: [u32; 1];
+    asm { vsmaxv_i16x8 scalar, source.lanes }
+    |convert|::narrow_u32_to_i16_wrapping(scalar[0])
+}
+
+public machine vminvq_u16(
+    source: @|reg|::Uint16x8
+) -> u16 {
+    mutable scalar: [u32; 1];
+    asm { vuminv_u16x8 scalar, source.lanes }
+    |convert|::narrow_u32_to_u16_wrapping(scalar[0])
+}
+
+public machine vmaxvq_u16(
+    source: @|reg|::Uint16x8
+) -> u16 {
+    mutable scalar: [u32; 1];
+    asm { vumaxv_u16x8 scalar, source.lanes }
+    |convert|::narrow_u32_to_u16_wrapping(scalar[0])
+}
+
+public machine vaddvq_s32(
+    source: @|reg|::Int32x4
+) -> i32 {
+    mutable scalar: [u32; 1];
+    asm { vaddv_i32x4 scalar, source.lanes }
+    |convert|::narrow_u32_to_i32_wrapping(scalar[0])
+}
+
+public machine vminvq_s32(
+    source: @|reg|::Int32x4
+) -> i32 {
+    mutable scalar: [u32; 1];
+    asm { vsminv_i32x4 scalar, source.lanes }
+    |convert|::narrow_u32_to_i32_wrapping(scalar[0])
+}
+
+public machine vmaxvq_s32(
+    source: @|reg|::Int32x4
+) -> i32 {
+    mutable scalar: [u32; 1];
+    asm { vsmaxv_i32x4 scalar, source.lanes }
+    |convert|::narrow_u32_to_i32_wrapping(scalar[0])
+}
+
+public machine vminvq_u32(
+    source: @|reg|::Uint32x4
+) -> u32 {
+    mutable scalar: [u32; 1];
+    asm { vuminv_u32x4 scalar, source.lanes }
+    scalar[0]
+}
+
+public machine vmaxvq_u32(
+    source: @|reg|::Uint32x4
+) -> u32 {
+    mutable scalar: [u32; 1];
+    asm { vumaxv_u32x4 scalar, source.lanes }
+    scalar[0]
+}
+
+public machine vaddvq_f32(
+    source: @|reg|::Float32x4
+) -> f32 {
+    mutable scalar: [f32; 1];
+    asm { hsum_f32x4 scalar, source.lanes }
+    scalar[0]
+}
+
+public machine vminnmvq_f32(
+    source: @|reg|::Float32x4
+) -> f32 {
+    mutable scalar: [f32; 1];
+    asm { hmin_f32x4 scalar, source.lanes }
+    scalar[0]
+}
+
+public machine vmaxnmvq_f32(
+    source: @|reg|::Float32x4
+) -> f32 {
+    mutable scalar: [f32; 1];
+    asm { hmax_f32x4 scalar, source.lanes }
+    scalar[0]
+}
+
+public machine vaddvq_f64(
+    source: @|reg|::Float64x2
+) -> f64 {
+    mutable scalar: [f64; 1];
+    asm { hsum_f64x2 scalar, source.lanes }
+    scalar[0]
+}
+
+public machine vminnmvq_f64(
+    source: @|reg|::Float64x2
+) -> f64 {
+    mutable scalar: [f64; 1];
+    asm { hmin_f64x2 scalar, source.lanes }
+    scalar[0]
+}
+
+public machine vmaxnmvq_f64(
+    source: @|reg|::Float64x2
+) -> f64 {
+    mutable scalar: [f64; 1];
+    asm { hmax_f64x2 scalar, source.lanes }
+    scalar[0]
+}
+
+// --- IEEE-754 binary32 (`f32x4`) and binary16 conversion operations ---
+
+public machine vaddq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vaddps output, left.lanes, right.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vsubq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vsubps output, left.lanes, right.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vmulq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vmulps output, left.lanes, right.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vdivq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vdivps output, left.lanes, right.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+// Fused multiply-add (`fmla.4s`): `accumulator + multiplicand * multiplier` with single rounding.
+public machine vfmaq_f32(
+    accumulator: @|reg|::Float32x4,
+    multiplicand: @|reg|::Float32x4,
+    multiplier: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vfmaddps output, multiplicand.lanes, multiplier.lanes, accumulator.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vsqrtq_f32(
+    source: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vsqrtps output, source.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vabsq_f32(
+    source: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vabsps output, source.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vnegq_f32(
+    source: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vnegps output, source.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vminnmq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vminps output, left.lanes, right.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vmaxnmq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vmaxps output, left.lanes, right.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vceqq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vcmpeqps output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vcltq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vcmpltps output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vcleq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Uint32x4 {
+    mutable output: [u32; 4];
+    asm { vcmpleps output, left.lanes, right.lanes }
+    |reg|::Uint32x4 { lanes: output }
+}
+
+public machine vcgtq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Uint32x4 {
+    vcltq_f32(right, left)
+}
+
+public machine vcgeq_f32(
+    left: @|reg|::Float32x4,
+    right: @|reg|::Float32x4
+) -> |reg|::Uint32x4 {
+    vcleq_f32(right, left)
+}
+
+public machine vcvtq_f32_s32(
+    source: @|reg|::Int32x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vcvtdq2ps output, source.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+public machine vcvtq_s32_f32(
+    source: @|reg|::Float32x4
+) -> |reg|::Int32x4 {
+    mutable output: [i32; 4];
+    asm { vcvttps2dq output, source.lanes }
+    |reg|::Int32x4 { lanes: output }
+}
+
+// Widen four IEEE-754 binary16 bit patterns to four binary32 lanes (`fcvtl.4s`).
+public machine vcvt_f32_f16(
+    source: @|reg|::Uint16x4
+) -> |reg|::Float32x4 {
+    mutable output: [f32; 4];
+    asm { vcvtph2ps output, source.lanes }
+    |reg|::Float32x4 { lanes: output }
+}
+
+// Narrow four binary32 lanes to four IEEE-754 binary16 bit patterns (`fcvtn.4h`).
+public machine vcvt_f16_f32(
+    source: @|reg|::Float32x4
+) -> |reg|::Uint16x4 {
+    mutable output: [u16; 4];
+    asm { vcvtps2ph output, source.lanes }
+    |reg|::Uint16x4 { lanes: output }
+}
+
+// --- IEEE-754 binary64 (`f64x2`) operations ---
+
+public machine vaddq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vaddpd output, left.lanes, right.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+public machine vsubq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vsubpd output, left.lanes, right.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+public machine vmulq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vmulpd output, left.lanes, right.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+public machine vdivq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vdivpd output, left.lanes, right.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+// Fused multiply-add (`fmla.2d`): `accumulator + multiplicand * multiplier` with single rounding.
+public machine vfmaq_f64(
+    accumulator: @|reg|::Float64x2,
+    multiplicand: @|reg|::Float64x2,
+    multiplier: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vfmaddpd output, multiplicand.lanes, multiplier.lanes, accumulator.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+public machine vsqrtq_f64(
+    source: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vsqrtpd output, source.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+public machine vabsq_f64(
+    source: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vabspd output, source.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+public machine vnegq_f64(
+    source: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vnegpd output, source.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+public machine vminnmq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vminpd output, left.lanes, right.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+public machine vmaxnmq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Float64x2 {
+    mutable output: [f64; 2];
+    asm { vmaxpd output, left.lanes, right.lanes }
+    |reg|::Float64x2 { lanes: output }
+}
+
+public machine vceqq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Uint64x2 {
+    mutable output: [u64; 2];
+    asm { vcmpeqpd output, left.lanes, right.lanes }
+    |reg|::Uint64x2 { lanes: output }
+}
+
+public machine vcltq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Uint64x2 {
+    mutable output: [u64; 2];
+    asm { vcmpltpd output, left.lanes, right.lanes }
+    |reg|::Uint64x2 { lanes: output }
+}
+
+public machine vcleq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Uint64x2 {
+    mutable output: [u64; 2];
+    asm { vcmplepd output, left.lanes, right.lanes }
+    |reg|::Uint64x2 { lanes: output }
+}
+
+public machine vcgtq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Uint64x2 {
+    vcltq_f64(right, left)
+}
+
+public machine vcgeq_f64(
+    left: @|reg|::Float64x2,
+    right: @|reg|::Float64x2
+) -> |reg|::Uint64x2 {
+    vcleq_f64(right, left)
+}

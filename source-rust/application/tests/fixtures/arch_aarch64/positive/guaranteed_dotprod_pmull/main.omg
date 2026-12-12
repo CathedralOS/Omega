@@ -1,0 +1,45 @@
+use {arch}/aarch64/aarch64.omg as reg;
+use {arch}/aarch64/dotprod.omg;
+use {arch}/aarch64/pmull.omg;
+
+machine main() {
+    let left: |reg|::Uint8x16 = |reg|::vdupq_n_u8(2u8);
+    let right: |reg|::Uint8x16 = |reg|::vdupq_n_u8(3u8);
+    _ = |dotprod|::vdotq_zero_u32(@left, @right);
+}
+
+trait GuaranteedTests {
+    machine check()
+        crashes? Trap;
+}
+
+machine guaranteed_dotprod_and_pmull()
+    satisfies GuaranteedTests::check
+    crashes? Trap
+{
+    let left_u8: |reg|::Uint8x16 = |reg|::vdupq_n_u8(2u8);
+    let right_u8: |reg|::Uint8x16 = |reg|::vdupq_n_u8(3u8);
+    let dot_result: |reg|::Uint32x4 = |dotprod|::vdotq_zero_u32(@left_u8, @right_u8);
+    let acc_result: |reg|::Uint32x4 = |dotprod|::vdotq_u32(@dot_result, @left_u8, @right_u8);
+
+    let left_u64: |reg|::Uint64x2 = |reg|::Uint64x2 { lanes: [3u64, 0u64] };
+    let right_u64: |reg|::Uint64x2 = |reg|::Uint64x2 { lanes: [5u64, 0u64] };
+    let left_bytes: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_u64(@left_u64);
+    let right_bytes: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_u64(@right_u64);
+    let folded: |reg|::Uint8x16 = |pmull|::vmull_p64_fold(@left_bytes, @right_bytes);
+    let folded_u64: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_u8(@folded);
+
+    transition dot_result.lanes[0] == 24u32 && acc_result.lanes[3] == 48u32 && folded_u64.lanes[0] == 15u64 {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

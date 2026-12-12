@@ -1,0 +1,10 @@
+use {arch}/aarch64/aarch64.omg as reg;
+use {arch}/aarch64/dotprod.omg;
+
+// Negative twin: calls `|dotprod|::vdotq_zero_u32` under Runtime policy without
+// proving `|aarch64|::cpu_supports(|aarch64|::Feature::DotProd)`.
+machine main() {
+    let left: |reg|::Uint8x16 = |reg|::vdupq_n_u8(2u8);
+    let right: |reg|::Uint8x16 = |reg|::vdupq_n_u8(3u8);
+    _ = |dotprod|::vdotq_zero_u32(@left, @right);
+}

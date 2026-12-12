@@ -1,0 +1,404 @@
+use {arch}/aarch64/aarch64.omg as reg;
+use {arch}/aarch64/dotprod.omg;
+use {arch}/aarch64/neon.omg;
+use {arch}/aarch64/pmull.omg;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+
+machine assert_equal_i32(
+    actual: i32,
+    expected: i32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+machine check_neon_memory_and_views()
+    crashes? Trap
+{
+    let raw_input: [u8; 20] = [
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8
+    ];
+    let loaded: |reg|::Uint8x16 = |reg|::vld1q_u8(@raw_input[..], 2u64);
+    let ones: |reg|::Uint8x16 = |reg|::vdupq_n_u8(1u8);
+    let incremented: |reg|::Uint8x16 = |neon|::vaddq_u8(@loaded, @ones);
+    mutable stored: [u8; 20] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    |reg|::vst1q_u8(@mutable stored[..], 1u64, @incremented);
+    assert_equal_u32(stored[1] as u32, 3u32);
+    assert_equal_u32(stored[16] as u32, 18u32);
+
+    // Lane split and join round-trip (`vget_low`/`vget_high`/`vcombine`).
+    let low_half: |reg|::Uint8x8 = |reg|::vget_low_u8(@incremented);
+    let high_half: |reg|::Uint8x8 = |reg|::vget_high_u8(@incremented);
+    let swapped: |reg|::Uint8x16 = |reg|::vcombine_u8(@high_half, @low_half);
+    assert_equal_u32(swapped.lanes[0] as u32, 11u32);
+    assert_equal_u32(swapped.lanes[8] as u32, 3u32);
+
+    // Multi-vector RGB24 structure load/store (`vld3q_u8`/`vst3q_u8`).
+    let rgb_input: [u8; 48] = [
+        10u8,
+        20u8,
+        30u8,
+        11u8,
+        21u8,
+        31u8,
+        12u8,
+        22u8,
+        32u8,
+        13u8,
+        23u8,
+        33u8,
+        14u8,
+        24u8,
+        34u8,
+        15u8,
+        25u8,
+        35u8,
+        16u8,
+        26u8,
+        36u8,
+        17u8,
+        27u8,
+        37u8,
+        18u8,
+        28u8,
+        38u8,
+        19u8,
+        29u8,
+        39u8,
+        20u8,
+        30u8,
+        40u8,
+        21u8,
+        31u8,
+        41u8,
+        22u8,
+        32u8,
+        42u8,
+        23u8,
+        33u8,
+        43u8,
+        24u8,
+        34u8,
+        44u8,
+        25u8,
+        35u8,
+        45u8
+    ];
+    let planes: |reg|::Uint8x16x3 = |reg|::vld3q_u8(@rgb_input[..], 0u64);
+    assert_equal_u32(planes.plane0.lanes[0] as u32, 10u32);
+    assert_equal_u32(planes.plane1.lanes[0] as u32, 20u32);
+    assert_equal_u32(planes.plane2.lanes[15] as u32, 45u32);
+    mutable rgb_output: [u8; 48] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    |reg|::vst3q_u8(@mutable rgb_output[..], 0u64, @planes);
+    assert_equal_u32(rgb_output[0] as u32, 10u32);
+    assert_equal_u32(rgb_output[47] as u32, 45u32);
+}
+
+machine check_neon_integer_and_float()
+    crashes? Trap
+{
+    // Table lookup (`vqtbl1q_u8`) and byte extract (`vextq_u8`).
+    let table: |reg|::Uint8x16 = |reg|::Uint8x16 {
+        lanes: [
+            10u8,
+            20u8,
+            30u8,
+            40u8,
+            50u8,
+            60u8,
+            70u8,
+            80u8,
+            90u8,
+            100u8,
+            110u8,
+            120u8,
+            130u8,
+            140u8,
+            150u8,
+            160u8
+        ]
+    };
+    let indices: |reg|::Uint8x16 = |reg|::Uint8x16 {
+        lanes: [
+            3u8,
+            2u8,
+            1u8,
+            0u8,
+            128u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            15u8
+        ]
+    };
+    let looked_up: |reg|::Uint8x16 = |neon|::vqtbl1q_u8(@table, @indices);
+    assert_equal_u32(looked_up.lanes[0] as u32, 40u32);
+    assert_equal_u32(looked_up.lanes[4] as u32, 0u32);
+    assert_equal_u32(looked_up.lanes[15] as u32, 160u32);
+
+    let extracted: |reg|::Uint8x16 = |neon|::vextq_u8::<2u64>(@table, @indices);
+    assert_equal_u32(extracted.lanes[0] as u32, 30u32);
+    assert_equal_u32(extracted.lanes[14] as u32, 3u32);
+
+    // 32-bit integer arithmetic, rounding shift, and horizontal reductions.
+    let left_i32: |reg|::Int32x4 = |reg|::Int32x4 { lanes: [10i32, -20i32, 30i32, 40i32] };
+    let right_i32: |reg|::Int32x4 = |reg|::Int32x4 { lanes: [1i32, 2i32, 3i32, 4i32] };
+    let sum_i32: |reg|::Int32x4 = |neon|::vaddq_s32(@left_i32, @right_i32);
+    assert_equal_i32(|neon|::vaddvq_s32(@sum_i32), 70i32);
+    assert_equal_i32(|neon|::vminvq_s32(@sum_i32), -18i32);
+    assert_equal_i32(|neon|::vmaxvq_s32(@sum_i32), 44i32);
+
+    let rounded: |reg|::Int32x4 = |neon|::vrshrq_n_s32::<1u64>(@right_i32);
+    assert_equal_i32(rounded.lanes[0], 1i32);
+    assert_equal_i32(rounded.lanes[1], 1i32);
+    assert_equal_i32(rounded.lanes[2], 2i32);
+    assert_equal_i32(rounded.lanes[3], 2i32);
+
+    // Floating-point FMA, reinterpret round-trip, horizontal sum, and FP16 conversion.
+    let accumulator_f32: |reg|::Float32x4 = |reg|::vdupq_n_f32(1.0f32);
+    let multiplicand_f32: |reg|::Float32x4 = |reg|::Float32x4 { lanes: [1.0f32, 2.0f32, 3.0f32, 4.0f32] };
+    let multiplier_f32: |reg|::Float32x4 = |reg|::vdupq_n_f32(2.0f32);
+    let fused_f32: |reg|::Float32x4 = |neon|::vfmaq_f32(@accumulator_f32, @multiplicand_f32, @multiplier_f32);
+    assert_true(|neon|::vaddvq_f32(@fused_f32) == 24.0f32);
+
+    let raw_bits: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_f32(@fused_f32);
+    let roundtrip_f32: |reg|::Float32x4 = |reg|::vreinterpretq_f32_u32(@raw_bits);
+    let half_bits: |reg|::Uint16x4 = |neon|::vcvt_f16_f32(@roundtrip_f32);
+    let widened_f32: |reg|::Float32x4 = |neon|::vcvt_f32_f16(@half_bits);
+    assert_true(widened_f32.lanes[0] == 3.0f32);
+    assert_true(widened_f32.lanes[3] == 9.0f32);
+}
+
+machine check_dotprod()
+    crashes? Trap
+{
+    transition |arm|::cpu_supports(|arm|::Feature::DotProd) {
+        true -> run(),
+        false -> skip()
+    }
+
+    machine run()
+        requires |arm|::cpu_supports(|arm|::Feature::DotProd)
+        crashes? Trap
+    {
+        let left_u8: |reg|::Uint8x16 = |reg|::vdupq_n_u8(2u8);
+        let right_u8: |reg|::Uint8x16 = |reg|::vdupq_n_u8(3u8);
+        let zero_dot: |reg|::Uint32x4 = |dotprod|::vdotq_zero_u32(@left_u8, @right_u8);
+        // Each 32-bit lane sums four 2*3 products = 24.
+        assert_equal_u32(zero_dot.lanes[0], 24u32);
+        assert_equal_u32(zero_dot.lanes[3], 24u32);
+
+        let accumulated: |reg|::Uint32x4 = |dotprod|::vdotq_u32(@zero_dot, @left_u8, @right_u8);
+        assert_equal_u32(accumulated.lanes[0], 48u32);
+
+        let left_s8: |reg|::Int8x16 = |reg|::vdupq_n_s8(-2i8);
+        let right_s8: |reg|::Int8x16 = |reg|::vdupq_n_s8(3i8);
+        let acc_s32: |reg|::Int32x4 = |reg|::vdupq_n_s32(10i32);
+        let signed_dot: |reg|::Int32x4 = |dotprod|::vdotq_s32(@acc_s32, @left_s8, @right_s8);
+        // 10 + 4 * (-2 * 3) = -14.
+        assert_equal_i32(signed_dot.lanes[0], -14i32);
+    }
+
+    machine skip() {
+    }
+}
+
+machine check_pmull()
+    crashes? Trap
+{
+    transition |arm|::cpu_supports(|arm|::Feature::Pmull) {
+        true -> run(),
+        false -> skip()
+    }
+
+    machine run()
+        requires |arm|::cpu_supports(|arm|::Feature::Pmull)
+        crashes? Trap
+    {
+        let left_u64: |reg|::Uint64x2 = |reg|::Uint64x2 { lanes: [3u64, 0u64] };
+        let right_u64: |reg|::Uint64x2 = |reg|::Uint64x2 { lanes: [5u64, 0u64] };
+        let left_bytes: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_u64(@left_u64);
+        let right_bytes: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_u64(@right_u64);
+        let folded: |reg|::Uint8x16 = |pmull|::vmull_p64_fold(@left_bytes, @right_bytes);
+        let lanes: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_u8(@folded);
+        // 0b11 * 0b101 in GF(2)[x] = 0b1111 = 15.
+        assert_true(lanes.lanes[0] == 15u64);
+    }
+
+    machine skip() {
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    check_neon_memory_and_views();
+    check_neon_integer_and_float();
+    check_dotprod();
+    check_pmull();
+}
+
+trait ArchAarch64SimdTests {
+    machine check()
+        crashes? Trap;
+}
+
+machine layer1_aarch64_simd_dispatch()
+    satisfies ArchAarch64SimdTests::check
+    crashes? Trap
+{
+    check_neon_memory_and_views();
+    check_neon_integer_and_float();
+    check_dotprod();
+    check_pmull();
+}

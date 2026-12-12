@@ -435,3 +435,261 @@ fn arch_x86_64_simd_wrappers_agree_between_psi_and_native() {
         );
     }
 }
+
+#[test]
+fn arch_aarch64_missing_feature_precondition_is_refused_at_compile_time() {
+    let build =
+        include_str!("../../fixtures/arch_aarch64/negative/missing_feature_guard/build.omg");
+    let dotprod_zero_main =
+        include_str!("../../fixtures/arch_aarch64/negative/missing_feature_guard/main.omg");
+    let dotprod_acc_main = r#"use {arch}/aarch64/aarch64.omg as reg;
+use {arch}/aarch64/dotprod.omg;
+
+machine main() {
+    let accumulator: |reg|::Uint32x4 = |reg|::vdupq_n_u32(1u32);
+    let left: |reg|::Uint8x16 = |reg|::vdupq_n_u8(2u8);
+    let right: |reg|::Uint8x16 = |reg|::vdupq_n_u8(3u8);
+    _ = |dotprod|::vdotq_u32(@accumulator, @left, @right);
+}
+"#;
+    let dotprod_signed_main = r#"use {arch}/aarch64/aarch64.omg as reg;
+use {arch}/aarch64/dotprod.omg;
+
+machine main() {
+    let accumulator: |reg|::Int32x4 = |reg|::vdupq_n_s32(1i32);
+    let left: |reg|::Int8x16 = |reg|::vdupq_n_s8(-2i8);
+    let right: |reg|::Int8x16 = |reg|::vdupq_n_s8(3i8);
+    _ = |dotprod|::vdotq_s32(@accumulator, @left, @right);
+}
+"#;
+    let pmull_main = r#"use {arch}/aarch64/aarch64.omg as reg;
+use {arch}/aarch64/pmull.omg;
+
+machine main() {
+    let left: |reg|::Uint8x16 = |reg|::vdupq_n_u8(3u8);
+    let right: |reg|::Uint8x16 = |reg|::vdupq_n_u8(5u8);
+    _ = |pmull|::vmull_p64_fold(@left, @right);
+}
+"#;
+    for target in ["linux_arm64", "windows_arm64"] {
+        for (case_name, source) in [
+            ("arch-aarch64-missing-dotprod-zero", dotprod_zero_main),
+            ("arch-aarch64-missing-dotprod-u32", dotprod_acc_main),
+            ("arch-aarch64-missing-dotprod-s32", dotprod_signed_main),
+            ("arch-aarch64-missing-pmull", pmull_main),
+        ] {
+            let (compiled, report) = project::check(
+                &format!("{case_name}-{target}"),
+                &[("main.omg", source), ("build.omg", build)],
+                &["--check", "--target", target, "build.omg"],
+            );
+            assert!(
+                !compiled,
+                "{case_name} on {target} should be refused without CPU feature precondition: {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn arch_aarch64_simd_dispatch_and_guaranteed_policy_check() {
+    let dispatch_build =
+        include_str!("../../fixtures/arch_aarch64/positive/simd_dispatch/build.omg");
+    let dispatch_main = include_str!("../../fixtures/arch_aarch64/positive/simd_dispatch/main.omg");
+    let guaranteed_build =
+        include_str!("../../fixtures/arch_aarch64/positive/guaranteed_dotprod_pmull/build.omg");
+    let guaranteed_main =
+        include_str!("../../fixtures/arch_aarch64/positive/guaranteed_dotprod_pmull/main.omg");
+
+    for target in ["linux_arm64", "macos_arm64", "windows_arm64"] {
+        let dispatch_scratch = project::stage(
+            &format!("arch-aarch64-dispatch-{target}"),
+            &[("main.omg", dispatch_main), ("build.omg", dispatch_build)],
+        );
+        if target == "macos_arm64" {
+            let dispatch_psi = project::omega(
+                dispatch_scratch.path(),
+                &["run", "--tests", "--target", target, "build.omg"],
+            );
+            let dispatch_psi_report = format!(
+                "{}{}",
+                String::from_utf8_lossy(&dispatch_psi.stdout),
+                String::from_utf8_lossy(&dispatch_psi.stderr)
+            );
+            assert!(
+                dispatch_psi.status.success(),
+                "{target} dispatch Psi tests failed: {dispatch_psi_report}"
+            );
+        } else {
+            let (dispatch_ok, dispatch_report) = project::check(
+                &format!("arch-aarch64-dispatch-check-{target}"),
+                &[("main.omg", dispatch_main), ("build.omg", dispatch_build)],
+                &["--check", "--target", target, "build.omg"],
+            );
+            assert!(
+                dispatch_ok,
+                "{target} dispatch check failed: {dispatch_report}"
+            );
+        }
+
+        let dispatch_build_output = project::omega(
+            dispatch_scratch.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                "out",
+                "build.omg",
+            ],
+        );
+        let dispatch_build_report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&dispatch_build_output.stdout),
+            String::from_utf8_lossy(&dispatch_build_output.stderr)
+        );
+        assert!(
+            dispatch_build_output.status.success(),
+            "{target} dispatch cross-build failed: {dispatch_build_report}"
+        );
+
+        let guaranteed_scratch = project::stage(
+            &format!("arch-aarch64-guaranteed-{target}"),
+            &[
+                ("main.omg", guaranteed_main),
+                ("build.omg", guaranteed_build),
+            ],
+        );
+        let guaranteed_psi = project::omega(
+            guaranteed_scratch.path(),
+            &["run", "--tests", "--target", target, "build.omg"],
+        );
+        let guaranteed_psi_report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&guaranteed_psi.stdout),
+            String::from_utf8_lossy(&guaranteed_psi.stderr)
+        );
+        assert!(
+            guaranteed_psi.status.success(),
+            "{target} guaranteed Psi tests failed: {guaranteed_psi_report}"
+        );
+
+        let guaranteed_build_output = project::omega(
+            guaranteed_scratch.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                "out",
+                "build.omg",
+            ],
+        );
+        let guaranteed_build_report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&guaranteed_build_output.stdout),
+            String::from_utf8_lossy(&guaranteed_build_output.stderr)
+        );
+        assert!(
+            guaranteed_build_output.status.success(),
+            "{target} guaranteed cross-build failed: {guaranteed_build_report}"
+        );
+    }
+}
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
+    target_arch = "aarch64"
+))]
+#[test]
+fn arch_aarch64_simd_wrappers_agree_between_psi_and_native() {
+    let host_target = if cfg!(target_os = "macos") {
+        "macos_arm64"
+    } else if cfg!(target_os = "windows") {
+        "windows_arm64"
+    } else {
+        "linux_arm64"
+    };
+
+    let dispatch_scratch = project::stage(
+        "arch-aarch64-simd-dispatch",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/arch_aarch64/positive/simd_dispatch/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/arch_aarch64/positive/simd_dispatch/main.omg"),
+            ),
+        ],
+    );
+    let dispatch_output = project::omega(
+        dispatch_scratch.path(),
+        &[
+            "build",
+            "--compare-tests",
+            "--target",
+            host_target,
+            "build.omg",
+        ],
+    );
+    let dispatch_report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&dispatch_output.stdout),
+        String::from_utf8_lossy(&dispatch_output.stderr)
+    );
+    assert!(dispatch_output.status.success(), "{dispatch_report}");
+    assert!(
+        dispatch_report.lines().any(|line| {
+            line.contains("test `layer1_aarch64_simd_dispatch`")
+                && line.contains("passed on Psi interpreter, native")
+                && line.contains("native/Psi comparison agrees")
+        }),
+        "{dispatch_report}"
+    );
+
+    if cfg!(target_os = "macos") {
+        let guaranteed_scratch = project::stage(
+            "arch-aarch64-guaranteed-dotprod-pmull",
+            &[
+                (
+                    "build.omg",
+                    include_str!(
+                        "../../fixtures/arch_aarch64/positive/guaranteed_dotprod_pmull/build.omg"
+                    ),
+                ),
+                (
+                    "main.omg",
+                    include_str!(
+                        "../../fixtures/arch_aarch64/positive/guaranteed_dotprod_pmull/main.omg"
+                    ),
+                ),
+            ],
+        );
+        let guaranteed_output = project::omega(
+            guaranteed_scratch.path(),
+            &[
+                "build",
+                "--compare-tests",
+                "--target",
+                host_target,
+                "build.omg",
+            ],
+        );
+        let guaranteed_report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&guaranteed_output.stdout),
+            String::from_utf8_lossy(&guaranteed_output.stderr)
+        );
+        assert!(guaranteed_output.status.success(), "{guaranteed_report}");
+        assert!(
+            guaranteed_report.lines().any(|line| {
+                line.contains("test `guaranteed_dotprod_and_pmull`")
+                    && line.contains("passed on Psi interpreter, native")
+                    && line.contains("native/Psi comparison agrees")
+            }),
+            "{guaranteed_report}"
+        );
+    }
+}
