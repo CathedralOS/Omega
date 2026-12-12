@@ -34,11 +34,20 @@ pub(crate) struct PeHeaderInput {
     pub(crate) exception_directory_size: usize,
 }
 
+const DOS_HEADER: [u8; DOS_HEADER_SIZE] = {
+    let mut header = [0u8; DOS_HEADER_SIZE];
+    header[0] = b'M';
+    header[1] = b'Z';
+    let lfanew = (DOS_HEADER_SIZE as u32).to_le_bytes();
+    header[0x3c] = lfanew[0];
+    header[0x3d] = lfanew[1];
+    header[0x3e] = lfanew[2];
+    header[0x3f] = lfanew[3];
+    header
+};
+
 pub(crate) fn write_dos_header(bytes: &mut Vec<u8>) {
-    bytes.extend(*b"MZ");
-    bytes.resize(0x3c, 0);
-    write_u32(bytes, DOS_HEADER_SIZE as u32);
-    bytes.resize(DOS_HEADER_SIZE, 0);
+    bytes.extend_from_slice(&DOS_HEADER);
 }
 
 pub(crate) fn write_pe_headers(bytes: &mut Vec<u8>, input: PeHeaderInput) {
