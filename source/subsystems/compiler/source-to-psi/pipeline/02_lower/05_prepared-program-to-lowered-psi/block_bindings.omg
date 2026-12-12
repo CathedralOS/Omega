@@ -1,0 +1,236 @@
+use {omega_source}/lexer.omg as lex;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
+use representations/mono.omg;
+use representations/mono_core.omg as mcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+
+// A block may have to lower a nested match before the name is in scope.
+// Resolve its declaration once and leave the expression to the enclosing
+// cursor. An empty initializer denotes a zero-initialized local.
+public data Local [copy] {
+    name: u64;
+    length: u64;
+    mutable_flag: u8;
+    type_info: |lcor|::ParamTypeInfo;
+    extent: u64;
+    initializer: u64;
+    terminator: u64;
+}
+
+public machine prepare(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ts: @|lex|::TokenStream,
+    start: u64,
+    base: u64,
+    ir: @|psi|::TerminalMachine
+) -> Local
+    requires start < 4084
+    terminates?
+{
+    let name: u64 = |lcor|::tok_abs_start(ts, start + 1, base);
+    let length: u64 = |lcor|::tok_len(ts, start + 1);
+    let first: u64 = start + 3;
+    let stop: u64 = type_end(ts, first, 0);
+    transition stop > first && stop < 4094 && |lcor|::local_name_token(|lcor|::tok_kind(ts, start + 1)) && |lcor|::tok_kind(ts, start + 2) == |lex|::TOK_COLON
+            && |lcor|::lookup_place(src, ir, name, length) == 0 {
+        true -> {
+            let begin: u64 = |lcor|::tok_abs_start(ts, first, base);
+            let last: u64 = |lcor|::tok_abs_start(ts, stop - 1, base);
+            let width: u64 = |lcor|::tok_len(ts, stop - 1);
+            transition begin <= last && last <= src.length && width > 0 && width <= src.length - last {
+                true -> {
+                    let size: u64 = last + width - begin;
+                    let subst: |mcor|::TypeSubst = mono.cur_subst;
+                    let depth: u64 = mono.cur_depth;
+                    let init: u64 = match |lcor|::tok_kind(ts, stop) == |lex|::TOK_EQ {
+                        true -> stop + 1,
+                        _ -> 0
+                    };
+                    mutable local: Local = Local {
+                        name: name,
+                        length: length,
+                        mutable_flag: match |lcor|::tok_kind(ts, start) == |lex|::TOK_MUTABLE {
+                            true -> 1,
+                            _ -> 0
+                        },
+                        initializer: init,
+                        terminator: stop,
+                        ..
+                    };
+                    transition |lcor|::tok_kind(ts, first) == |lex|::TOK_LBRACKET || (init != 0 && |lcor|::tok_kind(ts, init) == |lex|::TOK_LBRACKET) {
+                        true -> {
+                            let array: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, begin, size, @subst, depth);
+                            transition array.ok && array.type_id == |psi|::TY_ARRAY && array.elem_type != |psi|::TY_NONE && array.array_len <= 16777216 {
+                                true -> {
+                                    local.type_info = |lcor|::ParamTypeInfo {
+                                        type_id: array.type_id,
+                                        elem_type: array.elem_type,
+                                        is_mut: 0
+                                    };
+                                    local.extent = array.array_len;
+                                    local
+                                },
+                                _ -> Local { name: name, .. }
+                            }
+                        },
+                        _ -> {
+                            local.type_info = |lcor|::resolve_type_subst(src, prog, mono, begin, size, @subst, depth);
+                            local
+                        }
+                    }
+                },
+                _ -> Local { name: name, .. }
+            }
+        },
+        _ -> Local { name: name, .. }
+    }
+
+    machine type_end(
+        ts: @|lex|::TokenStream,
+        i: u64,
+        depth: u64
+    ) -> u64
+        terminates?
+    {
+        let k: u16 = |lcor|::tok_kind(ts, i);
+        transition {
+            depth == 0 && (k == |lex|::TOK_EQ || k == |lex|::TOK_SEMI) -> i,
+            (k == |lex|::TOK_LT || k == |lex|::TOK_LBRACKET) && depth < 16 && i < 4094 -> type_end(ts, i + 1, depth + 1),
+            (k == |lex|::TOK_GT || k == |lex|::TOK_RBRACKET) && depth > 0 && i < 4094 -> type_end(ts, i + 1, depth - 1),
+            k == |lex|::TOK_SHR && depth >= 2 && i < 4094 -> type_end(ts, i + 1, depth - 2),
+            k != |lex|::TOK_EOF && i <= ts.count && i < 4094 -> type_end(ts, i + 1, depth),
+            _ -> 0
+        }
+    }
+}
+
+public machine store(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    local: Local,
+    rhs: |lcor|::ExprResult,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    let pti: |lcor|::ParamTypeInfo = local.type_info;
+    let n_pos: u64 = local.name;
+    let n_len: u64 = local.length;
+    let mut_flag: u8 = local.mutable_flag;
+    let ok_semi: bool = rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI;
+    let dom_ok: bool = local.initializer == 0 || !ok_semi || |lcor|::arg_domain_matches(prog, rhs, pti.type_id, pti.elem_type, ir);
+    match ok_semi && !dom_ok {
+        true -> {
+            _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos);
+        },
+        _ -> {}
+    };
+    let ck: u8 = |lcor|::type_copy_kind(prog, pti.type_id);
+    let bty_l: u16 = |psi|::strip_domains(prog, pti.type_id);
+    let access: u8 = match |psi|::is_reference_descriptor(bty_l) {
+        true -> pti.is_mut,
+        _ -> mut_flag
+    };
+    let fc_l: u64 = match {
+        bty_l == |psi|::TY_ARRAY -> local.extent,
+        |psi|::is_data_type(bty_l) -> |llfp|::count_data_leaves(src, prog, |psi|::data_decl_id(bty_l)),
+        _ -> 1
+    };
+    let pid: u64 = match ok_semi && dom_ok {
+        true ->
+            |llfp|::push_named_place_typed(
+                src,
+                prog,
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: access,
+                    copy_kind: ck,
+                    lifetime_origin: 0,
+                    type_id: pti.type_id,
+                    elem_type: pti.elem_type,
+                    name_start: n_pos,
+                    name_len: n_len,
+                    byte_offset: 0,
+                    check_slot: 0,
+                    field_count: fc_l
+                },
+                n_pos
+            ),
+        _ -> 0
+    };
+    |psi|::record_descriptor_binding(ir, pid, mut_flag);
+    let ok: bool = pid > 0 && |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_STORE,
+            type_id: pti.type_id,
+            dst: pid,
+            arg0: rhs.val_id,
+            arg1: 0,
+            imm: 0,
+            src_tok: n_pos
+        },
+        n_pos
+    ) > 0;
+
+    transition ok && rhs.next_tok < |lex|::TOK_LAST {
+        true -> (rhs.next_tok + 1),
+        _ -> 0
+    }
+}
+
+public machine string_array(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    str_i: u64,
+    next_i: u64,
+    n_pos: u64,
+    n_len: u64,
+    mut_flag: u8,
+    arr_len: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    requires arr_len <= 2048
+    terminates?
+{
+    let s_pos: u64 = |lcor|::tok_abs_start(ts, str_i, base);
+    let s_len: u64 = |lcor|::tok_len(ts, str_i);
+    mutable dec: |lcor|::DecodedBytes;
+    let dec_ok: bool = |llfp|::decode_string_lit(src, s_pos, s_len, @mutable dec);
+    let pid: u64 = match dec_ok && dec.len == arr_len {
+        true ->
+            |lcor|::push_named_place_sized(
+                src,
+                ir,
+                |psi|::Place {
+                    kind: |psi|::PLACE_LOCAL,
+                    mutable_flag: mut_flag,
+                    copy_kind: |arena|::COPY_AFFINE,
+                    lifetime_origin: 0,
+                    type_id: |psi|::TY_ARRAY,
+                    elem_type: |psi|::TY_U8,
+                    name_start: n_pos,
+                    name_len: n_len,
+                    byte_offset: 0,
+                    check_slot: 0,
+                    field_count: arr_len
+                },
+                arr_len,
+                1,
+                n_pos
+            ),
+        _ -> 0
+    };
+    transition pid > 0 && |lcor|::emit_decoded_bytes(@dec, pid, n_pos, ir) {
+        true -> next_i,
+        _ -> |lcor|::fail_zero_d(ir, 186, n_pos)
+    }
+}

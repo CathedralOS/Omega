@@ -2202,6 +2202,28 @@ machine lower_numeric_policy_before_arm_list(
     require_true(!lower_plain(@mixed[..], prog, mono, mixed_id, ts, ir) && !ir.ok);
 }
 
+machine lower_block_bindings(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    let transition_array: @[u8] = "machine f(n:u64) -> u8 { transition n { 2 -> { let text: [u8; 2] = \"as\"; text[0] }, 3 -> { let text: [u8; 3] = \"let\"; text[1] }, _ -> 0u8 } }";
+    require_true(accepts_last_machine(transition_array, ts, prog, mono, ir));
+    let inner: @[u8] = "machine f(b:bool) -> u8 { match b { true -> { let text: [u8; 2] = \"if\"; text[1] }, _ -> 0u8 } }";
+    require_true(accepts_last_machine(inner, ts, prog, mono, ir));
+    let typed: @[u8] = "machine f(b:bool) -> u64 { transition b { true -> { let result: u64 = match b { true -> 7u64, _ -> 1u64 }; result }, _ -> 0u64 } }";
+    require_true(accepts_last_machine(typed, ts, prog, mono, ir));
+    let outside: @[u8] = "machine f(b:bool) -> u8 { transition b { true -> { let text: [u8; 2] = \"if\"; text[1] }, _ -> text[0] } }";
+    require_true(!accepts_last_machine(outside, ts, prog, mono, ir));
+    let wrong_length: @[u8] = "machine f(b:bool) -> u8 { transition b { true -> { let text: [u8; 3] = \"if\"; text[1] }, _ -> 0u8 } }";
+    require_true(!accepts_last_machine(wrong_length, ts, prog, mono, ir));
+}
+
 machine lower_embedded_match_expressions(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
