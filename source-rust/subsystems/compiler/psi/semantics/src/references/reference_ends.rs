@@ -1491,6 +1491,7 @@ fn machine_candidates(
     let mut overflow_dead: Vec<(DescriptorPosition, DescriptorLocation)> = Vec::new();
     let mut live: PositionMap<Vec<DescriptorLocation>> = PositionMap::new(positions.len());
     let mut lifetimes = Vec::new();
+    let mut shared_windows = Vec::new();
     let mut compact_lifetimes: Vec<CompactLifetime> = Vec::new();
     struct SymmetryLifetime<'t> {
         rep: CompactLifetime,
@@ -1769,6 +1770,17 @@ fn machine_candidates(
                             &mut live,
                         )
                         .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
+                        if cutoff.is_acyclic()
+                            && source.access == StructuralAccess::SharedBorrow
+                            && matches!(
+                                operation.kind,
+                                OperationKind::ByteSequenceSubslice { .. }
+                                    | OperationKind::ElementViewSubslice { .. }
+                            )
+                            && let [input] = parents.as_slice()
+                        {
+                            shared_windows.push((birth, input.clone(), lifetimes.len()));
+                        }
                         for parent in parents {
                             push_retained_input(
                                 &mut retained_inputs,
@@ -1818,6 +1830,28 @@ fn machine_candidates(
     if !retained_inputs.is_empty() {
         if !retained_inputs.is_sorted_by_key(|(at, _)| *at) {
             retained_inputs.sort_unstable_by_key(|(at, _)| *at);
+        }
+        let mut windows_at = Vec::new();
+        if shared_windows.len() > 1 {
+            for (birth, input, index) in &shared_windows {
+                let loan = &lifetimes[*index];
+                for (&at, names) in &loan.authorized {
+                    for name in names {
+                        let direct = dependencies.get(at, &predecessors).map_or(0, Vec::len);
+                        windows_at.push((
+                            at,
+                            name,
+                            direct,
+                            SharedWindow {
+                                birth: *birth,
+                                input,
+                                loan,
+                            },
+                        ));
+                    }
+                }
+            }
+            windows_at.sort_unstable_by_key(|(at, name, ..)| (*at, *name));
         }
         let materialize_compact =
             |compact: &CompactLifetime| -> (FlatLocationMap, Option<FlatLocationMap>) {
@@ -2009,6 +2043,41 @@ fn machine_candidates(
                     }
                 }
             }
+        }
+        for windows in windows_at.chunk_by(|a, b| a.0 == b.0) {
+            if windows.len() < 2 {
+                continue;
+            }
+            let (at, _, direct, _) = windows[0];
+            // An outer window also authorizes its descendants. Only use a
+            // home when there is one innermost window, reached through
+            // must-authorized inputs of every other window at that home.
+            let innermost = |name: &DescriptorLocation| {
+                let i = windows.partition_point(|(_, home, ..)| *home < name);
+                let end = i + windows[i..].partition_point(|(_, home, ..)| *home == name);
+                let owners = &windows[i..end];
+                owners.iter().map(|entry| &entry.3).find(|candidate| {
+                    owners.iter().all(|(_, _, _, other)| {
+                        other.birth == candidate.birth
+                            || other
+                                .loan
+                                .authorized
+                                .get(&candidate.birth)
+                                .is_some_and(|names| names.contains(candidate.input))
+                    })
+                })
+            };
+            let edges = dependencies.entry_mut(at, &predecessors);
+            let mut index = 0;
+            edges.retain(|(child, parent)| {
+                index += 1;
+                index <= direct
+                    || !matches!(
+                        (innermost(child), innermost(parent)),
+                        (Some(left), Some(right)) if left.birth != right.birth
+                            && !left.supplies(right) && !right.supplies(left)
+                    )
+            });
         }
     }
     let mut deferred_live_retained = Vec::new();
@@ -2672,6 +2741,29 @@ fn add_dependencies(
         );
     }
     Ok(parents)
+}
+
+// Shared windows propagate the backing loan's authority to their own
+// descriptors. When that loan is used to discover *indirect* parent homes,
+// two windows can consequently appear to back each other. Only discount
+// such a home if neither window could have supplied the other's input.
+// Keep direct dependencies, may-only homes and recurrent definitions intact.
+struct SharedWindow<'a> {
+    birth: DescriptorPosition,
+    input: &'a DescriptorLocation,
+    loan: &'a crate::descriptor_lifetimes::DescriptorLifetime,
+}
+
+impl SharedWindow<'_> {
+    fn supplies(&self, other: &Self) -> bool {
+        [&self.loan.authorized, &self.loan.surviving]
+            .iter()
+            .any(|homes| {
+                homes
+                    .get(&other.birth)
+                    .is_some_and(|names| names.contains(other.input))
+            })
+    }
 }
 
 fn record_parent_homes(

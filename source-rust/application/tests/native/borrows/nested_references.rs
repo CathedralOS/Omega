@@ -681,3 +681,66 @@ machine main() crashes? Trap {
         valid.assert_native_returns();
     }
 }
+
+#[test]
+fn sibling_windows_of_a_returned_view_release_independently() {
+    let body = r#"
+machine trim(text: @[u8]) -> @[u8] { @text[0..text.length] }
+
+machine parse(raw: @[u8], colon: u64) -> bool {
+    let text: @[u8] = trim(raw);
+    transition colon > 0 && colon < text.length {
+        true -> typed(ARGUMENTS),
+        false -> typed("", text)
+    }
+}
+
+machine typed(name: @[u8], value: @[u8]) -> bool {
+    name.length == 1 && value.length == 1 && name[0] == 65 && value[0] == 66
+}
+
+machine main() crashes? Trap {
+    transition parse("A:B", 1) { true -> {}, false -> { crash Trap; } }
+}
+"#;
+    for arguments in [
+        "@text[0..colon], @text[(colon + 1)..text.length]",
+        "trim(@text[0..colon]), trim(@text[(colon + 1)..text.length])",
+    ] {
+        let program = Program::new(&body.replace("ARGUMENTS", arguments), &[]);
+        program.assert_psi_returns();
+        program.assert_native_returns();
+    }
+
+    let nested = r#"
+machine trim(text: @[u8]) -> @[u8] { @text[0..text.length] }
+
+machine typed(name: @[u8], value: @[u8]) -> bool {
+    name.length == 1 && value.length == 1 && name[0] == 65 && value[0] == 66
+}
+
+machine main() crashes? Trap {
+    mutable values: [u8; 3] = [65, 58, 66];
+    let text: @[u8] = trim(@values[0..3]);
+    transition text.length == 3 {
+        true -> {
+            let left: @[u8] = @text[0..1];
+            let right: @[u8] = @text[2..3];
+            WRITE
+            transition typed(left, right) { true -> {}, false -> { crash Trap; } }
+        },
+        false -> { crash Trap; }
+    }
+}
+"#;
+    let valid = Program::new(&nested.replace("WRITE", ""), &[]);
+    valid.assert_psi_returns();
+    valid.assert_native_returns();
+
+    let refused = Program::new(&nested.replace("WRITE", "values[0] = 90;"), &[]).check();
+    let diagnostic = super::report(&refused);
+    assert!(
+        !refused.status.success() && diagnostic.contains("conflicting loans"),
+        "{diagnostic}"
+    );
+}
