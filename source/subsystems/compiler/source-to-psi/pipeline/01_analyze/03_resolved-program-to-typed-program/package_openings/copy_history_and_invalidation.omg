@@ -51,15 +51,17 @@ machine join_already_visited(
     right_place: u32,
     scan_index: u64
 ) -> bool
-    terminates?
+    requires scan_index <= visited_count
+    requires visited_count <= visited.length
+    terminates by visited_count - scan_index
 {
-    transition scan_index >= visited_count || scan_index >= visited.length {
+    transition scan_index >= visited_count {
         true -> false,
         false -> {
             let row: VisitedJoinRow = visited[scan_index];
             match row.join_point == join_point && row.left_place == left_place && row.right_place == right_place {
                 true -> true,
-                false -> join_already_visited(visited, visited_count, join_point, left_place, right_place, scan_index +% 1u64)
+                false -> join_already_visited(visited, visited_count, join_point, left_place, right_place, scan_index + 1u64)
             }
         }
     }
@@ -75,9 +77,7 @@ public machine copy_history_places_related(
     right_place: u32,
     work_stack: @mutable [HistoryWorkItem],
     visited_joins: @mutable [VisitedJoinRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     match left_place == right_place {
         true -> true,
         false ->
@@ -107,7 +107,8 @@ public machine copy_history_places_related(
         visited_count: u64,
         remaining_steps: u32
     ) -> bool
-        terminates?
+        requires visited_count <= visited_joins.length
+        terminates by remaining_steps
     {
         transition stack_depth == 0u64 {
             true -> true,
@@ -186,7 +187,7 @@ public machine copy_history_places_related(
                                                                             left_place: item.left_place,
                                                                             right_place: item.right_place
                                                                         };
-                                                                        visited_count +% 1u64
+                                                                        visited_count + 1u64
                                                                     }
                                                                 };
                                                                 work_stack[popped_depth] = HistoryWorkItem {
@@ -242,25 +243,28 @@ public machine opening_survives_invalidation(
 // Scan sorted named-opening rows for conflicting witness lists on the same owner.
 public machine has_conflicting_named_openings(
     sorted_rows: @[SortedNamedOpeningRow]
-) -> bool
-    terminates?
-{
-    scan_adjacent(sorted_rows, 1u64)
+) -> bool {
+    transition sorted_rows.length <= 1u64 {
+        true -> false,
+        false -> scan_adjacent(sorted_rows, 1u64)
+    }
 
     machine scan_adjacent(
         sorted_rows: @[SortedNamedOpeningRow],
         row_index: u64
     ) -> bool
-        terminates?
+        requires row_index >= 1u64
+        requires row_index <= sorted_rows.length
+        terminates by sorted_rows.length - row_index
     {
-        transition row_index == 0u64 || row_index >= sorted_rows.length {
+        transition row_index >= sorted_rows.length {
             true -> false,
             false -> {
                 let previous_row: SortedNamedOpeningRow = sorted_rows[row_index - 1u64];
                 let current_row: SortedNamedOpeningRow = sorted_rows[row_index];
                 match previous_row.owner_symbol == current_row.owner_symbol && previous_row.witness_signature_hash != current_row.witness_signature_hash {
                     true -> true,
-                    false -> scan_adjacent(sorted_rows, row_index +% 1u64)
+                    false -> scan_adjacent(sorted_rows, row_index + 1u64)
                 }
             }
         }

@@ -3,8 +3,7 @@ use items.omg as it;
 
 public trait Stage03ItemsAndAtomicsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_atomic_call_selection_ordering_lattice_and_publish()
     satisfies Stage03ItemsAndAtomicsTests::run
     crashes? Trap
-    terminates?
 {
     let args: [|ac|::AtomicArgRow; 9] = [
         |ac|::AtomicArgRow { expr_handle: 10u32, ordering_code: 1u8 },
@@ -252,7 +250,6 @@ public machine test_atomic_call_selection_ordering_lattice_and_publish()
 public machine test_domain_progress_profile_cleanup_type_alias_and_conformance_items()
     satisfies Stage03ItemsAndAtomicsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. ProgressProfile domain validation
     require_true(|it|::validate_progress_profile_domain(|it|::DomainHeaderRow {

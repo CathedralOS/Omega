@@ -300,9 +300,7 @@ public machine publish_atomic_call_selection(
     event_handle: u32,
     occurrences: @[u32],
     selections: @mutable [AtomicSelectionRow]
-) -> AtomicPublishOutcome
-    terminates?
-{
+) -> AtomicPublishOutcome {
     walk(operation, call_span, event_handle, occurrences, selections, 0u64, 0u32, 0u32)
 
     machine walk(
@@ -316,7 +314,7 @@ public machine publish_atomic_call_selection(
         attached: u32
     ) -> AtomicPublishOutcome
         requires pos <= occurrences.length
-        terminates?
+        terminates by occurrences.length - pos
     {
         transition pos < occurrences.length {
             true -> {

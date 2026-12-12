@@ -3,8 +3,7 @@ use projection_spine_and_fields.omg;
 
 public trait Stage03TypingQueriesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_call_target_parameter_owner_selection()
     satisfies Stage03TypingQueriesTests::run
     crashes? Trap
-    terminates?
 {
     let unindexed_trait_miss: |call_and_field_queries|::CallTargetLookupFlags = |call_and_field_queries|::CallTargetLookupFlags {
         target_valid: true,
@@ -82,7 +80,6 @@ public machine test_call_target_parameter_owner_selection()
 public machine test_byte_array_literal_landing_and_scoped_names()
     satisfies Stage03TypingQueriesTests::run
     crashes? Trap
-    terminates?
 {
     // Carrier 0: Constrained -> Carrier 1: FixedArray(width 4) -> Carrier 2: u8
     // Carrier 3: FixedArray(width 4) -> Carrier 4: Other (not u8)
@@ -148,7 +145,6 @@ public machine test_byte_array_literal_landing_and_scoped_names()
 public machine test_projection_spine_replay_through_deref_member_and_index()
     satisfies Stage03TypingQueriesTests::run
     crashes? Trap
-    terminates?
 {
     // Type 0: Reference -> Type 1: Record(field 500 -> Type 2)
     // Type 2: Collection -> Type 3: Leaf
@@ -225,7 +221,6 @@ public machine test_projection_spine_replay_through_deref_member_and_index()
 public machine test_unique_field_selection_and_owner_role_dispatch()
     satisfies Stage03TypingQueriesTests::run
     crashes? Trap
-    terminates?
 {
     mutable fields: [|projection_spine_and_fields|::ProjectionFieldRow; 2];
     fields[0u64] = |projection_spine_and_fields|::ProjectionFieldRow {

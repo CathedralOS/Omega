@@ -52,7 +52,7 @@ machine peel_constrained(
     current_node: u32,
     remaining_steps: u32
 ) -> u32
-    terminates?
+    terminates by remaining_steps
 {
     transition remaining_steps == 0u32 || (current_node as u64) >= type_nodes.length {
         true -> REBORROW_ABSENT,
@@ -71,7 +71,7 @@ machine peel_array_or_slice_to_primitive(
     current_node: u32,
     remaining_steps: u32
 ) -> bool
-    terminates?
+    terminates by remaining_steps
 {
     transition remaining_steps == 0u32 {
         true -> false,
@@ -98,9 +98,7 @@ machine peel_array_or_slice_to_primitive(
 public machine is_scalar_or_scalar_buffer_argument(
     type_nodes: @[ArgumentTypeNode],
     root_type_node: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let peeled: u32 = peel_constrained(type_nodes, root_type_node, 16u32);
     let peeled_slot: u64 = peeled as u64;
     transition peeled_slot >= type_nodes.length {
@@ -120,9 +118,7 @@ public machine is_scalar_or_scalar_buffer_argument(
 // arguments of a closed call, or `REBORROW_ABSENT` if none can be spared.
 public machine select_reborrowed_opening(
     arguments: @[CallArgumentReborrowRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_arguments(arguments, 0u64, REBORROW_ABSENT)
 
     machine scan_arguments(
@@ -130,20 +126,21 @@ public machine select_reborrowed_opening(
         argument_index: u64,
         selected_opening: u32
     ) -> u32
-        terminates?
+        requires argument_index <= arguments.length
+        terminates by arguments.length - argument_index
     {
         transition argument_index >= arguments.length {
             true -> selected_opening,
             false -> {
                 let row: CallArgumentReborrowRow = arguments[argument_index];
                 match row.parameter_is_scalar_or_buffer {
-                    true -> scan_arguments(arguments, argument_index +% 1u64, selected_opening),
+                    true -> scan_arguments(arguments, argument_index + 1u64, selected_opening),
                     false -> {
                         let valid_reborrow: bool = row.has_package_projection && row.opening_is_live && (row.opening_has_index_binding == false)
                             && row.witness_referent_matches_formal && (selected_opening == REBORROW_ABSENT || selected_opening == row.opening_handle);
                         match valid_reborrow {
                             false -> REBORROW_ABSENT,
-                            true -> scan_arguments(arguments, argument_index +% 1u64, row.opening_handle)
+                            true -> scan_arguments(arguments, argument_index + 1u64, row.opening_handle)
                         }
                     }
                 }

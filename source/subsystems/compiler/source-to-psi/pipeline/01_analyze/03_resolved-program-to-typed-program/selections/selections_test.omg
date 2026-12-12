@@ -3,8 +3,7 @@ use casts_and_domain_selections.omg as cds;
 
 public trait Stage03SelectionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_call_results_peel_receiver_probe_and_build_selections()
     satisfies Stage03SelectionsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Parent-span fast-path lookup for declared call return type.
     let syms: [|crb|::SymRow; 4] = [
@@ -104,7 +102,6 @@ public machine test_call_results_peel_receiver_probe_and_build_selections()
 public machine test_qualification_casts_and_domain_selection_finalization()
     satisfies Stage03SelectionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable sels: [|cds|::SelectionRow; 4] = [
         |cds|::SelectionRow {

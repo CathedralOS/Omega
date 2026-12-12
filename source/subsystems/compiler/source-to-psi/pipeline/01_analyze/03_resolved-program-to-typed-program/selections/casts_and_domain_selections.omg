@@ -34,9 +34,7 @@ public data SingleDomainOccurrenceResult [copy] {
 public machine select_unique_domain_occurrence(
     occurrences: @[u32],
     selections: @[SelectionRow]
-) -> SingleDomainOccurrenceResult
-    terminates?
-{
+) -> SingleDomainOccurrenceResult {
     walk(occurrences, selections, 0u64, 0u8, 0u32)
 
     machine walk(
@@ -47,7 +45,7 @@ public machine select_unique_domain_occurrence(
         first_occ: u32
     ) -> SingleDomainOccurrenceResult
         requires idx <= occurrences.length
-        terminates?
+        terminates by occurrences.length - idx
     {
         transition idx < occurrences.length {
             true -> {
@@ -111,9 +109,7 @@ public data FinalizeDomainsResult [copy] {
 public machine finalize_domain_selections_in_place(
     updates: @[DomainSelectionUpdate],
     selections: @mutable [SelectionRow]
-) -> FinalizeDomainsResult
-    terminates?
-{
+) -> FinalizeDomainsResult {
     walk(updates, selections, 0u64, 0u64, 0u64)
 
     machine walk(
@@ -124,7 +120,7 @@ public machine finalize_domain_selections_in_place(
         existing: u64
     ) -> FinalizeDomainsResult
         requires idx <= updates.length
-        terminates?
+        terminates by updates.length - idx
     {
         transition idx < updates.length {
             true -> {
@@ -209,9 +205,7 @@ public data HolderCarrierRow [copy] {
 // plain base-type identity (mirrors `domain_selections::normalize` carrier check).
 public machine check_membership_holder_carriers(
     holders: @[HolderCarrierRow]
-) -> u8
-    terminates?
-{
+) -> u8 {
     walk(holders, 0u64, false, 0u32, false)
 
     machine walk(
@@ -222,7 +216,7 @@ public machine check_membership_holder_carriers(
         missing: bool
     ) -> u8
         requires idx <= holders.length
-        terminates?
+        terminates by holders.length - idx
     {
         transition idx < holders.length {
             true -> {
