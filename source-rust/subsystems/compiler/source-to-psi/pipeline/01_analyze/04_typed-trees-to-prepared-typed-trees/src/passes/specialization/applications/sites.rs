@@ -123,7 +123,6 @@ impl Site {
                     target: &mut call.target_symbol,
                     parameter: &mut call.static_machine_parameter,
                     arguments: &mut call.machine_arguments,
-                    application: call.authored_machine_application,
                 })
             }
             Self::Statement(handle) => {
@@ -132,7 +131,6 @@ impl Site {
                     target: &mut call.target_symbol,
                     parameter: &mut call.static_machine_parameter,
                     arguments: &mut call.machine_arguments,
-                    application: call.authored_machine_application,
                 })
             }
             Self::MachineValue(_) => None,
@@ -250,7 +248,6 @@ pub(super) struct StaticCallFields<'a> {
     pub(super) target: &'a mut SymbolHandle,
     pub(super) parameter: &'a mut SymbolHandle,
     pub(super) arguments: &'a mut Box<[StaticMachineArgument]>,
-    pub(super) application: StaticMachineApplicationHandle,
 }
 
 /// Collect finite-family `MachineValue`s in constant declarations' initializers
