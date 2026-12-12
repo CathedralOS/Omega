@@ -61,18 +61,27 @@ fn deployment_targets<'scope>(
     constants: &[SymbolHandle],
 ) -> Result<Vec<Vec<&'scope FixedLayoutTargetScope>>, String> {
     let mut reached = vec![Vec::new(); constants.len()];
-    if constants.is_empty() {
+    if constants.is_empty() || scopes.is_empty() {
         return Ok(reached);
     }
-    let mut ordered = scopes
-        .iter()
-        .filter(|scope| {
-            !scope.entry_declarations.is_empty() || !scope.provider_declarations.is_empty()
-        })
-        .collect::<Vec<_>>();
-    ordered.sort_by(|left, right| left.target.cmp(&right.target));
+    let mut ordered: Vec<&FixedLayoutTargetScope> = Vec::with_capacity(scopes.len());
+    let mut already_sorted = true;
+    for scope in scopes {
+        if scope.entry_declarations.is_empty() && scope.provider_declarations.is_empty() {
+            continue;
+        }
+        if let Some(prev) = ordered.last()
+            && prev.target > scope.target
+        {
+            already_sorted = false;
+        }
+        ordered.push(scope);
+    }
     if ordered.is_empty() {
         return Ok(reached);
+    }
+    if !already_sorted {
+        ordered.sort_by(|left, right| left.target.cmp(&right.target));
     }
     for scope in ordered {
         let selection = scope.demanded_declarations(program, dependencies)?;
@@ -131,63 +140,77 @@ impl<'scope> Initializers<'scope> {
         providers: crate::compile_time_invocations::ConstantProviderInputs<'scope>,
         dependencies: &ComputationDependencyRows,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut demanded = program
-            .const_declarations()
-            .iter()
-            .filter(|constant| selected.contains(constant.symbol))
-            .map(|constant| constant.symbol)
-            .collect::<Vec<_>>();
-        demanded.sort_unstable_by_key(|symbol| key(*symbol));
-        demanded.dedup();
-        let mut declarations = program
-            .const_declarations()
-            .iter()
-            .filter(|decl| family_position(&demanded, decl.symbol).is_some())
-            .collect::<Vec<_>>();
-        declarations.sort_unstable_by_key(|decl| key(decl.symbol));
-        let mut values = declarations
-            .into_iter()
-            .map(|declaration| {
-                let inputs = if program
-                    .expression_table
-                    .expression_is_valid(declaration.authored_initializer)
-                    && !program
-                        .tables
-                        .machines
-                        .is_valid(declaration.evaluation_entry)
-                {
-                    super::request_references(program, declaration.authored_initializer)
-                        .symbols
-                        .into_iter()
-                        .filter(|&symbol| {
-                            program.symbols.symbols().nodes().is_valid(symbol)
-                                && program.symbols.get(symbol).kind == symbols::SymbolKind::Const
-                        })
-                        .collect()
+        let mut declarations = Vec::new();
+        let mut decls_sorted = true;
+        let mut prev_key = None;
+        for decl in program.const_declarations() {
+            if !selected.contains(decl.symbol) {
+                continue;
+            }
+            let cur_key = key(decl.symbol);
+            if prev_key.is_some_and(|prev| prev > cur_key) {
+                decls_sorted = false;
+            }
+            prev_key = Some(cur_key);
+            declarations.push(decl);
+        }
+        if declarations.is_empty() {
+            return Ok(Self {
+                jobs: Vec::new(),
+                providers,
+                values: Vec::new(),
+            });
+        }
+        if !decls_sorted {
+            declarations.sort_unstable_by_key(|decl| key(decl.symbol));
+        }
+        let mut demanded = Vec::with_capacity(declarations.len());
+        for decl in &declarations {
+            if demanded.last().copied() != Some(decl.symbol) {
+                demanded.push(decl.symbol);
+            }
+        }
+        let mut values = Vec::with_capacity(declarations.len());
+        for declaration in declarations {
+            let inputs = if program
+                .expression_table
+                .expression_is_valid(declaration.authored_initializer)
+                && !program
+                    .tables
+                    .machines
+                    .is_valid(declaration.evaluation_entry)
+            {
+                super::request_references(program, declaration.authored_initializer)
+                    .symbols
+                    .into_iter()
+                    .filter(|&symbol| {
+                        program.symbols.symbols().nodes().is_valid(symbol)
+                            && program.symbols.get(symbol).kind == symbols::SymbolKind::Const
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            values.push(ValueInputs::new(
+                program,
+                PreparedValue::Constant(declaration.symbol),
+                inputs,
+                if declaration.pending_target_observation {
+                    TargetInputs::Deferred
                 } else {
-                    Vec::new()
-                };
-                ValueInputs::new(
-                    program,
-                    PreparedValue::Constant(declaration.symbol),
-                    inputs,
-                    if declaration.pending_target_observation {
-                        TargetInputs::Deferred
-                    } else {
-                        TargetInputs::None
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+                    TargetInputs::None
+                },
+            ));
+        }
         let found = program
             .roots
             .const_declarations
             .handles()
             .filter_map(|handle| {
                 let constant = program.tables.const_declarations.get(handle);
-                (family_position(&demanded, constant.symbol).is_some()
-                    && constant.evaluated_value.is_none()
-                    && program.tables.machines.is_valid(constant.evaluation_entry))
+                (constant.evaluated_value.is_none()
+                    && program.tables.machines.is_valid(constant.evaluation_entry)
+                    && family_position(&demanded, constant.symbol).is_some())
                 .then(|| {
                     (
                         handle,
@@ -208,12 +231,20 @@ impl<'scope> Initializers<'scope> {
                 values,
             });
         }
-        let mut constants = program
-            .const_declarations()
-            .iter()
-            .map(|constant| constant.symbol)
-            .collect::<Vec<_>>();
-        constants.sort_unstable_by_key(|symbol| key(*symbol));
+        let mut constants = Vec::with_capacity(program.const_declarations().len());
+        let mut constants_sorted = true;
+        let mut prev_const_key = None;
+        for constant in program.const_declarations() {
+            let cur_key = key(constant.symbol);
+            if prev_const_key.is_some_and(|prev| prev > cur_key) {
+                constants_sorted = false;
+            }
+            prev_const_key = Some(cur_key);
+            constants.push(constant.symbol);
+        }
+        if !constants_sorted {
+            constants.sort_unstable_by_key(|symbol| key(*symbol));
+        }
         let symbols = found
             .iter()
             .map(|(_, symbol, _)| *symbol)

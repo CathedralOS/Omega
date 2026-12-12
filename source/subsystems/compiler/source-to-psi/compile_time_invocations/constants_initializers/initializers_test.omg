@@ -1,0 +1,204 @@
+use initializers.omg as init;
+
+public trait CompileTimeConstantsInitializersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_retain_entries_and_deployment_targets()
+    satisfies CompileTimeConstantsInitializersTests::run
+    crashes? Trap
+{
+    // Retain skips already-evaluated and already-present entries, dedups new entries,
+    // and rejects invalid evaluation_entry handles.
+    let decls: [|init|::ConstDeclRow; 4] = [
+        |init|::ConstDeclRow {
+            handle_id: 1u64,
+            symbol_key: 10u64,
+            has_evaluated_value: true,
+            has_evaluation_entry: true,
+            evaluation_entry_valid: false,
+            evaluation_entry_symbol: 100u64,
+            pending_target_observation: false,
+            selected: true
+        },
+        |init|::ConstDeclRow {
+            handle_id: 2u64,
+            symbol_key: 20u64,
+            has_evaluated_value: false,
+            has_evaluation_entry: true,
+            evaluation_entry_valid: true,
+            evaluation_entry_symbol: 200u64,
+            pending_target_observation: false,
+            selected: true
+        },
+        |init|::ConstDeclRow {
+            handle_id: 3u64,
+            symbol_key: 30u64,
+            has_evaluated_value: false,
+            has_evaluation_entry: true,
+            evaluation_entry_valid: true,
+            evaluation_entry_symbol: 300u64,
+            pending_target_observation: false,
+            selected: true
+        },
+        |init|::ConstDeclRow {
+            handle_id: 4u64,
+            symbol_key: 40u64,
+            has_evaluated_value: false,
+            has_evaluation_entry: true,
+            evaluation_entry_valid: true,
+            evaluation_entry_symbol: 300u64,
+            pending_target_observation: false,
+            selected: false
+        }
+    ];
+    let existing: [u64; 1] = [200u64];
+    mutable added: [u64; 4];
+    let ro: |init|::RetainOutcome = |init|::plan_retained_evaluation_entries(@decls[..], @existing[..], @mutable added[..]);
+    require_true(ro.error == |init|::INIT_OK && ro.added_count == 1u64 && added[0u64] == 300u64);
+
+    // Invalid entry handle on an unevaluated constant is refused.
+    let bad_decl: [|init|::ConstDeclRow; 1] = [|init|::ConstDeclRow { handle_id: 9u64, symbol_key: 90u64, has_evaluated_value: false, has_evaluation_entry: true, evaluation_entry_valid: false, evaluation_entry_symbol: 900u64, pending_target_observation: false, selected: true }];
+    let rbad: |init|::RetainOutcome = |init|::plan_retained_evaluation_entries(@bad_decl[..], @existing[..], @mutable added[..]);
+    require_true(rbad.error == |init|::INIT_ERR_MISSING_ENTRY);
+
+    // Deployment targets: filters empty scopes, sorts by target_id, deduplicates identical facts.
+    let scopes: [|init|::LayoutScopeRow; 4] = [
+        |init|::LayoutScopeRow {
+            target_id: 20u64,
+            facts_hash: 2000u64,
+            has_entries_or_providers: true,
+            reached_const_mask: 3u64
+        },
+        |init|::LayoutScopeRow {
+            target_id: 5u64,
+            facts_hash: 9999u64,
+            has_entries_or_providers: false,
+            reached_const_mask: 3u64
+        },
+        |init|::LayoutScopeRow {
+            target_id: 10u64,
+            facts_hash: 1000u64,
+            has_entries_or_providers: true,
+            reached_const_mask: 1u64
+        },
+        |init|::LayoutScopeRow {
+            target_id: 10u64,
+            facts_hash: 1000u64,
+            has_entries_or_providers: true,
+            reached_const_mask: 1u64
+        }
+    ];
+    mutable assigns: [|init|::ConstantTargetAssignment; 8];
+    let dt: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets(@scopes[..], 2u64, @mutable assigns[..]);
+    require_true(dt.error == |init|::INIT_OK && dt.assignment_count == 3u64);
+    // First scope after sort is target 10 (const 0), then target 20 (const 0 & const 1).
+    require_true(assigns[0u64].const_index == 0u64 && assigns[0u64].target_id == 10u64);
+    require_true(assigns[1u64].const_index == 0u64 && assigns[1u64].target_id == 20u64);
+    require_true(assigns[2u64].const_index == 1u64 && assigns[2u64].target_id == 20u64);
+
+    // Conflicting facts on the same target for a reached constant are refused.
+    let bad_scopes: [|init|::LayoutScopeRow; 2] = [
+        |init|::LayoutScopeRow {
+            target_id: 10u64,
+            facts_hash: 1000u64,
+            has_entries_or_providers: true,
+            reached_const_mask: 1u64
+        },
+        |init|::LayoutScopeRow {
+            target_id: 10u64,
+            facts_hash: 1001u64,
+            has_entries_or_providers: true,
+            reached_const_mask: 1u64
+        }
+    ];
+    let dt_bad: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets(@bad_scopes[..], 1u64, @mutable assigns[..]);
+    require_true(dt_bad.error == |init|::INIT_ERR_SCOPE_FACTS_CONFLICT);
+}
+
+public machine test_demanded_initializers_deferral_and_outcome_folding()
+    satisfies CompileTimeConstantsInitializersTests::run
+    crashes? Trap
+{
+    let decls: [|init|::ConstDeclRow; 3] = [
+        |init|::ConstDeclRow {
+            handle_id: 11u64,
+            symbol_key: 50u64,
+            has_evaluated_value: false,
+            has_evaluation_entry: true,
+            evaluation_entry_valid: true,
+            evaluation_entry_symbol: 500u64,
+            pending_target_observation: true,
+            selected: true
+        },
+        |init|::ConstDeclRow {
+            handle_id: 12u64,
+            symbol_key: 10u64,
+            has_evaluated_value: true,
+            has_evaluation_entry: false,
+            evaluation_entry_valid: false,
+            evaluation_entry_symbol: 0u64,
+            pending_target_observation: false,
+            selected: true
+        },
+        |init|::ConstDeclRow {
+            handle_id: 13u64,
+            symbol_key: 30u64,
+            has_evaluated_value: false,
+            has_evaluation_entry: true,
+            evaluation_entry_valid: true,
+            evaluation_entry_symbol: 300u64,
+            pending_target_observation: false,
+            selected: false
+        }
+    ];
+    mutable vals: [|init|::ValueInputsRow; 4];
+    mutable jobs: [|init|::InitJobRow; 4];
+    let dem: |init|::DemandedInitOutcome = |init|::plan_demanded_initializers(@decls[..], @mutable vals[..], @mutable jobs[..]);
+    require_true(dem.error == |init|::INIT_OK && dem.value_count == 2u64 && dem.job_count == 1u64);
+    // Sorted by symbol_key: 10 (None) then 50 (Deferred); job points to inputs_index 1.
+    require_true(vals[0u64].symbol_key == 10u64 && vals[0u64].target_inputs == |init|::TARGET_INPUTS_NONE);
+    require_true(vals[1u64].symbol_key == 50u64 && vals[1u64].target_inputs == |init|::TARGET_INPUTS_DEFERRED);
+    require_true(jobs[0u64].handle_id == 11u64 && jobs[0u64].inputs_index == 1u64 && jobs[0u64].entry_symbol == 500u64);
+
+    // Deferral predicate matches `evaluate_job`.
+    require_true(|init|::should_defer_to_target(true, 0u64, false, false, false));
+    require_true(|init|::should_defer_to_target(true, 2u64, true, false, false));
+    require_true(!|init|::should_defer_to_target(true, 2u64, false, false, false));
+    require_true(|init|::should_defer_to_target(false, 2u64, false, true, false));
+    require_true(|init|::should_defer_to_target(false, 2u64, false, false, true));
+
+    // Outcome folding: agrees across targets, rejects mismatch, rejects missing encoding, rejects empty.
+    let same_out: [|init|::DeploymentOutcomeRow; 2] = [
+        |init|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 777u64 },
+        |init|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 777u64 }
+    ];
+    let f_ok: |init|::FoldOutcomeResult = |init|::fold_target_outcomes(@same_out[..]);
+    require_true(f_ok.error == |init|::INIT_OK && f_ok.encoding_hash == 777u64);
+
+    let diff_out: [|init|::DeploymentOutcomeRow; 2] = [
+        |init|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 777u64 },
+        |init|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 778u64 }
+    ];
+    require_true(|init|::fold_target_outcomes(@diff_out[..]).error == |init|::INIT_ERR_DEPLOYMENT_MISMATCH);
+
+    let no_enc: [|init|::DeploymentOutcomeRow; 1] = [|init|::DeploymentOutcomeRow { has_encoding: false, encoding_hash: 0u64 }];
+    require_true(|init|::fold_target_outcomes(@no_enc[..]).error == |init|::INIT_ERR_NO_ENCODING);
+    require_true(|init|::fold_target_outcomes(@same_out[0u64..0u64]).error == |init|::INIT_ERR_NO_RESULT);
+}
