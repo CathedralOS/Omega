@@ -2945,6 +2945,13 @@ machine lower_displaced_storage(
     require_true(|index|::scan_file(removed, ts, prog) && lower_plain(removed, prog, mono, 3, ts, ir));
     require_true(!|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_RESTORE_MISSING);
 
+    let shared: @[u8] = "data G [linear] dropped by rel {id:u64;} machine rel(g:G){let G{id}=g;} machine take(v:@G) { let prior:G = $v; rel(prior); }";
+    require_true(|index|::scan_file(shared, ts, prog) && lower_plain(shared, prog, mono, 3, ts, ir));
+    require_true(!|chk|::check_machine(prog, ir, @mutable cs) && cs.err_kind == |cst|::CHK_BORROW_CONFLICT);
+    let copied: @[u8] = "data G [copy] {id:u64;} machine take(v:@G) { let prior:G = $v; }";
+    require_true(|index|::scan_file(copied, ts, prog) && lower_plain(copied, prog, mono, 2, ts, ir));
+    require_true(|chk|::check_machine(prog, ir, @mutable cs));
+
     machine read_count(
         ir: @|psi|::TerminalMachine,
         i: u64,

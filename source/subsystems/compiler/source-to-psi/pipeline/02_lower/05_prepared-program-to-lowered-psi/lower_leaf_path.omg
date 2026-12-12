@@ -2725,7 +2725,10 @@ public machine lower_leaf_slice(
             true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_DEREF_READ, type_id: ty, dst: vid, arg0: pid, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0
         };
-        match take && iid > 0 && iid < |psi|::MAX_INSTS {
+        // A by-value record leaf transfers ownership even without the move
+        // keyword. The checker decides whether the actual carrier is copyable.
+        let by_value: bool = take || |psi|::is_data_type(ty) || |psi|::is_layout_storage_type(ty);
+        match by_value && ir.erased_mode == 0 && iid > 0 && iid < |psi|::MAX_INSTS {
             true -> {
                 ir.inst_acc_op[iid] = |psi|::ACC_OP_TAKE;
             },
