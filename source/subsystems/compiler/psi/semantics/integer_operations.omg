@@ -1,11 +1,45 @@
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/bit_ranges.omg as ranges;
 use {compiler_foundation}/semantic-records/integer_types.omg as integers;
-use {compiler_psi}/psi.omg;
+use psi.omg;
+
+// Terminal integer values use the low bits of their carrier. These operations
+// have no frame, register, memory or invocation state.
 
 public data IntegerResult [copy] {
     trapped: bool;
     value: u64;
+}
+
+public machine low_bits(
+    type_id: u16,
+    value: u64
+) -> u64 {
+    let width: u64 = |psi|::int_bit_width(type_id);
+    transition width > 0 && width < 64 {
+        true -> (value & |ranges|::bit_width_mask_u64(width)),
+        _ -> value
+    }
+}
+
+// Interpret the source before narrowing or widening to the destination.
+// An absent width denotes a non-integer representation or a legacy word.
+public machine extend(
+    payload: u64,
+    width: u64,
+    signed: bool
+) -> u64 {
+    transition width > 0 && width < 64 {
+        true -> {
+            let mask: u64 = |ranges|::bit_width_mask_u64(width);
+            let low: u64 = payload & mask;
+            transition signed && (low & (1u64 << (width - 1))) != 0 {
+                true -> (low | (~mask)),
+                _ -> low
+            }
+        },
+        _ -> payload
+    }
 }
 
 machine integer_type(
@@ -58,12 +92,25 @@ public machine arithmetic(
     right_bits: u64
 ) -> IntegerResult {
     let format: |integers|::IntegerType = integer_type(type_id);
-    let left: |integers|::OptIntegerVal = |integers|::int_type_from_bits(format, left_bits);
-    let right: |integers|::OptIntegerVal = |integers|::int_type_from_bits(format, right_bits);
-    let wrapping: bool = policy == |psi|::ARITH_WRAP;
+    let negate: bool = operation == |psi|::OP_NEG_TRAP;
+    let left: |integers|::OptIntegerVal = |integers|::int_type_from_bits(
+        format,
+        match negate {
+            true -> 0,
+            _ -> left_bits
+        }
+    );
+    let right: |integers|::OptIntegerVal = |integers|::int_type_from_bits(
+        format,
+        match negate {
+            true -> left_bits,
+            _ -> right_bits
+        }
+    );
+    let wrapping: bool = policy == |psi|::ARITH_WRAP || operation == |psi|::OP_ADD_WRAP || operation == |psi|::OP_SUB_WRAP;
     let saturating: bool = policy == |psi|::ARITH_SAT;
     transition {
-        operation == |psi|::OP_ADD_TRAP -> {
+        operation == |psi|::OP_ADD_TRAP || operation == |psi|::OP_ADD_WRAP -> {
             let sum: |integers|::OptIntegerVal = match {
                 wrapping -> |integers|::int_type_wrapping_add(format, left.value, right.value),
                 saturating -> |integers|::int_type_saturating_add(format, left.value, right.value),
@@ -71,7 +118,7 @@ public machine arithmetic(
             };
             result(format, sum)
         },
-        operation == |psi|::OP_SUB_TRAP -> {
+        operation == |psi|::OP_SUB_TRAP || operation == |psi|::OP_SUB_WRAP || negate -> {
             let difference: |integers|::OptIntegerVal = match {
                 wrapping -> |integers|::int_type_wrapping_sub(format, left.value, right.value),
                 saturating -> |integers|::int_type_saturating_sub(format, left.value, right.value),

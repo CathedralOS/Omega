@@ -1,6 +1,6 @@
 // Psi wire format constants, structs, and low-level LEB128/buffer encoding helpers.
 use {compiler_foundation}/check_state.omg as chk;
-use {compiler_foundation}/semantic-records/bit_ranges.omg as ranges;
+use {compiler_psi}/semantics/integer_operations.omg as integers;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
@@ -1619,11 +1619,7 @@ public machine mask_carrier(
     ty: u16,
     v: u64
 ) -> u64 {
-    let width: u64 = |psi|::int_bit_width(ty);
-    match width > 0 && width < 64 {
-        true -> v & |ranges|::bit_width_mask_u64(width),
-        _ -> v
-    }
+    |integers|::low_bits(ty, v)
 }
 
 // Each live activation owns a disjoint window. Measure the exact PlaceId and

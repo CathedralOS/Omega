@@ -1,19 +1,12 @@
-/*
-Mechanism (Notes Last Updated: 2026-12-04)
-
-Bounded compile-time `TerminalMachine` evaluator for `FixedLayout::plan(schema, target)`
-and `AccessPolicy::plan(schema)` (`source/subsystems/compiler/source-to-psi/plan_eval.omg`).
-
-Respects the compiler package DAG (`source-to-psi` cannot import `omega_interpreter`):
-uses only `lexer.omg`, `program.omg`, and `psi.omg` to execute lowered `TerminalMachine`
-machines over a bounded 32 KiB virtual memory buffer and commit validated
-`LayoutPlanTable` and `AccessFieldTable` entries back into `ProgramArena`.
-*/
+// Evaluate FixedLayout::plan and AccessPolicy::plan over lowered TerminalMachine
+// bodies. Integer operations use portable Psi semantics. The plan VM owns the
+// frame and memory limits, schema inputs, and validation of the returned plan.
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/semantics/integer_operations.omg as integers;
 
 public const EVAL_MAX_FNS: u64 = 16;
 public const EVAL_MEM_BYTES: u64 = 196608;
@@ -2214,9 +2207,68 @@ machine run_vm(
             _ -> 0
         };
         vm.frames[top].inst_idx = fr.inst_idx + 1;
-        transition ins.op <= 25 {
-            true -> exec_lo(src, prog, pool, vm, top, fr, ins, f_pl, pb, rb, f_bk, f_ca, a0v, a1v),
+        // The plan pool concatenates one-based value tables. Resolve the
+        // count's own carrier and comparison operands in the current frame.
+        let operation: u8 = ins.op;
+        let shift: bool = operation == |psi|::OP_SHL || operation == |psi|::OP_SHR;
+        transition {
+            shift || operation == |psi|::OP_ADD_TRAP || operation == |psi|::OP_SUB_TRAP || operation == |psi|::OP_MUL_TRAP || operation == |psi|::OP_DIV_TRAP || operation == |psi|::OP_MOD_TRAP || operation == |psi|::OP_NEG_TRAP || operation == |psi|::OP_ADD_WRAP || operation == |psi|::OP_SUB_WRAP -> {
+                let carrier: u16 = |psi|::strip_domains(prog, ins.type_id);
+                let computed: |integers|::IntegerResult = match shift {
+                    true -> {
+                        let count_type: u16 = value_type(prog, pool, fr.fn_slot, ins.arg1);
+                        match count_type == |psi|::TY_NONE {
+                            true -> |integers|::IntegerResult { trapped: true, value: 0 },
+                            _ -> |integers|::shift(operation == |psi|::OP_SHL, carrier, ins.imm, a0v, count_type, a1v)
+                        }
+                    },
+                    _ -> |integers|::arithmetic(operation, carrier, ins.imm, a0v, a1v)
+                };
+                transition computed.trapped {
+                    true -> fail_vm(vm, 205),
+                    _ -> {
+                        set_reg(vm, rb, ins.dst, computed.value);
+                        walk(src, prog, pool, vm)
+                    }
+                }
+            },
+            operation == |psi|::OP_CMP_LT || operation == |psi|::OP_CMP_LE -> {
+                let carrier: u16 = value_type(prog, pool, fr.fn_slot, ins.arg0);
+                let ordered: bool = |integers|::ordered(operation == |psi|::OP_CMP_LE, carrier, a0v, a1v);
+                set_reg(
+                    vm,
+                    rb,
+                    ins.dst,
+                    match ordered {
+                        true -> 1,
+                        _ -> 0
+                    }
+                );
+                walk(src, prog, pool, vm)
+            },
+            operation == |psi|::OP_ADMIT_DOMAIN || operation == |psi|::OP_STRIP_DOMAIN -> {
+                set_reg(vm, rb, ins.dst, a0v);
+                walk(src, prog, pool, vm)
+            },
+            operation == |psi|::OP_CRASH && (ins.arg1 == 0 || a1v != 0) -> fail_vm(vm, 205),
+            operation <= 25 -> exec_lo(src, prog, pool, vm, top, fr, ins, f_pl, pb, rb, f_bk, f_ca, a0v, a1v),
             _ -> exec_hi(src, prog, pool, vm, top, fr, ins, f_pl, pb, rb, f_ca, a0v, a1v)
+        }
+    }
+
+    machine value_type(
+        program: @|pops|::ProgramArena,
+        pool: @EvalIrPool,
+        function_slot: u64,
+        value_id: u64
+    ) -> u16
+        requires function_slot < EVAL_MAX_FNS
+    {
+        let first: u64 = pool.fn_first_val[function_slot] as u64;
+        let count: u64 = pool.fn_val_cnt[function_slot] as u64;
+        transition first < 1024 && count <= 1024 - first && value_id > 0 && value_id <= count {
+            true -> |psi|::strip_domains(program, pool.vals[first + (value_id - 1)].type_id),
+            _ -> |psi|::TY_NONE
         }
     }
     machine exec_lo(
@@ -2240,15 +2292,11 @@ machine run_vm(
     {
         transition ins.op {
             1 -> {
-                set_reg(
-                    vm,
-                    rb,
-                    ins.dst,
-                    match ins.arg0 != 0 {
-                        true -> (0u64 -% ins.imm),
-                        _ -> ins.imm
-                    }
-                );
+                let bits: u64 = match ins.arg0 != 0 {
+                    true -> (0u64 -% ins.imm),
+                    _ -> ins.imm
+                };
+                set_reg(vm, rb, ins.dst, |integers|::low_bits(|psi|::strip_domains(prog, ins.type_id), bits));
                 walk(src, prog, pool, vm)
             }, // OP_CONST_INT
             2 -> {
@@ -2259,42 +2307,10 @@ machine run_vm(
                 exec_store(prog, pool, vm, f_pl, pb, rb, ins, a0v);
                 walk(src, prog, pool, vm)
             }, // OP_STORE
-            4 -> {
-                set_reg(vm, rb, ins.dst, a0v +% a1v);
-                walk(src, prog, pool, vm)
-            }, // OP_ADD_TRAP
-            5 -> {
-                set_reg(vm, rb, ins.dst, a0v -% a1v);
-                walk(src, prog, pool, vm)
-            }, // OP_SUB_TRAP
             6 -> {
                 exec_ret(prog, pool, vm, top, fr, a0v);
                 walk(src, prog, pool, vm)
             }, // OP_RETURN
-            7 -> {
-                set_reg(
-                    vm,
-                    rb,
-                    ins.dst,
-                    match a0v < a1v {
-                        true -> 1,
-                        _ -> 0
-                    }
-                );
-                walk(src, prog, pool, vm)
-            }, // OP_CMP_LT
-            8 -> {
-                set_reg(
-                    vm,
-                    rb,
-                    ins.dst,
-                    match a0v <= a1v {
-                        true -> 1,
-                        _ -> 0
-                    }
-                );
-                walk(src, prog, pool, vm)
-            }, // OP_CMP_LE
             9 -> {
                 set_reg(
                     vm,
@@ -2356,34 +2372,6 @@ machine run_vm(
                 set_reg(vm, rb, ins.dst, pa18);
                 walk(src, prog, pool, vm)
             }, // OP_BORROW
-            19 -> {
-                set_reg(vm, rb, ins.dst, a0v *% a1v);
-                walk(src, prog, pool, vm)
-            }, // OP_MUL_TRAP
-            20 -> {
-                set_reg(
-                    vm,
-                    rb,
-                    ins.dst,
-                    match a1v > 0 {
-                        true -> a0v / a1v,
-                        _ -> 0
-                    }
-                );
-                walk(src, prog, pool, vm)
-            }, // OP_DIV_TRAP
-            21 -> {
-                set_reg(
-                    vm,
-                    rb,
-                    ins.dst,
-                    match a1v > 0 {
-                        true -> a0v % a1v,
-                        _ -> 0
-                    }
-                );
-                walk(src, prog, pool, vm)
-            }, // OP_MOD_TRAP
             22 -> {
                 set_reg(vm, rb, ins.dst, a0v & a1v);
                 walk(src, prog, pool, vm)
@@ -2393,7 +2381,9 @@ machine run_vm(
                 walk(src, prog, pool, vm)
             }, // OP_BIT_OR
             24 -> {
-                set_reg(vm, rb, ins.dst, a0v);
+                let source_type: u16 = value_type(prog, pool, fr.fn_slot, ins.arg0);
+                let bits: u64 = |integers|::extend(a0v, |psi|::int_bit_width(source_type), |psi|::is_signed_type(source_type));
+                set_reg(vm, rb, ins.dst, |integers|::low_bits(|psi|::strip_domains(prog, ins.type_id), bits));
                 walk(src, prog, pool, vm)
             }, // OP_CAST
             25 -> {
@@ -2426,14 +2416,6 @@ machine run_vm(
         terminates?
     {
         transition ins.op {
-            26 -> {
-                set_reg(vm, rb, ins.dst, vm_shl_wrap(a0v, a1v));
-                walk(src, prog, pool, vm)
-            }, // OP_SHL
-            27 -> {
-                set_reg(vm, rb, ins.dst, vm_shr_wrap(a0v, a1v));
-                walk(src, prog, pool, vm)
-            }, // OP_SHR
             28 -> {
                 set_reg(
                     vm,
@@ -2478,14 +2460,6 @@ machine run_vm(
                 exec_fwrite(prog, pool, vm, f_pl, pb, rb, ins, a0v, true);
                 walk(src, prog, pool, vm)
             }, // OP_DEREF_FIELD_WRITE
-            33 -> {
-                set_reg(vm, rb, ins.dst, a0v +% a1v);
-                walk(src, prog, pool, vm)
-            }, // OP_ADD_WRAP
-            34 -> {
-                set_reg(vm, rb, ins.dst, a0v -% a1v);
-                walk(src, prog, pool, vm)
-            }, // OP_SUB_WRAP
             35 -> {
                 let sa: u64 = read_pa(vm, pb, ins.arg0);
                 let slen35: u64 = mem_read_u64(vm, vm_add_off(sa, 8), 8, false);
@@ -2512,7 +2486,7 @@ machine run_vm(
                 walk(src, prog, pool, vm)
             }, // OP_MAKE_SLICE
             40 -> {
-                set_reg(vm, rb, ins.dst, a0v ^ 18446744073709551615u64);
+                set_reg(vm, rb, ins.dst, |integers|::low_bits(|psi|::strip_domains(prog, ins.type_id), ~a0v));
                 walk(src, prog, pool, vm)
             }, // OP_BIT_NOT
             41 -> {

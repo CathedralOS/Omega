@@ -8,28 +8,7 @@ use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
 use scalar-operations/boolean_and_float_ops.omg as comparisons;
 use scalar-operations/float_result_policy.omg as floats;
-use scalar-operations/integer.omg as integers;
-
-// Wire integers occupy the low bits of the carrier. Restore the sign before
-// a widening operation observes the whole word, including conversion to IEEE.
-machine extend_integer_payload(
-    payload: u64,
-    width: u64,
-    signed: bool
-) -> u64 {
-    transition signed && width > 0 && width < 64 {
-        true -> {
-            let sign_bit: u64 = |pw_cod|::shl_w(1u64, width - 1);
-            let mask: u64 = |pw_cod|::sub_w(|pw_cod|::shl_w(1u64, width), 1);
-            let low: u64 = payload & mask;
-            match (low & sign_bit) != 0 {
-                true -> low | (~mask),
-                _ -> low
-            }
-        },
-        _ -> payload
-    }
-}
+use {compiler_psi}/semantics/integer_operations.omg as integers;
 
 public machine decode_blk_row(
     buf: @mutable |pw_cod|::PsiBuffer,
@@ -462,7 +441,7 @@ public machine eval_simple_op(
                         _ -> 0
                     }
                 ),
-            158 -> do_neg_trap(st, f, dst, rty, v0, imm),
+            158 -> store_integer(st, f, dst, |integers|::arithmetic(|psi|::OP_NEG_TRAP, rty, imm, v0, 0)),
             159 -> do_select(st, f, dst, v0, a1, imm),
             160 -> do_index_read(m, st, f, dst, rty, a0, v1, imm),
             161 -> do_index_write(m, st, f, dst, rty, v0, a1, v1, imm),
@@ -1120,7 +1099,7 @@ public machine eval_simple_op(
                 true
             },
             imm == 0 && ptr_f != 0 && (|psi|::is_borrow_type(rty) || rty == |psi|::TY_ADDRESS) -> do_set_ptr(st, f, dst, v0, ptr_f),
-            _ -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, extend_integer_payload(v0, src_w, is_sig)))
+            _ -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, |integers|::extend(v0, src_w, is_sig)))
         }
     }
     machine do_field_write(
@@ -2422,31 +2401,6 @@ public machine eval_simple_op(
             }
         }
     }
-    machine do_neg_trap(
-        st: @mutable |pw_cod|::PsiExecState,
-        f: u64,
-        dst: u64,
-        rty: u16,
-        v: u64,
-        pol: u64
-    ) -> bool
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-    {
-        let w: u64 = |psi|::int_bit_width(rty);
-        let min_s: u64 = match w == 64 {
-            true -> 9223372036854775808u64,
-            _ ->
-                match w > 1 && w < 64 {
-                    true -> (1u64 << (w - 1)),
-                    _ -> 0
-                }
-        };
-        let mv: u64 = |pw_cod|::mask_carrier(rty, v);
-        transition mv == min_s && pol == 0 {
-            true -> false,
-            _ -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, |pw_cod|::sub_w(0, mv)))
-        }
-    }
     machine do_ffma(
         st: @mutable |pw_cod|::PsiExecState,
         f: u64,
@@ -2635,7 +2589,7 @@ public machine eval_simple_op(
                     ),
                 1 -> {
                     let signed: bool = |psi|::is_signed_type(src_ty);
-                    let integer: u64 = extend_integer_payload(a, |psi|::int_bit_width(src_ty), signed);
+                    let integer: u64 = |integers|::extend(a, |psi|::int_bit_width(src_ty), signed);
                     let converted: u64 = |pw_evl|::ieee_int_to_f64(integer, signed);
                     do_set(
                         st,
