@@ -528,8 +528,8 @@ pub(super) fn validate_machine(
             let uninhabited_other = machine.structural_place_type(*source)
                 != Some(result.structural_type)
                 && crate::inhabitation::Inhabitation::prepare(
-                    &crate::inhabitation::TerminalContracts::new(
-                        module.types.structural_types.iter(),
+                    &crate::inhabitation::TerminalContracts::from_slice(
+                        &module.types.structural_types,
                     ),
                 )
                 .ok()

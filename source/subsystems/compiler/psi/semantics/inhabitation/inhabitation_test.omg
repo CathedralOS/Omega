@@ -281,6 +281,27 @@ public machine test_cases_do_not_overlap_when_the_table_is_full()
     require_true(case_empty[0]);
 }
 
+public machine test_sparse_type_lookup_preserves_original_positions()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 5];
+    types[0].id = 1u64;
+    types[1].id = 3u64;
+    types[2].id = 5u64;
+    types[3].id = 9u64;
+    types[4].id = 18446744073709551615u64;
+    require_true(|inh|::find_type_index(@types[..], 0u64, 1u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 0u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 1u64) == 0u64);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 2u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 3u64) == 1u64);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 5u64) == 2u64);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 7u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 3u64, 9u64) == |inh|::MAX_TYPES);
+    require_true(|inh|::find_type_index(@types[..], 5u64, 18446744073709551615u64) == 4u64);
+}
+
 public machine test_first_and_last_link_propagate()
     satisfies InhabitationTests::run
     crashes? Trap

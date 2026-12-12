@@ -44,8 +44,9 @@ public machine bit_u64(
     }
 }
 
-/// Resolves `id` in strictly ascending `types[0..num_types]` using a dense O(1)
-/// fast path with binary-search fallback. Returns `MAX_TYPES` if absent.
+/// Resolve an ID in a strictly increasing sequence of nonzero type IDs.
+/// Row position is a lower bound on its one-based ID. A gap can only
+/// move an ID to an earlier slot. MAX_TYPES denotes a miss.
 public machine find_type_index(
     types: @[TypeContractDesc],
     num_types: u64,
@@ -54,55 +55,41 @@ public machine find_type_index(
     requires num_types <= MAX_TYPES && num_types <= types.length
     ensures result <= MAX_TYPES
 {
-    match id >= 1u64 {
-        false -> MAX_TYPES,
-        _ -> {
+    transition {
+        num_types == 0u64 || id == 0u64 -> MAX_TYPES,
+        id <= num_types -> {
             let slot: u64 = id - 1u64;
-            match slot < num_types {
-                true ->
-                    match types[slot].id == id {
-                        true -> slot,
-                        _ -> bsearch(types, num_types, id, 0u64, num_types)
-                    },
-                _ -> bsearch(types, num_types, id, 0u64, num_types)
+            match types[slot].id == id {
+                true -> slot,
+                false -> search_types(types, id, 0u64, slot)
             }
-        }
+        },
+        id < types[0].id || id > types[num_types - 1u64].id -> MAX_TYPES,
+        _ -> search_types(types, id, 0u64, num_types)
     }
 
-    machine bsearch(
+    machine search_types(
         types: @[TypeContractDesc],
-        num_types: u64,
-        target: u64,
-        lo: u64,
-        hi: u64
+        target_id: u64,
+        first: u64,
+        end: u64
     ) -> u64
-        requires num_types <= MAX_TYPES && num_types <= types.length && lo <= hi && hi <= num_types
+        requires first <= end && end <= MAX_TYPES && end <= types.length
         ensures result <= MAX_TYPES
-        terminates by hi - lo
+        terminates by end - first
     {
-        transition lo < hi {
-            true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match lo <= mid && mid < hi {
-                    false -> MAX_TYPES,
-                    _ ->
-                        match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                            false -> MAX_TYPES,
-                            _ -> {
-                                let v: u64 = types[mid].id;
-                                match v == target {
-                                    true -> mid,
-                                    _ ->
-                                        match v < target {
-                                            true -> bsearch(types, num_types, target, mid + 1u64, hi),
-                                            _ -> bsearch(types, num_types, target, lo, mid)
-                                        }
-                                }
-                            }
-                        }
+        transition first == end {
+            true -> MAX_TYPES,
+            false -> {
+                let middle: u64 = first + (end - first) / 2u64;
+                let middle_id: u64 = types[middle].id;
+                transition {
+                    middle_id == target_id -> middle,
+                    end - (middle + 1u64) >= end - first || middle - first >= end - first -> MAX_TYPES,
+                    middle_id < target_id -> search_types(types, target_id, middle + 1u64, end),
+                    _ -> search_types(types, target_id, first, middle)
                 }
-            },
-            _ -> MAX_TYPES
+            }
         }
     }
 }

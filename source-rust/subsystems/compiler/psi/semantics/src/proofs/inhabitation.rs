@@ -726,7 +726,7 @@ pub fn external_result_is_erased(
         return Ok(false);
     }
     let result = result.ok_or("external completion lost its logical result type")?;
-    let query = Inhabitation::prepare(&TerminalContracts::new(declarations.iter()))
+    let query = Inhabitation::prepare(&TerminalContracts::from_slice(declarations))
         .map_err(|error| format!("external result type contracts: {error:?}"))?;
     if query.status(result) != Status::ProvedEmpty {
         return Err("external completion result is not proved uninhabited".into());
@@ -734,62 +734,96 @@ pub fn external_result_is_erased(
     Ok(true)
 }
 
-/// A sorted borrowed catalog; declaration order and shapes stay untouched.
+/// A catalog in type ID order. An ordered module lends its rows directly.
+/// The fallback sorts references and leaves the declarations untouched.
 pub struct TerminalContracts<'a> {
-    declarations: Vec<&'a StructuralTypeDeclaration>,
-    dense: bool,
+    rows: DeclarationRows<'a>,
+}
+
+enum DeclarationRows<'a> {
+    Ordered(&'a [StructuralTypeDeclaration]),
+    Indexed(Box<[&'a StructuralTypeDeclaration]>),
 }
 
 impl<'a> TerminalContracts<'a> {
-    pub fn new(declarations: impl IntoIterator<Item = &'a StructuralTypeDeclaration>) -> Self {
-        let mut declarations: Vec<_> = declarations.into_iter().collect();
-        if !declarations.windows(2).all(|pair| pair[0].id <= pair[1].id) {
-            declarations.sort_unstable_by_key(|declaration| declaration.id);
+    pub fn from_slice(declarations: &'a [StructuralTypeDeclaration]) -> Self {
+        if declarations.windows(2).all(|pair| pair[0].id < pair[1].id) {
+            Self {
+                rows: DeclarationRows::Ordered(declarations),
+            }
+        } else {
+            Self::new(declarations)
         }
-        let dense = declarations
-            .iter()
-            .enumerate()
-            .all(|(idx, row)| row.id.get() == (idx as u64) + 1);
+    }
+
+    /// Use for noncontiguous inputs. Prefer `from_slice` for module tables.
+    pub fn new(declarations: impl IntoIterator<Item = &'a StructuralTypeDeclaration>) -> Self {
+        let mut rows: Box<[_]> = declarations.into_iter().collect();
+        if !rows.is_sorted_by_key(|row| row.id) {
+            rows.sort_unstable_by_key(|row| row.id);
+        }
         Self {
-            declarations,
-            dense,
+            rows: DeclarationRows::Indexed(rows),
+        }
+    }
+
+    fn row(&self, index: usize) -> &'a StructuralTypeDeclaration {
+        match &self.rows {
+            DeclarationRows::Ordered(rows) => &rows[index],
+            DeclarationRows::Indexed(rows) => rows[index],
         }
     }
 
     fn declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
-        if self.dense {
-            let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
-            return self.declarations.get(slot).copied();
+        let slot = usize::try_from(id.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1));
+        match &self.rows {
+            DeclarationRows::Ordered(rows) => {
+                // In a strictly increasing sequence of positive IDs, gaps
+                // can move a declaration only to an earlier position.
+                let earlier = match slot.filter(|&index| index < rows.len()) {
+                    Some(index) if rows[index].id == id => return Some(&rows[index]),
+                    Some(index) => &rows[..index],
+                    None => *rows,
+                };
+                if id > earlier.last()?.id {
+                    return None;
+                }
+                let index = earlier.binary_search_by_key(&id, |row| row.id).ok()?;
+                Some(&earlier[index])
+            }
+            DeclarationRows::Indexed(rows) => {
+                let index = slot
+                    .filter(|&index| rows.get(index).is_some_and(|row| row.id == id))
+                    .or_else(|| rows.binary_search_by_key(&id, |row| row.id).ok())?;
+                // Duplicate IDs cannot choose one contract as authority.
+                if index > 0 && rows[index - 1].id == id
+                    || rows.get(index + 1).is_some_and(|next| next.id == id)
+                {
+                    return None;
+                }
+                Some(rows[index])
+            }
         }
-        let index = self
-            .declarations
-            .binary_search_by_key(&id, |row| row.id)
-            .ok()?;
-        // A malformed duplicate catalog cannot choose one contract as authority.
-        if index > 0 && self.declarations[index - 1].id == id
-            || self
-                .declarations
-                .get(index + 1)
-                .is_some_and(|next| next.id == id)
-        {
-            return None;
-        }
-        Some(self.declarations[index])
     }
 }
 
 impl TypeContracts for TerminalContracts<'_> {
     fn len(&self) -> usize {
-        self.declarations.len()
+        match &self.rows {
+            DeclarationRows::Ordered(rows) => rows.len(),
+            DeclarationRows::Indexed(rows) => rows.len(),
+        }
     }
     fn type_id(&self, index: usize) -> StructuralTypeId {
-        self.declarations[index].id
+        self.row(index).id
     }
     fn requires(&self, index: usize) -> &[Proposition] {
-        &self.declarations[index].requires
+        &self.row(index).requires
     }
     fn cases(&self, index: usize) -> Option<usize> {
-        match &self.declarations[index].shape {
+        match &self.row(index).shape {
             StructuralTypeShape::Sum { cases }
             | StructuralTypeShape::Mixed { cases, .. }
             | StructuralTypeShape::TargetSum { cases, .. } => Some(cases.len()),
@@ -797,7 +831,7 @@ impl TypeContracts for TerminalContracts<'_> {
         }
     }
     fn case_id(&self, index: usize, case: usize) -> Option<StructuralCaseId> {
-        let cases = match &self.declarations[index].shape {
+        let cases = match &self.row(index).shape {
             StructuralTypeShape::Sum { cases }
             | StructuralTypeShape::Mixed { cases, .. }
             | StructuralTypeShape::TargetSum { cases, .. } => cases.as_slice(),
@@ -818,7 +852,7 @@ impl TypeContracts for TerminalContracts<'_> {
                 }
             }
         };
-        match &self.declarations[index].shape {
+        match &self.row(index).shape {
             StructuralTypeShape::Record { fields: common, .. } => fields(None, common),
             StructuralTypeShape::Sum { cases } => {
                 for (index, case) in cases.iter().enumerate() {
@@ -931,7 +965,7 @@ mod tests {
     }
 
     fn prepare(declarations: &[StructuralTypeDeclaration]) -> Inhabitation {
-        Inhabitation::prepare(&TerminalContracts::new(declarations)).unwrap()
+        Inhabitation::prepare(&TerminalContracts::from_slice(declarations)).unwrap()
     }
 
     #[test]
@@ -1031,7 +1065,7 @@ mod tests {
         let mut sum_type = declaration(2, sum(&[&[], &[1]]));
         let declarations = [empty(1), sum_type.clone()];
         let query = prepare(&declarations);
-        let contracts = TerminalContracts::new(&declarations);
+        let contracts = TerminalContracts::from_slice(&declarations);
         assert_eq!(query.case_status(id(2), 0), Status::Unknown);
         assert_eq!(query.case_status(id(2), 1), Status::ProvedEmpty);
         assert_eq!(query.status(id(2)), Status::Unknown);
@@ -1083,7 +1117,7 @@ mod tests {
             ),
         ];
         let query = prepare(&declarations);
-        let contracts = TerminalContracts::new(&declarations);
+        let contracts = TerminalContracts::from_slice(&declarations);
         assert_eq!(
             query.declared_path_status(&contracts, id(2), &[]),
             Status::Unknown
@@ -1115,7 +1149,7 @@ mod tests {
             ),
         ];
         let query = prepare(&declarations);
-        let contracts = TerminalContracts::new(&declarations);
+        let contracts = TerminalContracts::from_slice(&declarations);
         assert_eq!(
             query.declared_path_status(
                 &contracts,
@@ -1307,6 +1341,49 @@ mod tests {
         assert!(matches!(
             Inhabitation::prepare(&TerminalContracts::new([&broken, &broken])),
             Err(Error::UnorderedIdentity(duplicate)) if duplicate == id(1)
+        ));
+    }
+
+    #[test]
+    fn ordered_contracts_borrow_rows_and_preserve_sparse_lookup() {
+        let declarations = [
+            empty(1),
+            declaration(3, record(&[1])),
+            declaration(5, record(&[3])),
+            declaration(u64::MAX, record(&[5])),
+        ];
+        let contracts = TerminalContracts::from_slice(&declarations);
+        assert!(matches!(contracts.rows, DeclarationRows::Ordered(_)));
+        for declaration in &declarations {
+            assert!(std::ptr::eq(
+                contracts.declaration(declaration.id).unwrap(),
+                declaration
+            ));
+        }
+        assert!(contracts.declaration(id(2)).is_none());
+        let query = Inhabitation::prepare(&contracts).unwrap();
+        assert_eq!(
+            query.declared_path_status(&contracts, id(3), &[]),
+            Status::ProvedEmpty
+        );
+        assert!(contracts.declaration(id(6)).is_none());
+        assert_eq!(query.status(id(u64::MAX)), Status::ProvedEmpty);
+
+        let unordered = [declaration(3, record(&[1])), empty(1)];
+        let contracts = TerminalContracts::from_slice(&unordered);
+        assert_eq!(contracts.type_id(0), id(1));
+        assert_eq!(unordered[0].id, id(3));
+        assert_eq!(
+            Inhabitation::prepare(&contracts).unwrap().status(id(3)),
+            Status::ProvedEmpty
+        );
+
+        let repeated = [empty(1), empty(1), empty(3)];
+        let contracts = TerminalContracts::from_slice(&repeated);
+        assert!(contracts.declaration(id(1)).is_none());
+        assert!(matches!(
+            Inhabitation::prepare(&contracts),
+            Err(Error::UnorderedIdentity(_))
         ));
     }
 

@@ -399,8 +399,8 @@ pub(super) fn returned_binding(
                 Some(query) => query,
                 None => inhabitation.insert(
                     crate::inhabitation::Inhabitation::prepare(
-                        &crate::inhabitation::TerminalContracts::new(
-                            module.types.structural_types.iter(),
+                        &crate::inhabitation::TerminalContracts::from_slice(
+                            &module.types.structural_types,
                         ),
                     )
                     .map_err(|_| {

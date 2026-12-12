@@ -535,8 +535,8 @@ pub(crate) fn validate_structural_foundation(
             }
         }
     }
-    let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
-        module.types.structural_types.iter(),
+    let contracts = terminal_semantics::inhabitation::TerminalContracts::from_slice(
+        &module.types.structural_types,
     );
     let inhabitation = terminal_semantics::inhabitation::Inhabitation::prepare(&contracts)
         .map_err(|_| {
