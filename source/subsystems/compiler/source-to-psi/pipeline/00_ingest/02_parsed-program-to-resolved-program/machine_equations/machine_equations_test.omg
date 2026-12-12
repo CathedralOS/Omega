@@ -1,4 +1,5 @@
 use argument_closure_and_scan.omg as acs;
+use argument_types_and_projections.omg as atp;
 
 public trait MachineEquationsTests {
     machine run()
@@ -447,4 +448,147 @@ public machine test_standalone_noncall_machine_selection()
     assert_eq_bool(|acs|::is_standalone_noncall_machine_selection(42u64, 1u32, @call_callees[..], @symbols[..]), false);
     assert_eq_bool(|acs|::is_standalone_noncall_machine_selection(55u64, 1u32, @call_callees[..], @symbols[..]), true);
     assert_eq_bool(|acs|::is_standalone_noncall_machine_selection(55u64, 0u32, @call_callees[..], @symbols[..]), false);
+}
+
+// 5. Iterative argument type closure accepts closed const-length arrays and generic args and rejects open binders.
+public machine test_argument_type_closure_iterative()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+{
+    let nodes: [|atp|::ArgTypeNode; 5] = [
+        // 0: Named(u32) closed nominal data
+        |atp|::ArgTypeNode {
+            kind: |atp|::ATYPE_NAMED,
+            is_open_binder: false,
+            is_nominal_data: true,
+            symbol_id: 10u32,
+            child: 0u32,
+            array_len_kind: 0u8,
+            extra_start: 0u32,
+            extra_count: 0u32
+        },
+        // 1: Named(T) open binder
+        |atp|::ArgTypeNode {
+            kind: |atp|::ATYPE_NAMED,
+            is_open_binder: true,
+            is_nominal_data: false,
+            symbol_id: 11u32,
+            child: 0u32,
+            array_len_kind: 0u8,
+            extra_start: 0u32,
+            extra_count: 0u32
+        },
+        // 2: FixedArray([u32; CONST_N]) -> closed
+        |atp|::ArgTypeNode {
+            kind: |atp|::ATYPE_FIXED_ARRAY,
+            is_open_binder: false,
+            is_nominal_data: false,
+            symbol_id: 0u32,
+            child: 0u32,
+            array_len_kind: |atp|::ALEN_CONST_DECL,
+            extra_start: 0u32,
+            extra_count: 0u32
+        },
+        // 3: Generic(Box<[u32; CONST_N]>) -> closed
+        |atp|::ArgTypeNode {
+            kind: |atp|::ATYPE_GENERIC,
+            is_open_binder: false,
+            is_nominal_data: false,
+            symbol_id: 20u32,
+            child: 0u32,
+            array_len_kind: 0u8,
+            extra_start: 0u32,
+            extra_count: 1u32
+        },
+        // 4: Generic(Pair<u32, T>) -> open
+        |atp|::ArgTypeNode {
+            kind: |atp|::ATYPE_GENERIC,
+            is_open_binder: false,
+            is_nominal_data: false,
+            symbol_id: 21u32,
+            child: 0u32,
+            array_len_kind: 0u8,
+            extra_start: 1u32,
+            extra_count: 2u32
+        }
+    ];
+    let extras: [u32; 3] = [2u32, 0u32, 1u32];
+    mutable worklist: [u32; 8];
+
+    assert_eq_bool(|atp|::is_type_closed_iterative(@nodes[..], @extras[..], 3u32, @mutable worklist[..]), true);
+    assert_eq_bool(|atp|::is_type_closed_iterative(@nodes[..], @extras[..], 4u32, @mutable worklist[..]), false);
+}
+
+// 6. Closed nominal owner peels Reference/Constrained wrappers and rejects constrained open-domain args.
+public machine test_closed_nominal_owner_resolution()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+{
+    let nodes: [|atp|::ArgTypeNode; 4] = [
+        // 0: Named(Record) nominal data, sym 42
+        |atp|::ArgTypeNode {
+            kind: |atp|::ATYPE_NAMED,
+            is_open_binder: false,
+            is_nominal_data: true,
+            symbol_id: 42u32,
+            child: 0u32,
+            array_len_kind: 0u8,
+            extra_start: 0u32,
+            extra_count: 0u32
+        },
+        // 1: Named(T) open binder
+        |atp|::ArgTypeNode {
+            kind: |atp|::ATYPE_NAMED,
+            is_open_binder: true,
+            is_nominal_data: false,
+            symbol_id: 99u32,
+            child: 0u32,
+            array_len_kind: 0u8,
+            extra_start: 0u32,
+            extra_count: 0u32
+        },
+        // 2: Reference(@Record) -> closed nominal owner 42
+        |atp|::ArgTypeNode {
+            kind: |atp|::ATYPE_REFERENCE,
+            is_open_binder: false,
+            is_nominal_data: false,
+            symbol_id: 0u32,
+            child: 0u32,
+            array_len_kind: 0u8,
+            extra_start: 0u32,
+            extra_count: 0u32
+        },
+        // 3: Constrained(Record where Domain<T>) -> nominal leaf 42, but open domain arg -> rejected!
+        |atp|::ArgTypeNode {
+            kind: |atp|::ATYPE_CONSTRAINED,
+            is_open_binder: false,
+            is_nominal_data: false,
+            symbol_id: 0u32,
+            child: 0u32,
+            array_len_kind: 0u8,
+            extra_start: 0u32,
+            extra_count: 1u32
+        }
+    ];
+    let extras: [u32; 1] = [1u32];
+    mutable worklist: [u32; 8];
+
+    let ok_owner: |atp|::NominalOwnerOutcome = |atp|::resolve_closed_nominal_owner(@nodes[..], @extras[..], 2u32, @mutable worklist[..]);
+    assert_eq_bool(ok_owner.found, true);
+    assert_eq_u32(ok_owner.owner_symbol, 42u32);
+
+    let open_constrained: |atp|::NominalOwnerOutcome = |atp|::resolve_closed_nominal_owner(@nodes[..], @extras[..], 3u32, @mutable worklist[..]);
+    assert_eq_bool(open_constrained.found, false);
+}
+
+// 7. Member projection routing distinguishes direct member symbols, case-variant skips, and generic equation fields.
+public machine test_member_projection_routing()
+    satisfies MachineEquationsTests::run
+    crashes? Trap
+{
+    assert_eq_bool(|atp|::classify_member_projection_route(true, true, false, false) == |atp|::PROJ_ROUTE_DIRECT_MEMBER_SYMBOL, true);
+    assert_eq_bool(|atp|::classify_member_projection_route(false, true, true, true) == |atp|::PROJ_ROUTE_NONE, true);
+    assert_eq_bool(|atp|::classify_member_projection_route(false, false, false, true) == |atp|::PROJ_ROUTE_NONE, true);
+    assert_eq_bool(|atp|::classify_member_projection_route(false, false, true, false) == |atp|::PROJ_ROUTE_NAMED_FIELD, true);
+    assert_eq_bool(|atp|::classify_member_projection_route(false, false, true, true) == |atp|::PROJ_ROUTE_GENERIC_EQUATION_FIELD, true);
 }

@@ -1,0 +1,238 @@
+// Port of Stage 02 machine-equation argument type closure, closed nominal owner lookup,
+// and member projection routing from Rust:
+//   - declarations/machine_equations/argument_types/argument_types.rs
+//   - declarations/machine_equations/argument_types/projections.rs
+
+public const ATYPE_UNIT: u8 = 0u8;
+public const ATYPE_NAMED: u8 = 1u8;
+public const ATYPE_ALIAS_EXPANSION: u8 = 2u8;
+public const ATYPE_REFERENCE: u8 = 3u8;
+public const ATYPE_SLICE: u8 = 4u8;
+public const ATYPE_FIXED_ARRAY: u8 = 5u8;
+public const ATYPE_CONSTRAINED: u8 = 6u8;
+public const ATYPE_GENERIC: u8 = 7u8;
+public const ATYPE_CALLABLE_CLOSED: u8 = 8u8;
+public const ATYPE_CALLABLE_OPEN: u8 = 9u8;
+public const ATYPE_CONST_EXPR: u8 = 10u8;
+
+public const ALEN_LITERAL: u8 = 0u8;
+public const ALEN_CONST_DECL: u8 = 1u8;
+public const ALEN_OPEN_BINDER: u8 = 2u8;
+
+public data ArgTypeNode [copy] {
+    kind: u8;
+    is_open_binder: bool;
+    is_nominal_data: bool;
+    symbol_id: u32;
+    child: u32;
+    array_len_kind: u8;
+    extra_start: u32;
+    extra_count: u32;
+}
+
+machine push_children_to_worklist(
+    extra_children: @[u32],
+    cursor: u64,
+    remaining: u64,
+    worklist: @mutable [u32],
+    top: u64
+) -> u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> top,
+        false ->
+            match cursor < extra_children.length && top < worklist.length {
+                false -> top,
+                true -> {
+                    worklist[top] = extra_children[cursor];
+                    push_children_to_worklist(extra_children, cursor + 1u64, remaining - 1u64, worklist, top + 1u64)
+                }
+            }
+    }
+}
+
+machine is_type_closed_step(
+    nodes: @[ArgTypeNode],
+    extra_children: @[u32],
+    worklist: @mutable [u32],
+    top: u64,
+    budget: u64
+) -> bool
+    terminates by budget
+{
+    match top == 0u64 {
+        true -> true,
+        false ->
+            match budget == 0u64 {
+                true -> false,
+                false -> {
+                    let next_top: u64 = top - 1u64;
+                    match next_top < worklist.length {
+                        false -> false,
+                        true -> {
+                            let node_id: u64 = worklist[next_top] as u64;
+                            match node_id < nodes.length {
+                                false -> false,
+                                true -> {
+                                    let node: ArgTypeNode = nodes[node_id];
+                                    match node.kind {
+                                        0u8 -> is_type_closed_step(nodes, extra_children, worklist, next_top, budget - 1u64),
+                                        1u8 ->
+                                            match node.is_open_binder {
+                                                true -> false,
+                                                false -> is_type_closed_step(nodes, extra_children, worklist, next_top, budget - 1u64)
+                                            },
+                                        2u8 -> {
+                                            worklist[next_top] = node.child;
+                                            is_type_closed_step(nodes, extra_children, worklist, next_top + 1u64, budget - 1u64)
+                                        },
+                                        3u8 -> {
+                                            worklist[next_top] = node.child;
+                                            is_type_closed_step(nodes, extra_children, worklist, next_top + 1u64, budget - 1u64)
+                                        },
+                                        4u8 -> {
+                                            worklist[next_top] = node.child;
+                                            is_type_closed_step(nodes, extra_children, worklist, next_top + 1u64, budget - 1u64)
+                                        },
+                                        5u8 ->
+                                            match node.array_len_kind == ALEN_OPEN_BINDER {
+                                                true -> false,
+                                                false -> {
+                                                    worklist[next_top] = node.child;
+                                                    is_type_closed_step(nodes, extra_children, worklist, next_top + 1u64, budget - 1u64)
+                                                }
+                                            },
+                                        6u8 -> {
+                                            worklist[next_top] = node.child;
+                                            let pushed: u64 = push_children_to_worklist(
+                                                extra_children,
+                                                node.extra_start as u64,
+                                                node.extra_count as u64,
+                                                worklist,
+                                                next_top + 1u64
+                                            );
+                                            is_type_closed_step(nodes, extra_children, worklist, pushed, budget - 1u64)
+                                        },
+                                        7u8 ->
+                                            match node.is_open_binder {
+                                                true -> false,
+                                                false -> {
+                                                    let pushed: u64 = push_children_to_worklist(
+                                                        extra_children,
+                                                        node.extra_start as u64,
+                                                        node.extra_count as u64,
+                                                        worklist,
+                                                        next_top
+                                                    );
+                                                    is_type_closed_step(nodes, extra_children, worklist, pushed, budget - 1u64)
+                                                }
+                                            },
+                                        8u8 -> is_type_closed_step(nodes, extra_children, worklist, next_top, budget - 1u64),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine is_type_closed_iterative(
+    nodes: @[ArgTypeNode],
+    extra_children: @[u32],
+    root: u32,
+    worklist: @mutable [u32]
+) -> bool {
+    match worklist.length == 0u64 {
+        true -> false,
+        false -> {
+            let budget: u64 = match nodes.length <= 1048576u64 && extra_children.length <= 1048576u64 {
+                true -> nodes.length + extra_children.length + 1u64,
+                false -> 0u64
+            };
+            worklist[0u64] = root;
+            is_type_closed_step(nodes, extra_children, worklist, 1u64, budget)
+        }
+    }
+}
+
+public data NominalOwnerOutcome [copy] {
+    found: bool;
+    owner_symbol: u32;
+}
+
+machine peel_nominal_owner_step(
+    nodes: @[ArgTypeNode],
+    current: u32,
+    remaining: u64
+) -> NominalOwnerOutcome
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 },
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 },
+                true -> {
+                    let node: ArgTypeNode = nodes[idx];
+                    match node.kind {
+                        3u8 -> peel_nominal_owner_step(nodes, node.child, remaining - 1u64),
+                        6u8 -> peel_nominal_owner_step(nodes, node.child, remaining - 1u64),
+                        1u8 ->
+                            match node.is_nominal_data {
+                                true -> NominalOwnerOutcome { found: true, owner_symbol: node.symbol_id },
+                                false -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 }
+                            },
+                        _ -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_closed_nominal_owner(
+    nodes: @[ArgTypeNode],
+    extra_children: @[u32],
+    root: u32,
+    worklist: @mutable [u32]
+) -> NominalOwnerOutcome {
+    let nominal: NominalOwnerOutcome = peel_nominal_owner_step(nodes, root, nodes.length);
+    match nominal.found {
+        false -> nominal,
+        true ->
+            match is_type_closed_iterative(nodes, extra_children, root, worklist) {
+                true -> nominal,
+                false -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 }
+            }
+    }
+}
+
+public const PROJ_ROUTE_NONE: u8 = 0u8;
+public const PROJ_ROUTE_DIRECT_MEMBER_SYMBOL: u8 = 1u8;
+public const PROJ_ROUTE_NAMED_FIELD: u8 = 2u8;
+public const PROJ_ROUTE_GENERIC_EQUATION_FIELD: u8 = 3u8;
+
+public machine classify_member_projection_route(
+    has_direct_member_declared_type: bool,
+    has_case_variant: bool,
+    receiver_resolved_field: bool,
+    receiver_is_generic_application: bool
+) -> u8 {
+    match has_direct_member_declared_type {
+        true -> PROJ_ROUTE_DIRECT_MEMBER_SYMBOL,
+        false ->
+            match has_case_variant || !receiver_resolved_field {
+                true -> PROJ_ROUTE_NONE,
+                false ->
+                    match receiver_is_generic_application {
+                        true -> PROJ_ROUTE_GENERIC_EQUATION_FIELD,
+                        false -> PROJ_ROUTE_NAMED_FIELD
+                    }
+            }
+    }
+}
