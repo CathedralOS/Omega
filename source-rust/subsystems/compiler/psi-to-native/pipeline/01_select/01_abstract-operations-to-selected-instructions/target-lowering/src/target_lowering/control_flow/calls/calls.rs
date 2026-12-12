@@ -14,21 +14,17 @@ use abstract_operations::{
     AbstractOperation, AbstractResult, AbstractStructuralCallResult, StructuralCallFormal,
 };
 use calling_conventions::ValueLocation;
-use semantic_vocabulary::{
-    MachineId, ObligationId, OperationId, PlaceId, StructuralTypeId, ValueId,
-};
+use semantic_vocabulary::{MachineId, ObligationId, OperationId, PlaceId, ValueId};
 use target::NativeTarget;
 use target_operations::TargetStructuralResultContract;
 use target_operations::{
-    ScalarAbiValue, ScalarFunctionAbi, TargetCallResult, TargetStructuralArgument,
-    TargetStructuralHomeRequirement, TargetStructuralParameter, TargetUnitOperation,
-    TargetUnitScalarCallArgument,
+    ScalarFunctionAbi, TargetCallResult, TargetStructuralArgument, TargetStructuralHomeRequirement,
+    TargetStructuralParameter, TargetUnitOperation, TargetUnitScalarCallArgument,
 };
 use terminal_psi::{
     ClaimTransfer, CrashRouteBucket, StructuralAccess, StructuralArgument,
     StructuralParameterDeclaration, StructuralPathSegment, StructuralTypeShape,
 };
-use terminal_semantics::descriptor_results::is_descriptor;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CallContract {
@@ -296,7 +292,11 @@ pub(crate) fn lower_call(
             types,
         )?,
     };
-    let moved = super::references::moved_argument_leaves(live, call.structural_arguments);
+    let moved = if call.structural_arguments.is_empty() {
+        super::references::ReferenceStorageMap::new()
+    } else {
+        super::references::moved_argument_leaves(live, call.structural_arguments)
+    };
     let stored = super::references::stage_stored_effects(
         function,
         call.psi_operation,
@@ -305,70 +305,80 @@ pub(crate) fn lower_call(
         live,
         call.structural_arguments,
     )?;
-    let scalar_arguments = call
-        .scalar_arguments
-        .iter()
-        .zip(&signature.scalar_parameters)
-        .enumerate()
-        .map(|(position, (value, parameter))| {
-            scalar_argument(
-                call.diagnostic_owner,
-                position,
-                *value,
-                parameter,
-                function,
-                live,
+    let scalar_arguments = if call.scalar_arguments.is_empty() {
+        Vec::new()
+    } else {
+        call.scalar_arguments
+            .iter()
+            .zip(&signature.scalar_parameters)
+            .enumerate()
+            .map(|(position, (value, parameter))| {
+                scalar_argument(
+                    call.diagnostic_owner,
+                    position,
+                    *value,
+                    parameter,
+                    function,
+                    live,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let arguments = if call.structural_arguments.is_empty() {
+        Vec::new()
+    } else {
+        call.structural_arguments
+            .iter()
+            .zip(
+                (0..declaration.structural_parameter_count())
+                    .map(|position| declaration.structural_parameter(position)),
             )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let arguments = call
-        .structural_arguments
-        .iter()
-        .zip(
-            (0..declaration.structural_parameter_count())
-                .map(|position| declaration.structural_parameter(position)),
-        )
-        .zip(&signature.parameters)
-        .enumerate()
-        .map(|(position, ((argument, declaration), destination))| {
-            let mut declaration =
-                declaration.ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-            let opened = call.opened_arguments.iter().find(|(i, _)| *i == position);
-            let opened_referent = opened
-                .filter(|_| {
-                    declaration.access != StructuralAccess::Owned
-                        && matches!(
-                            argument.path.last(),
-                            Some(terminal_psi::StructuralPathSegment::Referent)
-                        )
-                })
-                .map(|_| declaration.structural_type);
-            if let Some((_, stored)) = opened {
-                if declaration.access == StructuralAccess::Owned
-                    && declaration.structural_type != *stored
-                {
-                    return Err(LoweringError::unsupported_control_flow(function.machine));
+            .zip(&signature.parameters)
+            .enumerate()
+            .map(|(position, ((argument, declaration), destination))| {
+                let mut declaration =
+                    declaration.ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                let opened = if call.opened_arguments.is_empty() {
+                    None
+                } else {
+                    call.opened_arguments.iter().find(|(i, _)| *i == position)
+                };
+                let opened_referent = opened
+                    .filter(|_| {
+                        declaration.access != StructuralAccess::Owned
+                            && matches!(
+                                argument.path.last(),
+                                Some(terminal_psi::StructuralPathSegment::Referent)
+                            )
+                    })
+                    .map(|_| declaration.structural_type);
+                if let Some((_, stored)) = opened {
+                    if declaration.access == StructuralAccess::Owned
+                        && declaration.structural_type != *stored
+                    {
+                        return Err(LoweringError::unsupported_control_flow(function.machine));
+                    }
+                    // An owned carrier keeps its normal move. Only a borrowed
+                    // field needs a separate opened referent in the target ABI.
+                    declaration.structural_type = *stored;
                 }
-                // An owned carrier keeps its normal move. Only a borrowed
-                // field needs a separate opened referent in the target ABI.
-                declaration.structural_type = *stored;
-            }
-            let mut target = structural_argument(
-                argument,
-                &declaration,
-                destination,
-                call.diagnostic_owner,
-                function,
-                types,
-                prepared,
-                parameters_by_place,
-                live,
-                operations,
-            )?;
-            target.opened_referent = opened_referent;
-            Ok(target)
-        })
-        .collect::<Result<Vec<_>, LoweringError>>()?;
+                let mut target = structural_argument(
+                    argument,
+                    &declaration,
+                    destination,
+                    call.diagnostic_owner,
+                    function,
+                    types,
+                    prepared,
+                    parameters_by_place,
+                    live,
+                    operations,
+                )?;
+                target.opened_referent = opened_referent;
+                Ok(target)
+            })
+            .collect::<Result<Vec<_>, LoweringError>>()?
+    };
     let result = land_result(
         contract,
         &call,
@@ -379,7 +389,9 @@ pub(crate) fn lower_call(
         types,
         live,
     )?;
-    super::references::commit_argument_moves(live, &moved);
+    if !moved.is_empty() {
+        super::references::commit_argument_moves(live, &moved);
+    }
     super::references::commit_stored_effects(live, stored);
     operations.push(TargetUnitOperation::Call {
         origin: target_operations::NativeCallOrigin::Authored,
@@ -463,8 +475,12 @@ fn land_result(
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
-            if (bounded_owned_byte_result(result.structural_type, types)
-                || is_descriptor(types.values().copied(), result.structural_type))
+            if types
+                .get(result.structural_type)
+                .is_some_and(|declaration| {
+                    declaration.shape.is_bounded_owned_byte_sequence()
+                        || declaration.shape.is_view_descriptor()
+                })
                 && live
                     .views
                     .insert(result.place, (call.psi_operation, result.structural_type))
@@ -509,6 +525,9 @@ fn published_scalar_contract(
             result: result.value,
         });
     }
+    let target_abi = scalar_abis
+        .get(&callee)
+        .ok_or(LoweringError::UnitScalarCallTargetAbiMismatch(callee))?;
     let parameter_shapes = callee_function
         .parameters
         .iter()
@@ -524,13 +543,7 @@ fn published_scalar_contract(
         &calling_conventions::terminal_layout::StructuralLayouts::default(),
         calling_conventions::CallingPolicy::native_for_target(target),
     )?
-    .bind_scalar_plan(
-        &scalar_abis
-            .get(&callee)
-            .ok_or(LoweringError::UnitScalarCallTargetAbiMismatch(callee))?
-            .call_plan,
-        target,
-    )
+    .bind_scalar_plan(&target_abi.call_plan, target)
     .ok_or(LoweringError::UnitScalarCallTargetAbiMismatch(callee))?;
     if call.scalar_arguments.len() != callee_function.parameters.len()
         || call.scalar_arguments.len() != call_plan.parameters.len()
@@ -545,7 +558,10 @@ fn published_scalar_contract(
         callee,
         result: result.value,
     };
-    let result_placement = call_plan.result.clone().ok_or_else(placement_unsupported)?;
+    let result_placement = call_plan
+        .result
+        .as_ref()
+        .ok_or_else(placement_unsupported)?;
     let wide_result = result_shape.byte_size > 8 && result_shape.byte_size.is_multiple_of(8);
     let supported = if wide_result {
         result_placement.shape == result_shape
@@ -570,41 +586,30 @@ fn published_scalar_contract(
     if !supported {
         return Err(placement_unsupported());
     }
-    let expected_abi = ScalarFunctionAbi {
-        parameters: callee_function
+    let parameters_match = target_abi.parameters.len() == callee_function.parameters.len()
+        && target_abi.parameters.len() == call_plan.parameters.len()
+        && target_abi
             .parameters
             .iter()
-            .zip(&call_plan.parameters)
-            .map(|(parameter, placement)| ScalarAbiValue {
-                value: parameter.value,
-                scalar_type: parameter.scalar_type,
-                placement: placement.clone(),
-            })
-            .collect(),
-        result: Some(ScalarAbiValue {
-            value: callee_result.value,
-            scalar_type: callee_result.scalar_type,
-            placement: result_placement,
-        }),
-        call_plan: call_plan.clone().into_call_plan(),
-    };
-    require_exact_target_abi(callee, scalar_abis.get(&callee), &expected_abi)?;
-    Ok(PreparedFunctionSignature {
-        call_plan,
-        scalar_parameters: expected_abi.parameters,
-        parameters: Vec::new(),
-    })
-}
-
-fn require_exact_target_abi(
-    callee: MachineId,
-    actual: Option<&ScalarFunctionAbi>,
-    expected: &ScalarFunctionAbi,
-) -> Result<(), LoweringError> {
-    if actual != Some(expected) {
+            .zip(callee_function.parameters.iter().zip(&call_plan.parameters))
+            .all(|(actual, (parameter, placement))| {
+                actual.value == parameter.value
+                    && actual.scalar_type == parameter.scalar_type
+                    && actual.placement == *placement
+            });
+    let result_matches = target_abi.result.as_ref().is_some_and(|actual| {
+        actual.value == callee_result.value
+            && actual.scalar_type == callee_result.scalar_type
+            && actual.placement == *result_placement
+    });
+    if !parameters_match || !result_matches || target_abi.call_plan != *call_plan {
         return Err(LoweringError::UnitScalarCallTargetAbiMismatch(callee));
     }
-    Ok(())
+    Ok(PreparedFunctionSignature {
+        call_plan,
+        scalar_parameters: target_abi.parameters.clone(),
+        parameters: Vec::new(),
+    })
 }
 
 fn ordinary_contract(
@@ -725,15 +730,6 @@ fn result_qualifications_match(
     actual.len() == result.qualifications.len() && actual == expected
 }
 
-fn bounded_owned_byte_result(
-    structural_type: StructuralTypeId,
-    types: &StructuralTypeLookup<'_>,
-) -> bool {
-    types
-        .get(structural_type)
-        .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence())
-}
-
 fn scalar_argument(
     callee: MachineId,
     position: usize,
@@ -789,15 +785,15 @@ pub(crate) fn structural_argument(
         shape: placement.shape,
         placement: placement.placement.clone(),
     };
+    let formal_type = types.get(declaration.structural_type);
+    let source_parameter = parameters_by_place.get(&argument.place).copied();
+    let has_structural_home = live.structural_homes.contains_key(&argument.place);
+    let is_block_view = live.block_views.contains(argument.place);
+    let is_address_join = live.address_joins.contains(argument.place);
     // Only view formals can receive an array window. Resolving an argument's
     // backing asks for its byte extent, which opaque loans need never reveal.
-    if types
-        .get(declaration.structural_type)
-        .is_some_and(|ty| ty.shape.is_view_descriptor())
-        && (parameters_by_place.contains_key(&argument.place)
-            || live.structural_homes.contains_key(&argument.place)
-            || live.block_views.contains(argument.place)
-            || live.address_joins.contains(argument.place))
+    if formal_type.is_some_and(|ty| ty.shape.is_view_descriptor())
+        && (source_parameter.is_some() || has_structural_home || is_block_view || is_address_join)
     {
         let root = crate::target_lowering::unit::argument_roots::resolve(
             argument.place,
@@ -867,7 +863,7 @@ pub(crate) fn structural_argument(
         );
     }
     if super::primitive_storage::is_primitive_reference(declaration, types)
-        && (argument.path.is_empty() || live.structural_homes.contains_key(&argument.place))
+        && (argument.path.is_empty() || has_structural_home)
     {
         return super::borrowed_calls::argument(
             argument,
@@ -882,16 +878,12 @@ pub(crate) fn structural_argument(
     let view =
         is_byte_parameter(declaration, types) || is_element_view_parameter(declaration, types);
     let invocation_projection = !argument.path.is_empty()
-        && !types
-            .get(declaration.structural_type)
-            .is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::ByteSequence(_)))
-        && (parameters_by_place
-            .get(&argument.place)
-            .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
-            || live.block_views.contains(argument.place));
+        && !formal_type.is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::ByteSequence(_)))
+        && (source_parameter.is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
+            || is_block_view);
     // A projection through an incoming borrow uses its occurrence's storage
     // geometry even when the selected field is itself a typed view.
-    if (invocation_projection || !view && live.address_joins.contains(argument.place))
+    if (invocation_projection || !view && is_address_join)
         && argument.access != StructuralAccess::Owned
     {
         return super::borrowed_calls::storage_argument(
@@ -904,7 +896,7 @@ pub(crate) fn structural_argument(
             types,
         );
     }
-    if live.address_joins.contains(argument.place) {
+    if is_address_join {
         return super::borrowed_calls::address_join_window_argument(
             argument,
             declaration,
@@ -914,10 +906,7 @@ pub(crate) fn structural_argument(
             types,
         );
     }
-    if live.block_views.contains(argument.place)
-        || (view
-            && (live.views.contains_key(&argument.place)
-                || live.structural_homes.contains_key(&argument.place)))
+    if is_block_view || (view && (live.views.contains_key(&argument.place) || has_structural_home))
     {
         return super::borrowed_calls::byte_argument(
             argument,
@@ -931,10 +920,10 @@ pub(crate) fn structural_argument(
     }
     if argument.path.is_empty()
         && declaration.access == argument.access
-        && let Some(source) = parameters_by_place.get(&argument.place)
+        && let Some(source) = source_parameter
         && declaration.access.admits_referent(source.access)
         && source.structural_type == declaration.structural_type
-        && let Some(pointer) = types.get(source.structural_type).and_then(|ty| {
+        && let Some(pointer) = formal_type.and_then(|ty| {
             calling_conventions::terminal_layout::opaque_borrow_transport(
                 &ty.shape,
                 argument.access,
@@ -953,7 +942,7 @@ pub(crate) fn structural_argument(
         )
         .ok_or(LoweringError::UnknownStructuralType(source.structural_type));
     }
-    if live.structural_homes.contains_key(&argument.place) {
+    if has_structural_home {
         return super::borrowed_calls::argument(
             argument,
             declaration,

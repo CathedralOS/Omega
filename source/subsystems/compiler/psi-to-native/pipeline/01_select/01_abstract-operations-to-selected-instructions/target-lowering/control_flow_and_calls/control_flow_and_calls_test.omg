@@ -1,3 +1,4 @@
+use call_routing.omg as cr;
 use control_flow_and_calls.omg as cfc;
 use terminator.omg as term;
 
@@ -359,4 +360,95 @@ public machine test_terminator_cleanup_return_and_conditional_fast_paths()
     require_true(|term|::conditional_branch_clone_plan(true, false, false, false) == |term|::BRANCH_CLONE_TRUE_ONLY);
     require_true(|term|::conditional_branch_clone_plan(false, false, false, true) == |term|::BRANCH_CLONE_FALSE_ONLY);
     require_true(|term|::conditional_branch_clone_plan(false, true, true, false) == |term|::BRANCH_CLONE_BOTH);
+}
+
+public machine test_call_contract_opened_args_and_structural_routing()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+{
+    // Published scalar result placement: narrow vs wide (indirect or all-register).
+    require_true(|cr|::validate_published_scalar_result_placement(|cr|::PublishedScalarPlacementRequest {
+        result_byte_size: 8u64,
+        placement_shape_matches: true,
+        location_count: 1u64,
+        single_indirect_matches_size: false,
+        all_locations_are_registers: true,
+        single_register_zero_offset_matches_size: true
+    }));
+    require_true(!|cr|::validate_published_scalar_result_placement(|cr|::PublishedScalarPlacementRequest {
+        result_byte_size: 4u64,
+        placement_shape_matches: true,
+        location_count: 1u64,
+        single_indirect_matches_size: false,
+        all_locations_are_registers: true,
+        single_register_zero_offset_matches_size: false
+    }));
+    require_true(|cr|::validate_published_scalar_result_placement(|cr|::PublishedScalarPlacementRequest {
+        result_byte_size: 16u64,
+        placement_shape_matches: true,
+        location_count: 2u64,
+        single_indirect_matches_size: false,
+        all_locations_are_registers: true,
+        single_register_zero_offset_matches_size: false
+    }));
+    require_true(!|cr|::validate_published_scalar_result_placement(|cr|::PublishedScalarPlacementRequest {
+        result_byte_size: 16u64,
+        placement_shape_matches: false,
+        location_count: 1u64,
+        single_indirect_matches_size: true,
+        all_locations_are_registers: false,
+        single_register_zero_offset_matches_size: false
+    }));
+
+    // Opened call argument rewriting: owned mismatch rejected, borrowed referent preserved.
+    let owned_mismatch: |cr|::OpenedArgumentResolution = |cr|::resolve_opened_call_argument(|cfc|::ACCESS_OWNED, 100u64, true, 200u64, false);
+    require_true(!owned_mismatch.admitted);
+
+    let borrowed_opened: |cr|::OpenedArgumentResolution = |cr|::resolve_opened_call_argument(|cfc|::ACCESS_SHARED_BORROW, 100u64, true, 200u64, true);
+    require_true(borrowed_opened.admitted && borrowed_opened.effective_structural_type == 200u64 && borrowed_opened.has_opened_referent && borrowed_opened.opened_referent == 100u64);
+
+    // Structural argument routing precedence.
+    mutable base_facts: |cr|::StructuralArgumentRoutingFacts;
+    base_facts.path_empty = true;
+    base_facts.argument_access = |cfc|::ACCESS_SHARED_BORROW;
+    base_facts.has_structural_home = true;
+    require_true(
+        match |cr|::select_structural_argument_route(base_facts) {
+            |cr|::StructuralArgumentRoute::StructuralHome -> true,
+            _ -> false
+        }
+    );
+
+    mutable projection_facts: |cr|::StructuralArgumentRoutingFacts = base_facts;
+    projection_facts.path_empty = false;
+    projection_facts.has_source_parameter = true;
+    projection_facts.source_parameter_is_owned = false;
+    require_true(
+        match |cr|::select_structural_argument_route(projection_facts) {
+            |cr|::StructuralArgumentRoute::StorageArgument -> true,
+            _ -> false
+        }
+    );
+
+    mutable direct_facts: |cr|::StructuralArgumentRoutingFacts = base_facts;
+    direct_facts.opaque_direct_referent_eligible = true;
+    require_true(
+        match |cr|::select_structural_argument_route(direct_facts) {
+            |cr|::StructuralArgumentRoute::DirectOpaqueReferent -> true,
+            _ -> false
+        }
+    );
+
+    mutable referent_facts: |cr|::StructuralArgumentRoutingFacts = base_facts;
+    referent_facts.path_contains_referent = true;
+    require_true(
+        match |cr|::select_structural_argument_route(referent_facts) {
+            |cr|::StructuralArgumentRoute::ReferentPath -> true,
+            _ -> false
+        }
+    );
+
+    require_true(|cr|::result_registers_live_view(true, false));
+    require_true(|cr|::result_registers_live_view(false, true));
+    require_true(!|cr|::result_registers_live_view(false, false));
 }
