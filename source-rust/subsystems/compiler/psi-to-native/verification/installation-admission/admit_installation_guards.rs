@@ -175,10 +175,17 @@ fn validate_stack_requirements(
     )],
     requirements: &mut [InstalledInterruptStackRequirement],
 ) -> Result<(), &'static str> {
-    if entries.len() > 1 {
+    if entries.len() > 1 && !entries.is_sorted() {
         entries.sort_unstable();
     }
-    if requirements.len() > 1 {
+    if requirements.len() > 1
+        && !requirements.is_sorted_by_key(|row| {
+            (
+                (row.installation_machine, row.operation),
+                row.placement_index,
+            )
+        })
+    {
         requirements.sort_unstable_by_key(|row| {
             (
                 (row.installation_machine, row.operation),

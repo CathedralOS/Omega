@@ -19,7 +19,9 @@ pub fn validate(
     }
     let mut bodies: Vec<_> = source.functions.iter().collect();
     if bodies.len() > 1 {
-        bodies.sort_unstable_by_key(|body| body.machine);
+        if !bodies.is_sorted_by_key(|body| body.machine) {
+            bodies.sort_unstable_by_key(|body| body.machine);
+        }
         if bodies
             .windows(2)
             .any(|pair| pair[0].machine == pair[1].machine)
@@ -37,7 +39,9 @@ pub fn validate(
         })
         .collect();
     if helpers.len() > 1 {
-        helpers.sort_unstable_by_key(|helper| (helper.machine(), helper.operation()));
+        if !helpers.is_sorted_by_key(|helper| (helper.machine(), helper.operation())) {
+            helpers.sort_unstable_by_key(|helper| (helper.machine(), helper.operation()));
+        }
         if helpers.windows(2).any(|pair| {
             (pair[0].machine(), pair[0].operation()) == (pair[1].machine(), pair[1].operation())
         }) {
@@ -60,7 +64,7 @@ pub fn validate(
         }
         calls.clear();
         calls.extend(function.calls.iter());
-        if calls.len() > 1 {
+        if calls.len() > 1 && !calls.is_sorted_by_key(|call| call.owner) {
             calls.sort_unstable_by_key(|call| call.owner);
         }
         for obligation in &body.ram_obligations {
@@ -99,8 +103,9 @@ pub fn validate(
                 }
             };
             let first = calls.partition_point(|call| call.owner < owner);
-            let last = calls.partition_point(|call| call.owner <= owner);
-            let [call] = &calls[first..last] else {
+            let Some(&call) = calls.get(first).filter(|call| {
+                call.owner == owner && calls.get(first + 1).is_none_or(|next| next.owner != owner)
+            }) else {
                 return Err(fail(
                     "boundary has no unique concrete RAM-preserving body call",
                 ));

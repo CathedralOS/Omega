@@ -1,0 +1,103 @@
+use selected_expressions.omg as se;
+
+public trait SelectedExpressionsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_expression_folding_canonicalization_and_identities()
+    satisfies SelectedExpressionsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable arena: |se|::ExprArena;
+
+    // Constant folding: 10 + 32 = 42.
+    let c10: |se|::ExprRef = |se|::expr_constant(@mutable arena, 10);
+    let c32: |se|::ExprRef = |se|::expr_constant(@mutable arena, 32);
+    let sum: |se|::ExprRef = |se|::expr_binary(@mutable arena, |se|::BIN_ADD, c10.node_id, c32.node_id);
+    require_true(sum.status == |se|::EXPR_OK);
+    let sum_node: |se|::ExprNode = |se|::get_node(@arena, sum.node_id);
+    require_true(sum_node.kind == |se|::WORD_CONSTANT);
+    require_true(sum_node.imm_or_id == 42);
+
+    // Commutative canonicalization & associative folding: (8 + param(1)) + 16 == param(1) + 24.
+    let p1: |se|::ExprRef = |se|::expr_parameter(@mutable arena, 1);
+    let c8: |se|::ExprRef = |se|::expr_constant(@mutable arena, 8);
+    let lhs: |se|::ExprRef = |se|::expr_binary(@mutable arena, |se|::BIN_ADD, c8.node_id, p1.node_id);
+    let full: |se|::ExprRef = |se|::expr_offset(@mutable arena, lhs.node_id, 16);
+    let direct: |se|::ExprRef = |se|::expr_offset(@mutable arena, p1.node_id, 24);
+    require_true(full.status == |se|::EXPR_OK && direct.status == |se|::EXPR_OK);
+    require_true(|se|::expr_eq(@arena, full.node_id, direct.node_id, |se|::MAX_EQ_DEPTH));
+
+    // Identity elimination: param(1) + 0 returns param(1) directly, param(1) * 1 returns param(1), param(1) & U64_MAX returns param(1).
+    let c0: |se|::ExprRef = |se|::expr_constant(@mutable arena, 0);
+    let c1: |se|::ExprRef = |se|::expr_constant(@mutable arena, 1);
+    let cmax: |se|::ExprRef = |se|::expr_constant(@mutable arena, |se|::U64_MAX_VAL);
+    require_true(|se|::expr_binary(@mutable arena, |se|::BIN_ADD, p1.node_id, c0.node_id).node_id == p1.node_id);
+    require_true(|se|::expr_binary(@mutable arena, |se|::BIN_MUL, p1.node_id, c1.node_id).node_id == p1.node_id);
+    require_true(|se|::expr_binary(@mutable arena, |se|::BIN_AND, p1.node_id, cmax.node_id).node_id == p1.node_id);
+
+    // Multiply by power-of-two (8) rewrites to left shift by 3.
+    let shl_mul: |se|::ExprRef = |se|::expr_binary(@mutable arena, |se|::BIN_MUL, p1.node_id, c8.node_id);
+    require_true(shl_mul.status == |se|::EXPR_OK);
+    let snode: |se|::ExprNode = |se|::get_node(@arena, shl_mul.node_id);
+    require_true(snode.kind == |se|::WORD_BINARY && snode.op == |se|::BIN_LEFT);
+    let shift_rhs: |se|::ExprNode = |se|::get_node(@arena, snode.right);
+    require_true(shift_rhs.kind == |se|::WORD_CONSTANT && shift_rhs.imm_or_id == 3);
+}
+
+public machine test_provenance_insensitive_eq_and_unique_operand()
+    satisfies SelectedExpressionsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable arena: |se|::ExprArena;
+
+    // Two RootBoundary nodes with different instruction provenance compare equal.
+    let r1: |se|::ExprRef = |se|::expr_root_boundary(@mutable arena, |se|::ROOT_ACTIVATION_BASE, 100);
+    let r2: |se|::ExprRef = |se|::expr_root_boundary(@mutable arena, |se|::ROOT_ACTIVATION_BASE, 200);
+    let r3: |se|::ExprRef = |se|::expr_root_boundary(@mutable arena, |se|::ROOT_RETAINED_START, 100);
+    require_true(|se|::expr_eq(@arena, r1.node_id, r2.node_id, |se|::MAX_EQ_DEPTH));
+    require_true(!|se|::expr_eq(@arena, r1.node_id, r3.node_id, |se|::MAX_EQ_DEPTH));
+
+    // Loads with same address & width but different instruction provenance compare equal; width mismatch compares false.
+    let l1: |se|::ExprRef = |se|::expr_load(@mutable arena, r1.node_id, 8, 501);
+    let l2: |se|::ExprRef = |se|::expr_load(@mutable arena, r2.node_id, 8, 502);
+    let l3: |se|::ExprRef = |se|::expr_load(@mutable arena, r2.node_id, 4, 502);
+    require_true(|se|::expr_eq(@arena, l1.node_id, l2.node_id, |se|::MAX_EQ_DEPTH));
+    require_true(!|se|::expr_eq(@arena, l1.node_id, l3.node_id, |se|::MAX_EQ_DEPTH));
+
+    // Unique operand lookup rejects missing or duplicate operand index.
+    mutable ops: [|se|::InstrOperand; 8];
+    ops[0] = |se|::InstrOperand { operand_index: 0, virtual_register: 11 };
+    ops[1] = |se|::InstrOperand { operand_index: 1, virtual_register: 22 };
+    let ok: |se|::OperandLookup = |se|::lookup_unique_operand(@ops, 2, 1);
+    require_true(ok.status == |se|::EXPR_OK && ok.virtual_register == 22);
+    require_true(|se|::lookup_unique_operand(@ops, 2, 2).status == |se|::ERR_OPERAND_NOT_UNIQUE);
+    ops[2] = |se|::InstrOperand { operand_index: 1, virtual_register: 33 };
+    require_true(|se|::lookup_unique_operand(@ops, 3, 1).status == |se|::ERR_OPERAND_NOT_UNIQUE);
+}
