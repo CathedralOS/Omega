@@ -264,11 +264,24 @@ machine saved_integer_policies(
         crashes? Trap
     {
         reset_clean(program, body, check, module, 1, type_id);
+        program.ok = true;
         let first: u64 = add_c(body, type_id, left);
         let second: u64 = add_c(body, right_type, right);
         let destination: u64 = add_v(body, |psi|::VAL_OP_RESULT, type_id);
         _ = |psi|::push_inst(body, |psi|::Inst { op: operation, type_id: type_id, dst: destination, arg0: first, arg1: second, imm: policy, src_tok: 0 }, 0);
-        let terminal: u64 = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: type_id, dst: 0, arg0: destination, arg1: 0, imm: 0, src_tok: 0 }, 0);
+        let terminal: u64 = |psi|::push_inst(
+            body,
+            |psi|::Inst {
+                op: |psi|::OP_RETURN,
+                type_id: type_id,
+                dst: 0,
+                arg0: destination,
+                arg1: 0,
+                imm: 0,
+                src_tok: 0
+            },
+            0
+        );
         _ = |psi|::push_block(body, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
         module.entry_machine_id = 1;
         require_true(|psi_wire|::append_checked_ir_to_psi(program, body, check, module));

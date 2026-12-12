@@ -4,9 +4,9 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_psi}/psi.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
-use {interpreter_scalar_operations}/boolean_and_float_ops.omg as comparisons;
-use {interpreter_scalar_operations}/float_result_policy.omg as floats;
-use {interpreter_scalar_operations}/integer.omg as integers;
+use scalar-operations/boolean_and_float_ops.omg as comparisons;
+use scalar-operations/float_result_policy.omg as floats;
+use scalar-operations/integer.omg as integers;
 
 // Wire integers occupy the low bits of the carrier. Restore the sign before
 // a widening operation observes the whole word, including conversion to IEEE.
@@ -871,7 +871,15 @@ public machine eval_simple_op(
             _ -> |psi|::TY_U64
         };
         let ordered: bool = |integers|::ordered(inclusive, type_id, left, right);
-        do_set(state, frame, destination, match ordered { true -> 1, _ -> 0 })
+        do_set(
+            state,
+            frame,
+            destination,
+            match ordered {
+                true -> 1,
+                _ -> 0
+            }
+        )
     }
     machine do_store_p(
         m: @|pw_cod|::PsiModule,
@@ -2460,7 +2468,15 @@ public machine eval_simple_op(
     {
         let binary32: bool = ((imm >> 8) & 1) == 0;
         let matches: bool = |comparisons|::eval_ieee_float_compare(binary32, imm & 15, a, b);
-        do_set(st, f, dst, match matches { true -> 1, _ -> 0 })
+        do_set(
+            st,
+            f,
+            dst,
+            match matches {
+                true -> 1,
+                _ -> 0
+            }
+        )
     }
     machine do_fpol(
         st: @mutable |pw_cod|::PsiExecState,
@@ -2558,7 +2574,15 @@ public machine eval_simple_op(
                 1 -> kind == |floats|::FLOAT_FINITE,
                 _ -> kind == |floats|::FLOAT_INF
             };
-            do_set(st, f, dst, match matches { true -> 1, _ -> 0 })
+            do_set(
+                st,
+                f,
+                dst,
+                match matches {
+                    true -> 1,
+                    _ -> 0
+                }
+            )
         }
         machine do_cvt(
             st: @mutable |pw_cod|::PsiExecState,

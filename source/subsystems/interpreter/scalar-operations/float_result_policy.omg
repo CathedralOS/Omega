@@ -42,7 +42,7 @@ public machine magnitude(
     binary32: bool,
     bits: u64
 ) -> u64 {
-    transition binary32 {
+    match binary32 {
         true -> bits & 2147483647u64,
         _ -> bits & 9223372036854775807u64
     }
@@ -89,8 +89,14 @@ public machine apply_float_result_policy(
     transition {
         policy == |psi|::ARITH_SAT && eligible && kind == FLOAT_INF -> {
             let clamped: u64 = (raw.bits & sign_mask(binary32)) | max_finite(binary32);
-            FloatPolicyOutcome { trapped: false, value: FloatValue { bits: clamped, undetermined_nan: false } }
+            FloatPolicyOutcome {
+                trapped: false,
+                value: FloatValue { bits: clamped, undetermined_nan: false }
+            }
         },
-        _ -> FloatPolicyOutcome { trapped: policy == |psi|::ARITH_TRAP && kind != FLOAT_FINITE, value: raw }
+        _ -> FloatPolicyOutcome {
+                trapped: policy == |psi|::ARITH_TRAP && kind != FLOAT_FINITE,
+                value: raw
+            }
     }
 }

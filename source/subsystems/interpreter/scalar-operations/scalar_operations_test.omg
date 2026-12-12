@@ -1,9 +1,9 @@
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/semantic-records/integer_types.omg as types;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
-use boolean_and_float_ops.omg as bf;
-use float_result_policy.omg as fp;
-use integer.omg as integers;
+use scalar-operations/boolean_and_float_ops.omg as bf;
+use scalar-operations/float_result_policy.omg as fp;
+use scalar-operations/integer.omg as integers;
 
 public trait InterpreterScalarOperationsTests {
     machine run()
@@ -103,6 +103,9 @@ machine width_indexed_arithmetic()
     let unsigned: u16 = |psi|::width_int_tid(false, 13);
     let saturating: u64 = |psi|::ARITH_SAT;
     let wrapping: u64 = |psi|::ARITH_WRAP;
+    assert_true(|integers|::ordered(false, signed, 4096, 0));
+    assert_true(!|integers|::ordered(false, unsigned, 4096, 0));
+    assert_true(|integers|::ordered(true, signed, 8191, 8191));
     expect_value(|integers|::arithmetic(|psi|::OP_ADD_TRAP, signed, saturating, 4095, 1), 4095);
     expect_value(|integers|::arithmetic(|psi|::OP_SUB_TRAP, signed, saturating, 4096, 1), 4096);
     expect_value(|integers|::arithmetic(|psi|::OP_ADD_TRAP, unsigned, wrapping, 8191, 1), 0);

@@ -31,7 +31,10 @@ machine result(
     computed: |integers|::OptIntegerVal
 ) -> IntegerResult {
     let mask: u64 = |ranges|::bit_width_mask_u64(integer_type.width.bits as u64);
-    IntegerResult { trapped: !computed.some, value: |integers|::int_val_bits(computed.value) & mask }
+    IntegerResult {
+        trapped: !computed.some,
+        value: |integers|::int_val_bits(computed.value) & mask
+    }
 }
 
 public machine ordered(

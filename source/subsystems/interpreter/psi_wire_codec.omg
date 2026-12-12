@@ -8,8 +8,8 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/arena_slab.omg as slab;
 use native_provider_abi.omg as provider_abi;
-use {interpreter_scalar_operations}/boolean_and_float_ops.omg as comparisons;
-use {interpreter_scalar_operations}/float_result_policy.omg as floats;
+use scalar-operations/boolean_and_float_ops.omg as comparisons;
+use scalar-operations/float_result_policy.omg as floats;
 
 public const PSI_MAX_BYTES: u64 = 131072;
 public const PSI_MAX_MEM: u64 = 262144;
@@ -1617,7 +1617,7 @@ public machine mask_carrier(
     v: u64
 ) -> u64 {
     let width: u64 = |psi|::int_bit_width(ty);
-    transition width > 0 && width < 64 {
+    match width > 0 && width < 64 {
         true -> v & |ranges|::bit_width_mask_u64(width),
         _ -> v
     }

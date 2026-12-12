@@ -1,5 +1,5 @@
 use {compiler_psi}/psi.omg;
-use float_result_policy.omg as floats;
+use scalar-operations/float_result_policy.omg as floats;
 
 public const ORD_NONE: u8 = 0u8;
 public const ORD_LESS: u8 = 1u8;
@@ -35,7 +35,7 @@ public machine eval_ieee_float_compare(
     left: u64,
     right: u64
 ) -> bool {
-    transition {
+    match {
         |floats|::float_class(binary32, left) == |floats|::FLOAT_NAN || |floats|::float_class(binary32, right) == |floats|::FLOAT_NAN ->
             comparison == |psi|::FCMP_NEQ,
         _ -> {
