@@ -27,39 +27,53 @@ use crate::compile_time_invocations::{
 
 type Fields = [(String, BuildTimeValue)];
 
-fn record<'v>(value: &'v BuildTimeValue, names: &[&str]) -> Result<&'v Fields, String> {
-    let BuildTimeValue::Struct { fields, .. } = value else {
-        return Err("access-plan value is not its declared record".into());
-    };
-    roster(fields, names)?;
-    Ok(fields)
-}
-
-fn roster(fields: &Fields, names: &[&str]) -> Result<(), String> {
-    if fields.len() != names.len()
-        || names.iter().any(|name| {
-            fields
-                .iter()
-                .filter(|(key, _)| key.as_str() == *name)
-                .count()
-                != 1
-        })
-    {
+fn require_empty_roster(fields: &Fields) -> Result<(), String> {
+    if !fields.is_empty() {
         return Err("access-plan record differs from its complete declared field roster".into());
     }
     Ok(())
 }
 
-fn field<'v>(fields: &'v Fields, name: &str) -> Result<&'v BuildTimeValue, String> {
-    let mut values = fields.iter().filter(|(key, _)| key == name);
-    let value = &values
-        .next()
-        .ok_or_else(|| format!("access-plan value lost `{name}`"))?
-        .1;
-    if values.next().is_some() {
-        return Err(format!("access-plan value repeats `{name}`"));
+fn extract_fields<'v, const N: usize>(
+    fields: &'v Fields,
+    names: [&str; N],
+) -> Result<[&'v BuildTimeValue; N], String> {
+    if fields.len() != N {
+        return Err("access-plan record differs from its complete declared field roster".into());
     }
-    Ok(value)
+    if fields
+        .iter()
+        .zip(names)
+        .all(|((key, _), name)| key.as_str() == name)
+    {
+        return Ok(std::array::from_fn(|index| &fields[index].1));
+    }
+    let mut ordered: [Option<&'v BuildTimeValue>; N] = [None; N];
+    for (key, value) in fields {
+        let Some(slot) = names.iter().position(|name| *name == key.as_str()) else {
+            return Err(
+                "access-plan record differs from its complete declared field roster".into(),
+            );
+        };
+        if ordered[slot].replace(value).is_some() {
+            return Err(
+                "access-plan record differs from its complete declared field roster".into(),
+            );
+        }
+    }
+    Ok(std::array::from_fn(|index| {
+        ordered[index].expect("all N distinct slots are populated")
+    }))
+}
+
+fn record_fields<'v, const N: usize>(
+    value: &'v BuildTimeValue,
+    names: [&str; N],
+) -> Result<[&'v BuildTimeValue; N], String> {
+    let BuildTimeValue::Struct { fields, .. } = value else {
+        return Err("access-plan value is not its declared record".into());
+    };
+    extract_fields(fields, names)
 }
 
 fn array(value: &BuildTimeValue) -> Result<&[BuildTimeValue], String> {
@@ -205,8 +219,8 @@ fn query_schema(
     } else {
         SchemaQueryAuthority::ForeignScope { requester_identity }
     };
-    let supplied = record(materialized(query)?, &["storage"])?;
-    let graph = SemanticSchemaGraph::from_runtime_image(bytes(field(supplied, "storage")?)?)?;
+    let [storage] = record_fields(materialized(query)?, ["storage"])?;
+    let graph = SemanticSchemaGraph::from_runtime_image(bytes(storage)?)?;
     if graph.authority() != &authority {
         return Err("schema image has another actual lexical query scope".into());
     }
@@ -229,9 +243,9 @@ fn callable(value: &BuildTimeValue) -> Result<CallableDescription, String> {
         "Requirement" => true,
         _ => return Err("callable description has another declaration kind".into()),
     };
-    roster(
+    let [declaration_identity, callable_identity, source_revision] = extract_fields(
         payload,
-        &[
+        [
             "declaration_identity",
             "callable_identity",
             "source_revision",
@@ -240,9 +254,9 @@ fn callable(value: &BuildTimeValue) -> Result<CallableDescription, String> {
     Ok((
         requirement,
         [
-            bytes(field(payload, "declaration_identity")?)?.to_vec(),
-            bytes(field(payload, "callable_identity")?)?.to_vec(),
-            bytes(field(payload, "source_revision")?)?.to_vec(),
+            bytes(declaration_identity)?.to_vec(),
+            bytes(callable_identity)?.to_vec(),
+            bytes(source_revision)?.to_vec(),
         ],
     ))
 }
@@ -257,9 +271,21 @@ fn described_field(
     members: &[(SchemaNodeHandle, &FieldDescription)],
     value: &BuildTimeValue,
 ) -> Result<SchemaNodeHandle, String> {
-    let supplied = record(
+    let [
+        member_identity,
+        case_identity_value,
+        owner_identity,
+        owner_application,
+        name,
+        qualified_type,
+        declaration_position,
+        has_stable_number,
+        is_erased,
+        stable_number,
+        source_revision,
+    ] = record_fields(
         value,
-        &[
+        [
             "member_identity",
             "case_identity",
             "owner_identity",
@@ -278,15 +304,15 @@ fn described_field(
         .application_identity
         .as_deref()
         .ok_or("semantic schema lost its actual owner application")?;
-    if bytes(field(supplied, "owner_identity")?)? != declaration.owner_identity.as_bytes()
-        || bytes(field(supplied, "owner_application")?)? != application.as_bytes()
-        || bytes(field(supplied, "source_revision")?)? != revision
+    if bytes(owner_identity)? != declaration.owner_identity.as_bytes()
+        || bytes(owner_application)? != application.as_bytes()
+        || bytes(source_revision)? != revision
     {
         return Err(
             "field description belongs to another owner, application or source revision".into(),
         );
     }
-    let identity = bytes(field(supplied, "member_identity")?)?;
+    let identity = bytes(member_identity)?;
     let index = members
         .binary_search_by(|(_, field)| field.member_identity.as_bytes().cmp(identity))
         .map_err(|_| "field description is outside the actual schema subject")?;
@@ -299,14 +325,13 @@ fn described_field(
     } else {
         &[]
     };
-    if bytes(field(supplied, "case_identity")?)? != case_identity
-        || bytes(field(supplied, "name")?)? != expected.name.as_bytes()
-        || bytes(field(supplied, "qualified_type")?)? != expected.qualified_type.as_bytes()
-        || word(field(supplied, "declaration_position")?)?
-            != u64::from(expected.declaration_position)
-        || boolean(field(supplied, "has_stable_number")?)? != expected.stable_number.is_some()
-        || word(field(supplied, "stable_number")?)? != expected.stable_number.unwrap_or(0)
-        || boolean(field(supplied, "is_erased")?)? != expected.erased
+    if bytes(case_identity_value)? != case_identity
+        || bytes(name)? != expected.name.as_bytes()
+        || bytes(qualified_type)? != expected.qualified_type.as_bytes()
+        || word(declaration_position)? != u64::from(expected.declaration_position)
+        || boolean(has_stable_number)? != expected.stable_number.is_some()
+        || word(stable_number)? != expected.stable_number.unwrap_or(0)
+        || boolean(is_erased)? != expected.erased
     {
         return Err("field description changed its exact member or case correspondence".into());
     }
@@ -319,8 +344,8 @@ fn described_field_collection(
     members: &[(SchemaNodeHandle, &FieldDescription)],
     value: &BuildTimeValue,
 ) -> Result<Vec<SchemaNodeHandle>, String> {
-    let supplied = record(value, &["storage"])?;
-    let collection = SemanticSchemaGraph::from_runtime_image(bytes(field(supplied, "storage")?)?)?;
+    let [storage] = record_fields(value, ["storage"])?;
+    let collection = SemanticSchemaGraph::from_runtime_image(bytes(storage)?)?;
     let expected_decl = graph.declaration();
     let expected_app = expected_decl
         .application_identity
@@ -339,8 +364,9 @@ fn described_field_collection(
             "field collection belongs to another owner, application or source revision".into(),
         );
     }
-    let mut handles = Vec::new();
-    for (_, supplied_field) in collection.governed_fields()? {
+    let governed = collection.governed_fields()?;
+    let mut handles = Vec::with_capacity(governed.len());
+    for (_, supplied_field) in governed {
         if supplied_field.owner_case.is_valid() {
             continue;
         }
@@ -377,28 +403,28 @@ fn regions(
     let (kind, payload) = case(value)?;
     match kind {
         "Subject" => {
-            roster(payload, &["schema"])?;
-            if field(payload, "schema")? != schema_value {
+            let [schema] = extract_fields(payload, ["schema"])?;
+            if schema != schema_value {
                 return Err("whole-subject rule describes another actual schema".into());
             }
             Ok(vec![graph.root()])
         }
         "Field" => {
-            roster(payload, &["field"])?;
+            let [field_value] = extract_fields(payload, ["field"])?;
             Ok(vec![described_field(
                 graph,
                 revision,
                 members,
-                field(payload, "field")?,
+                field_value,
             )?])
         }
         "Fields" => {
-            roster(payload, &["fields"])?;
-            described_field_collection(graph, revision, members, field(payload, "fields")?)
+            let [fields_value] = extract_fields(payload, ["fields"])?;
+            described_field_collection(graph, revision, members, fields_value)
         }
         "FieldList" => {
-            roster(payload, &["fields"])?;
-            array(field(payload, "fields")?)?
+            let [fields_value] = extract_fields(payload, ["fields"])?;
+            array(fields_value)?
                 .iter()
                 .map(|item| described_field(graph, revision, members, item))
                 .collect()
@@ -409,7 +435,7 @@ fn regions(
 
 fn exposure(value: &BuildTimeValue) -> Result<AccessExposure, String> {
     let (kind, payload) = case(value)?;
-    roster(payload, &[])?;
+    require_empty_roster(payload)?;
     match kind {
         "Exported" => Ok(AccessExposure::Exported),
         "BindingPrivate" => Ok(AccessExposure::BindingPrivate),
@@ -421,39 +447,61 @@ fn observation(
     value: &BuildTimeValue,
 ) -> Result<Option<(ObservationDemand, AccessExposure)>, String> {
     let (kind, payload) = case(value)?;
-    let operations = match kind {
+    let (operations, exposure_value) = match kind {
         "Inaccessible" => {
-            roster(payload, &[])?;
+            require_empty_roster(payload)?;
             return Ok(None);
         }
         "Stable" => {
-            roster(payload, &["read", "take", "write", "swap", "exposure"])?;
-            ObservationDemand::Stable {
-                read: boolean(field(payload, "read")?)?,
-                take: boolean(field(payload, "take")?)?,
-                write: boolean(field(payload, "write")?)?,
-                swap: boolean(field(payload, "swap")?)?,
-            }
+            let [read, take, write, swap, exposure_value] =
+                extract_fields(payload, ["read", "take", "write", "swap", "exposure"])?;
+            (
+                ObservationDemand::Stable {
+                    read: boolean(read)?,
+                    take: boolean(take)?,
+                    write: boolean(write)?,
+                    swap: boolean(swap)?,
+                },
+                exposure_value,
+            )
         }
         "External" => {
-            roster(payload, &["read", "write", "exposure"])?;
-            let (read, empty) = case(field(payload, "read")?)?;
-            roster(empty, &[])?;
-            ObservationDemand::External {
-                read: match read {
-                    "None" => ExternalRead::None,
-                    "Read" => ExternalRead::Read,
-                    "Take" => ExternalRead::Take,
-                    _ => return Err("external observation lost its read behavior".into()),
+            let [read_value, write, exposure_value] =
+                extract_fields(payload, ["read", "write", "exposure"])?;
+            let (read, empty) = case(read_value)?;
+            require_empty_roster(empty)?;
+            (
+                ObservationDemand::External {
+                    read: match read {
+                        "None" => ExternalRead::None,
+                        "Read" => ExternalRead::Read,
+                        "Take" => ExternalRead::Take,
+                        _ => return Err("external observation lost its read behavior".into()),
+                    },
+                    write: boolean(write)?,
                 },
-                write: boolean(field(payload, "write")?)?,
-            }
+                exposure_value,
+            )
         }
         "Atomic" => {
-            roster(payload, &["operations", "exposure"])?;
-            let operations = record(
-                field(payload, "operations")?,
-                &[
+            let [operations_value, exposure_value] =
+                extract_fields(payload, ["operations", "exposure"])?;
+            let [
+                load,
+                store,
+                fetch_add,
+                fetch_sub,
+                fetch_xor,
+                fetch_or,
+                fetch_and,
+                swap,
+                compare_exchange,
+                compare_exchange_once,
+                try_exchange,
+                try_exchange_once,
+            ] = record_fields(
+                operations_value,
+                [
                     "load",
                     "store",
                     "fetch_add",
@@ -468,28 +516,35 @@ fn observation(
                     "try_exchange_once",
                 ],
             )?;
-            ObservationDemand::Atomic(AtomicPermissions {
-                load: boolean(field(operations, "load")?)?,
-                store: boolean(field(operations, "store")?)?,
-                fetch_add: boolean(field(operations, "fetch_add")?)?,
-                fetch_sub: boolean(field(operations, "fetch_sub")?)?,
-                fetch_xor: boolean(field(operations, "fetch_xor")?)?,
-                fetch_or: boolean(field(operations, "fetch_or")?)?,
-                fetch_and: boolean(field(operations, "fetch_and")?)?,
-                swap: boolean(field(operations, "swap")?)?,
-                compare_exchange: boolean(field(operations, "compare_exchange")?)?,
-                compare_exchange_once: boolean(field(operations, "compare_exchange_once")?)?,
-                try_exchange: boolean(field(operations, "try_exchange")?)?,
-                try_exchange_once: boolean(field(operations, "try_exchange_once")?)?,
-            })
+            (
+                ObservationDemand::Atomic(AtomicPermissions {
+                    load: boolean(load)?,
+                    store: boolean(store)?,
+                    fetch_add: boolean(fetch_add)?,
+                    fetch_sub: boolean(fetch_sub)?,
+                    fetch_xor: boolean(fetch_xor)?,
+                    fetch_or: boolean(fetch_or)?,
+                    fetch_and: boolean(fetch_and)?,
+                    swap: boolean(swap)?,
+                    compare_exchange: boolean(compare_exchange)?,
+                    compare_exchange_once: boolean(compare_exchange_once)?,
+                    try_exchange: boolean(try_exchange)?,
+                    try_exchange_once: boolean(try_exchange_once)?,
+                }),
+                exposure_value,
+            )
         }
         _ => return Err("access plan has another observation demand".into()),
     };
-    Ok(Some((operations, exposure(field(payload, "exposure")?)?)))
+    Ok(Some((operations, exposure(exposure_value)?)))
 }
 
-fn active<'v>(fields: &'v Fields, name: &str, count: &str) -> Result<&'v [BuildTimeValue], String> {
-    let values = array(field(fields, name)?)?;
+fn active<'v>(
+    values_field: &'v BuildTimeValue,
+    count_field: &'v BuildTimeValue,
+    name: &str,
+) -> Result<&'v [BuildTimeValue], String> {
+    let values = array(values_field)?;
     // These are the existing core private construction capacities. They are
     // checked for complete transport, never used as semantic field identity.
     if values.len() != 32 {
@@ -497,8 +552,8 @@ fn active<'v>(fields: &'v Fields, name: &str, count: &str) -> Result<&'v [BuildT
             "access-plan `{name}` lost its complete 32-element storage"
         ));
     }
-    let count = usize::try_from(word(field(fields, count)?)?)
-        .map_err(|_| "access-plan count exceeds this host")?;
+    let count =
+        usize::try_from(word(count_field)?).map_err(|_| "access-plan count exceeds this host")?;
     values
         .get(..count)
         .ok_or_else(|| format!("access-plan `{name}` exceeds its actual construction storage"))
@@ -594,9 +649,19 @@ pub(super) fn normalize_for_schema(
     {
         return Err("actual schema repeats a semantic member identity".into());
     }
-    let fields = record(
+    let [
+        plan_schema,
+        issuance_value,
+        fields_value,
+        field_count,
+        readers_value,
+        reader_count,
+        writers_value,
+        writer_count,
+        reach_value,
+    ] = record_fields(
         materialized(plan)?,
-        &[
+        [
             "schema",
             "issuance",
             "fields",
@@ -608,58 +673,57 @@ pub(super) fn normalize_for_schema(
             "reach",
         ],
     )?;
-    if field(fields, "schema")? != schema_value {
+    if plan_schema != schema_value {
         return Err("returned semantic plan describes another schema value".into());
     }
-    let (choice, payload) = case(field(fields, "issuance")?)?;
+    let (choice, payload) = case(issuance_value)?;
     let issuance = match choice {
         "Only" => {
-            roster(payload, &["routes"])?;
-            Some(callers(field(payload, "routes")?)?)
+            let [routes] = extract_fields(payload, ["routes"])?;
+            Some(callers(routes)?)
         }
         "Unrestricted" => {
-            roster(payload, &[])?;
+            require_empty_roster(payload)?;
             None
         }
         _ => return Err("semantic plan has no explicit issuance choice".into()),
     };
     let mut described = issuance
-        .iter()
-        .flat_map(|rows| rows.iter())
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut rules = |name, count| -> Result<Vec<_>, String> {
-        let mut out = Vec::new();
-        for value in active(fields, name, count)? {
-            let row = record(value, &["region", "callers"])?;
-            let allowed = callers(field(row, "callers")?)?;
+        .as_deref()
+        .map(ToOwned::to_owned)
+        .unwrap_or_default();
+    let mut rules = |values_field, count_field, name| -> Result<Vec<_>, String> {
+        let rows = active(values_field, count_field, name)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for value in rows {
+            let [region_value, callers_value] = record_fields(value, ["region", "callers"])?;
+            let allowed = callers(callers_value)?;
             described.extend(allowed.iter().cloned());
-            for target in regions(
-                schema_value,
-                &graph,
-                revision,
-                &members,
-                field(row, "region")?,
-            )? {
-                out.push((target, allowed.clone()));
+            let mut targets = regions(schema_value, &graph, revision, &members, region_value)?;
+            if let Some(last) = targets.pop() {
+                for target in targets {
+                    out.push((target, allowed.clone()));
+                }
+                out.push((last, allowed));
             }
         }
         Ok(out)
     };
-    let readers = rules("readers", "reader_count")?;
-    let writers = rules("writers", "writer_count")?;
-    let observations = active(fields, "fields", "field_count")?
+    let readers = rules(readers_value, reader_count, "readers")?;
+    let writers = rules(writers_value, writer_count, "writers")?;
+    let observations = active(fields_value, field_count, "fields")?
         .iter()
         .map(|value| {
-            let row = record(value, &["field", "access"])?;
+            let [field_value, access_value] = record_fields(value, ["field", "access"])?;
             Ok((
-                described_field(&graph, revision, &members, field(row, "field")?)?,
-                observation(field(row, "access")?)?,
+                described_field(&graph, revision, &members, field_value)?,
+                observation(access_value)?,
             ))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let reach = record(field(fields, "reach")?, &["services", "service_count"])?;
-    let services = active(reach, "services", "service_count")?;
+    let [services_value, service_count] =
+        record_fields(reach_value, ["services", "service_count"])?;
+    let services = active(services_value, service_count, "services")?;
     let reach = BoundaryReach::from_services(
         services
             .iter()
