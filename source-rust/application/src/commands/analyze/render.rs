@@ -39,12 +39,8 @@ pub(super) fn print(report: &Report, view: View) {
             View::Details => count,
             View::Finding(_) => unreachable!(),
         };
-        for index in start..start + shown {
-            finding(
-                index + 1,
-                &report.findings[index],
-                matches!(view, View::Details),
-            );
+        for (index, row) in report.findings.iter().enumerate().skip(start).take(shown) {
+            finding(index + 1, row, matches!(view, View::Details));
         }
         if shown < count && matches!(view, View::Brief) {
             println!(
