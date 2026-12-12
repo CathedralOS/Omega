@@ -3,6 +3,7 @@ use same_home.omg as sh;
 use prepared_affinities.omg as pa;
 use preservation_preference.omg as pp;
 use prepared_conflicts.omg as pc;
+use domain.omg as dm;
 
 public trait HomeAssignmentTests {
     machine run()
@@ -379,4 +380,77 @@ public machine test_prepared_conflicts_csr_merge_and_physical_masks()
         && phys_counts[2u64] == 1u16 && phys_counts[3u64] == 0u16 && cm_v0 == 3u64);
     let sum_unif: |pc|::PhysicalConflictSummary = |pc|::compute_used_physical_counts(@any_mask[..], 4u64, 5u64, @mutable phys_counts[..]);
     require_ok(sum_unif.max_any_physical_conflicts == 1u16 && sum_unif.uniform_physical_conflicts);
+}
+
+public machine test_domain_construction_interference_and_edge_mapping()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    let regs: [|dm|::VirtualRegLegalityDesc; 3] = [
+        |dm|::VirtualRegLegalityDesc {
+            virtual_register: 0u32,
+            class_id: 0u16,
+            entry_transition_count: 0u32,
+            span_start: 0u64,
+            span_end: 2u64,
+            first_point: |dm|::LiveRangePoint { block: 1u32, step: 4u32 },
+            early_clobber_start: 0u64,
+            early_clobber_end: 0u64
+        },
+        |dm|::VirtualRegLegalityDesc {
+            virtual_register: 1u32,
+            class_id: 0u16,
+            entry_transition_count: 0u32,
+            span_start: 2u64,
+            span_end: 3u64,
+            first_point: |dm|::LiveRangePoint { block: 0u32, step: 9u32 },
+            early_clobber_start: 0u64,
+            early_clobber_end: 1u64
+        },
+        |dm|::VirtualRegLegalityDesc {
+            virtual_register: 2u32,
+            class_id: 1u16,
+            entry_transition_count: 0u32,
+            span_start: 3u64,
+            span_end: 5u64,
+            first_point: |dm|::LiveRangePoint { block: 0u32, step: 2u32 },
+            early_clobber_start: 0u64,
+            early_clobber_end: 0u64
+        }
+    ];
+    // 1. Tied pair & edge validation: valid tie (0, 1) passes; cross-class tie (0, 2) rejected.
+    let good_ties: [|dm|::TiedPairDesc; 1] = [|dm|::TiedPairDesc { instruction: 10u32, class_id: 0u16, use_vreg: 0u32, def_vreg: 1u32 }];
+    let bad_ties: [|dm|::TiedPairDesc; 1] = [|dm|::TiedPairDesc { instruction: 11u32, class_id: 0u16, use_vreg: 0u32, def_vreg: 2u32 }];
+    let edges: [|dm|::EdgeTransferDesc; 1] = [|dm|::EdgeTransferDesc { psi_edge: 42u32, class_id: 0u16, argument: 0u32, parameter: 1u32 }];
+    require_ok(|dm|::validate_ties_and_edges(@regs[..], @good_ties[..], @edges[..]).error_code == |dm|::DOM_OK);
+    let bt: |dm|::DomainStatus = |dm|::validate_ties_and_edges(@regs[..], @bad_ties[..], @edges[..]);
+    require_ok(bt.error_code == |dm|::ERR_UNSUPPORTED_TIE && bt.detail_a == 11u32);
+
+    // 2. O(E) same-component interference pre-scan: {0, 1} share leader 0; 2 has leader 2.
+    let leaders: [u32; 3] = [0u32, 0u32, 2u32];
+    let ok_interf: [|dm|::InterferenceEdgeDesc; 2] = [
+        |dm|::InterferenceEdgeDesc { lower: 0u32, higher: 2u32 },
+        |dm|::InterferenceEdgeDesc { lower: 1u32, higher: 1u32 } // self-edge ignored
+    ];
+    let bad_interf: [|dm|::InterferenceEdgeDesc; 1] = [|dm|::InterferenceEdgeDesc { lower: 0u32, higher: 1u32 }];
+    require_ok(!|dm|::has_same_component_interference(@ok_interf[..], @leaders[..]) && |dm|::has_same_component_interference(@bad_interf[..], @leaders[..]));
+
+    // 3. Domain construction normalizes unsorted members [1, 0] -> leader=0, min first_point=(0,9),
+    //    intersects v0={0,1,2} & {1,2,3} with v1={1,2,4} and early-clobber={0,2,4} => {2} (mask 4)!
+    let span_masks: [u64; 5] = [7u64, 14u64, 22u64, 1u64, 2u64];
+    let ec_masks: [u64; 1] = [21u64];
+    mutable members: [|dm|::VirtualRegLegalityDesc; 2] = [regs[1u64], regs[0u64]];
+    let built: |dm|::BuiltDomain = |dm|::build_component_domain(@mutable members[..], @span_masks[..], @ec_masks[..], @edges[..]);
+    require_ok(built.status.error_code == |dm|::DOM_OK && built.leader_vreg == 0u32 && built.member_count == 2u32 && built.first_point.block == 0u32
+        && built.first_point.step == 9u32 && built.candidates_mask == 4u64 && members[0u64].virtual_register == 0u32 && members[1u64].virtual_register == 1u32);
+
+    // 4. Single register with disjoint non-empty spans ({0} & {1}) reports ERR_NO_COMPATIBLE_HOME.
+    let cc_disjoint: |dm|::CommonCandidatesResult = |dm|::common_candidates_for_register(regs[2u64], @span_masks[..], @ec_masks[..]);
+    require_ok(cc_disjoint.status.error_code == |dm|::ERR_NO_COMPATIBLE_HOME);
+
+    // 5. Tied component with empty intersection + edge transfer member reports ERR_UNSUPPORTED_EDGE_TRANSFER(42).
+    let ec_disjoint: [u64; 1] = [16u64];
+    mutable members2: [|dm|::VirtualRegLegalityDesc; 2] = [regs[1u64], regs[0u64]];
+    let failed: |dm|::BuiltDomain = |dm|::build_component_domain(@mutable members2[..], @span_masks[..], @ec_disjoint[..], @edges[..]);
+    require_ok(failed.status.error_code == |dm|::ERR_UNSUPPORTED_EDGE_TRANSFER && failed.status.detail_a == 42u32);
 }

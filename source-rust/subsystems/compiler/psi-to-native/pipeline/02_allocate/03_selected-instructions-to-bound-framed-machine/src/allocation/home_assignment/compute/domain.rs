@@ -95,44 +95,42 @@ pub(crate) fn build_domains<'a>(
         }
         return Ok(domains);
     }
-    tied_components(function, legality, ranges)?
-        .into_iter()
-        .flatten()
-        .filter(|(leader, extra)| {
-            !leader.spans.is_empty() || extra.iter().any(|member| !member.spans.is_empty())
-        })
-        .map(
-            |(mut leader, mut extra)| match build_domain(function, &mut leader, &mut extra) {
-                Ok((first_point, cands)) => Ok(AllocationDomain {
-                    leader_member: leader,
-                    extra_members: extra,
-                    first_point,
-                    candidates_mask: cands.mask,
-                    candidates: cands.overflow,
-                }),
-                Err(error) => {
-                    let edge = || {
-                        ranges.edge_transfers.iter().find(|edge| {
-                            leader.virtual_register == edge.parameter
-                                || extra
-                                    .iter()
-                                    .any(|member| member.virtual_register == edge.parameter)
-                        })
-                    };
-                    if matches!(error, RegisterHomeError::NoCommonTiedComponent { .. })
-                        && let Some(edge) = edge()
-                    {
-                        Err(RegisterHomeError::UnsupportedEdgeTransfer {
-                            function,
-                            edge: edge.psi_edge.get(),
-                        })
-                    } else {
-                        Err(error)
-                    }
+    let grouped = tied_components(function, legality, ranges)?;
+    let mut domains = Vec::with_capacity(legality.virtual_registers.len());
+    for (mut leader, mut extra) in grouped.into_iter().flatten() {
+        if leader.spans.is_empty() && extra.iter().all(|member| member.spans.is_empty()) {
+            continue;
+        }
+        match build_domain(function, &mut leader, &mut extra) {
+            Ok((first_point, cands)) => domains.push(AllocationDomain {
+                leader_member: leader,
+                extra_members: extra,
+                first_point,
+                candidates_mask: cands.mask,
+                candidates: cands.overflow,
+            }),
+            Err(error) => {
+                let edge = || {
+                    ranges.edge_transfers.iter().find(|edge| {
+                        leader.virtual_register == edge.parameter
+                            || extra
+                                .iter()
+                                .any(|member| member.virtual_register == edge.parameter)
+                    })
+                };
+                if matches!(error, RegisterHomeError::NoCommonTiedComponent { .. })
+                    && let Some(edge) = edge()
+                {
+                    return Err(RegisterHomeError::UnsupportedEdgeTransfer {
+                        function,
+                        edge: edge.psi_edge.get(),
+                    });
                 }
-            },
-        )
-        .collect()
+                return Err(error);
+            }
+        }
+    }
+    Ok(domains)
 }
 
 type TiedComponentSlot<'a> = Option<(
@@ -225,7 +223,15 @@ fn tied_components<'a>(
             clobbered_leaders.dedup();
         }
     }
-    let check_interference = !ranges.interference.is_empty();
+    // O(E) pre-scan: distinct interfering virtual registers share a tied
+    // component iff their SameHomeComponents leaders match. On valid programs
+    // this skips all O(sum(K^2) * log E) pair binary searches while preserving
+    // exact component-order error reporting whenever an interference exists.
+    let check_interference = !ranges.interference.is_empty()
+        && ranges.interference.iter().any(|edge| {
+            edge.lower != edge.higher
+                && components.leader(edge.lower) == components.leader(edge.higher)
+        });
     if !clobbered_leaders.is_empty() || check_interference {
         for (leader, extra) in grouped.iter().flatten() {
             if !extra.is_empty() {
