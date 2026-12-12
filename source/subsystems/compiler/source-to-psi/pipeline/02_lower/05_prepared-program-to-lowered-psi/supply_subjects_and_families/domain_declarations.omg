@@ -1,0 +1,592 @@
+// Port of Stage 05 `read/supply/subjects/domain_declarations.rs`:
+// Iterative transparent domain-alias validation, cycle isolation across roots,
+// constituent carrier/visibility checks, and non-alias schema fast paths.
+//
+// DomainForm state codes: 0 = Unread, 1 = Visiting(visiting_root), 2 = Checked
+// Visit kind codes: 0 = Read, 1 = Finish
+// Status codes:
+//   0 = Ok
+//   1 = ForeignIdentity (missing domain row)
+//   2 = Served error
+//   3 = Violation (domain alias cycle)
+//   4 = Violation (empty alias constituents)
+//   5 = Violation (alias with cleanup machine)
+//   6 = ForeignIdentity (alias with non-alias semantic obligations)
+//   7 = Unsupported (generic or indexed domain alias)
+//   8 = ValueType error
+//   9 = ForeignIdentity (missing alias constituent)
+//  10 = Violation (public alias names private domain)
+//  11 = Unsupported (constituent missing type/index application)
+//  12 = Unsupported (constituent missing declared carrier application)
+//  13 = Unsupported (unresolved constituent carrier)
+//  14 = Violation (incompatible carriers)
+//  15 = Unsupported (domain with cleanup/operators/unsupported params)
+//  16 = Schema error
+//  17 = Stack overflow
+
+public data DomainFormEntry [copy] {
+    state: u64;
+    visiting_root: u64;
+}
+
+public data DomainDef [copy] {
+    symbol: u64;
+    is_public: bool;
+    has_alias: bool;
+    constituent_start: u64;
+    constituent_len: u64;
+    has_cleanup: bool;
+    obligation_mask: u64;
+    type_param_count: u64;
+    index_arg_count: u64;
+    target_type: u64;
+    unconstrained_target_type: u64;
+    judged_where_used: bool;
+    has_generic_carrier: bool;
+    has_index_params: bool;
+    served_ok: bool;
+    value_type_ok: bool;
+    schema_ok: bool;
+}
+
+public data AliasConstituent [copy] {
+    domain_symbol: u64;
+    semantic_domain: u64;
+    has_applied_carrier: bool;
+    applied_carrier: u64;
+    carrier_compatible: bool;
+    carriers_known: bool;
+}
+
+public data DomainSchemaRow [copy] {
+    domain_position: u64;
+    schema_id: u64;
+}
+
+public data DomainWorkItem [copy] {
+    kind: u64;
+    domain_index: u64;
+    symbol: u64;
+}
+
+public data DomainWorld [copy] {
+    domains: [DomainDef; 8];
+    domain_count: u64;
+    constituents: [AliasConstituent; 12];
+    constituent_count: u64;
+    schemas: [DomainSchemaRow; 8];
+    schema_count: u64;
+    forms: [DomainFormEntry; 8];
+    admitted_mask: u64;
+    declared_instances: u64;
+    declared_predicates: u64;
+    last_schema_id: u64;
+    stack_allocations: u64;
+}
+
+public data ConstituentOutcome [copy] {
+    status: u64;
+    member_index: u64;
+}
+
+public machine empty_domain_def(
+) -> DomainDef
+    terminates?
+{
+    DomainDef {
+        symbol: 0u64,
+        is_public: true,
+        has_alias: false,
+        constituent_start: 0u64,
+        constituent_len: 0u64,
+        has_cleanup: false,
+        obligation_mask: 0u64,
+        type_param_count: 0u64,
+        index_arg_count: 0u64,
+        target_type: 1u64,
+        unconstrained_target_type: 1u64,
+        judged_where_used: true,
+        has_generic_carrier: false,
+        has_index_params: false,
+        served_ok: true,
+        value_type_ok: true,
+        schema_ok: true
+    }
+}
+
+public machine empty_constituent(
+) -> AliasConstituent
+    terminates?
+{
+    AliasConstituent {
+        domain_symbol: 0u64,
+        semantic_domain: 0u64,
+        has_applied_carrier: false,
+        applied_carrier: 0u64,
+        carrier_compatible: true,
+        carriers_known: true
+    }
+}
+
+public machine empty_world(
+) -> DomainWorld
+    terminates?
+{
+    let d: DomainDef = empty_domain_def();
+    let c: AliasConstituent = empty_constituent();
+    let f: DomainFormEntry = DomainFormEntry { state: 0u64, visiting_root: 0u64 };
+    let s: DomainSchemaRow = DomainSchemaRow { domain_position: 0u64, schema_id: 0u64 };
+    DomainWorld {
+        domains: [d, d, d, d, d, d, d, d],
+        domain_count: 0u64,
+        constituents: [c, c, c, c, c, c, c, c, c, c, c, c],
+        constituent_count: 0u64,
+        schemas: [s, s, s, s, s, s, s, s],
+        schema_count: 0u64,
+        forms: [f, f, f, f, f, f, f, f],
+        admitted_mask: 0u64,
+        declared_instances: 0u64,
+        declared_predicates: 0u64,
+        last_schema_id: 0u64,
+        stack_allocations: 0u64
+    }
+}
+
+machine bit_for_index(
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx {
+        0u64 -> 1u64,
+        1u64 -> 2u64,
+        2u64 -> 4u64,
+        3u64 -> 8u64,
+        4u64 -> 16u64,
+        5u64 -> 32u64,
+        6u64 -> 64u64,
+        7u64 -> 128u64,
+        _ -> 0u64
+    }
+}
+
+public machine is_admitted_index(
+    world: @DomainWorld,
+    idx: u64
+) -> bool
+    terminates?
+{
+    let mask: u64 = bit_for_index(idx);
+    (world.admitted_mask & mask) != 0u64
+}
+
+machine find_domain_pos_loop(
+    world: @mutable DomainWorld,
+    symbol: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    let count: u64 = world.domain_count;
+    match (idx < count) && (idx < 8u64) {
+        false -> 8u64,
+        true ->
+            match world.domains[idx].symbol == symbol {
+                true -> idx,
+                false ->
+                    match idx < 7u64 {
+                        true -> find_domain_pos_loop(world, symbol, idx + 1u64),
+                        false -> 8u64
+                    }
+            }
+    }
+}
+
+machine domain_position_by_symbol(
+    world: @mutable DomainWorld,
+    symbol: u64
+) -> u64
+    terminates?
+{
+    match symbol == 0u64 {
+        true -> 8u64,
+        false -> find_domain_pos_loop(world, symbol, 0u64)
+    }
+}
+
+machine find_schema_bsearch(
+    world: @mutable DomainWorld,
+    target_pos: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    terminates?
+{
+    match (lo >= hi) || (hi > 8u64) {
+        true -> 0u64,
+        false -> {
+            let diff: u64 = hi - lo;
+            let mid: u64 = lo + (diff / 2u64);
+            match mid < 8u64 {
+                false -> 0u64,
+                true -> {
+                    let row: DomainSchemaRow = world.schemas[mid];
+                    match row.domain_position == target_pos {
+                        true -> row.schema_id,
+                        false ->
+                            match row.domain_position < target_pos {
+                                true ->
+                                    match mid < 7u64 {
+                                        true -> find_schema_bsearch(world, target_pos, mid + 1u64, hi),
+                                        false -> 0u64
+                                    },
+                                false -> find_schema_bsearch(world, target_pos, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_schema_id(
+    world: @mutable DomainWorld,
+    domain_pos: u64
+) -> u64
+    terminates?
+{
+    let count: u64 = world.schema_count;
+    match (count == 0u64) || (count > 8u64) {
+        true -> 0u64,
+        false -> find_schema_bsearch(world, domain_pos, 0u64, count)
+    }
+}
+
+machine check_non_alias_domain(
+    world: @mutable DomainWorld,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < 8u64 {
+        false -> 1u64,
+        true -> {
+            let d: DomainDef = world.domains[idx];
+            match d.judged_where_used {
+                false -> 15u64,
+                true ->
+                    match d.schema_ok {
+                        false -> 16u64,
+                        true -> {
+                            let schema_id: u64 = match d.type_param_count == 0u64 {
+                                true -> 0u64,
+                                false -> lookup_schema_id(world, idx)
+                            };
+                            world.last_schema_id = schema_id;
+                            world.admitted_mask = world.admitted_mask | bit_for_index(idx);
+                            world.forms[idx] = DomainFormEntry { state: 2u64, visiting_root: 0u64 };
+                            0u64
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine check_constituent(
+    world: @mutable DomainWorld,
+    domain_idx: u64,
+    const_idx: u64
+) -> ConstituentOutcome
+    terminates?
+{
+    match (domain_idx < 8u64) && (const_idx < 12u64) {
+        false -> ConstituentOutcome { status: 9u64, member_index: 8u64 },
+        true -> {
+            let domain: DomainDef = world.domains[domain_idx];
+            let c: AliasConstituent = world.constituents[const_idx];
+            let member_idx: u64 = domain_position_by_symbol(world, c.domain_symbol);
+            match member_idx < 8u64 {
+                false -> ConstituentOutcome { status: 9u64, member_index: 8u64 },
+                true -> {
+                    let member: DomainDef = world.domains[member_idx];
+                    match domain.is_public && !member.is_public {
+                        true -> ConstituentOutcome { status: 10u64, member_index: 8u64 },
+                        false -> {
+                            let needs_app: bool = (member.type_param_count > 0u64) || (member.index_arg_count > 0u64);
+                            let app_status: u64 = match needs_app {
+                                false -> 0u64,
+                                true ->
+                                    match c.has_applied_carrier {
+                                        false -> 11u64,
+                                        true ->
+                                            match member.has_generic_carrier && !member.has_index_params && (c.applied_carrier == domain.unconstrained_target_type) {
+                                                false -> 12u64,
+                                                true -> {
+                                                    match world.declared_instances < 1000u64 {
+                                                        true -> {
+                                                            world.declared_instances = world.declared_instances + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    match world.declared_predicates < 1000u64 {
+                                                        true -> {
+                                                            world.declared_predicates = world.declared_predicates + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    0u64
+                                                }
+                                            }
+                                    }
+                            };
+                            match app_status != 0u64 {
+                                true -> ConstituentOutcome { status: app_status, member_index: 8u64 },
+                                false ->
+                                    match c.carrier_compatible {
+                                        true -> ConstituentOutcome { status: 0u64, member_index: member_idx },
+                                        false ->
+                                            match c.carriers_known {
+                                                false -> ConstituentOutcome { status: 13u64, member_index: 8u64 },
+                                                true -> ConstituentOutcome { status: 14u64, member_index: 8u64 }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_constituents_rev(
+    world: @mutable DomainWorld,
+    stack: @mutable [DomainWorkItem; 16],
+    sp: @mutable u64,
+    domain_idx: u64,
+    start: u64,
+    remaining: u64
+) -> u64
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> 0u64,
+        false -> {
+            let offset: u64 = remaining - 1u64;
+            match (start <= 12u64) && (offset < 12u64) && (start + offset < 12u64) {
+                false -> 9u64,
+                true -> {
+                    let c_idx: u64 = start + offset;
+                    let res: ConstituentOutcome = check_constituent(world, domain_idx, c_idx);
+                    match res.status != 0u64 {
+                        true -> res.status,
+                        false -> {
+                            let cur_sp: u64 = $sp;
+                            match (cur_sp < 16u64) && (res.member_index < 8u64) {
+                                false -> 17u64,
+                                true -> {
+                                    let member_sym: u64 = world.domains[res.member_index].symbol;
+                                    stack[cur_sp] = DomainWorkItem {
+                                        kind: 0u64,
+                                        domain_index: res.member_index,
+                                        symbol: member_sym
+                                    };
+                                    $sp = cur_sp + 1u64;
+                                    push_constituents_rev(world, stack, sp, domain_idx, start, offset)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_alias_header(
+    d: DomainDef,
+    form: DomainFormEntry,
+    root_symbol: u64
+) -> u64
+    terminates?
+{
+    match (form.state == 1u64) && (form.visiting_root == root_symbol) {
+        true -> 3u64,
+        false ->
+            match d.constituent_len == 0u64 {
+                true -> 4u64,
+                false ->
+                    match d.has_cleanup {
+                        true -> 5u64,
+                        false ->
+                            match d.obligation_mask != 0u64 {
+                                true -> 6u64,
+                                false ->
+                                    match (d.type_param_count > 0u64) || (d.index_arg_count > 0u64) {
+                                        true -> 7u64,
+                                        false ->
+                                            match d.value_type_ok {
+                                                false -> 8u64,
+                                                true -> 0u64
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine visit_loop(
+    world: @mutable DomainWorld,
+    stack: @mutable [DomainWorkItem; 16],
+    sp: @mutable u64,
+    root_symbol: u64,
+    steps_left: u64
+) -> u64
+    terminates?
+{
+    let cur_sp: u64 = $sp;
+    match (cur_sp == 0u64) || (steps_left == 0u64) {
+        true ->
+            match cur_sp == 0u64 {
+                true -> 0u64,
+                false -> 17u64
+            },
+        false -> {
+            let top_idx: u64 = cur_sp - 1u64;
+            match top_idx < 16u64 {
+                false -> 17u64,
+                true -> {
+                    let item: DomainWorkItem = stack[top_idx];
+                    $sp = top_idx;
+                    match item.kind == 1u64 {
+                        true -> {
+                            match item.domain_index < 8u64 {
+                                true -> {
+                                    world.forms[item.domain_index] = DomainFormEntry { state: 2u64, visiting_root: 0u64 };
+                                    world.admitted_mask = world.admitted_mask | bit_for_index(item.domain_index);
+                                },
+                                false -> {
+                                }
+                            };
+                            visit_loop(world, stack, sp, root_symbol, steps_left - 1u64)
+                        },
+                        false -> {
+                            let idx: u64 = domain_position_by_symbol(world, item.symbol);
+                            match idx < 8u64 {
+                                false -> 1u64,
+                                true -> {
+                                    let form: DomainFormEntry = world.forms[idx];
+                                    match form.state == 2u64 {
+                                        true -> visit_loop(world, stack, sp, root_symbol, steps_left - 1u64),
+                                        false -> {
+                                            let d: DomainDef = world.domains[idx];
+                                            match d.served_ok {
+                                                false -> 2u64,
+                                                true ->
+                                                    match d.has_alias {
+                                                        false -> {
+                                                            let st: u64 = check_non_alias_domain(world, idx);
+                                                            match st != 0u64 {
+                                                                true -> st,
+                                                                false -> visit_loop(world, stack, sp, root_symbol, steps_left - 1u64)
+                                                            }
+                                                        },
+                                                        true -> {
+                                                            let hdr: u64 = validate_alias_header(d, form, root_symbol);
+                                                            match hdr != 0u64 {
+                                                                true -> hdr,
+                                                                false -> {
+                                                                    world.forms[idx] = DomainFormEntry { state: 1u64, visiting_root: root_symbol };
+                                                                    stack[top_idx] = DomainWorkItem { kind: 1u64, domain_index: idx, symbol: d.symbol };
+                                                                    $sp = top_idx + 1u64;
+                                                                    let push_st: u64 = push_constituents_rev(
+                                                                        world,
+                                                                        stack,
+                                                                        sp,
+                                                                        idx,
+                                                                        d.constituent_start,
+                                                                        d.constituent_len
+                                                                    );
+                                                                    match push_st != 0u64 {
+                                                                        true -> push_st,
+                                                                        false -> visit_loop(world, stack, sp, root_symbol, steps_left - 1u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine subject_domain(
+    world: @mutable DomainWorld,
+    root_symbol: u64
+) -> u64
+    terminates?
+{
+    let root_idx: u64 = domain_position_by_symbol(world, root_symbol);
+    match root_idx < 8u64 {
+        false -> 1u64,
+        true -> {
+            let root_form: DomainFormEntry = world.forms[root_idx];
+            match root_form.state == 2u64 {
+                true -> 0u64,
+                false -> {
+                    let root_def: DomainDef = world.domains[root_idx];
+                    // Fast path: non-alias domains skip allocating the alias worklist stack.
+                    match root_def.has_alias {
+                        false ->
+                            match root_def.served_ok {
+                                false -> 2u64,
+                                true -> check_non_alias_domain(world, root_idx)
+                            },
+                        true -> {
+                            match world.stack_allocations < 1000u64 {
+                                true -> {
+                                    world.stack_allocations = world.stack_allocations + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            let blank: DomainWorkItem = DomainWorkItem { kind: 0u64, domain_index: 0u64, symbol: 0u64 };
+                            mutable stack: [DomainWorkItem; 16] = [
+                                DomainWorkItem { kind: 0u64, domain_index: root_idx, symbol: root_symbol },
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank,
+                                blank
+                            ];
+                            mutable sp: u64 = 1u64;
+                            visit_loop(world, @mutable stack, @mutable sp, root_symbol, 64u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

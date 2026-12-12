@@ -1,0 +1,540 @@
+// Port of Stage 05 `read/typing/families.rs`:
+// Indexed data family records, binary-searched type parameter lookup,
+// index place numbering, FamilyTerm substitution/evidence lowering, and witnesses.
+//
+// FamilyDomain kind: 0 = Integer(integer_type_id), 1 = Data(record_id)
+// IndexBinding kind: 0 = Scalar, 1 = Data
+// IndexOp: 0 = Add, 1 = Sub, 2 = Mul
+// FamilyTerm kind: 0 = Index, 1 = Payload, 2 = Literal, 3 = Name, 4 = Binary
+// EvidenceTerm kind: 0 = Scalar, 1 = Literal, 2 = Binary
+// Status codes: 0 = Ok, 1 = UnboundName, 2 = InvalidNode, 3 = ArenaFull, 4 = UnsupportedLeaf
+
+public data FamilyDomain [copy] {
+    kind: u64;
+    payload: u64;
+}
+
+public data FamilyValue [copy] {
+    symbol: u64;
+    domain: FamilyDomain;
+    has_field: bool;
+    field_id: u64;
+}
+
+public data IndexBinding [copy] {
+    kind: u64;
+    symbol: u64;
+    type_or_record: u64;
+    value_id: u64;
+}
+
+public data FamilyRecord [copy] {
+    record: u64;
+    declaration: u64;
+    indices: [FamilyValue; 4];
+    index_count: u64;
+    type_positions: [u64; 4];
+    type_symbols: [u64; 4];
+    type_count: u64;
+    case_count: u64;
+    requires_count: u64;
+}
+
+public data TypeLookup [copy] {
+    found: bool;
+    symbol: u64;
+}
+
+public data FamilyTermNode [copy] {
+    kind: u64;
+    payload: u64;
+    op: u64;
+    left: u64;
+    right: u64;
+}
+
+public data FamilyTermArena [copy] {
+    nodes: [FamilyTermNode; 16];
+    count: u64;
+}
+
+public data NameSubstitution [copy] {
+    symbol: u64;
+    replacement_node: u64;
+}
+
+public data EvidenceTermNode [copy] {
+    kind: u64;
+    payload: u64;
+    op: u64;
+    left: u64;
+    right: u64;
+}
+
+public data EvidenceArena [copy] {
+    nodes: [EvidenceTermNode; 16];
+    count: u64;
+}
+
+public data LowerResult [copy] {
+    status: u64;
+    root: u64;
+}
+
+public data WitnessType [copy] {
+    scalar_kind: u64;
+    qualification: u64;
+}
+
+public machine empty_family_value(
+) -> FamilyValue
+    terminates?
+{
+    FamilyValue {
+        symbol: 0u64,
+        domain: FamilyDomain { kind: 0u64, payload: 0u64 },
+        has_field: false,
+        field_id: 0u64
+    }
+}
+
+public machine empty_family_record(
+    record: u64,
+    declaration: u64
+) -> FamilyRecord
+    terminates?
+{
+    let v: FamilyValue = empty_family_value();
+    FamilyRecord {
+        record: record,
+        declaration: declaration,
+        indices: [v, v, v, v],
+        index_count: 0u64,
+        type_positions: [0u64, 0u64, 0u64, 0u64],
+        type_symbols: [0u64, 0u64, 0u64, 0u64],
+        type_count: 0u64,
+        case_count: 0u64,
+        requires_count: 0u64
+    }
+}
+
+public machine family_arity(
+    rec: @FamilyRecord
+) -> u64
+    terminates?
+{
+    match (rec.index_count <= 4u64) && (rec.type_count <= 4u64) {
+        true -> rec.index_count + rec.type_count,
+        false -> 0u64
+    }
+}
+
+// Binary search over `type_positions` (populated in ascending declared parameter order).
+machine type_at_bsearch(
+    rec: @FamilyRecord,
+    position: u64,
+    lo: u64,
+    hi: u64
+) -> TypeLookup
+    terminates?
+{
+    match (lo >= hi) || (hi > 4u64) {
+        true -> TypeLookup { found: false, symbol: 0u64 },
+        false -> {
+            let diff: u64 = hi - lo;
+            let mid: u64 = lo + (diff / 2u64);
+            match mid < 4u64 {
+                false -> TypeLookup { found: false, symbol: 0u64 },
+                true -> {
+                    let pos: u64 = rec.type_positions[mid];
+                    match pos == position {
+                        true -> TypeLookup { found: true, symbol: rec.type_symbols[mid] },
+                        false ->
+                            match pos < position {
+                                true ->
+                                    match mid < 3u64 {
+                                        true -> type_at_bsearch(rec, position, mid + 1u64, hi),
+                                        false -> TypeLookup { found: false, symbol: 0u64 }
+                                    },
+                                false -> type_at_bsearch(rec, position, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine family_type_at(
+    rec: @FamilyRecord,
+    position: u64
+) -> TypeLookup
+    terminates?
+{
+    let count: u64 = rec.type_count;
+    match (count == 0u64) || (count > 4u64) {
+        true -> TypeLookup { found: false, symbol: 0u64 },
+        false -> type_at_bsearch(rec, position, 0u64, count)
+    }
+}
+
+public machine value_binding(
+    val: FamilyValue,
+    scalar_id: u64,
+    subject_id: u64
+) -> IndexBinding
+    terminates?
+{
+    match val.domain.kind == 0u64 {
+        true -> IndexBinding {
+                kind: 0u64,
+                symbol: val.symbol,
+                type_or_record: val.domain.payload,
+                value_id: scalar_id
+            },
+        false -> IndexBinding {
+                kind: 1u64,
+                symbol: val.symbol,
+                type_or_record: val.domain.payload,
+                value_id: subject_id
+            }
+    }
+}
+
+public machine index_place(
+    position: u64
+) -> u64
+    terminates?
+{
+    match position <= 1000000u64 {
+        true -> position + 2u64,
+        false -> 0u64
+    }
+}
+
+public machine evidence_witness(
+) -> WitnessType
+    terminates?
+{
+    WitnessType { scalar_kind: 1u64, qualification: 0u64 }
+}
+
+public machine empty_term_arena(
+) -> FamilyTermArena
+    terminates?
+{
+    let n: FamilyTermNode = FamilyTermNode { kind: 2u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 };
+    FamilyTermArena {
+        nodes: [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n],
+        count: 0u64
+    }
+}
+
+public machine empty_evidence_arena(
+) -> EvidenceArena
+    terminates?
+{
+    let n: EvidenceTermNode = EvidenceTermNode { kind: 1u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 };
+    EvidenceArena {
+        nodes: [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n],
+        count: 0u64
+    }
+}
+
+public machine push_term(
+    arena: @mutable FamilyTermArena,
+    node: FamilyTermNode
+) -> u64
+    terminates?
+{
+    let idx: u64 = arena.count;
+    match idx < 16u64 {
+        false -> 16u64,
+        true -> {
+            arena.nodes[idx] = node;
+            arena.count = idx + 1u64;
+            idx
+        }
+    }
+}
+
+machine find_sub_loop(
+    subs: @[NameSubstitution; 4],
+    sub_count: u64,
+    symbol: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < sub_count) && (idx < 4u64) {
+        false -> 16u64,
+        true ->
+            match subs[idx].symbol == symbol {
+                true -> subs[idx].replacement_node,
+                false ->
+                    match idx < 3u64 {
+                        true -> find_sub_loop(subs, sub_count, symbol, idx + 1u64),
+                        false -> 16u64
+                    }
+            }
+    }
+}
+
+// Bottom-up rewrite of a topological FamilyTermArena replacing every Name (kind 3) via `subs`.
+machine map_names_pass(
+    src: @FamilyTermArena,
+    dst: @mutable FamilyTermArena,
+    mapped: @mutable [u64; 16],
+    subs: @[NameSubstitution; 4],
+    sub_count: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < src.count) && (idx < 16u64) {
+        false -> 0u64,
+        true -> {
+            let node: FamilyTermNode = src.nodes[idx];
+            match node.kind == 3u64 {
+                true -> {
+                    let rep: u64 = find_sub_loop(subs, sub_count, node.payload, 0u64);
+                    match rep < 16u64 {
+                        false -> 1u64,
+                        true -> {
+                            mapped[idx] = rep;
+                            match idx < 15u64 {
+                                true -> map_names_pass(src, dst, mapped, subs, sub_count, idx + 1u64),
+                                false -> 0u64
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match node.kind == 4u64 {
+                        true ->
+                            match (node.left < idx) && (node.right < idx) {
+                                false -> 2u64,
+                                true -> {
+                                    let new_l: u64 = mapped[node.left];
+                                    let new_r: u64 = mapped[node.right];
+                                    let pushed: u64 = push_term(dst, FamilyTermNode { kind: 4u64, payload: 0u64, op: node.op, left: new_l, right: new_r });
+                                    match pushed < 16u64 {
+                                        false -> 3u64,
+                                        true -> {
+                                            mapped[idx] = pushed;
+                                            match idx < 15u64 {
+                                                true -> map_names_pass(src, dst, mapped, subs, sub_count, idx + 1u64),
+                                                false -> 0u64
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        false -> {
+                            let pushed: u64 = push_term(dst, node);
+                            match pushed < 16u64 {
+                                false -> 3u64,
+                                true -> {
+                                    mapped[idx] = pushed;
+                                    match idx < 15u64 {
+                                        true -> map_names_pass(src, dst, mapped, subs, sub_count, idx + 1u64),
+                                        false -> 0u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine map_names(
+    src: @FamilyTermArena,
+    dst: @mutable FamilyTermArena,
+    subs: @[NameSubstitution; 4],
+    sub_count: u64,
+    root: u64
+) -> LowerResult
+    terminates?
+{
+    match (root < src.count) && (root < 16u64) {
+        false -> LowerResult { status: 2u64, root: 0u64 },
+        true -> {
+            mutable mapped: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            let st: u64 = map_names_pass(src, dst, @mutable mapped, subs, sub_count, 0u64);
+            match st != 0u64 {
+                true -> LowerResult { status: st, root: 0u64 },
+                false -> LowerResult { status: 0u64, root: mapped[root] }
+            }
+        }
+    }
+}
+
+machine push_evidence(
+    arena: @mutable EvidenceArena,
+    node: EvidenceTermNode
+) -> u64
+    terminates?
+{
+    let idx: u64 = arena.count;
+    match idx < 16u64 {
+        false -> 16u64,
+        true -> {
+            arena.nodes[idx] = node;
+            arena.count = idx + 1u64;
+            idx
+        }
+    }
+}
+
+// Lowers a topological FamilyTermArena to EvidenceArena:
+// Index(i) -> Scalar(i + 1), Payload(p) -> Scalar(100 + p), Literal(v) -> Literal(v), Name -> error 4.
+machine try_to_evidence_pass(
+    src: @FamilyTermArena,
+    dst: @mutable EvidenceArena,
+    mapped: @mutable [u64; 16],
+    idx: u64
+) -> u64
+    terminates?
+{
+    match (idx < src.count) && (idx < 16u64) {
+        false -> 0u64,
+        true -> {
+            let node: FamilyTermNode = src.nodes[idx];
+            match node.kind == 4u64 {
+                true ->
+                    match (node.left < idx) && (node.right < idx) {
+                        false -> 2u64,
+                        true -> {
+                            let pushed: u64 = push_evidence(
+                                dst,
+                                EvidenceTermNode {
+                                    kind: 2u64,
+                                    payload: 0u64,
+                                    op: node.op,
+                                    left: mapped[node.left],
+                                    right: mapped[node.right]
+                                }
+                            );
+                            match pushed < 16u64 {
+                                false -> 3u64,
+                                true -> {
+                                    mapped[idx] = pushed;
+                                    match idx < 15u64 {
+                                        true -> try_to_evidence_pass(src, dst, mapped, idx + 1u64),
+                                        false -> 0u64
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match node.kind == 3u64 {
+                        true -> 4u64,
+                        false -> {
+                            let ev_node: EvidenceTermNode = match node.kind == 0u64 {
+                                true ->
+                                    EvidenceTermNode {
+                                        kind: 0u64,
+                                        payload: match node.payload < 1000u64 {
+                                            true -> node.payload + 1u64,
+                                            false -> 1000u64
+                                        },
+                                        op: 0u64,
+                                        left: 0u64,
+                                        right: 0u64
+                                    },
+                                false ->
+                                    match node.kind == 1u64 {
+                                        true ->
+                                            EvidenceTermNode {
+                                                kind: 0u64,
+                                                payload: match node.payload < 1000u64 {
+                                                    true -> node.payload + 100u64,
+                                                    false -> 1000u64
+                                                },
+                                                op: 0u64,
+                                                left: 0u64,
+                                                right: 0u64
+                                            },
+                                        false -> EvidenceTermNode {
+                                                kind: 1u64,
+                                                payload: node.payload,
+                                                op: 0u64,
+                                                left: 0u64,
+                                                right: 0u64
+                                            }
+                                    }
+                            };
+                            let pushed: u64 = push_evidence(dst, ev_node);
+                            match pushed < 16u64 {
+                                false -> 3u64,
+                                true -> {
+                                    mapped[idx] = pushed;
+                                    match idx < 15u64 {
+                                        true -> try_to_evidence_pass(src, dst, mapped, idx + 1u64),
+                                        false -> 0u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine try_to_evidence(
+    src: @FamilyTermArena,
+    dst: @mutable EvidenceArena,
+    root: u64
+) -> LowerResult
+    terminates?
+{
+    match (root < src.count) && (root < 16u64) {
+        false -> LowerResult { status: 2u64, root: 0u64 },
+        true -> {
+            mutable mapped: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            let st: u64 = try_to_evidence_pass(src, dst, @mutable mapped, 0u64);
+            match st != 0u64 {
+                true -> LowerResult { status: st, root: 0u64 },
+                false -> LowerResult { status: 0u64, root: mapped[root] }
+            }
+        }
+    }
+}
