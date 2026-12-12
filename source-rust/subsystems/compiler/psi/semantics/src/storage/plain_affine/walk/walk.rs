@@ -1036,43 +1036,58 @@ fn compute_must_execute_completion_effect(
     entry: usize,
 ) -> Result<Vec<bool>, Error> {
     let count = machine.blocks.len();
-    let has_effect: Vec<bool> = machine
-        .blocks
-        .iter()
-        .map(|block| {
-            block.operations.iter().any(|op| {
-                matches!(
-                    op.kind,
-                    terminal_psi::OperationKind::PortWrite { .. }
-                        | terminal_psi::OperationKind::RegisterAccess {
-                            event: terminal_psi::RegisterAccessEvent::PortWrite { .. }
-                                | terminal_psi::RegisterAccessEvent::PortWrite16 { .. }
-                                | terminal_psi::RegisterAccessEvent::PortWrite32 { .. }
-                                | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
-                            ..
-                        }
-                )
-            })
-        })
-        .collect();
-    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); count];
-    for (idx, block) in machine.blocks.iter().enumerate() {
+    let mut has_effect = Vec::with_capacity(count);
+    let mut any_effect = false;
+    for block in &machine.blocks {
+        let block_has_effect = block.operations.iter().any(|op| {
+            matches!(
+                op.kind,
+                terminal_psi::OperationKind::PortWrite { .. }
+                    | terminal_psi::OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::PortWrite { .. }
+                            | terminal_psi::RegisterAccessEvent::PortWrite16 { .. }
+                            | terminal_psi::RegisterAccessEvent::PortWrite32 { .. }
+                            | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
+                        ..
+                    }
+            )
+        });
+        any_effect |= block_has_effect;
+        has_effect.push(block_has_effect);
+    }
+    if !any_effect {
+        for block in &machine.blocks {
+            for target in block.terminator.successor_target_iter() {
+                let target_idx = index(target.get())?;
+                if target_idx >= count {
+                    return Err(Error::malformed("successor block is outside the machine"));
+                }
+            }
+        }
+        return Ok(has_effect);
+    }
+    let mut succ_offsets: Vec<usize> = Vec::with_capacity(count + 1);
+    let mut succ_targets: Vec<usize> = Vec::new();
+    succ_offsets.push(0);
+    for block in &machine.blocks {
+        let row_start = succ_targets.len();
         for target in block.terminator.successor_target_iter() {
             let target_idx = index(target.get())?;
             if target_idx >= count {
                 return Err(Error::malformed("successor block is outside the machine"));
             }
-            if !succs[idx].contains(&target_idx) {
-                succs[idx].push(target_idx);
+            if !succ_targets[row_start..].contains(&target_idx) {
+                succ_targets.push(target_idx);
             }
         }
+        succ_offsets.push(succ_targets.len());
     }
     let mut reachable = vec![false; count];
     let mut worklist = std::collections::VecDeque::new();
     reachable[entry] = true;
     worklist.push_back(entry);
     while let Some(block) = worklist.pop_front() {
-        for &next in &succs[block] {
+        for &next in &succ_targets[succ_offsets[block]..succ_offsets[block + 1]] {
             if !reachable[next] {
                 reachable[next] = true;
                 worklist.push_back(next);
@@ -1091,7 +1106,7 @@ fn compute_must_execute_completion_effect(
         }
     }
     while let Some(b) = worklist.pop_front() {
-        for &s in &succs[b] {
+        for &s in &succ_targets[succ_offsets[b]..succ_offsets[b + 1]] {
             if must_in[s] {
                 must_in[s] = false;
                 let next_out = has_effect[s];

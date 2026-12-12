@@ -81,4 +81,8 @@ public machine test_must_execute_completion_effect()
     // Effect in entry block 0 (mask = 1): all reachable blocks 0,1,2,3 (mask = 15) must-execute.
     let entry_eff: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 1u64);
     assert_true(entry_eff == 15u64);
+
+    // Zero-effect fast exit: no block has a completion effect -> 0 without fixpoint traversal.
+    let no_eff: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 0u64);
+    assert_true(no_eff == 0u64);
 }

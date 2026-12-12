@@ -275,7 +275,12 @@ public machine compute_must_execute_effect_mask(
     entry_bit: u64,
     has_effect_mask: u64
 ) -> u64 {
-    let reach: u64 = reachable_fixpoint(succ_mask, block_count, entry_bit, 8u64);
-    let init_must_in: u64 = 255u64 ^ (entry_bit & 255u64);
-    must_effect_fixpoint(succ_mask, block_count, reach, has_effect_mask, init_must_in, 8u64)
+    transition has_effect_mask == 0u64 {
+        true -> 0u64,
+        false -> {
+            let reach: u64 = reachable_fixpoint(succ_mask, block_count, entry_bit, 8u64);
+            let init_must_in: u64 = 255u64 ^ (entry_bit & 255u64);
+            must_effect_fixpoint(succ_mask, block_count, reach, has_effect_mask, init_must_in, 8u64)
+        }
+    }
 }
