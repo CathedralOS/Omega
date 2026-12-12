@@ -276,6 +276,35 @@ pub(super) fn optimize_x86_64_region(
         }
     }
 
+    // Pass 1d: 3-address `lea` folding when `RFLAGS` is dead after the ALU op:
+    //   `mov %rA, %rB; shl $1/$2/$3, %rB` -> `lea (%rA,%rA,1)` / `lea 0(,%rA,4|8), %rB`
+    //   `mov %rA, %rB; add/sub $imm32, %rB` -> `lea ±imm32(%rA), %rB`
+    //   `mov %rA, %rB; add %rC, %rB` -> `lea (%rA,%rC,1), %rB`
+    // Runs right before Pass 2 so any resulting `lea` feeding `mem_op (%rB)` also folds.
+    flags_cursor.valid = false;
+    let mut i = 0;
+    while i < len {
+        if region[i].bytes.is_empty() {
+            i += 1;
+            continue;
+        }
+        if let Some(j) = next_non_empty(region, i + 1)
+            && let Some((src, dst)) = match_mov_r64_r64(&region[i].bytes)
+            && src != dst
+            && dst != 4
+            && let Some(lea_bytes) = try_fold_mov_and_alu_to_lea(&region[j].bytes, src, dst)
+            && flags_cursor.is_dead_from(region, j + 1, flags_dead_at_end)
+        {
+            region[i].bytes.clear();
+            region[j].bytes = lea_bytes;
+            changed = true;
+            flags_cursor.valid = false;
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+
     // Pass 2 (Rule A): `lea addr, %tmp; mem_op (%tmp)` -> `mem_op addr`.
     let mut i = 0;
     while i < len {
@@ -800,6 +829,143 @@ fn encode_mov_r64_r64(src: u8, dst: u8) -> Vec<u8> {
     let rex = 0x48 | (((src >> 3) & 1) << 2) | ((dst >> 3) & 1);
     let modrm = 0xc0 | ((src & 7) << 3) | (dst & 7);
     vec![rex, 0x89, modrm]
+}
+
+fn encode_lea_base_disp(dst: u8, base: u8, disp: i32) -> Vec<u8> {
+    let rex = 0x48 | (((dst >> 3) & 1) << 2) | ((base >> 3) & 1);
+    let base_low = base & 7;
+    let needs_sib = base_low == 4;
+    let mut out = Vec::with_capacity(8);
+    out.push(rex);
+    out.push(0x8d);
+    if disp == 0 && base_low != 5 {
+        out.push(((dst & 7) << 3) | base_low);
+        if needs_sib {
+            out.push(0x24);
+        }
+    } else if let Ok(d8) = i8::try_from(disp) {
+        out.push(0x40 | ((dst & 7) << 3) | base_low);
+        if needs_sib {
+            out.push(0x24);
+        }
+        out.push(d8 as u8);
+    } else {
+        out.push(0x80 | ((dst & 7) << 3) | base_low);
+        if needs_sib {
+            out.push(0x24);
+        }
+        out.extend_from_slice(&disp.to_le_bytes());
+    }
+    out
+}
+
+fn encode_lea_base_index1(dst: u8, base: u8, index: u8) -> Vec<u8> {
+    debug_assert_ne!(index, 4, "rsp cannot be a SIB index register");
+    let rex = 0x48 | (((dst >> 3) & 1) << 2) | (((index >> 3) & 1) << 1) | ((base >> 3) & 1);
+    let sib = ((index & 7) << 3) | (base & 7);
+    if (base & 7) == 5 {
+        vec![rex, 0x8d, 0x40 | ((dst & 7) << 3) | 4, sib, 0x00]
+    } else {
+        vec![rex, 0x8d, ((dst & 7) << 3) | 4, sib]
+    }
+}
+
+fn encode_lea_scaled_index(dst: u8, index: u8, shift: u8) -> Vec<u8> {
+    debug_assert_ne!(index, 4, "rsp cannot be a SIB index register");
+    debug_assert!(matches!(shift, 2 | 3));
+    let rex = 0x48 | (((dst >> 3) & 1) << 2) | (((index >> 3) & 1) << 1);
+    let modrm = ((dst & 7) << 3) | 4;
+    let sib = (shift << 6) | ((index & 7) << 3) | 5;
+    vec![rex, 0x8d, modrm, sib, 0, 0, 0, 0]
+}
+
+/// Try to fold `mov %src, %dst; <alu on %dst>` into a single 3-address `lea`
+/// writing `%dst` (caller verifies `src != dst`, `dst != 4`, and `RFLAGS` is dead after).
+fn try_fold_mov_and_alu_to_lea(bytes: &[u8], src: u8, dst: u8) -> Option<Vec<u8>> {
+    // `add $imm32, %rax` (`48 05 id`) / `sub $imm32, %rax` (`48 2d id`).
+    if dst == 0
+        && let [0x48, op @ (0x05 | 0x2d), b0, b1, b2, b3] = *bytes
+    {
+        let imm = i32::from_le_bytes([b0, b1, b2, b3]);
+        let disp = if op == 0x05 { imm } else { imm.checked_neg()? };
+        return Some(encode_lea_base_disp(dst, src, disp));
+    }
+
+    if bytes.len() < 3 {
+        return None;
+    }
+    let rex = bytes[0];
+    if (rex & 0xf8) != 0x48 || ((rex >> 1) & 1) != 0 {
+        return None;
+    }
+    let rex_r = (rex >> 2) & 1;
+    let rex_b = rex & 1;
+    let op = bytes[1];
+    let modrm = bytes[2];
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let reg_field = (modrm >> 3) & 7;
+    let reg = reg_field | (rex_r << 3);
+    let rm = (modrm & 7) | (rex_b << 3);
+
+    match op {
+        // `shl $1, %dst` (`REX.W 0xd1 /4`)
+        0xd1 if bytes.len() == 3 && rex_r == 0 && reg_field == 4 && rm == dst => {
+            if src == 4 {
+                return None;
+            }
+            Some(encode_lea_base_index1(dst, src, src))
+        }
+        // `shl $1/$2/$3, %dst` (`REX.W 0xc1 /4 ib`)
+        0xc1 if bytes.len() == 4 && rex_r == 0 && reg_field == 4 && rm == dst => {
+            if src == 4 {
+                return None;
+            }
+            match bytes[3] {
+                1 => Some(encode_lea_base_index1(dst, src, src)),
+                s @ (2 | 3) => Some(encode_lea_scaled_index(dst, src, s)),
+                _ => None,
+            }
+        }
+        // `add $imm8, %dst` (`0x83 /0`) / `sub $imm8, %dst` (`0x83 /5`)
+        0x83 if bytes.len() == 4 && rex_r == 0 && rm == dst && matches!(reg_field, 0 | 5) => {
+            let imm = i32::from(bytes[3] as i8);
+            let disp = if reg_field == 0 { imm } else { -imm };
+            Some(encode_lea_base_disp(dst, src, disp))
+        }
+        // `add $imm32, %dst` (`0x81 /0`) / `sub $imm32, %dst` (`0x81 /5`)
+        0x81 if bytes.len() == 7 && rex_r == 0 && rm == dst && matches!(reg_field, 0 | 5) => {
+            let imm = i32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
+            let disp = if reg_field == 0 {
+                imm
+            } else {
+                imm.checked_neg()?
+            };
+            Some(encode_lea_base_disp(dst, src, disp))
+        }
+        // `add %rC, %dst` (`0x01 /r` writes `rm`, `0x03 /r` writes `reg`)
+        0x01 | 0x03 if bytes.len() == 3 => {
+            let other = if op == 0x01 && rm == dst {
+                reg
+            } else if op == 0x03 && reg == dst {
+                rm
+            } else {
+                return None;
+            };
+            let other = if other == dst { src } else { other };
+            if src == 4 && other == 4 {
+                return None;
+            }
+            let (base, index) = if other == 4 {
+                (other, src)
+            } else {
+                (src, other)
+            };
+            Some(encode_lea_base_index1(dst, base, index))
+        }
+        _ => None,
+    }
 }
 
 /// Forward-fold `mov %src, %dst` into the immediately following instruction `bytes`

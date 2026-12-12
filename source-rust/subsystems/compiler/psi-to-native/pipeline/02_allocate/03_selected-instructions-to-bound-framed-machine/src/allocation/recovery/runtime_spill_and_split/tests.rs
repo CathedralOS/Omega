@@ -7429,3 +7429,132 @@ fn x86_incoming_stack_arg_load_rematerializes_without_spill_slot_across_live_fla
     );
     assign(&environment, &remat).expect("home assignment succeeds after incoming arg remat");
 }
+
+#[test]
+fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let gpr_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+
+    // 1. ByteLiteral ImageAddress rematerializes cleanly without a spill slot.
+    let img_kind = SelectedInstructionKind::ImageAddress {
+        reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        },
+    };
+    let mut body_img = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let img_def = body_img.push(img_kind, keys.byte_literal_image_address.unwrap(), &[0]);
+    body_img.push(
+        SelectedInstructionKind::WrappingAddI64Immediate { offset: 4 },
+        keys.add_i64_immediate,
+        &[0, 1],
+    );
+    body_img.push(
+        SelectedInstructionKind::WrappingAddI64Immediate { offset: 8 },
+        keys.add_i64_immediate,
+        &[0, 2],
+    );
+    let regs_img = vec![
+        VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: img_def,
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        scratch(1, gpr_class, unsigned(64)),
+        scratch(2, gpr_class, unsigned(64)),
+    ];
+    let selected_img = program(&environment, Vec::new(), regs_img, body_img, Vec::new());
+    let remat_img = rematerialize_selected_runtime_value(
+        &selected_img,
+        0,
+        VirtualRegisterId(0),
+        &environment,
+        budget(),
+        &dominance(&selected_img),
+    )
+    .expect("ByteLiteral ImageAddress must rematerialize cleanly");
+    assert!(
+        remat_img.selected_plan().functions[0]
+            .contracts
+            .local_storage_slots
+            .is_empty(),
+        "rematerializing ByteLiteral ImageAddress must not allocate a spill slot"
+    );
+    assign(&environment, &remat_img).expect("home assignment succeeds after ImageAddress remat");
+
+    // 2. Incoming FrameAddress rematerializes cleanly across live RFLAGS without a spill slot.
+    let incoming_slot = FrameStorageSlotId::Incoming {
+        parameter_index: 6,
+        abi_stack_byte_offset: 0,
+    };
+    let frame_kind = SelectedInstructionKind::FrameAddress {
+        slot: incoming_slot,
+        byte_offset: 0,
+    };
+    let mut body_in = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let frame_def = body_in.push(frame_kind, keys.frame_address.unwrap(), &[0]);
+    body_in.push(
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(0),
+        },
+        keys.compare_i64_immediate,
+        &[0],
+    );
+    body_in.push(
+        SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
+        keys.add_i64_immediate,
+        &[0, 1],
+    );
+    body_in.push(
+        SelectedInstructionKind::MaterializeBooleanEqual,
+        keys.materialize_boolean,
+        &[2],
+    );
+    let regs_in = vec![
+        VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: unsigned(64),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: frame_def,
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        scratch(1, gpr_class, unsigned(64)),
+        scratch(2, gpr_class, unsigned(64)),
+    ];
+    let selected_in = program(&environment, Vec::new(), regs_in, body_in, Vec::new());
+    let remat_in = rematerialize_selected_runtime_value(
+        &selected_in,
+        0,
+        VirtualRegisterId(0),
+        &environment,
+        budget(),
+        &dominance(&selected_in),
+    )
+    .expect("Incoming FrameAddress must rematerialize cleanly across live flags");
+    assert!(
+        remat_in.selected_plan().functions[0]
+            .contracts
+            .local_storage_slots
+            .is_empty(),
+        "rematerializing Incoming FrameAddress must not allocate a spill slot"
+    );
+    assign(&environment, &remat_in)
+        .expect("home assignment succeeds after Incoming FrameAddress remat");
+}

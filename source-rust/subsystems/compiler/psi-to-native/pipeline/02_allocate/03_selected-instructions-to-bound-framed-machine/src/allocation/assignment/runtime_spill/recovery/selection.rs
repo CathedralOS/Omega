@@ -1487,6 +1487,21 @@ fn rematerializable_kind(
                 Some(RematerializableKind::FrameAddress)
             }
         }
+        selected_instructions::SelectedInstructionKind::FrameAddress {
+            slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
+            ..
+        }
+        | selected_instructions::SelectedInstructionKind::ImageAddress {
+            reference:
+                selected_instructions::SelectedImageAddressReference::ByteLiteral { .. }
+                | selected_instructions::SelectedImageAddressReference::InlinedByteLiteral { .. },
+        } => {
+            if architecture == target::Architecture::X86_64 {
+                Some(RematerializableKind::CheapFrameAddress)
+            } else {
+                Some(RematerializableKind::FrameAddress)
+            }
+        }
         selected_instructions::SelectedInstructionKind::Load8Frame {
             slot: selected_instructions::FrameStorageSlotId::Incoming { .. },
             ..

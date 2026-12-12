@@ -4,6 +4,10 @@ use selected_instructions::{CopyAffinity, VirtualRegisterId};
 pub(crate) struct DomainAffinity {
     pub(crate) partner: VirtualRegisterId,
     pub(crate) partner_domain: Option<usize>,
+    /// Loop-depth weight (`1 << depth.min(4)`): `1` outside loops, `2`/`4`/`8`/`16`
+    /// at deeper nesting levels so inner-loop copy coalescing takes priority over
+    /// cold outer-loop copies.
+    pub(crate) weight: u16,
 }
 
 pub(crate) struct PreparedAffinities {
@@ -12,7 +16,17 @@ pub(crate) struct PreparedAffinities {
 }
 
 impl PreparedAffinities {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(domain_count: usize, domain_of: &[u32], affinities: &[CopyAffinity]) -> Self {
+        Self::new_weighted(domain_count, domain_of, affinities, &[])
+    }
+
+    pub(crate) fn new_weighted(
+        domain_count: usize,
+        domain_of: &[u32],
+        affinities: &[CopyAffinity],
+        block_depths: &[u32],
+    ) -> Self {
         if affinities.is_empty() || domain_count == 0 {
             return Self {
                 offsets: Vec::new(),
@@ -53,17 +67,24 @@ impl PreparedAffinities {
             DomainAffinity {
                 partner: VirtualRegisterId(0),
                 partner_domain: None,
+                weight: 1,
             };
             total
         ];
         for affinity in affinities {
             let source_domain = lookup(affinity.source);
             let destination_domain = lookup(affinity.destination);
+            let depth = block_depths
+                .get(affinity.block.0 as usize)
+                .copied()
+                .unwrap_or(0);
+            let weight = 1u16 << depth.min(4);
             if let Some(source_domain) = source_domain {
                 let write_pos = offsets[source_domain] as usize;
                 entries[write_pos] = DomainAffinity {
                     partner: affinity.destination,
                     partner_domain: destination_domain,
+                    weight,
                 };
                 offsets[source_domain] += 1;
             }
@@ -74,6 +95,7 @@ impl PreparedAffinities {
                 entries[write_pos] = DomainAffinity {
                     partner: affinity.source,
                     partner_domain: source_domain,
+                    weight,
                 };
                 offsets[destination_domain] += 1;
             }

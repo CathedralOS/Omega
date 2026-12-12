@@ -40,6 +40,10 @@ pub enum RematerializationClass {
     PackedMaterializeZero256,
     /// Constant local frame-slot address (`FrameAddress` of a non-spill local slot).
     LocalFrameAddress,
+    /// Constant incoming stack-argument slot address (`FrameAddress` of `Incoming`).
+    IncomingFrameAddress,
+    /// Constant read-only byte-literal image address (`ImageAddress` of `ByteLiteral` / `InlinedByteLiteral`).
+    ByteLiteralImageAddress,
     /// Immutable load from an incoming stack-argument slot (`Load*Frame` of `Incoming`).
     IncomingFrameLoad,
 }
@@ -759,7 +763,7 @@ impl SelectedInstructionKind {
                 pure_flag_setter: false,
                 call_or_barrier: false,
                 control_flow: false,
-                rematerialization: RematerializationClass::None,
+                rematerialization: RematerializationClass::ByteLiteralImageAddress,
             },
             Self::Jump => InstructionEffect {
                 memory: MemoryEffect::None,
@@ -912,6 +916,22 @@ impl SelectedInstructionKind {
                 call_or_barrier: false,
                 control_flow: false,
                 rematerialization: RematerializationClass::LocalFrameAddress,
+            },
+            Self::FrameAddress {
+                slot: crate::FrameStorageSlotId::Incoming { .. },
+                ..
+            } => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: true,
+                pure_packed_dce: false,
+                licm_hoistable: true,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::IncomingFrameAddress,
             },
             Self::FrameAddress { .. }
             | Self::Float32ToBits
