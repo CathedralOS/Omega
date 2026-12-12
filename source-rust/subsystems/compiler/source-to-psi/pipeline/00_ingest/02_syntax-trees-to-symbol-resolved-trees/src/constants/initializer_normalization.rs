@@ -339,32 +339,34 @@ mod resolved_payload {
                             _ => None,
                         })
                         .ok_or("constant initializer variant belongs to a different type")?;
-                    let fields = program
-                        .data_payload_fields(variant.payload)
-                        .iter()
-                        .collect::<Vec<_>>();
                     Ok(Value::Variant {
                         type_name: label,
                         case_name: variant.name.as_str().to_owned(),
-                        fields: self.fields(&fields, supplied, bound_frame, depth + 1)?,
+                        fields: self.fields(
+                            program.data_payload_fields(variant.payload).iter(),
+                            supplied,
+                            bound_frame,
+                            depth + 1,
+                        )?,
                     })
                 } else {
-                    let fields = members
-                        .iter()
-                        .filter_map(|member| match member {
-                            DataMember::Field(field) => Some(field),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    if members
-                        .iter()
-                        .any(|member| matches!(member, DataMember::Variant(_)))
-                    {
-                        return Err("constant initializer is missing its variant".into());
+                    let mut fields = Vec::with_capacity(members.len());
+                    for member in members {
+                        match member {
+                            DataMember::Field(field) => fields.push(field),
+                            DataMember::Variant(_) => {
+                                return Err("constant initializer is missing its variant".into());
+                            }
+                        }
                     }
                     Ok(Value::Record {
                         type_name: label,
-                        fields: self.fields(&fields, supplied, bound_frame, depth + 1)?,
+                        fields: self.fields(
+                            fields.into_iter(),
+                            supplied,
+                            bound_frame,
+                            depth + 1,
+                        )?,
                     })
                 }
             })();
@@ -374,7 +376,7 @@ mod resolved_payload {
 
         fn fields(
             &mut self,
-            declared: &[&'program DataField],
+            declared: impl ExactSizeIterator<Item = &'program DataField>,
             supplied: &'program [TableStructLiteralField],
             frame: usize,
             depth: usize,
@@ -383,7 +385,6 @@ mod resolved_payload {
                 return Err("materialized initializer field roster drifted".into());
             }
             declared
-                .iter()
                 .map(|field| {
                     let mut matches = supplied
                         .iter()
@@ -914,15 +915,14 @@ pub(crate) fn retain(
     let mut references = Vec::new();
     let mut operators = Vec::new();
     let mut pending = vec![receipt.authored_expression];
-    let mut visited = Vec::new();
+    let mut visited = crate::tables::HandleSet::new();
     while let Some(expression) = pending.pop() {
         if !syntax.expressions.contains_expression(expression) {
             return Err(error(reference, "authored expression has an invalid child"));
         }
-        if visited.contains(&expression) {
+        if !visited.insert(expression) {
             continue;
         }
-        visited.push(expression);
         use syntax_trees::expression::ExpressionNode;
         match syntax.expressions.expression(expression) {
             ExpressionNode::Integer(_)
@@ -945,11 +945,12 @@ pub(crate) fn retain(
                     ),
                 );
                 let name = members.joined_path_in(syntax);
-                let identifier = syntax_trees::identifier::Identifier::new(name.clone(), reference);
                 if lowerer
                     .constant_selection
                     .as_ref()
                     .is_some_and(|selection| {
+                        let identifier =
+                            syntax_trees::identifier::Identifier::new(name.as_str(), reference);
                         selection
                             .qualified_payload_free_case(syntax, &identifier)
                             .is_ok_and(|selected| selected.is_some())
@@ -1081,23 +1082,32 @@ fn reconstruct(
     records: &[PendingInitializer],
     root: usize,
     purpose: DependencyPurpose,
-) -> Result<(Vec<ConstArgumentOrigin>, Vec<SourceSpan>), Diagnostic> {
+) -> Result<
+    (
+        Vec<ConstArgumentOrigin>,
+        Vec<SourceSpan>,
+        super::initializer_dependencies::ConstInitializerDependencies,
+    ),
+    Diagnostic,
+> {
     let mut origins = Vec::new();
     let mut operators = Vec::new();
     let mut pending = vec![root];
-    let mut visited = Vec::new();
+    let mut visited = vec![false; records.len()];
+    let mut dependencies = Vec::new();
+    let mut root_closure = None;
     while let Some(ordinal) = pending.pop() {
-        if visited.contains(&ordinal) {
+        if visited[ordinal] {
             continue;
         }
-        visited.push(ordinal);
+        visited[ordinal] = true;
         let record = &records[ordinal];
         for operator in &record.operators {
             if !operators.contains(operator) {
                 operators.push(*operator);
             }
         }
-        let mut dependencies = Vec::new();
+        dependencies.clear();
         for (reference, name) in &record.references {
             let selected = program
                 .symbols
@@ -1118,7 +1128,7 @@ fn reconstruct(
             }
         }
 
-        for (reference, declaration) in closure.constants {
+        for &(reference, declaration) in &closure.constants {
             let selected = program
                 .const_declarations
                 .iter()
@@ -1131,26 +1141,29 @@ fn reconstruct(
                 dependencies.push((reference, selected));
             }
         }
-        for (reference, selected) in &dependencies {
+        if ordinal == root {
+            root_closure = Some(closure);
+        }
+        for &(reference, selected) in &dependencies {
             let declaration = program
-                .const_declaration(*selected)
-                .ok_or_else(|| error(*reference, "selected dependency lost its declaration"))?;
+                .const_declaration(selected)
+                .ok_or_else(|| error(reference, "selected dependency lost its declaration"))?;
             let source = program
                 .symbols
-                .symbol_source_span(*selected)
-                .ok_or_else(|| error(*reference, "selected dependency lost its source"))?;
-            if !declaration.is_public && !program.symbols.same_source_package(*reference, source) {
+                .symbol_source_span(selected)
+                .ok_or_else(|| error(reference, "selected dependency lost its source"))?;
+            if !declaration.is_public && !program.symbols.same_source_package(reference, source) {
                 return Err(error(
-                    *reference,
+                    reference,
                     "dependency selects a private foreign declaration",
                 ));
             }
             let origin = ConstArgumentOrigin {
-                reference: *reference,
+                reference,
                 declaration: source,
                 initializer: declaration.initializer_source_span,
                 evaluated_value: declaration.evaluated_value.clone().ok_or_else(|| {
-                    error(*reference, "dependency has no completed canonical value")
+                    error(reference, "dependency has no completed canonical value")
                 })?,
             };
             if !origins.contains(&origin) {
@@ -1161,7 +1174,7 @@ fn reconstruct(
                 .position(|record| record.declaration == source)
             {
                 if dependency == root {
-                    return Err(error(*reference, "normalized initializer dependency cycle"));
+                    return Err(error(reference, "normalized initializer dependency cycle"));
                 }
                 pending.push(dependency);
             } else {
@@ -1186,7 +1199,13 @@ fn reconstruct(
             }
         }
     }
-    Ok((origins, operators))
+    let root_closure = root_closure.ok_or_else(|| {
+        error(
+            records[root].declaration,
+            "normalization lost its root declaration closure",
+        )
+    })?;
+    Ok((origins, operators, root_closure))
 }
 
 /*
@@ -1305,7 +1324,11 @@ pub(crate) fn finalize_operator_obligations(
     program: &mut SymbolResolvedTrees,
     records: &[PendingInitializer],
 ) -> Result<(), Diagnostic> {
-    if records.is_empty() {
+    if records.is_empty()
+        || records
+            .iter()
+            .all(|record| record.receipt.builtin_operators.is_empty())
+    {
         return Ok(());
     }
     let occurrences = program
@@ -1345,15 +1368,33 @@ pub(crate) fn finalize_operator_obligations(
     Ok(())
 }
 
+struct CustodyView<'a> {
+    selections: &'a [ConstArgumentOrigin],
+    builtin_operators: &'a [SourceSpan],
+    call_selections: &'a [(SourceSpan, SourceSpan)],
+}
+
+impl<'a> CustodyView<'a> {
+    fn from_custody(custody: &'a ConstInitializerCustody) -> Self {
+        Self {
+            selections: &custody.selections,
+            builtin_operators: &custody.builtin_operators,
+            call_selections: &custody.call_selections,
+        }
+    }
+}
+
 fn attach_custody(
     program: &mut SymbolResolvedTrees,
     root: ExpressionHandle,
-    custody: &ConstInitializerCustody,
+    custody: CustodyView<'_>,
     available: &super::initializer_dependencies::ConstInitializerDependencies,
     declaration: SourceSpan,
 ) -> Result<InitializerRootCustody, Diagnostic> {
-    let mut occurrences = Vec::new();
-    for (reference, selected_source) in &custody.call_selections {
+    let mut occurrences = Vec::with_capacity(
+        custody.call_selections.len() + custody.selections.len() + custody.builtin_operators.len(),
+    );
+    for (reference, selected_source) in custody.call_selections {
         let mut candidates = available.call_targets.iter().filter(|candidate| {
             candidate.reference == *reference && candidate.declaration == *selected_source
         });
@@ -1422,7 +1463,7 @@ fn attach_custody(
         };
         occurrences.push(occurrence);
     }
-    for origin in &custody.selections {
+    for origin in custody.selections {
         let mut candidates = program.const_declarations.iter().filter(|candidate| {
             program.symbols.symbol_source_span(candidate.symbol) == Some(origin.declaration)
         });
@@ -1447,7 +1488,7 @@ fn attach_custody(
                 .map_err(crate::constants::selections::const_selection_record_diagnostic)?,
         );
     }
-    for operator in &custody.builtin_operators {
+    for operator in custody.builtin_operators {
         let occurrence = program
             .record_late_bound_authored_declaration_selection(
                 *operator,
@@ -1520,7 +1561,7 @@ fn replace_initializer_lanes(
     Ok(())
 }
 
-fn same_custody(expected: &ConstInitializerCustody, actual: &ConstInitializerCustody) -> bool {
+fn same_custody(expected: &CustodyView<'_>, actual: &CustodyView<'_>) -> bool {
     expected.selections.len() == actual.selections.len()
         && expected
             .selections
@@ -1565,8 +1606,7 @@ pub(crate) fn finalize(
     records: &[PendingInitializer],
 ) -> Result<Vec<InitializerRootCustody>, Diagnostic> {
     use super::initializer_dependencies::DependencyPurpose;
-    use syntax_trees::item::ConstInitializerCustody;
-    let mut roots = Vec::new();
+    let mut roots = Vec::with_capacity(records.len() * 2);
     for (ordinal, record) in records.iter().enumerate() {
         let mut owners = program.const_declarations.iter().filter(|declaration| {
             program.symbols.symbol_source_span(declaration.symbol) == Some(record.declaration)
@@ -1602,39 +1642,40 @@ pub(crate) fn finalize(
                 &format!("materialized value is not canonical: {reason}"),
             )
         })?;
-        let (authored_origins, authored_operators) =
+        let (authored_origins, authored_operators, authored_calls) =
             reconstruct(program, records, ordinal, DependencyPurpose::Authored)?;
-        let authored_calls = declaration_custody(program, record, DependencyPurpose::Authored)?;
-        let authored = ConstInitializerCustody {
-            selections: authored_origins,
-            builtin_operators: authored_operators,
-            call_selections: authored_calls.calls.clone(),
+        let authored = CustodyView {
+            selections: &authored_origins,
+            builtin_operators: &authored_operators,
+            call_selections: &authored_calls.calls,
         };
-        let (origins, operators) = reconstruct(
+        let (origins, operators, declaration_calls) = reconstruct(
             program,
             records,
             ordinal,
             DependencyPurpose::DeclarationReadiness,
         )?;
-        let declaration_calls =
-            declaration_custody(program, record, DependencyPurpose::DeclarationReadiness)?;
-        let preparation = ConstInitializerCustody {
-            selections: origins,
-            builtin_operators: operators,
-            call_selections: declaration_calls.calls.clone(),
+        let preparation = CustodyView {
+            selections: &origins,
+            builtin_operators: &operators,
+            call_selections: &declaration_calls.calls,
         };
-        if !same_custody(&authored, &record.receipt.authored_custody)
-            || !same_custody(&preparation, &record.receipt.declaration_custody)
-        {
+        if !same_custody(
+            &authored,
+            &CustodyView::from_custody(&record.receipt.authored_custody),
+        ) || !same_custody(
+            &preparation,
+            &CustodyView::from_custody(&record.receipt.declaration_custody),
+        ) {
             return Err(error(
                 record.declaration,
                 "authored or declaration readiness custody drifted",
             ));
         }
-        let realized = ConstInitializerCustody {
-            selections: record.receipt.selections.clone(),
-            builtin_operators: record.receipt.builtin_operators.clone(),
-            call_selections: record.receipt.call_selections.clone(),
+        let realized = CustodyView {
+            selections: &record.receipt.selections,
+            builtin_operators: &record.receipt.builtin_operators,
+            call_selections: &record.receipt.call_selections,
         };
         if realized
             .selections
@@ -1670,19 +1711,18 @@ pub(crate) fn finalize(
                 .iter()
                 .any(|value| !preparation.call_selections.contains(value))
         {
-            let missing_selections = missing_dependency_prefix(
-                &realized.selections,
-                &preparation.selections,
-                |origin| (origin.reference, origin.declaration, origin.initializer),
-            );
+            let missing_selections =
+                missing_dependency_prefix(realized.selections, preparation.selections, |origin| {
+                    (origin.reference, origin.declaration, origin.initializer)
+                });
             let missing_operators = missing_dependency_prefix(
-                &realized.builtin_operators,
-                &preparation.builtin_operators,
+                realized.builtin_operators,
+                preparation.builtin_operators,
                 |source| *source,
             );
             let missing_calls = missing_dependency_prefix(
-                &realized.call_selections,
-                &preparation.call_selections,
+                realized.call_selections,
+                preparation.call_selections,
                 |call| *call,
             );
             return Err(error(
@@ -1695,14 +1735,14 @@ pub(crate) fn finalize(
         roots.push(attach_custody(
             program,
             record.authored,
-            &authored,
+            authored,
             &authored_calls,
             record.declaration,
         )?);
         roots.push(attach_custody(
             program,
             record.materialized,
-            &realized,
+            realized,
             &declaration_calls,
             record.declaration,
         )?);

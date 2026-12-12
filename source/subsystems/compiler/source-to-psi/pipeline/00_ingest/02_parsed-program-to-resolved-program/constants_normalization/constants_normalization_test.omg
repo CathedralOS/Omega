@@ -1,3 +1,4 @@
+use custody_reconciliation_and_payload.omg;
 use initializer_destination_and_literals.omg;
 use initializer_leaves_and_normalized_arguments.omg;
 
@@ -25,6 +26,21 @@ machine assert_equal_u32(
 machine assert_equal_bool(
     actual: bool,
     expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
 )
     crashes? Trap
 {
@@ -279,4 +295,227 @@ public machine test_scalar_leaf_and_normalized_argument_custody()
         ),
         true
     );
+}
+
+// 5. Generic binding stack resolution and constraint/alias unwrapping detect cycles cleanly.
+public machine test_payload_binding_resolution_and_unwrapping()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: Constrained -> 1 (AliasUse -> 2 (Named param 10))
+    // Node 3: Named param 20 -> concrete Named 99 (Node 4)
+    mutable nodes: [|custody_reconciliation_and_payload|::PayloadTypeRefNode; 5];
+    nodes[0u64] = |custody_reconciliation_and_payload|::PayloadTypeRefNode {
+        kind: |custody_reconciliation_and_payload|::TYPE_REF_CONSTRAINED,
+        symbol: 0u32,
+        inner: 1u32
+    };
+    nodes[1u64] = |custody_reconciliation_and_payload|::PayloadTypeRefNode {
+        kind: |custody_reconciliation_and_payload|::TYPE_REF_ALIAS_USE,
+        symbol: 0u32,
+        inner: 2u32
+    };
+    nodes[2u64] = |custody_reconciliation_and_payload|::PayloadTypeRefNode {
+        kind: |custody_reconciliation_and_payload|::TYPE_REF_NAMED,
+        symbol: 10u32,
+        inner: 0u32
+    };
+    nodes[3u64] = |custody_reconciliation_and_payload|::PayloadTypeRefNode {
+        kind: |custody_reconciliation_and_payload|::TYPE_REF_NAMED,
+        symbol: 20u32,
+        inner: 0u32
+    };
+    nodes[4u64] = |custody_reconciliation_and_payload|::PayloadTypeRefNode {
+        kind: |custody_reconciliation_and_payload|::TYPE_REF_NAMED,
+        symbol: 99u32,
+        inner: 0u32
+    };
+
+    // Frame 1 binds 20 -> node 4 (frame 0); Frame 2 binds 10 -> node 3 (frame 1).
+    mutable bindings: [|custody_reconciliation_and_payload|::PayloadBindingEntry; 2];
+    bindings[0u64] = |custody_reconciliation_and_payload|::PayloadBindingEntry { parameter: 20u32, actual_ref: 4u32, actual_frame: 0u32 };
+    bindings[1u64] = |custody_reconciliation_and_payload|::PayloadBindingEntry { parameter: 10u32, actual_ref: 3u32, actual_frame: 1u32 };
+
+    let start: |custody_reconciliation_and_payload|::PayloadOperand = |custody_reconciliation_and_payload|::PayloadOperand { type_ref: 0u32, frame: 2u32 };
+    let unwrapped: |custody_reconciliation_and_payload|::PayloadUnwrapResult = |custody_reconciliation_and_payload|::unwrap_unconstrained_operand(
+        @nodes[..],
+        @bindings[..],
+        start,
+        16u64
+    );
+    assert_equal_u32(unwrapped.status as u32, |custody_reconciliation_and_payload|::PAYLOAD_OK as u32);
+    assert_equal_u32(unwrapped.type_ref, 4u32);
+    assert_equal_u32(unwrapped.frame, 0u32);
+
+    // Cyclic binding 20 -> node 2 (frame 2) with 10 -> node 3 (frame 2) fails closed.
+    bindings[0u64] = |custody_reconciliation_and_payload|::PayloadBindingEntry { parameter: 20u32, actual_ref: 2u32, actual_frame: 2u32 };
+    bindings[1u64] = |custody_reconciliation_and_payload|::PayloadBindingEntry { parameter: 10u32, actual_ref: 3u32, actual_frame: 2u32 };
+    let cyclic: |custody_reconciliation_and_payload|::PayloadUnwrapResult = |custody_reconciliation_and_payload|::unwrap_unconstrained_operand(
+        @nodes[..],
+        @bindings[..],
+        start,
+        16u64
+    );
+    assert_equal_u32(cyclic.status as u32, |custody_reconciliation_and_payload|::PAYLOAD_CYCLE as u32);
+}
+
+// 6. Declaration integer alias chains validate carrier identity and detect cycles.
+public machine test_declaration_integer_chain_validation()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable decls: [|custody_reconciliation_and_payload|::ConstDeclChainNode; 4];
+    decls[0u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
+        symbol: 1u32,
+        carrier_atom: 7u8,
+        init_kind: |custody_reconciliation_and_payload|::CONST_INIT_NAME,
+        init_int_value: 0u64,
+        init_target_symbol: 2u32
+    };
+    decls[1u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
+        symbol: 2u32,
+        carrier_atom: 7u8,
+        init_kind: |custody_reconciliation_and_payload|::CONST_INIT_INTEGER,
+        init_int_value: 4096u64,
+        init_target_symbol: 0u32
+    };
+    decls[2u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
+        symbol: 3u32,
+        carrier_atom: 8u8,
+        init_kind: |custody_reconciliation_and_payload|::CONST_INIT_INTEGER,
+        init_int_value: 16u64,
+        init_target_symbol: 0u32
+    };
+    decls[3u64] = |custody_reconciliation_and_payload|::ConstDeclChainNode {
+        symbol: 4u32,
+        carrier_atom: 7u8,
+        init_kind: |custody_reconciliation_and_payload|::CONST_INIT_NAME,
+        init_int_value: 0u64,
+        init_target_symbol: 4u32
+    };
+    mutable visited: [u8; 4];
+
+    let ok: |custody_reconciliation_and_payload|::DeclarationIntResult = |custody_reconciliation_and_payload|::resolve_declaration_integer(
+        @decls[..],
+        1u32,
+        7u8,
+        @mutable visited[..]
+    );
+    assert_equal_u32(ok.status as u32, |custody_reconciliation_and_payload|::DECL_INT_OK as u32);
+    assert_equal_u64(ok.value, 4096u64);
+
+    let mismatch: |custody_reconciliation_and_payload|::DeclarationIntResult = |custody_reconciliation_and_payload|::resolve_declaration_integer(
+        @decls[..],
+        3u32,
+        7u8,
+        @mutable visited[..]
+    );
+    assert_equal_u32(mismatch.status as u32, |custody_reconciliation_and_payload|::DECL_INT_CARRIER_MISMATCH as u32);
+
+    let cycle: |custody_reconciliation_and_payload|::DeclarationIntResult = |custody_reconciliation_and_payload|::resolve_declaration_integer(
+        @decls[..],
+        4u32,
+        7u8,
+        @mutable visited[..]
+    );
+    assert_equal_u32(cycle.status as u32, |custody_reconciliation_and_payload|::DECL_INT_CYCLE as u32);
+}
+
+// 7. Custody set equality, duplicate checks, capped missing prefixes, and initializer lane replacement.
+public machine test_custody_reconciliation_and_lane_replacement()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable expected: [u64; 3];
+    expected[0u64] = 100u64;
+    expected[1u64] = 200u64;
+    expected[2u64] = 300u64;
+
+    mutable reordered: [u64; 3];
+    reordered[0u64] = 300u64;
+    reordered[1u64] = 100u64;
+    reordered[2u64] = 200u64;
+
+    mutable with_dup: [u64; 3];
+    with_dup[0u64] = 100u64;
+    with_dup[1u64] = 200u64;
+    with_dup[2u64] = 100u64;
+
+    assert_equal_bool(|custody_reconciliation_and_payload|::same_custody_u64_set(@expected[..], @reordered[..]), true);
+    assert_equal_bool(|custody_reconciliation_and_payload|::same_custody_u64_set(@expected[..], @with_dup[..]), false);
+    assert_equal_bool(|custody_reconciliation_and_payload|::has_duplicate_u64(@reordered[..]), false);
+    assert_equal_bool(|custody_reconciliation_and_payload|::has_duplicate_u64(@with_dup[..]), true);
+
+    // 6 required coordinates, only 1 present -> 5 missing total, prefix capped at 4.
+    mutable required: [u64; 6];
+    required[0u64] = 10u64;
+    required[1u64] = 20u64;
+    required[2u64] = 30u64;
+    required[3u64] = 40u64;
+    required[4u64] = 50u64;
+    required[5u64] = 60u64;
+
+    mutable available: [u64; 1];
+    available[0u64] = 20u64;
+
+    mutable prefix: [u64; 4];
+    let summary: |custody_reconciliation_and_payload|::MissingPrefixSummary = |custody_reconciliation_and_payload|::collect_missing_dependency_prefix(
+        @required[..],
+        @available[..],
+        @mutable prefix[..]
+    );
+    assert_equal_u32(summary.total_missing, 5u32);
+    assert_equal_u32(summary.prefix_written, 4u32);
+    assert_equal_u64(prefix[0u64], 10u64);
+    assert_equal_u64(prefix[1u64], 30u64);
+    assert_equal_u64(prefix[2u64], 40u64);
+    assert_equal_u64(prefix[3u64], 50u64);
+
+    // Replace Call, Operator, and resolved Const StaticPathSegment; keep non-const path and Other.
+    mutable existing: [|custody_reconciliation_and_payload|::ExistingSelectionEntry; 5];
+    existing[0u64] = |custody_reconciliation_and_payload|::ExistingSelectionEntry {
+        occurrence_id: 1u32,
+        selection_kind: |custody_reconciliation_and_payload|::SELECTION_KIND_CALL,
+        target_is_resolved: true,
+        target_symbol_kind: |custody_reconciliation_and_payload|::SYMBOL_KIND_OTHER
+    };
+    existing[1u64] = |custody_reconciliation_and_payload|::ExistingSelectionEntry {
+        occurrence_id: 2u32,
+        selection_kind: |custody_reconciliation_and_payload|::SELECTION_KIND_STATIC_PATH_SEGMENT,
+        target_is_resolved: true,
+        target_symbol_kind: |custody_reconciliation_and_payload|::SYMBOL_KIND_OTHER
+    };
+    existing[2u64] = |custody_reconciliation_and_payload|::ExistingSelectionEntry {
+        occurrence_id: 3u32,
+        selection_kind: |custody_reconciliation_and_payload|::SELECTION_KIND_STATIC_PATH_SEGMENT,
+        target_is_resolved: true,
+        target_symbol_kind: |custody_reconciliation_and_payload|::SYMBOL_KIND_CONST
+    };
+    existing[3u64] = |custody_reconciliation_and_payload|::ExistingSelectionEntry {
+        occurrence_id: 4u32,
+        selection_kind: |custody_reconciliation_and_payload|::SELECTION_KIND_OPERATOR,
+        target_is_resolved: false,
+        target_symbol_kind: |custody_reconciliation_and_payload|::SYMBOL_KIND_OTHER
+    };
+    existing[4u64] = |custody_reconciliation_and_payload|::ExistingSelectionEntry {
+        occurrence_id: 5u32,
+        selection_kind: |custody_reconciliation_and_payload|::SELECTION_KIND_OTHER,
+        target_is_resolved: true,
+        target_symbol_kind: |custody_reconciliation_and_payload|::SYMBOL_KIND_CONST
+    };
+
+    mutable owner_ids: [u32; 2];
+    owner_ids[0u64] = 90u32;
+    owner_ids[1u64] = 91u32;
+
+    mutable out_ids: [u32; 6];
+    let final_count: u64 = |custody_reconciliation_and_payload|::replace_initializer_selection_lanes(@existing[..], @owner_ids[..], @mutable out_ids[..]);
+    assert_equal_u64(final_count, 4u64);
+    assert_equal_u32(out_ids[0u64], 2u32);
+    assert_equal_u32(out_ids[1u64], 5u32);
+    assert_equal_u32(out_ids[2u64], 90u32);
+    assert_equal_u32(out_ids[3u64], 91u32);
 }
