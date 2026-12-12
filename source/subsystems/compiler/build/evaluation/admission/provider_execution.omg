@@ -91,7 +91,13 @@ machine dedup_sorted_bindings_step(
                             }
                     },
                 false -> {
-                    bindings[write_index] = current;
+                    match write_index != read_index {
+                        true -> {
+                            bindings[write_index] = current;
+                        },
+                        false -> {
+                        }
+                    };
                     dedup_sorted_bindings_step(bindings, binding_count, read_index + 1u64, write_index + 1u64)
                 }
             }
@@ -250,6 +256,78 @@ machine binary_search_binding_index(
     }
 }
 
+machine contains_sorted_u64(
+    sorted_values: @[u64],
+    count: u64,
+    target_value: u64
+) -> bool
+    requires count <= sorted_values.length
+{
+    transition count == 0u64 {
+        true -> false,
+        false -> {
+            let first: u64 = sorted_values[0u64];
+            transition target_value < first {
+                true -> false,
+                false -> {
+                    transition target_value == first {
+                        true -> true,
+                        false -> {
+                            let last: u64 = sorted_values[count - 1u64];
+                            transition target_value > last {
+                                true -> false,
+                                false -> {
+                                    transition target_value == last {
+                                        true -> true,
+                                        false -> binary_search_u64(sorted_values, 0u64, count, target_value)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_sorted_binding_index(
+    sorted_bindings: @[BoundaryHostBinding],
+    binding_count: u64,
+    target_boundary: u64
+) -> u64
+    requires binding_count <= sorted_bindings.length
+    ensures result <= binding_count
+{
+    transition binding_count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: u64 = sorted_bindings[0u64].boundary_identity;
+            transition target_boundary < first {
+                true -> binding_count,
+                false -> {
+                    transition target_boundary == first {
+                        true -> 0u64,
+                        false -> {
+                            let last_idx: u64 = binding_count - 1u64;
+                            let last: u64 = sorted_bindings[last_idx].boundary_identity;
+                            transition target_boundary > last {
+                                true -> binding_count,
+                                false -> {
+                                    transition target_boundary == last {
+                                        true -> last_idx,
+                                        false -> binary_search_binding_index(sorted_bindings, binding_count, 0u64, binding_count, target_boundary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine settle_demanded_imports_step(
     demanded_imports: @[u64],
     demanded_count: u64,
@@ -274,7 +352,7 @@ machine settle_demanded_imports_step(
     match import_index < demanded_count {
         true -> {
             let slot: u64 = demanded_imports[import_index];
-            let is_awaited: bool = binary_search_u64(sorted_awaited, 0u64, awaited_count, slot);
+            let is_awaited: bool = contains_sorted_u64(sorted_awaited, awaited_count, slot);
             match is_awaited {
                 true ->
                     settle_demanded_imports_step(
@@ -290,7 +368,7 @@ machine settle_demanded_imports_step(
                         missing_count
                     ),
                 false -> {
-                    let candidate_index: u64 = binary_search_binding_index(sorted_candidates, candidate_count, 0u64, candidate_count, slot);
+                    let candidate_index: u64 = lookup_sorted_binding_index(sorted_candidates, candidate_count, slot);
                     match candidate_index < candidate_count {
                         true -> {
                             match missing_count == 0u64 {
