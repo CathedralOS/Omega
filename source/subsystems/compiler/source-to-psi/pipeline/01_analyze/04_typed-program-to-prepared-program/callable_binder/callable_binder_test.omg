@@ -247,3 +247,49 @@ public machine test_evaluate_callable_binder_contracts_effects_and_termination()
     };
     assert_true(|cb|::evaluate_callable_binder(binder, non_terminating_callback, |cb|::VERDICT_OK, false) == |cb|::VERDICT_REJECT_NON_TERMINATING);
 }
+
+public machine test_binder_shape_preflight_order()
+    satisfies Stage04CallableBinderTests::run
+    crashes? Trap
+{
+    let standard_params: [|cb|::StaticParameterSpec; 1] = [|cb|::StaticParameterSpec { symbol: 1u64, kind: |cb|::PARAM_KIND_TYPE, multiplicity_bound: |cb|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
+    let other_params: [|cb|::StaticParameterSpec; 1] = [|cb|::StaticParameterSpec { symbol: 2u64, kind: |cb|::PARAM_KIND_OTHER, multiplicity_bound: |cb|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
+    let binder: |cb|::CallbackBinderContract = |cb|::CallbackBinderContract {
+        has_invokes: false,
+        reaches_closed: false,
+        has_conformance_bounds: false,
+        has_native_callback_params: false,
+        runtime_parameter_count: 1u64,
+        has_non_crash_contracts: false,
+        declares_no_crash_route: false,
+        has_explicit_crash_routes: false,
+        suspends: false,
+        blocks: false,
+        termination_guarantee: |cb|::TERMINATION_NONE
+    };
+    let bounded_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+        has_entry: false,
+        has_conformance_bounds: true,
+        runtime_parameter_count: 9u64,
+        has_authored_crashes: false,
+        suspends: false,
+        blocks: false,
+        published_termination: |cb|::TERMINATION_NONE
+    };
+    // Binder-only non-standard parameter unserved beats callback conformance bounds.
+    assert_true(|cb|::classify_binder_shape_preflight(binder, bounded_callback, @other_params[..], 1u64, 99u64) == |cb|::VERDICT_UNSERVED_FULL_INTERFACE);
+    // Machine conformance bounds reject before checking supplied static arity or entry.
+    assert_true(|cb|::classify_binder_shape_preflight(binder, bounded_callback, @standard_params[..], 1u64, 1u64) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+
+    let ok_callback: |cb|::CallbackMachineContract = |cb|::CallbackMachineContract {
+        has_entry: true,
+        has_conformance_bounds: false,
+        runtime_parameter_count: 1u64,
+        has_authored_crashes: false,
+        suspends: false,
+        blocks: false,
+        published_termination: |cb|::TERMINATION_NONE
+    };
+    assert_true(|cb|::classify_binder_shape_preflight(binder, ok_callback, @standard_params[..], 1u64, 1u64) == |cb|::VERDICT_OK);
+    assert_true(|cb|::classify_binder_shape_preflight(binder, ok_callback, @standard_params[..], 1u64, 2u64) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+}

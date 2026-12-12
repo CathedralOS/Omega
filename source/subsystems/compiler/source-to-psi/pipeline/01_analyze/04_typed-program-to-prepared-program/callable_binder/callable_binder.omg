@@ -668,6 +668,29 @@ machine compare_static_parameters_loop(
     }
 }
 
+// Cheap-first preflight gate mirroring `binder_shape`:
+// validates binder-only unserved predicates and machine conformance bounds
+// before materializing `machine_callable_parameters`, then checks arity and entry.
+public machine classify_binder_shape_preflight(
+    binder: CallbackBinderContract,
+    callback: CallbackMachineContract,
+    required_parameters: @[StaticParameterSpec],
+    required_count: u64,
+    supplied_static_count: u64
+) -> u8
+    requires required_count <= required_parameters.length
+{
+    match {
+        binder.has_conformance_bounds || binder.has_native_callback_params -> VERDICT_UNSERVED_FULL_INTERFACE,
+        !all_required_parameters_standard_loop(required_parameters, required_count, 0u64) -> VERDICT_UNSERVED_FULL_INTERFACE,
+        callback.has_conformance_bounds -> VERDICT_REJECT_STATIC_PARAMETERS,
+        supplied_static_count != required_count -> VERDICT_REJECT_STATIC_PARAMETERS,
+        !callback.has_entry -> VERDICT_UNSERVED_NO_ENTRY,
+        callback.runtime_parameter_count != binder.runtime_parameter_count -> VERDICT_REJECT_RUNTIME_ARITY,
+        _ -> VERDICT_OK
+    }
+}
+
 // Complete structural callback binder judgment mirroring `satisfies_binder`.
 public machine evaluate_callable_binder(
     binder: CallbackBinderContract,
