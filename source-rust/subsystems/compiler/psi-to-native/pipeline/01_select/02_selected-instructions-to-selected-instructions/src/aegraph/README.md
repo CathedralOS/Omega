@@ -2,6 +2,8 @@
 
 The [placement and matrix results](placement_measurements.md) cover the complete generated scalar family and 33 application builds per architecture. The [byte benchmark](byte_measurements.md) compares the extractor's proposal with the retained sequence. It counts unknown encodings and unresolved placements separately. Selection charges temporary copies for external outputs before it commits a rewrite.
 
+The independent placement replay tracks scalar and SIMD register banks separately. A write can destroy a raw input only within its own bank. When a placement needs scratch storage, the replay prices each saved value with its bank's copy instruction and checks the resulting order against the recorded lifetimes. An unknown required price, inconsistent bank or exhausted search leaves the placement unproved.
+
 A multiply used twice can be computed once or folded into two instructions. The best choice for a second value in the same block can be different. The extractor compares complete schedules even when all paths rejoin at a single output. The [stage entry](../../optimize_selected_instructions.rs) runs the surrounding rewrites. The [graph pass](mod.rs) builds, rewrites and extracts each eligible region.
 
 ## Encoded size and latency
