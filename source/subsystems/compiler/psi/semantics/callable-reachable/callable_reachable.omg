@@ -881,3 +881,100 @@ public machine solve_reachable_callables(
         }
     }
 }
+
+public const NO_INCOMING_EDGE: u32 = 4294967295u32;
+
+public data IncomingEdgeNode [copy] {
+    invocation_index: u32;
+    next_edge: u32;
+}
+
+// 1:1 port of `ReachedSolver::push_incoming_edge` in `callable_values/reachable.rs`:
+// appends `(invocation_index, NO_INCOMING_EDGE)` to the flat intrusive per-callee
+// incoming-edge list in FIFO order without per-callee Vec allocations.
+public machine push_incoming_edge_intrusive(
+    callee_index: u64,
+    invocation_index: u32,
+    node_count: u64,
+    edge_head: @mutable [u32],
+    edge_tail: @mutable [u32],
+    edge_nodes: @mutable [IncomingEdgeNode]
+) -> u64
+    requires node_count <= edge_nodes.length && edge_nodes.length <= 1048576u64
+    ensures result <= edge_nodes.length
+{
+    match callee_index < edge_head.length && callee_index < edge_tail.length && node_count < edge_nodes.length {
+        false -> node_count,
+        true -> {
+            let new_node_id: u32 = node_count as u32;
+            edge_nodes[node_count] = IncomingEdgeNode {
+                invocation_index: invocation_index,
+                next_edge: NO_INCOMING_EDGE
+            };
+            let prev_tail: u32 = edge_tail[callee_index];
+            match prev_tail == NO_INCOMING_EDGE {
+                true -> {
+                    edge_head[callee_index] = new_node_id;
+                },
+                false -> {
+                    let prev_tail_index: u64 = prev_tail as u64;
+                    match prev_tail_index < edge_nodes.length {
+                        true -> {
+                            edge_nodes[prev_tail_index] = IncomingEdgeNode {
+                                invocation_index: edge_nodes[prev_tail_index].invocation_index,
+                                next_edge: new_node_id
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                }
+            };
+            edge_tail[callee_index] = new_node_id;
+            node_count + 1u64
+        }
+    }
+}
+
+// Walks a callee's flat intrusive incoming-edge list, copying invocation indices
+// in FIFO order into `out_invocations` and returning the count collected.
+public machine collect_incoming_edges_intrusive(
+    callee_index: u64,
+    node_count: u64,
+    edge_head: @[u32],
+    edge_nodes: @[IncomingEdgeNode],
+    out_invocations: @mutable [u32]
+) -> u64
+    requires node_count <= edge_nodes.length && edge_nodes.length <= 1048576u64
+{
+    match callee_index < edge_head.length {
+        false -> 0u64,
+        true -> walk_edges(edge_head[callee_index], node_count, edge_nodes, out_invocations, 0u64)
+    }
+
+    machine walk_edges(
+        edge_cursor: u32,
+        remaining_steps: u64,
+        edge_nodes: @[IncomingEdgeNode],
+        out_invocations: @mutable [u32],
+        written_count: u64
+    ) -> u64
+        requires remaining_steps <= 1048576u64 && written_count <= 1048576u64
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && edge_cursor != NO_INCOMING_EDGE {
+            false -> written_count,
+            true -> {
+                let node_index: u64 = edge_cursor as u64;
+                match node_index < edge_nodes.length && written_count < out_invocations.length && written_count < 1048576u64 {
+                    false -> written_count,
+                    true -> {
+                        let node: IncomingEdgeNode = edge_nodes[node_index];
+                        out_invocations[written_count] = node.invocation_index;
+                        walk_edges(node.next_edge, remaining_steps - 1u64, edge_nodes, out_invocations, written_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

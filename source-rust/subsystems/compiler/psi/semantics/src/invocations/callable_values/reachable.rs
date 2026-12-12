@@ -135,13 +135,21 @@ impl CallableValueView<'_> {
     }
 }
 
+const NO_INCOMING_EDGE: u32 = u32::MAX;
+
 struct ReachedSolver<'a, 'program> {
     program: CallableValueView<'program>,
     dense_bodies: bool,
     invocations: Vec<ReachableCallableInvocation>,
-    caller_sites: Vec<Vec<(CallableInvocationSite, usize)>>,
+    /// Reusable sorted `(site, invocation_index)` map for the single newly
+    /// reached machine currently being scanned out of `machine_queue`.
+    current_caller_sites: Vec<(CallableInvocationSite, usize)>,
     dynamic_sites: Vec<usize>,
-    incoming_edges: Vec<Vec<usize>>,
+    /// Flat intrusive singly-linked incoming-edge lists per callee machine,
+    /// replacing `Vec<Vec<usize>>` across all program bodies.
+    incoming_edge_head: Vec<u32>,
+    incoming_edge_tail: Vec<u32>,
+    incoming_edge_nodes: Vec<(usize, u32)>,
     reached_mask: Vec<bool>,
     roots_mask: Vec<bool>,
     machine_queue: VecDeque<MachineId>,
@@ -398,6 +406,20 @@ impl ReachedSolver<'_, '_> {
         }
     }
 
+    #[inline]
+    fn push_incoming_edge(&mut self, callee_index: usize, invocation_index: usize) {
+        let node_index = self.incoming_edge_nodes.len() as u32;
+        self.incoming_edge_nodes
+            .push((invocation_index, NO_INCOMING_EDGE));
+        let prev_tail = self.incoming_edge_tail[callee_index];
+        if prev_tail == NO_INCOMING_EDGE {
+            self.incoming_edge_head[callee_index] = node_index;
+        } else {
+            self.incoming_edge_nodes[prev_tail as usize].1 = node_index;
+        }
+        self.incoming_edge_tail[callee_index] = node_index;
+    }
+
     fn retain_site(
         &mut self,
         caller: MachineId,
@@ -408,8 +430,7 @@ impl ReachedSolver<'_, '_> {
         let existing_position = match known_position {
             Some(position) => Some(position),
             None => {
-                let caller_idx = self.machine_index(caller)?;
-                let sites = &self.caller_sites[caller_idx];
+                let sites = &self.current_caller_sites;
                 if sites
                     .last()
                     .is_some_and(|(site, _)| *site < invocation.site)
@@ -438,7 +459,6 @@ impl ReachedSolver<'_, '_> {
             };
             (position, false, changed)
         } else {
-            let caller_idx = self.machine_index(caller)?;
             let position = self.invocations.len();
             let site = invocation.site;
             self.invocations.push(ReachableCallableInvocation {
@@ -447,7 +467,7 @@ impl ReachedSolver<'_, '_> {
                 target,
                 selected_machines: Vec::new(),
             });
-            let sites = &mut self.caller_sites[caller_idx];
+            let sites = &mut self.current_caller_sites;
             if sites.last().is_none_or(|(last, _)| *last < site) {
                 sites.push((site, position));
             } else if let Err(insert_at) = sites.binary_search_by_key(&site, |(s, _)| *s) {
@@ -463,7 +483,7 @@ impl ReachedSolver<'_, '_> {
         for callee in machines {
             if insert_ordered(&mut self.invocations[position].selected_machines, callee) {
                 let callee_idx = self.machine_index(callee)?;
-                self.incoming_edges[callee_idx].push(position);
+                self.push_incoming_edge(callee_idx, position);
                 changed = true;
             }
             changed |= self.mark_reached(callee)?;
@@ -487,9 +507,10 @@ impl ReachedSolver<'_, '_> {
         if self.roots_mask[callee_idx] {
             insert_ordered(&mut result.inputs, input.clone());
         }
-        let incoming_count = self.incoming_edges[callee_idx].len();
-        for edge_idx in 0..incoming_count {
-            let inv_idx = self.incoming_edges[callee_idx][edge_idx];
+        let mut edge_cursor = self.incoming_edge_head[callee_idx];
+        while edge_cursor != NO_INCOMING_EDGE {
+            let (inv_idx, next_edge) = self.incoming_edge_nodes[edge_cursor as usize];
+            edge_cursor = next_edge;
             let caller = self.invocations[inv_idx].caller;
             let invocation = self.invocations[inv_idx].invocation.clone();
             self.program
@@ -576,9 +597,11 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         program,
         dense_bodies,
         invocations: Vec::new(),
-        caller_sites: vec![Vec::new(); body_count],
+        current_caller_sites: Vec::new(),
         dynamic_sites: Vec::new(),
-        incoming_edges: vec![Vec::new(); body_count],
+        incoming_edge_head: vec![NO_INCOMING_EDGE; body_count],
+        incoming_edge_tail: vec![NO_INCOMING_EDGE; body_count],
+        incoming_edge_nodes: Vec::new(),
         reached_mask: vec![false; body_count],
         roots_mask: vec![false; body_count],
         machine_queue: VecDeque::new(),
@@ -596,6 +619,7 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         let input_count = solver.inputs.len();
         let mut changed = false;
         while let Some(machine) = solver.machine_queue.pop_front() {
+            solver.current_caller_sites.clear();
             for invocation in solver.call_sites(machine)? {
                 let is_dynamic = matches!(invocation.target, CallableInvocationTarget::Value(_, _));
                 let target = solver.evaluate_site(machine, &invocation)?;

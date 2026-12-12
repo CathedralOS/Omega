@@ -150,3 +150,38 @@ public machine test_root_formal_and_cyclic_bottom_ceilings()
     require_true((s2.formal_ceiling_mask & |cr|::bit_u64(1u64)) != 0u64);
     require_true(cyc_unres[3]);
 }
+
+public machine test_intrusive_incoming_edges_list()
+    satisfies CallableReachableTests::run
+    crashes? Trap
+{
+    mutable head: [u32; 3] = [
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE
+    ];
+    mutable tail: [u32; 3] = [
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE,
+        |cr|::NO_INCOMING_EDGE
+    ];
+    mutable nodes: [|cr|::IncomingEdgeNode; 4] = [
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE }
+    ];
+    let n1: u64 = |cr|::push_incoming_edge_intrusive(1u64, 10u32, 0u64, @mutable head[..], @mutable tail[..], @mutable nodes[..]);
+    let n2: u64 = |cr|::push_incoming_edge_intrusive(2u64, 20u32, n1, @mutable head[..], @mutable tail[..], @mutable nodes[..]);
+    let n3: u64 = |cr|::push_incoming_edge_intrusive(1u64, 30u32, n2, @mutable head[..], @mutable tail[..], @mutable nodes[..]);
+    let n4: u64 = |cr|::push_incoming_edge_intrusive(1u64, 40u32, n3, @mutable head[..], @mutable tail[..], @mutable nodes[..]);
+    require_true(n4 == 4u64);
+
+    mutable out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let c0: u64 = |cr|::collect_incoming_edges_intrusive(0u64, n4, @head[..], @nodes[..], @mutable out[..]);
+    require_true(c0 == 0u64);
+    let c1: u64 = |cr|::collect_incoming_edges_intrusive(1u64, n4, @head[..], @nodes[..], @mutable out[..]);
+    require_true(c1 == 3u64 && out[0u64] == 10u32 && out[1u64] == 30u32 && out[2u64] == 40u32);
+    let c2: u64 = |cr|::collect_incoming_edges_intrusive(2u64, n4, @head[..], @nodes[..], @mutable out[..]);
+    require_true(c2 == 1u64 && out[0u64] == 20u32);
+}
