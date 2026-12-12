@@ -51,18 +51,16 @@ impl ClosedTypeCatalog {
         let Some(&first) = self.callables.first() else {
             return false;
         };
-        if contract < first {
+        if contract <= first {
+            return contract == first;
+        }
+        let last_index = self.callables.len() - 1;
+        let last = self.callables[last_index];
+        if contract >= last {
+            return contract == last;
+        }
+        if last_index <= 1 {
             return false;
-        }
-        if contract == first {
-            return true;
-        }
-        let last = self.callables[self.callables.len() - 1];
-        if contract > last {
-            return false;
-        }
-        if contract == last {
-            return true;
         }
         if let Some(slot) = contract
             .get()
@@ -80,7 +78,9 @@ impl ClosedTypeCatalog {
         {
             return true;
         }
-        self.callables.binary_search(&contract).is_ok()
+        self.callables[1..last_index]
+            .binary_search(&contract)
+            .is_ok()
     }
 
     pub fn scalar(&self, scalar: ScalarType) -> Result<ClosedScalarType, CodecError> {

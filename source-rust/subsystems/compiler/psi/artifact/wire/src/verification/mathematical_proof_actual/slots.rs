@@ -80,16 +80,31 @@ impl CarrierIndex {
             self.dense[index] = true;
             true
         } else if let Some(&last) = self.sparse.last() {
-            if id.0 > last {
-                self.sparse.push(id.0);
-                true
-            } else if id.0 == last {
-                false
+            if id.0 >= last {
+                if id.0 == last {
+                    false
+                } else {
+                    self.sparse.push(id.0);
+                    true
+                }
             } else {
-                match self.sparse.binary_search(&id.0) {
+                let first = self.sparse[0];
+                if id.0 <= first {
+                    if id.0 == first {
+                        return false;
+                    }
+                    self.sparse.insert(0, id.0);
+                    return true;
+                }
+                let last_index = self.sparse.len() - 1;
+                if last_index <= 1 {
+                    self.sparse.insert(1, id.0);
+                    return true;
+                }
+                match self.sparse[1..last_index].binary_search(&id.0) {
                     Ok(_) => false,
-                    Err(slot) => {
-                        self.sparse.insert(slot, id.0);
+                    Err(offset) => {
+                        self.sparse.insert(1 + offset, id.0);
                         true
                     }
                 }
@@ -112,20 +127,18 @@ impl CarrierIndex {
             let Some(&first) = self.sparse.first() else {
                 return false;
             };
-            if id.0 < first {
+            if id.0 <= first {
+                return id.0 == first;
+            }
+            let last_index = self.sparse.len() - 1;
+            let last = self.sparse[last_index];
+            if id.0 >= last {
+                return id.0 == last;
+            }
+            if last_index <= 1 {
                 return false;
             }
-            if id.0 == first {
-                return true;
-            }
-            let last = self.sparse[self.sparse.len() - 1];
-            if id.0 > last {
-                return false;
-            }
-            if id.0 == last {
-                return true;
-            }
-            self.sparse.binary_search(&id.0).is_ok()
+            self.sparse[1..last_index].binary_search(&id.0).is_ok()
         }
     }
 }

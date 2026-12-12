@@ -567,6 +567,12 @@ public machine test_dense_and_sparse_wire_lookups()
     require_true(!|ver|::closed_callable_contains(@sparse_callables[..], 1u64));
     require_true(!|ver|::closed_callable_contains(@sparse_callables[..], 3u64));
     require_true(!|ver|::closed_callable_contains(@sparse_callables[..], 10u64));
+    let shifted_callables: [u64; 4] = [10u64, 11u64, 12u64, 20u64];
+    require_true(|ver|::closed_callable_contains(@shifted_callables[..], 11u64));
+    require_true(|ver|::closed_callable_contains(@shifted_callables[..], 12u64));
+    require_true(!|ver|::closed_callable_contains(@shifted_callables[..], 15u64));
+    require_true(!|ver|::closed_callable_contains(@shifted_callables[0..2], 12u64));
+    require_true(!|ver|::closed_callable_contains(@sparse_callables[0..2], 3u64));
 
     let dense_files: [|wire|::DebugSourceFileEntry; 3] = [
         |wire|::DebugSourceFileEntry { id: 1u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 10u64 },

@@ -441,9 +441,9 @@ public machine citation_range_for_site(
     }
 }
 
-// O(1) empty/range/endpoint/dense 1-based probe with O(log N) binary-search
-// fallback in a sorted `ClosedTypeCatalog` callable contract table.
-// Mirrors `ClosedTypeCatalog::scalar`.
+// O(1) empty/range/endpoint/dense (1-based and base-offset) probes with
+// O(log N) interior binary-search fallback in a sorted `ClosedTypeCatalog`
+// callable contract table. Mirrors `ClosedTypeCatalog::contains_callable`.
 public machine closed_callable_contains(
     sorted_callables: @[u64],
     contract_id: u64
@@ -452,33 +452,40 @@ public machine closed_callable_contains(
         true -> false,
         _ -> {
             let first: u64 = sorted_callables[0];
-            match contract_id < first {
-                true -> false,
-                _ ->
-                    match contract_id == first {
-                        true -> true,
-                        _ -> {
-                            let last: u64 = sorted_callables[sorted_callables.length - 1u64];
-                            match contract_id > last {
+            match contract_id <= first {
+                true -> contract_id == first,
+                _ -> {
+                    let last_index: u64 = sorted_callables.length - 1u64;
+                    let last: u64 = sorted_callables[last_index];
+                    match contract_id >= last {
+                        true -> contract_id == last,
+                        _ ->
+                            match last_index <= 1u64 {
                                 true -> false,
-                                _ ->
-                                    match contract_id == last {
+                                _ -> {
+                                    let probe: u64 = contract_id - 1u64;
+                                    let dense_one: bool = match probe < sorted_callables.length {
+                                        true -> sorted_callables[probe] == contract_id,
+                                        _ -> false
+                                    };
+                                    match dense_one {
                                         true -> true,
                                         _ -> {
-                                            let probe: u64 = contract_id - 1u64;
-                                            transition probe < sorted_callables.length {
-                                                true ->
-                                                    match sorted_callables[probe] == contract_id {
-                                                        true -> true,
-                                                        _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
-                                                    },
-                                                _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+                                            let offset: u64 = contract_id - first;
+                                            let dense_base: bool = match offset < sorted_callables.length {
+                                                true -> sorted_callables[offset] == contract_id,
+                                                _ -> false
+                                            };
+                                            match dense_base {
+                                                true -> true,
+                                                _ -> search(sorted_callables, contract_id, 1u64, last_index - 1u64)
                                             }
                                         }
                                     }
+                                }
                             }
-                        }
                     }
+                }
             }
         }
     }
