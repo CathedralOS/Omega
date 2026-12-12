@@ -6,6 +6,7 @@ use leb128.omg as leb;
 use memory_arena_and_validator.omg as mav;
 use memory_layout.omg as mlay;
 use module_codec.omg as mc;
+use validator_binary.omg as vb;
 use wit_and_wasi_p2.omg as wwp;
 
 public data WasmTestBufs {
@@ -22,6 +23,8 @@ public data WasmTestBufs {
     module_bytes: [u8; 512];
     section_scratch: [u8; 384];
     body_scratch: [u8; 384];
+    val_stack: [u8; 16];
+    ctrl_stack: [|vb|::ControlFrame; 8];
 }
 
 public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) crashes? Trap;
@@ -941,4 +944,164 @@ public machine test_wasm_component_model_binary_encoding(
     require_ok(custom_res.status == |leb|::CODEC_OK && custom_res.next_cursor == 27u64);
     require_ok(bufs.module_bytes[18u64] == |cm|::COMP_SECTION_CUSTOM && bufs.module_bytes[19u64] == 7u8);
     require_ok(bufs.module_bytes[25u64] == 0xCAu8 && bufs.module_bytes[26u64] == 0xFEu8);
+}
+
+public machine test_wasm_binary_section_and_stack_validator(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // Verify canonical Wasm section order including DataCount (12) between Element (9) and Code (10).
+    require_ok(|vb|::canonical_section_order_rank(9u8) < |vb|::canonical_section_order_rank(12u8));
+    require_ok(|vb|::canonical_section_order_rank(12u8) < |vb|::canonical_section_order_rank(10u8));
+    require_ok(|vb|::canonical_section_order_rank(10u8) < |vb|::canonical_section_order_rank(11u8));
+
+    // Verify memarg alignment and wasm32 vs memory64 offset limits.
+    require_ok(|vb|::validate_wasm_memarg(2u32, 2u32, 64u64, false) == |vb|::VALIDATE_OK);
+    require_ok(|vb|::validate_wasm_memarg(3u32, 2u32, 64u64, false) == |vb|::VALIDATE_ERR_MEMARG_ALIGN);
+    require_ok(|vb|::validate_wasm_memarg(2u32, 2u32, 0x100000000u64, false) == |vb|::VALIDATE_ERR_MEMARG_OFFSET32);
+    require_ok(|vb|::validate_wasm_memarg(2u32, 2u32, 0x100000000u64, true) == |vb|::VALIDATE_OK);
+
+    // Encode a valid multi-section Wasm module (header + Type + Function + Memory + Custom) and validate it.
+    let h_res: |leb|::EncodeResult = |mc|::encode_wasm_header(@mutable bufs.module_bytes[..], 0u64);
+    require_ok(h_res.status == |leb|::CODEC_OK);
+    let val_pool: [u8; 2] = [|am|::VALTYPE_I32, |am|::VALTYPE_I32];
+    let func_types: [|mc|::WasmFuncTypeSpan; 1] = [|mc|::WasmFuncTypeSpan { param_start: 0u64, param_count: 1u64, result_start: 1u64, result_count: 1u64 }];
+    let t_res: |leb|::EncodeResult = |mc|::encode_type_section(
+        @mutable bufs.module_bytes[..],
+        h_res.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @func_types[..],
+        1u64,
+        @val_pool[..]
+    );
+    require_ok(t_res.status == |leb|::CODEC_OK);
+    let funcs: [|mc|::WasmFunctionMeta; 1] = [|mc|::WasmFunctionMeta { type_index: 0u32, locals_start: 0u64, locals_count: 0u64, ops_start: 0u64, ops_count: 0u64, has_name: false, name_start: 0u64, name_len: 0u64 }];
+    let f_res: |leb|::EncodeResult = |mc|::encode_function_section(
+        @mutable bufs.module_bytes[..],
+        t_res.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @funcs[..],
+        1u64
+    );
+    require_ok(f_res.status == |leb|::CODEC_OK);
+    let mems: [|mc|::WasmLimits; 1] = [|mc|::WasmLimits { min: 1u64, has_max: false, max: 0u64, is_memory64: false, is_shared: false }];
+    let m_res: |leb|::EncodeResult = |mc|::encode_memory_section(
+        @mutable bufs.module_bytes[..],
+        f_res.next_cursor,
+        @mutable bufs.section_scratch[..],
+        @mems[..],
+        1u64
+    );
+    require_ok(m_res.status == |leb|::CODEC_OK);
+    let cname: [u8; 2] = [0x6Fu8, 0x6Bu8];
+    let cpay: [u8; 1] = [0x42u8];
+    let c_res: |leb|::EncodeResult = |mc|::encode_custom_section_direct(@mutable bufs.module_bytes[..], m_res.next_cursor, @cname[..], @cpay[..]);
+    require_ok(c_res.status == |leb|::CODEC_OK);
+
+    let scan_ok: |vb|::SectionScanResult = |vb|::scan_wasm_sections(@bufs.module_bytes[..], c_res.next_cursor);
+    require_ok(scan_ok.status == |vb|::VALIDATE_OK && scan_ok.section_count == 4u64 && scan_ok.type_section_offset == 8u64);
+
+    // Negative twins: bad magic, bad version, out-of-order section, duplicate section, truncated payload.
+    let bad_magic: [u8; 8] = [0x01u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
+    require_ok(|vb|::scan_wasm_sections(@bad_magic[..], 8u64).status == |vb|::VALIDATE_ERR_BAD_MAGIC);
+
+    let bad_ver: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x02u8, 0x00u8, 0x00u8, 0x00u8];
+    require_ok(|vb|::scan_wasm_sections(@bad_ver[..], 8u64).status == |vb|::VALIDATE_ERR_BAD_VERSION);
+
+    // Code (10) before Type (1) -> VALIDATE_ERR_SECTION_ORDER.
+    let bad_order: [u8; 12] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        10u8,
+        0u8,
+        1u8,
+        0u8
+    ];
+    require_ok(|vb|::scan_wasm_sections(@bad_order[..], 12u64).status == |vb|::VALIDATE_ERR_SECTION_ORDER);
+
+    // Duplicate Type (1) section -> VALIDATE_ERR_DUPLICATE_SECTION.
+    let dup_sec: [u8; 12] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        1u8,
+        0u8,
+        1u8,
+        0u8
+    ];
+    require_ok(|vb|::scan_wasm_sections(@dup_sec[..], 12u64).status == |vb|::VALIDATE_ERR_DUPLICATE_SECTION);
+
+    // Truncated section length (claims 5 bytes, only 1 available) -> VALIDATE_ERR_SECTION_TRUNCATED.
+    let trunc_sec: [u8; 11] = [
+        0x00u8,
+        0x61u8,
+        0x73u8,
+        0x6Du8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        1u8,
+        5u8,
+        0u8
+    ];
+    require_ok(|vb|::scan_wasm_sections(@trunc_sec[..], 11u64).status == |vb|::VALIDATE_ERR_SECTION_TRUNCATED);
+
+    // Positive polymorphic stack test: fn () -> i32 { if (result i32) { i32; i32; br_if 0 } else { unreachable; i64 } end; end }.
+    let st0: |vb|::StackCheckerState = |vb|::stack_checker_init(@mutable bufs.ctrl_stack[..], true, |am|::VALTYPE_I32);
+    let st1: |vb|::StackCheckerState = |vb|::stack_push_frame(
+        @mutable bufs.val_stack[..],
+        @mutable bufs.ctrl_stack[..],
+        st0,
+        |vb|::CTRL_KIND_IF,
+        false,
+        0u8,
+        true,
+        |am|::VALTYPE_I32
+    );
+    let st2: |vb|::StackCheckerState = |vb|::stack_push_val(@mutable bufs.val_stack[..], st1, |am|::VALTYPE_I32);
+    let st3: |vb|::StackCheckerState = |vb|::stack_push_val(@mutable bufs.val_stack[..], st2, |am|::VALTYPE_I32);
+    let st4: |vb|::StackCheckerState = |vb|::stack_step_branch(@mutable bufs.val_stack[..], @mutable bufs.ctrl_stack[..], st3, 0u32, true);
+    let st5: |vb|::StackCheckerState = |vb|::stack_step_else(@mutable bufs.val_stack[..], @mutable bufs.ctrl_stack[..], st4);
+    let st6: |vb|::StackCheckerState = |vb|::stack_mark_unreachable(@mutable bufs.ctrl_stack[..], st5);
+    let st7: |vb|::StackCheckerState = |vb|::stack_step_end(@mutable bufs.val_stack[..], @bufs.ctrl_stack[..], st6);
+    let st8: |vb|::StackCheckerState = |vb|::stack_step_end(@mutable bufs.val_stack[..], @bufs.ctrl_stack[..], st7);
+    require_ok(st8.status == |vb|::VALIDATE_OK && st8.ctrl_depth == 0u64 && st8.val_depth == 1u64);
+
+    // Negative stack tests: `if (result i32)` without `else`, type mismatch, and out-of-bounds branch depth.
+    let neg0: |vb|::StackCheckerState = |vb|::stack_checker_init(@mutable bufs.ctrl_stack[..], true, |am|::VALTYPE_I32);
+    let neg1: |vb|::StackCheckerState = |vb|::stack_push_frame(
+        @mutable bufs.val_stack[..],
+        @mutable bufs.ctrl_stack[..],
+        neg0,
+        |vb|::CTRL_KIND_IF,
+        false,
+        0u8,
+        true,
+        |am|::VALTYPE_I32
+    );
+    let neg2: |vb|::StackCheckerState = |vb|::stack_push_val(@mutable bufs.val_stack[..], neg1, |am|::VALTYPE_I32);
+    let neg_if_err: |vb|::StackCheckerState = |vb|::stack_step_end(@mutable bufs.val_stack[..], @bufs.ctrl_stack[..], neg2);
+    require_ok(neg_if_err.status == |vb|::VALIDATE_ERR_IF_WITHOUT_ELSE);
+
+    let mis0: |vb|::StackCheckerState = |vb|::stack_checker_init(@mutable bufs.ctrl_stack[..], true, |am|::VALTYPE_I32);
+    let mis1: |vb|::StackCheckerState = |vb|::stack_push_val(@mutable bufs.val_stack[..], mis0, |am|::VALTYPE_I64);
+    let mis_err: |vb|::StackCheckerState = |vb|::stack_pop_expect(@bufs.val_stack[..], @bufs.ctrl_stack[..], mis1, |am|::VALTYPE_I32);
+    require_ok(mis_err.status == |vb|::VALIDATE_ERR_TYPE_MISMATCH);
+
+    let br_err: |vb|::StackCheckerState = |vb|::stack_step_branch(@mutable bufs.val_stack[..], @mutable bufs.ctrl_stack[..], mis0, 5u32, false);
+    require_ok(br_err.status == |vb|::VALIDATE_ERR_BAD_BRANCH_DEPTH);
 }

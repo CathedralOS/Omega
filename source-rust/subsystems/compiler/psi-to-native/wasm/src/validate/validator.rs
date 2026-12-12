@@ -932,35 +932,79 @@ enum ControlKind {
     Else,
 }
 
-#[derive(Debug, Clone)]
-struct ControlFrame {
-    kind: ControlKind,
-    start_types: Vec<ValType>,
-    end_types: Vec<ValType>,
-    height: usize,
-    unreachable: bool,
+#[derive(Debug, Clone, Copy)]
+enum FrameTypes<'a> {
+    Empty,
+    Single(ValType),
+    Slice(&'a [ValType]),
 }
 
-impl ControlFrame {
-    fn label_types(&self) -> &[ValType] {
-        match self.kind {
-            ControlKind::Loop => &self.start_types,
-            _ => &self.end_types,
+impl<'a> FrameTypes<'a> {
+    #[inline]
+    fn from_slice(slice: &'a [ValType]) -> Self {
+        if slice.is_empty() {
+            Self::Empty
+        } else {
+            Self::Slice(slice)
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[ValType] {
+        match self {
+            Self::Empty => &[],
+            Self::Single(vt) => core::slice::from_ref(vt),
+            Self::Slice(slice) => slice,
         }
     }
 }
 
-struct TypeChecker<'a> {
-    module: &'a DecodedModule,
+impl PartialEq for FrameTypes<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for FrameTypes<'_> {}
+
+#[derive(Debug, Clone, Copy)]
+struct ControlFrame<'a> {
+    kind: ControlKind,
+    start_types: FrameTypes<'a>,
+    end_types: FrameTypes<'a>,
+    height: usize,
+    unreachable: bool,
+}
+
+impl<'a> ControlFrame<'a> {
+    #[inline]
+    fn label_types(self) -> FrameTypes<'a> {
+        match self.kind {
+            ControlKind::Loop => self.start_types,
+            _ => self.end_types,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ValidatorScratch<'a> {
     locals: Vec<ValType>,
     val_stack: Vec<StackVal>,
-    ctrl_stack: Vec<ControlFrame>,
+    ctrl_stack: Vec<ControlFrame<'a>>,
+    br_table_labels: Vec<u32>,
+}
+
+struct TypeChecker<'a, 's> {
+    module: &'a DecodedModule,
+    locals: &'s mut Vec<ValType>,
+    val_stack: &'s mut Vec<StackVal>,
+    ctrl_stack: &'s mut Vec<ControlFrame<'a>>,
     addr_type: ValType,
     base_off: usize,
     last_op: u8,
 }
 
-impl<'a> TypeChecker<'a> {
+impl<'a> TypeChecker<'a, '_> {
     fn push_val(&mut self, vt: ValType) {
         self.val_stack.push(StackVal::Known(vt));
     }
@@ -1014,13 +1058,12 @@ impl<'a> TypeChecker<'a> {
         Ok(())
     }
 
-    fn pop_frame(&mut self, off: usize) -> Result<ControlFrame, ValidationError> {
-        let frame = self
+    fn pop_frame(&mut self, off: usize) -> Result<ControlFrame<'a>, ValidationError> {
+        let frame = *self
             .ctrl_stack
             .last()
-            .ok_or_else(|| ValidationError::new(off, "empty control stack"))?
-            .clone();
-        self.pop_expect_slice(&frame.end_types, off)?;
+            .ok_or_else(|| ValidationError::new(off, "empty control stack"))?;
+        self.pop_expect_slice(frame.end_types.as_slice(), off)?;
         if self.val_stack.len() != frame.height {
             return Err(ValidationError::new(
                 off,
@@ -1037,16 +1080,16 @@ impl<'a> TypeChecker<'a> {
         Ok(frame)
     }
 
-    fn push_frame(&mut self, kind: ControlKind, params: Vec<ValType>, results: Vec<ValType>) {
+    fn push_frame(&mut self, kind: ControlKind, params: FrameTypes<'a>, results: FrameTypes<'a>) {
         let height = self.val_stack.len();
         self.ctrl_stack.push(ControlFrame {
             kind,
-            start_types: params.clone(),
+            start_types: params,
             end_types: results,
             height,
             unreachable: false,
         });
-        self.push_vals(&params);
+        self.push_vals(params.as_slice());
     }
 
     fn unreachable(&mut self, off: usize) -> Result<(), ValidationError> {
@@ -1059,7 +1102,7 @@ impl<'a> TypeChecker<'a> {
         Ok(())
     }
 
-    fn label_frame(&self, depth: u32, off: usize) -> Result<&ControlFrame, ValidationError> {
+    fn label_frame(&self, depth: u32, off: usize) -> Result<ControlFrame<'a>, ValidationError> {
         let idx_from_top = depth as usize;
         if idx_from_top >= self.ctrl_stack.len() {
             return Err(ValidationError::new(
@@ -1067,22 +1110,25 @@ impl<'a> TypeChecker<'a> {
                 format!("branch label depth {depth} out of bounds"),
             ));
         }
-        Ok(&self.ctrl_stack[self.ctrl_stack.len() - 1 - idx_from_top])
+        Ok(self.ctrl_stack[self.ctrl_stack.len() - 1 - idx_from_top])
     }
 
     fn block_sig(
         &self,
         bt: BlockType,
         off: usize,
-    ) -> Result<(Vec<ValType>, Vec<ValType>), ValidationError> {
+    ) -> Result<(FrameTypes<'a>, FrameTypes<'a>), ValidationError> {
         match bt {
-            BlockType::Empty => Ok((Vec::new(), Vec::new())),
-            BlockType::Val(vt) => Ok((Vec::new(), vec![vt])),
+            BlockType::Empty => Ok((FrameTypes::Empty, FrameTypes::Empty)),
+            BlockType::Val(vt) => Ok((FrameTypes::Empty, FrameTypes::Single(vt))),
             BlockType::TypeIdx(idx) => {
                 let ft = self.module.types.get(idx as usize).ok_or_else(|| {
                     ValidationError::new(off, format!("block type index {idx} out of bounds"))
                 })?;
-                Ok((ft.params.clone(), ft.results.clone()))
+                Ok((
+                    FrameTypes::from_slice(&ft.params),
+                    FrameTypes::from_slice(&ft.results),
+                ))
             }
         }
     }
@@ -1153,6 +1199,13 @@ fn decode_and_validate_code_section(
         ));
     }
 
+    let addr_type = if expect_memory64 {
+        ValType::I64
+    } else {
+        ValType::I32
+    };
+    let mut scratch = ValidatorScratch::default();
+
     for func_idx in 0..count {
         let type_idx = module.defined_func_types[func_idx];
         let ft = &module.types[type_idx as usize];
@@ -1170,12 +1223,9 @@ fn decode_and_validate_code_section(
             body,
             ft,
             module,
-            if expect_memory64 {
-                ValType::I64
-            } else {
-                ValType::I32
-            },
+            addr_type,
             sec_off + body_start,
+            &mut scratch,
         )
         .map_err(|e| {
             ValidationError::new(
@@ -1189,39 +1239,45 @@ fn decode_and_validate_code_section(
 }
 
 // Note: wrap helper so DecodedModule can record code_bodies_seen cleanly.
-fn validate_function_body(
+fn validate_function_body<'a>(
     body: &[u8],
-    sig: &FuncType,
-    module: &DecodedModule,
+    sig: &'a FuncType,
+    module: &'a DecodedModule,
     addr_type: ValType,
     base_off: usize,
+    scratch: &mut ValidatorScratch<'a>,
 ) -> Result<(), ValidationError> {
     let mut pos = 0usize;
-    let mut locals = sig.params.clone();
+    scratch.locals.clear();
+    scratch.locals.extend_from_slice(&sig.params);
     let local_groups = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
     for _ in 0..local_groups {
         let n = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
         let vt = read_val_type(body, &mut pos, base_off)?;
-        if locals.len().saturating_add(n as usize) > 1_000_000 {
+        if scratch.locals.len().saturating_add(n as usize) > 1_000_000 {
             return Err(ValidationError::new(
                 base_off + pos,
                 "excessive local count",
             ));
         }
-        locals.resize(locals.len() + n as usize, vt);
+        scratch.locals.resize(scratch.locals.len() + n as usize, vt);
     }
+
+    scratch.val_stack.clear();
+    scratch.ctrl_stack.clear();
+    scratch.ctrl_stack.push(ControlFrame {
+        kind: ControlKind::Function,
+        start_types: FrameTypes::Empty,
+        end_types: FrameTypes::from_slice(&sig.results),
+        height: 0,
+        unreachable: false,
+    });
 
     let mut tc = TypeChecker {
         module,
-        locals,
-        val_stack: Vec::new(),
-        ctrl_stack: vec![ControlFrame {
-            kind: ControlKind::Function,
-            start_types: Vec::new(),
-            end_types: sig.results.clone(),
-            height: 0,
-            unreachable: false,
-        }],
+        locals: &mut scratch.locals,
+        val_stack: &mut scratch.val_stack,
+        ctrl_stack: &mut scratch.ctrl_stack,
         addr_type,
         base_off,
         last_op: 0,
@@ -1237,20 +1293,20 @@ fn validate_function_body(
             0x02 => {
                 let bt = tc.read_block_type(body, &mut pos)?;
                 let (p, r) = tc.block_sig(bt, op_off)?;
-                tc.pop_expect_slice(&p, op_off)?;
+                tc.pop_expect_slice(p.as_slice(), op_off)?;
                 tc.push_frame(ControlKind::Block, p, r);
             }
             0x03 => {
                 let bt = tc.read_block_type(body, &mut pos)?;
                 let (p, r) = tc.block_sig(bt, op_off)?;
-                tc.pop_expect_slice(&p, op_off)?;
+                tc.pop_expect_slice(p.as_slice(), op_off)?;
                 tc.push_frame(ControlKind::Loop, p, r);
             }
             0x04 => {
                 let bt = tc.read_block_type(body, &mut pos)?;
                 let (p, r) = tc.block_sig(bt, op_off)?;
                 tc.pop_expect(ValType::I32, op_off)?;
-                tc.pop_expect_slice(&p, op_off)?;
+                tc.pop_expect_slice(p.as_slice(), op_off)?;
                 tc.push_frame(ControlKind::If, p, r);
             }
             0x05 => {
@@ -1271,49 +1327,51 @@ fn validate_function_body(
                         "`if` without `else` must preserve stack types",
                     ));
                 }
-                tc.push_vals(&frame.end_types);
+                tc.push_vals(frame.end_types.as_slice());
                 if tc.ctrl_stack.is_empty() {
                     break;
                 }
             }
             0x0C => {
                 let depth = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let lbl = tc.label_frame(depth, op_off)?.label_types().to_vec();
-                tc.pop_expect_slice(&lbl, op_off)?;
+                let lbl = tc.label_frame(depth, op_off)?.label_types();
+                tc.pop_expect_slice(lbl.as_slice(), op_off)?;
                 tc.unreachable(op_off)?;
             }
             0x0D => {
                 let depth = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
                 tc.pop_expect(ValType::I32, op_off)?;
-                let lbl = tc.label_frame(depth, op_off)?.label_types().to_vec();
-                tc.pop_expect_slice(&lbl, op_off)?;
-                tc.push_vals(&lbl);
+                let lbl = tc.label_frame(depth, op_off)?.label_types();
+                tc.pop_expect_slice(lbl.as_slice(), op_off)?;
+                tc.push_vals(lbl.as_slice());
             }
             0x0E => {
                 let n = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
-                let mut labels = Vec::with_capacity(n as usize + 1);
+                scratch.br_table_labels.clear();
+                scratch.br_table_labels.reserve(n as usize);
                 for _ in 0..n {
-                    labels.push(decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?);
+                    scratch
+                        .br_table_labels
+                        .push(decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?);
                 }
                 let default = decode_u32(body, &mut pos).map_err(|e| with_off(base_off, e))?;
                 tc.pop_expect(ValType::I32, op_off)?;
-                let default_lbl = tc.label_frame(default, op_off)?.label_types().to_vec();
-                let arity = default_lbl.len();
-                for &lbl in &labels {
-                    let target = tc.label_frame(lbl, op_off)?.label_types().to_vec();
-                    if target.len() != arity {
+                let default_lbl = tc.label_frame(default, op_off)?.label_types();
+                let arity = default_lbl.as_slice().len();
+                for &lbl in &scratch.br_table_labels {
+                    let target = tc.label_frame(lbl, op_off)?.label_types();
+                    if target.as_slice().len() != arity {
                         return Err(ValidationError::new(
                             op_off,
                             "br_table label arity mismatch",
                         ));
                     }
                 }
-                tc.pop_expect_slice(&default_lbl, op_off)?;
+                tc.pop_expect_slice(default_lbl.as_slice(), op_off)?;
                 tc.unreachable(op_off)?;
             }
             0x0F => {
-                let ret = tc.ctrl_stack[0].end_types.clone();
-                tc.pop_expect_slice(&ret, op_off)?;
+                tc.pop_expect_slice(&sig.results, op_off)?;
                 tc.unreachable(op_off)?;
             }
             0x10 => {
@@ -2170,4 +2228,122 @@ fn validate_function_body(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wasm::codec::{DefinedFunction, Instruction, WasmModule};
+
+    #[test]
+    fn validator_accepts_multi_function_control_flow_and_polymorphic_stack() {
+        let mut module = WasmModule::default();
+        let sig_i32_to_i32 = module.intern_type(FuncType {
+            params: vec![ValType::I32],
+            results: vec![ValType::I32],
+        });
+        // Multi-value block type: (i32) -> (i32).
+        let block_sig = sig_i32_to_i32;
+
+        // Function 0: block(TypeIdx), loop(TypeIdx), if/else, br_if, br_table.
+        module.functions.push(DefinedFunction {
+            type_idx: sig_i32_to_i32,
+            name: None,
+            locals: vec![ValType::I32],
+            body: vec![
+                Instruction::LocalGet(0),
+                Instruction::Block(BlockType::TypeIdx(block_sig)),
+                Instruction::Loop(BlockType::TypeIdx(block_sig)),
+                Instruction::LocalSet(1),
+                Instruction::LocalGet(1),
+                Instruction::If(BlockType::Val(ValType::I32)),
+                Instruction::I32Const(7),
+                Instruction::I32Const(1),
+                Instruction::BrIf(2),
+                Instruction::Else,
+                Instruction::I32Const(9),
+                Instruction::I32Const(2),
+                Instruction::BrTable {
+                    labels: vec![0, 1, 2],
+                    default: 3,
+                },
+                Instruction::End,
+                Instruction::End,
+                Instruction::End,
+            ],
+        });
+        // Function 1: reuses scratch after Function 0, exercises early `return` + polymorphic `unreachable`.
+        module.functions.push(DefinedFunction {
+            type_idx: sig_i32_to_i32,
+            name: None,
+            locals: Vec::new(),
+            body: vec![
+                Instruction::LocalGet(0),
+                Instruction::Return,
+                Instruction::Unreachable,
+                Instruction::I32Add,
+            ],
+        });
+
+        let bytes = module.encode();
+        let contract = ValidationContract {
+            expect_memory64: false,
+            expected_imports: Vec::new(),
+        };
+        validate_wasm_binary(&bytes, &contract).expect("valid multi-function module must pass");
+    }
+
+    #[test]
+    fn validator_rejects_if_without_else_mismatch_and_br_table_arity_mismatch() {
+        let contract = ValidationContract {
+            expect_memory64: false,
+            expected_imports: Vec::new(),
+        };
+
+        // Case 1: `if (result i32)` without `else` must be rejected.
+        let mut bad_if = WasmModule::default();
+        let sig = bad_if.intern_type(FuncType {
+            params: vec![ValType::I32],
+            results: vec![ValType::I32],
+        });
+        bad_if.functions.push(DefinedFunction {
+            type_idx: sig,
+            name: None,
+            locals: Vec::new(),
+            body: vec![
+                Instruction::LocalGet(0),
+                Instruction::If(BlockType::Val(ValType::I32)),
+                Instruction::I32Const(1),
+                Instruction::End,
+            ],
+        });
+        let err = validate_wasm_binary(&bad_if.encode(), &contract)
+            .expect_err("if without else producing i32 must fail");
+        assert!(err.message.contains("`if` without `else`"));
+
+        // Case 2: `br_table` targeting blocks of mismatched result arity must fail.
+        let mut bad_br_table = WasmModule::default();
+        let sig2 = bad_br_table.intern_type(FuncType {
+            params: vec![ValType::I32],
+            results: vec![ValType::I32],
+        });
+        bad_br_table.functions.push(DefinedFunction {
+            type_idx: sig2,
+            name: None,
+            locals: Vec::new(),
+            body: vec![
+                Instruction::Block(BlockType::Empty),
+                Instruction::LocalGet(0),
+                Instruction::BrTable {
+                    labels: vec![0],
+                    default: 1,
+                },
+                Instruction::End,
+                Instruction::I32Const(0),
+            ],
+        });
+        let err2 = validate_wasm_binary(&bad_br_table.encode(), &contract)
+            .expect_err("br_table with mismatched label arity must fail");
+        assert!(err2.message.contains("br_table label arity mismatch"));
+    }
 }
