@@ -133,14 +133,69 @@ fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> 
     let text_offset = align_section(linked, SectionKind::Text, &prefix)?;
     let data_offset = align_section(linked, SectionKind::Data, &prefix)?;
     let mut bindings = arena::Arena::with_capacity(body.object.layout.symbols.len());
-    for (local, symbol) in body.object.layout.symbols.iter() {
-        let private_reference = body
-            .object
-            .layout
-            .function_symbols
+    let fn_symbols = &body.object.layout.function_symbols;
+    let mut fn_by_slot: Vec<Option<(ObjectSymbolHandle, MachineFunctionIdentity)>> =
+        if fn_symbols.is_empty() {
+            Vec::new()
+        } else {
+            let max_slot = fn_symbols
+                .iter()
+                .filter(|(_, row)| row.symbol.is_valid())
+                .map(|(_, row)| row.symbol.arena_index() as usize)
+                .max();
+            match max_slot {
+                Some(max_slot) => vec![None; max_slot + 1],
+                None => Vec::new(),
+            }
+        };
+    let mut fn_slot_collision = false;
+    for (_, row) in fn_symbols.iter() {
+        if !row.symbol.is_valid() {
+            continue;
+        }
+        let slot = row.symbol.arena_index() as usize;
+        if fn_by_slot[slot].is_none() {
+            fn_by_slot[slot] = Some((row.symbol, row.identity));
+        } else {
+            fn_slot_collision = true;
+        }
+    }
+    let body_imports = &body.object.layout.normalized_imports;
+    let mut import_by_slot: Vec<usize> = if body_imports.is_empty() {
+        Vec::new()
+    } else {
+        let max_slot = body_imports
             .iter()
-            .find(|(_, row)| row.symbol == local)
-            .map(|(_, row)| row.identity);
+            .filter(|import| import.symbol.is_valid())
+            .map(|import| import.symbol.arena_index() as usize)
+            .max();
+        match max_slot {
+            Some(max_slot) => vec![usize::MAX; max_slot + 1],
+            None => Vec::new(),
+        }
+    };
+    let mut import_slot_collision = false;
+    for (index, import) in body_imports.iter().enumerate() {
+        if !import.symbol.is_valid() {
+            continue;
+        }
+        let slot = import.symbol.arena_index() as usize;
+        if import_by_slot[slot] == usize::MAX {
+            import_by_slot[slot] = index;
+        } else {
+            import_slot_collision = true;
+        }
+    }
+    for (local, symbol) in body.object.layout.symbols.iter() {
+        let local_slot = local.arena_index() as usize;
+        let private_reference = match fn_by_slot.get(local_slot).copied().flatten() {
+            Some((sym, identity)) if sym == local => Some(identity),
+            _ if fn_slot_collision => fn_symbols
+                .iter()
+                .find(|(_, row)| row.symbol == local)
+                .map(|(_, row)| row.identity),
+            _ => None,
+        };
         let linked_symbol = if local == body.object.layout.entry_symbol
             && private.entry_bridge.is_none()
         {
@@ -165,13 +220,20 @@ fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> 
         } else if let Some(identity) = private_reference {
             private_symbol(&mut linked.object, identity)?
         } else if symbol.kind == SymbolKind::Import {
-            let locator = body
-                .object
-                .layout
-                .normalized_imports
-                .iter()
-                .find(|import| import.symbol == local)
-                .ok_or(Error::Mismatch("private import has no normalized locator"))?;
+            let direct_import = import_by_slot
+                .get(local_slot)
+                .copied()
+                .filter(|&index| index != usize::MAX)
+                .map(|index| &body_imports[index])
+                .filter(|import| import.symbol == local);
+            let locator = match direct_import {
+                Some(import) => Some(import),
+                None if import_slot_collision => {
+                    body_imports.iter().find(|import| import.symbol == local)
+                }
+                None => None,
+            }
+            .ok_or(Error::Mismatch("private import has no normalized locator"))?;
             if let Some(import) = linked
                 .object
                 .layout
@@ -258,6 +320,11 @@ fn append_body(linked: &mut ObjectArtifact, private: &PrivateFunctionObject) -> 
         linked.relocations.push_record(relocated);
     }
     // Unwind rows are function-relative, so composition only renames their symbol.
+    linked
+        .object
+        .layout
+        .function_unwinds
+        .reserve(body.object.layout.function_unwinds.len());
     for unwind in &body.object.layout.function_unwinds {
         linked
             .object
@@ -384,6 +451,12 @@ pub(crate) fn remap(
     bindings: &arena::Arena<PrivateObjectSymbolBinding>,
     local: ObjectSymbolHandle,
 ) -> Result<ObjectSymbolHandle, Error> {
+    if local.is_valid()
+        && let Some((_, binding)) = bindings.iter_from(local.arena_index() as usize).next()
+        && binding.local == local
+    {
+        return Ok(binding.linked);
+    }
     bindings
         .iter()
         .find(|(_, binding)| binding.local == local)
