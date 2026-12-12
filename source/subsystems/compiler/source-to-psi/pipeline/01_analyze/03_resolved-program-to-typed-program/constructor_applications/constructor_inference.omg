@@ -283,3 +283,52 @@ public machine classify_operand_binding_source(
         }
     }
 }
+
+public const TARGET_SYM_OTHER: u32 = 0u32;
+public const TARGET_SYM_MACHINE: u32 = 1u32;
+public const TARGET_SYM_STATE: u32 = 2u32;
+
+public const CALL_TARGET_LOOKUP_NONE: u32 = 0u32;
+public const CALL_TARGET_LOOKUP_TRAIT_OR_MACHINE: u32 = 1u32;
+public const CALL_TARGET_LOOKUP_TRAIT_OR_STATE: u32 = 2u32;
+public const CALL_TARGET_LOOKUP_TRAIT_ONLY: u32 = 3u32;
+
+// Mirrors `constructor_applications::prepare_in_cohort` pre-filtering of
+// `TransitionTargetNode::Named` before cloning name/arguments into `terminal_calls`.
+public machine should_collect_terminal_call_target(
+    has_resolved_symbol: bool,
+    has_receiver_symbol: bool,
+    has_static_machine_param: bool,
+    has_evidence_arguments: bool,
+    single_segment_name: bool
+) -> bool {
+    !has_resolved_symbol && !has_receiver_symbol && !has_static_machine_param && !has_evidence_arguments && single_segment_name
+}
+
+// Mirrors `call_selection::operand_destinations` emptiness guard before
+// calling `machine_callable_parameters`.
+public machine should_allocate_machine_callable_parameters(
+    type_parameter_count: u64,
+    conformance_bound_count: u64
+) -> bool {
+    type_parameter_count > 0u64 || conformance_bound_count > 0u64
+}
+
+// Mirrors `inference::call_result` SymbolKind routing after checking target validity.
+public machine classify_call_result_target_lookup(
+    target_is_valid: bool,
+    symbol_kind: u32
+) -> u32 {
+    transition !target_is_valid {
+        true -> CALL_TARGET_LOOKUP_NONE,
+        false ->
+            match symbol_kind == TARGET_SYM_MACHINE {
+                true -> CALL_TARGET_LOOKUP_TRAIT_OR_MACHINE,
+                false ->
+                    match symbol_kind == TARGET_SYM_STATE {
+                        true -> CALL_TARGET_LOOKUP_TRAIT_OR_STATE,
+                        false -> CALL_TARGET_LOOKUP_TRAIT_ONLY
+                    }
+            }
+    }
+}
