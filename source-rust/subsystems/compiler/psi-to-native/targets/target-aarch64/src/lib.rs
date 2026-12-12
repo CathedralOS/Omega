@@ -32,3 +32,4 @@ pub use machine_effects::{
     Aarch64MachineEffectCatalogValidationError, aarch64_machine_effect_catalog,
     aarch64_normalized_foreign_call_declaration, validate_aarch64_machine_effect_catalog,
 };
+pub mod memory_inspection;
