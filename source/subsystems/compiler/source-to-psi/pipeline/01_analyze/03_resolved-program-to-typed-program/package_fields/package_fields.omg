@@ -1,0 +1,504 @@
+// Stage 03 package-field storage uniformity lattice and flat-pool memoization table.
+// Mirrors `03_symbol-resolved-trees-to-typed-trees/src/declarations/package_fields.rs`.
+
+public const STORAGE_INDEPENDENT: u8 = 0u8;
+public const STORAGE_UNIFORM: u8 = 1u8;
+public const STORAGE_OWNED: u8 = 2u8;
+public const STORAGE_INLINE: u8 = 3u8;
+public const STORAGE_UNSIZED: u8 = 4u8;
+public const STORAGE_INVALID: u8 = 5u8;
+
+public const FIELD_VIOLATION_NONE: u8 = 0u8;
+public const FIELD_VIOLATION_INLINE_LAYOUT: u8 = 1u8;
+public const FIELD_VIOLATION_UNSIZED_ELEMENT: u8 = 2u8;
+public const FIELD_VIOLATION_INVALID_ABI: u8 = 3u8;
+public const FIELD_VIOLATION_REQUIRES_LINEAR: u8 = 4u8;
+
+public const EMPTY_BUCKET: u32 = 4294967295u32;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data StorageBinding [copy] {
+    symbol: SymbolKey;
+    storage: u8;
+}
+
+public data DomainConstraintArgument [copy] {
+    is_resident_domain: bool;
+    argument_index: u64;
+    argument_storage: u8;
+}
+
+public data CompletedEntry [copy] {
+    symbol: SymbolKey;
+    pool_start: u32;
+    argument_count: u32;
+    usage: u8;
+}
+
+public data CompletedLookup [copy] {
+    found: bool;
+    usage: u8;
+}
+
+public data CompletedTableState [copy] {
+    entry_count: u64;
+    pool_length: u64;
+    inserted_or_updated: bool;
+}
+
+machine symbols_equal(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine storage_max(
+    left: u8,
+    right: u8
+) -> u8 {
+    match left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+// Mirrors `descriptor` in `package_fields.rs`.
+public machine descriptor_storage(
+    argument_storage: u8
+) -> u8 {
+    match {
+        argument_storage == STORAGE_INDEPENDENT -> STORAGE_INDEPENDENT,
+        argument_storage == STORAGE_UNIFORM || argument_storage == STORAGE_OWNED -> STORAGE_UNIFORM,
+        _ -> STORAGE_INVALID
+    }
+}
+
+// Mirrors `TypeReferenceNode::Reference` storage projection.
+public machine reference_storage(
+    referee_storage: u8
+) -> u8 {
+    match {
+        referee_storage == STORAGE_INDEPENDENT -> STORAGE_INDEPENDENT,
+        referee_storage == STORAGE_UNSIZED || referee_storage == STORAGE_INVALID -> STORAGE_INVALID,
+        _ -> STORAGE_UNIFORM
+    }
+}
+
+// Mirrors `TypeReferenceNode::Slice` storage projection.
+public machine slice_storage(
+    element_storage: u8
+) -> u8 {
+    match element_storage == STORAGE_INDEPENDENT {
+        true -> STORAGE_INDEPENDENT,
+        false -> STORAGE_UNSIZED
+    }
+}
+
+// Mirrors `TypeReferenceNode::FixedArray` storage projection.
+public machine fixed_array_storage(
+    length_storage: u8,
+    element_storage: u8
+) -> u8 {
+    match length_storage != STORAGE_INDEPENDENT {
+        true -> STORAGE_INLINE,
+        false -> element_storage
+    }
+}
+
+// Mirrors `validate_in_cohort` refusal classification for a package field.
+public machine classify_package_field_violation(
+    field_storage: u8,
+    is_linear_package: bool
+) -> u8 {
+    match {
+        field_storage == STORAGE_INLINE -> FIELD_VIOLATION_INLINE_LAYOUT,
+        field_storage == STORAGE_UNSIZED -> FIELD_VIOLATION_UNSIZED_ELEMENT,
+        field_storage == STORAGE_INVALID -> FIELD_VIOLATION_INVALID_ABI,
+        field_storage == STORAGE_OWNED && !is_linear_package -> FIELD_VIOLATION_REQUIRES_LINEAR,
+        _ -> FIELD_VIOLATION_NONE
+    }
+}
+
+machine lookup_bound_storage_loop(
+    bindings: @[StorageBinding],
+    binding_index: u64,
+    target_symbol: SymbolKey
+) -> u8
+    requires binding_index <= bindings.length
+    terminates by (bindings.length - binding_index)
+{
+    transition binding_index < bindings.length {
+        false -> STORAGE_INDEPENDENT,
+        true ->
+            match symbols_equal(bindings[binding_index].symbol, target_symbol) {
+                true -> bindings[binding_index].storage,
+                false -> lookup_bound_storage_loop(bindings, binding_index + 1u64, target_symbol)
+            }
+    }
+}
+
+// Mirrors `binding(symbol, bound)`.
+public machine lookup_bound_storage(
+    bindings: @[StorageBinding],
+    target_symbol: SymbolKey
+) -> u8 {
+    lookup_bound_storage_loop(bindings, 0u64, target_symbol)
+}
+
+machine merge_callable_storage_loop(
+    parameter_storages: @[u8],
+    parameter_index: u64,
+    current_usage: u8
+) -> u8
+    requires parameter_index <= parameter_storages.length
+    terminates by (parameter_storages.length - parameter_index)
+{
+    transition parameter_index < parameter_storages.length {
+        false -> current_usage,
+        true -> {
+            let next_usage: u8 = storage_max(current_usage, descriptor_storage(parameter_storages[parameter_index]));
+            match next_usage == STORAGE_INVALID {
+                true -> STORAGE_INVALID,
+                false -> merge_callable_storage_loop(parameter_storages, parameter_index + 1u64, next_usage)
+            }
+        }
+    }
+}
+
+// Mirrors `TypeReferenceNode::Callable` with early exit on `STORAGE_INVALID`.
+public machine merge_callable_storage(
+    parameter_storages: @[u8],
+    return_storage: u8
+) -> u8 {
+    let parameter_usage: u8 = merge_callable_storage_loop(parameter_storages, 0u64, STORAGE_INDEPENDENT);
+    match parameter_usage == STORAGE_INVALID {
+        true -> STORAGE_INVALID,
+        false -> storage_max(parameter_usage, descriptor_storage(return_storage))
+    }
+}
+
+machine merge_constrained_storage_loop(
+    constraint_arguments: @[DomainConstraintArgument],
+    argument_position: u64,
+    current_usage: u8
+) -> u8
+    requires argument_position <= constraint_arguments.length
+    terminates by (constraint_arguments.length - argument_position)
+{
+    transition argument_position < constraint_arguments.length {
+        false -> current_usage,
+        true -> {
+            let item: DomainConstraintArgument = constraint_arguments[argument_position];
+            let contribution: u8 = match item.is_resident_domain && item.argument_index == 1u64 {
+                true -> STORAGE_OWNED,
+                false -> STORAGE_UNIFORM
+            };
+            match contribution <= current_usage {
+                true -> merge_constrained_storage_loop(constraint_arguments, argument_position + 1u64, current_usage),
+                false ->
+                    match item.argument_storage != STORAGE_INDEPENDENT {
+                        false -> merge_constrained_storage_loop(constraint_arguments, argument_position + 1u64, current_usage),
+                        true ->
+                            match contribution >= STORAGE_OWNED {
+                                true -> contribution,
+                                false -> merge_constrained_storage_loop(constraint_arguments, argument_position + 1u64, contribution)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `TypeReferenceNode::Constrained` with `STORAGE_OWNED` ceiling short-circuiting.
+public machine merge_constrained_storage(
+    base_storage: u8,
+    constraint_arguments: @[DomainConstraintArgument]
+) -> u8 {
+    match base_storage >= STORAGE_OWNED {
+        true -> base_storage,
+        false -> merge_constrained_storage_loop(constraint_arguments, 0u64, base_storage)
+    }
+}
+
+machine hash_arguments_loop(
+    argument_storages: @[u8],
+    argument_index: u64,
+    hash_state: u64
+) -> u64
+    requires argument_index <= argument_storages.length
+    terminates by (argument_storages.length - argument_index)
+{
+    transition argument_index < argument_storages.length {
+        false -> (hash_state ^ (hash_state >>% 31u64)),
+        true -> {
+            let mixed: u64 = (hash_state ^ ((argument_storages[argument_index] as u64) +% 1u64)) *% 13787848793156543929u64;
+            hash_arguments_loop(argument_storages, argument_index + 1u64, mixed)
+        }
+    }
+}
+
+// Mirrors `CompletedTable::hash_key` bit-for-bit.
+public machine hash_completed_key(
+    symbol: SymbolKey,
+    argument_storages: @[u8]
+) -> u64 {
+    let initial: u64 = (((symbol.arena_index as u64) <<% 32u64) | (symbol.generation as u64)) *% 11400714819323198485u64;
+    hash_arguments_loop(argument_storages, 0u64, initial)
+}
+
+machine slices_equal_loop(
+    storage_pool: @[u8],
+    pool_start: u64,
+    argument_storages: @[u8],
+    argument_index: u64
+) -> bool
+    requires argument_index <= argument_storages.length, pool_start <= storage_pool.length, argument_storages.length <= storage_pool.length - pool_start
+    terminates by (argument_storages.length - argument_index)
+{
+    transition argument_index < argument_storages.length {
+        false -> true,
+        true ->
+            match storage_pool[pool_start + argument_index] == argument_storages[argument_index] {
+                false -> false,
+                true -> slices_equal_loop(storage_pool, pool_start, argument_storages, argument_index + 1u64)
+            }
+    }
+}
+
+machine entry_matches_key(
+    entry: CompletedEntry,
+    storage_pool: @[u8],
+    pool_length: u64,
+    symbol: SymbolKey,
+    argument_storages: @[u8]
+) -> bool
+    requires pool_length <= storage_pool.length
+{
+    let start: u64 = entry.pool_start as u64;
+    let count: u64 = entry.argument_count as u64;
+    match symbols_equal(entry.symbol, symbol) && count == argument_storages.length && start <= pool_length && count <= pool_length - start && start <= storage_pool.length
+            && argument_storages.length <= storage_pool.length - start {
+        false -> false,
+        true -> slices_equal_loop(storage_pool, start, argument_storages, 0u64)
+    }
+}
+
+machine lookup_completed_loop(
+    buckets: @[u32],
+    entries: @[CompletedEntry],
+    entry_count: u64,
+    storage_pool: @[u8],
+    pool_length: u64,
+    symbol: SymbolKey,
+    argument_storages: @[u8],
+    slot_index: u64,
+    probes_remaining: u64
+) -> CompletedLookup
+    requires buckets.length > 0u64, slot_index < buckets.length, entry_count <= entries.length, pool_length <= storage_pool.length
+    terminates by probes_remaining
+{
+    transition probes_remaining > 0u64 {
+        false -> CompletedLookup { found: false, usage: STORAGE_INDEPENDENT },
+        true -> {
+            let bucket_entry_index: u32 = buckets[slot_index];
+            match bucket_entry_index == EMPTY_BUCKET {
+                true -> CompletedLookup { found: false, usage: STORAGE_INDEPENDENT },
+                false -> {
+                    let entry_position: u64 = bucket_entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length {
+                        false -> CompletedLookup { found: false, usage: STORAGE_INDEPENDENT },
+                        true ->
+                            match entry_matches_key(entries[entry_position], storage_pool, pool_length, symbol, argument_storages) {
+                                true -> CompletedLookup { found: true, usage: entries[entry_position].usage },
+                                false -> {
+                                    let next_slot: u64 = (slot_index + 1u64) % buckets.length;
+                                    lookup_completed_loop(
+                                        buckets,
+                                        entries,
+                                        entry_count,
+                                        storage_pool,
+                                        pool_length,
+                                        symbol,
+                                        argument_storages,
+                                        next_slot,
+                                        probes_remaining - 1u64
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CompletedTable::get`: linear-probing lookup over flat pool storage.
+public machine lookup_completed_storage(
+    buckets: @[u32],
+    entries: @[CompletedEntry],
+    entry_count: u64,
+    storage_pool: @[u8],
+    pool_length: u64,
+    symbol: SymbolKey,
+    argument_storages: @[u8]
+) -> CompletedLookup
+    requires entry_count <= entries.length, pool_length <= storage_pool.length
+{
+    match buckets.length > 0u64 {
+        false -> CompletedLookup { found: false, usage: STORAGE_INDEPENDENT },
+        true -> {
+            let initial_slot: u64 = hash_completed_key(symbol, argument_storages) % buckets.length;
+            lookup_completed_loop(buckets, entries, entry_count, storage_pool, pool_length, symbol, argument_storages, initial_slot, buckets.length)
+        }
+    }
+}
+
+machine copy_arguments_to_pool_loop(
+    storage_pool: @mutable [u8],
+    pool_start: u64,
+    argument_storages: @[u8],
+    argument_index: u64
+) -> u64
+    requires argument_index <= argument_storages.length, pool_start <= storage_pool.length, argument_storages.length <= storage_pool.length - pool_start
+    ensures result <= storage_pool.length
+    terminates by (argument_storages.length - argument_index)
+{
+    transition argument_index < argument_storages.length {
+        false -> (pool_start + argument_storages.length),
+        true -> {
+            storage_pool[pool_start + argument_index] = argument_storages[argument_index];
+            copy_arguments_to_pool_loop(storage_pool, pool_start, argument_storages, argument_index + 1u64)
+        }
+    }
+}
+
+machine insert_completed_loop(
+    buckets: @mutable [u32],
+    entries: @mutable [CompletedEntry],
+    entry_count: u64,
+    storage_pool: @mutable [u8],
+    pool_length: u64,
+    symbol: SymbolKey,
+    argument_storages: @[u8],
+    usage: u8,
+    slot_index: u64,
+    probes_remaining: u64
+) -> CompletedTableState
+    requires buckets.length > 0u64, slot_index < buckets.length, entry_count <= entries.length, pool_length <= storage_pool.length
+    ensures result.entry_count <= entries.length, result.pool_length <= storage_pool.length
+    terminates by probes_remaining
+{
+    transition probes_remaining > 0u64 {
+        false -> CompletedTableState {
+                entry_count: entry_count,
+                pool_length: pool_length,
+                inserted_or_updated: false
+            },
+        true -> {
+            let bucket_entry_index: u32 = buckets[slot_index];
+            match bucket_entry_index == EMPTY_BUCKET {
+                true ->
+                    match entry_count < entries.length && entry_count < 4294967295u64 && argument_storages.length <= storage_pool.length - pool_length
+                            && pool_length < 4294967295u64 && argument_storages.length < 4294967295u64 {
+                        false -> CompletedTableState {
+                                entry_count: entry_count,
+                                pool_length: pool_length,
+                                inserted_or_updated: false
+                            },
+                        true -> {
+                            let new_pool_length: u64 = copy_arguments_to_pool_loop(storage_pool, pool_length, argument_storages, 0u64);
+                            entries[entry_count] = CompletedEntry {
+                                symbol: symbol,
+                                pool_start: pool_length as u32,
+                                argument_count: argument_storages.length as u32,
+                                usage: usage
+                            };
+                            buckets[slot_index] = entry_count as u32;
+                            CompletedTableState {
+                                entry_count: entry_count + 1u64,
+                                pool_length: new_pool_length,
+                                inserted_or_updated: true
+                            }
+                        }
+                    },
+                false -> {
+                    let entry_position: u64 = bucket_entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length {
+                        false -> CompletedTableState {
+                                entry_count: entry_count,
+                                pool_length: pool_length,
+                                inserted_or_updated: false
+                            },
+                        true -> {
+                            let existing_entry: CompletedEntry = entries[entry_position];
+                            let matches: bool = entry_matches_key(existing_entry, storage_pool, pool_length, symbol, argument_storages);
+                            match matches {
+                                true -> {
+                                    entries[entry_position] = CompletedEntry {
+                                        symbol: existing_entry.symbol,
+                                        pool_start: existing_entry.pool_start,
+                                        argument_count: existing_entry.argument_count,
+                                        usage: usage
+                                    };
+                                    CompletedTableState {
+                                        entry_count: entry_count,
+                                        pool_length: pool_length,
+                                        inserted_or_updated: true
+                                    }
+                                },
+                                false -> {
+                                    let next_slot: u64 = (slot_index + 1u64) % buckets.length;
+                                    insert_completed_loop(
+                                        buckets,
+                                        entries,
+                                        entry_count,
+                                        storage_pool,
+                                        pool_length,
+                                        symbol,
+                                        argument_storages,
+                                        usage,
+                                        next_slot,
+                                        probes_remaining - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CompletedTable::insert` into caller-owned flat pool and bucket buffers.
+public machine insert_completed_storage(
+    buckets: @mutable [u32],
+    entries: @mutable [CompletedEntry],
+    entry_count: u64,
+    storage_pool: @mutable [u8],
+    pool_length: u64,
+    symbol: SymbolKey,
+    argument_storages: @[u8],
+    usage: u8
+) -> CompletedTableState
+    requires entry_count <= entries.length, pool_length <= storage_pool.length
+    ensures result.entry_count <= entries.length, result.pool_length <= storage_pool.length
+{
+    let bucket_count: u64 = buckets.length;
+    match bucket_count > 0u64 {
+        false -> CompletedTableState {
+                entry_count: entry_count,
+                pool_length: pool_length,
+                inserted_or_updated: false
+            },
+        true -> {
+            let initial_slot: u64 = hash_completed_key(symbol, argument_storages) % bucket_count;
+            insert_completed_loop(buckets, entries, entry_count, storage_pool, pool_length, symbol, argument_storages, usage, initial_slot, bucket_count)
+        }
+    }
+}

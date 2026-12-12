@@ -11,7 +11,7 @@ use language_core::Multiplicity;
 use language_core::core_vocabulary::{CoreVocabulary, ExtentDomain};
 use symbols::SymbolHandle;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Storage {
     Independent,
     Uniform,
@@ -132,18 +132,22 @@ struct Traversal {
 }
 
 pub(crate) fn validate_in_cohort(program: &TypedTrees, first: usize) -> Result<(), Diagnostic> {
+    let mut bound = Vec::new();
+    let mut visiting = Traversal::default();
     for data in program.data_definitions().iter().skip(first) {
         if data.package_parameters.is_empty() {
             continue;
         }
-        let bound: Vec<_> = program
-            .data_type_parameters
-            .span_or_empty(data.package_parameters)
-            .iter()
-            .map(|p| (p.symbol, Storage::Inline))
-            .collect();
-        let mut visiting = Traversal::default();
+        bound.clear();
+        bound.extend(
+            program
+                .data_type_parameters
+                .span_or_empty(data.package_parameters)
+                .iter()
+                .map(|parameter| (parameter.symbol, Storage::Inline)),
+        );
         for field in program.stored_data_fields(data) {
+            visiting.recursive_edges = 0;
             let (reason, kind) = match storage(program, field.type_reference, &bound, &mut visiting)
             {
                 Storage::Inline => (
@@ -222,30 +226,53 @@ fn storage(
         }
         TypeReferenceNode::Callable { contract } => {
             let sig = &program.runtime_callable_contracts.get(*contract).signature;
-            program
-                .state_signature_parameters(sig)
-                .iter()
-                .map(|p| p.type_reference)
-                .chain(std::iter::once(sig.return_type))
-                .map(|ty| descriptor(storage(program, ty, bound, visiting)))
-                .max()
-                .unwrap_or(Independent)
+            let mut usage = Independent;
+            for parameter in program.state_signature_parameters(sig) {
+                usage = usage.max(descriptor(storage(
+                    program,
+                    parameter.type_reference,
+                    bound,
+                    visiting,
+                )));
+                if usage == Invalid {
+                    return Invalid;
+                }
+            }
+            usage.max(descriptor(storage(
+                program,
+                sig.return_type,
+                bound,
+                visiting,
+            )))
         }
         TypeReferenceNode::Constrained {
             base_type,
             constraints,
         } => {
             let mut usage = storage(program, *base_type, bound, visiting);
+            if usage >= Owned {
+                return usage;
+            }
             for constraint in table.constraints(*constraints) {
                 if let TypeConstraintNode::Domain(domain) = constraint {
-                    for (index, arg) in domain.arguments.iter().enumerate() {
+                    let is_resident_domain = program.core_vocabulary(domain.symbol)
+                        == Some(CoreVocabulary::ExtentDomain(ExtentDomain::Resident));
+                    for (argument_index, arg) in domain.arguments.iter().enumerate() {
+                        // Resident<P,T> owns one T. Its policy P and ordinary
+                        // proof indices do not convey ownership of their types.
+                        let contribution = if is_resident_domain && argument_index == 1 {
+                            Owned
+                        } else {
+                            Uniform
+                        };
+                        if contribution <= usage {
+                            continue;
+                        }
                         if storage(program, *arg, bound, visiting) != Independent {
-                            // Resident<P,T> owns one T. Its policy P and ordinary
-                            // proof indices do not convey ownership of their types.
-                            let resident = index == 1
-                                && program.core_vocabulary(domain.symbol)
-                                    == Some(CoreVocabulary::ExtentDomain(ExtentDomain::Resident));
-                            usage = usage.max(if resident { Owned } else { Uniform });
+                            usage = contribution;
+                            if usage >= Owned {
+                                return usage;
+                            }
                         }
                     }
                 }
@@ -272,12 +299,34 @@ fn storage(
             arguments,
             ..
         } => {
-            let args: Vec<_> = table
-                .type_reference_handles(*arguments)
-                .iter()
-                .map(|arg| storage(program, *arg, bound, visiting))
-                .collect();
-            application_storage(program, *base_symbol, &args, visiting)
+            let argument_handles = table.type_reference_handles(*arguments);
+            if argument_handles.is_empty() {
+                return Independent;
+            }
+            if argument_handles.len() <= 8 {
+                let mut inline_args = [Independent; 8];
+                let mut any_dependent = false;
+                for (argument_index, argument) in argument_handles.iter().enumerate() {
+                    let argument_usage = storage(program, *argument, bound, visiting);
+                    any_dependent |= argument_usage != Independent;
+                    inline_args[argument_index] = argument_usage;
+                }
+                if !any_dependent {
+                    return Independent;
+                }
+                application_storage(
+                    program,
+                    *base_symbol,
+                    &inline_args[..argument_handles.len()],
+                    visiting,
+                )
+            } else {
+                let args: Vec<_> = argument_handles
+                    .iter()
+                    .map(|arg| storage(program, *arg, bound, visiting))
+                    .collect();
+                application_storage(program, *base_symbol, &args, visiting)
+            }
         }
         TypeReferenceNode::ConstExpression(expr) => {
             constant_storage(program, *expr, bound, visiting)
@@ -311,19 +360,31 @@ fn application_storage(
     if formals.len() != args.len() {
         return Invalid;
     }
-    let actuals: Vec<_> = formals
-        .iter()
-        .zip(args)
-        .map(|(p, use_)| (p.symbol, *use_))
-        .collect();
+    let mut inline_actuals = [(SymbolHandle::default(), Independent); 8];
+    let mut heap_actuals = Vec::new();
+    let actuals: &Bindings = if formals.len() <= inline_actuals.len() {
+        for (formal_index, (parameter, argument_usage)) in formals.iter().zip(args).enumerate() {
+            inline_actuals[formal_index] = (parameter.symbol, *argument_usage);
+        }
+        &inline_actuals[..formals.len()]
+    } else {
+        heap_actuals.extend(
+            formals
+                .iter()
+                .zip(args)
+                .map(|(parameter, argument_usage)| (parameter.symbol, *argument_usage)),
+        );
+        &heap_actuals
+    };
     let recursive_edges = visiting.recursive_edges;
     visiting.active.push(base_symbol);
-    let usage = program
-        .stored_data_fields(data)
-        .map(|field| storage(program, field.type_reference, &actuals, visiting))
-        .max()
-        .unwrap_or(Independent)
-        .max(Uniform);
+    let mut usage = Uniform;
+    for field in program.stored_data_fields(data) {
+        usage = usage.max(storage(program, field.type_reference, actuals, visiting));
+        if usage == Invalid {
+            break;
+        }
+    }
     visiting.active.pop();
     // Results reached through an unfinished outer declaration depend on
     // which recursive edge was cut. Only complete subtrees are reusable.
@@ -476,5 +537,52 @@ mod tests {
             "{error:?}"
         );
         assert!(error.source_span.is_some(), "{error:?}");
+    }
+
+    #[test]
+    fn completed_table_tracks_distinct_argument_lists_and_updates_in_place() {
+        use super::{CompletedTable, Storage};
+        use symbols::SymbolHandle;
+
+        let mut table = CompletedTable::default();
+        let wrap = SymbolHandle::from_parts(12, 1);
+        let alloc = SymbolHandle::from_parts(19, 1);
+        assert_eq!(table.get(wrap, &[Storage::Inline]), None);
+
+        table.insert(wrap, &[Storage::Inline], Storage::Uniform);
+        table.insert(
+            alloc,
+            &[Storage::Independent, Storage::Inline],
+            Storage::Owned,
+        );
+        table.insert(
+            alloc,
+            &[Storage::Independent, Storage::Uniform],
+            Storage::Uniform,
+        );
+        // Trigger growth and verify existing entries remain intact.
+        for arena_index in 100..112 {
+            let symbol = SymbolHandle::from_parts(arena_index, 1);
+            table.insert(symbol, &[Storage::Inline], Storage::Uniform);
+        }
+        table.insert(wrap, &[Storage::Inline], Storage::Owned);
+
+        assert_eq!(table.get(wrap, &[Storage::Inline]), Some(Storage::Owned));
+        assert_eq!(
+            table.get(alloc, &[Storage::Independent, Storage::Inline]),
+            Some(Storage::Owned)
+        );
+        assert_eq!(
+            table.get(alloc, &[Storage::Independent, Storage::Uniform]),
+            Some(Storage::Uniform)
+        );
+        assert_eq!(
+            table.get(SymbolHandle::from_parts(111, 1), &[Storage::Inline]),
+            Some(Storage::Uniform)
+        );
+        assert_eq!(
+            table.get(SymbolHandle::from_parts(999, 1), &[Storage::Inline]),
+            None
+        );
     }
 }
