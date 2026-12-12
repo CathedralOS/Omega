@@ -290,6 +290,8 @@ data OmegaScalarCompiler {
     result_bound_flags: [i32; 16384];
     result_param_upper: [i32; 16384];
     result_param_strict: [i32; 16384];
+    result_param_lower: [i32; 16384];
+    result_param_lower_strict: [i32; 16384];
     result_field_bound_first: [i32; 16384];
     result_field_bound_count: [i32; 16384];
     result_field_bounds: [OmegaResultFieldBound; 4096];
@@ -5033,6 +5035,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.result_bound_flags[index] = 0;
         self.result_param_upper[index] = -1;
         self.result_param_strict[index] = 0;
+        self.result_param_lower[index] = -1;
+        self.result_param_lower_strict[index] = 0;
         self.result_field_bound_first[index] = 0;
         self.result_field_bound_count[index] = 0;
         self.reset_param_writes(index);

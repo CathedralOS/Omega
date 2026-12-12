@@ -1105,12 +1105,12 @@ machine OmegaScalarCompiler::place_guard_upper(
         root, offset, guard, truth, (guard >= 0) && (self.pure_value(guard) == 0), depth);
     transition (guard >= 0) && (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
         true -> next(self.operand_fact_count, direct)
-        _ -> return direct
+        _ -> stmt_start(direct)
     }
     machine next(count: i32, best: OmegaWordUpper) {
         transition count > self.first_operand_fact {
             true -> fact(count - 1, self.operand_facts[count - 1], best)
-            _ -> return best
+            _ -> stmt_start(best)
         }
     }
     machine fact(index: i32, row: OmegaBranchFact, best: OmegaWordUpper) {
@@ -1119,6 +1119,33 @@ machine OmegaScalarCompiler::place_guard_upper(
             true -> next(index, omega_word_upper_min(best,
                 self.predicate_word_upper(source, state_index, before,
                     root, offset, row.condition, row.truth, stable, depth)))
+        }
+    }
+    machine stmt_start(best: OmegaWordUpper) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> next_edge(self.enclosing_match_edges[body.first_statement + before], best)
+            _ -> return best
+        }
+    }
+    machine next_edge(edge: i32, best: OmegaWordUpper) {
+        transition edge > 0 {
+            true -> check_edge(edge - 1, 1, best)
+            _ -> neg_edge(edge, best)
+        }
+    }
+    machine neg_edge(edge: i32, best: OmegaWordUpper) {
+        transition edge < 0 {
+            true -> check_edge(-1 - edge, 0, best)
+            _ -> return best
+        }
+    }
+    machine check_edge(test: i32, ctruth: i32, best: OmegaWordUpper) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition true {
+            true -> next_edge(self.enclosing_match_edges[test], omega_word_upper_min(best,
+                self.predicate_word_upper(source, state_index, before,
+                    root, offset, cond, ctruth, 1, depth)))
         }
     }
 }

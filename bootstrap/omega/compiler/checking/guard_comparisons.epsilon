@@ -23,6 +23,7 @@ data OmegaGuardGoal {
     case PlaceNotSignedMin(root: i32, offset: i32);
     case LiteralSet(root: i32, offset: i32, lit_first: i32, lit_count: i32);
     case MulQuotient(left: i32, right: i32, width: i32);
+    case DiffFloor(state: i32, minuend: i32, subtrahend: i32, minimum: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -369,6 +370,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
         OmegaGuardGoal::MulQuotient{left, right, width} ->
             return (self.guard_mul_quotient(left, right, width, subject, other) == 1) ||
                 (self.guard_mul_quotient(right, left, width, subject, other) == 1)
+        OmegaGuardGoal::DiffFloor{state, minuend, subtrahend, minimum} ->
+            return self.guard_diff_floor(state, minuend, subtrahend, minimum, subject, other, strict)
     }
 }
 
@@ -535,7 +538,45 @@ machine OmegaScalarCompiler::transitive_guard_ordered(
              ((right_offset == 8) && (omega_slice_element(self.parameter_types[right]) > 0) &&
               (self.parameter_types[right] / 100000 == 5))) {
             true -> return self.entry_order_path(state, mid, mid_off, right, right_offset, -1, next_strength)
+            _ -> call_slice_origin(u, state, next_strength)
+        }
+    }
+    machine call_slice_origin(u: i32, state: i32, next_strength: i32) {
+        transition (state >= 0) && (right_offset == 8) &&
+            ((self.immutable_slice_length_cell(state, right, 8, -1) == 1) ||
+             ((right >= 16384) && (right < 32768) &&
+              (self.parser.local_data_statements[right - 16384].is_mutable == 0) &&
+              (omega_slice_element(self.view_cell_type(right)) > 0))) {
+            true -> call_slice_kind(self.immutable_value_source(u), next_strength)
             _ -> return 0
+        }
+    }
+    machine call_slice_kind(origin: i32, next_strength: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Call -> call_slice_callee(self.value_payloads[origin],
+                self.parser.call_expressions[self.parser.expressions[origin].payload0], next_strength)
+            _ -> return 0
+        }
+    }
+    machine call_slice_callee(callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32) {
+        transition (callee >= 0) && (callee < 16384) {
+            true -> call_slice_scan(callee, crow, next_strength, 0)
+            _ -> return 0
+        }
+    }
+    machine call_slice_scan(callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> call_slice_check(callee, crow, next_strength, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> return 0
+        }
+    }
+    machine call_slice_check(callee: i32, crow: OmegaCallExpressionSyntax, next_strength: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field < 0) && (b.is_slice_len == 1) && (b.strict >= next_strength) &&
+            (b.param_offset < crow.argument_count) &&
+            (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], right) == 1) {
+            true -> return 1
+            _ -> call_slice_scan(callee, crow, next_strength, offset + 1)
         }
     }
 }
@@ -695,6 +736,44 @@ machine OmegaScalarCompiler::guard_diff_at_bound(
     }
 }
 
+machine OmegaScalarCompiler::guard_diff_floor(
+    @mutable self, state: i32, minuend: i32, subtrahend: i32, minimum: i32,
+    subject: i32, other: i32, strict: i32
+) -> i32 {
+    let v: i32 = self.interval_literal(subject);
+    transition (v >= 0) && (minimum >= 0) &&
+        ((v >= minimum) || ((strict == 1) && (minimum > 0) && (v == minimum - 1))) {
+        true -> unwrap(self.immutable_value_source(other))
+        _ -> return 0
+    }
+    machine unwrap(origin: i32) {
+        transition omega_unsigned_width(self.cell_types[49152 + origin]) > 0 {
+            true -> kind(origin)
+            _ -> return 0
+        }
+    }
+    machine kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine check_word(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(origin, row)
+            _ -> return 0
+        }
+    }
+    machine check_sub(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        return ((origin == other) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
+            (self.same_unsigned_value(row.left, minuend) == 1) &&
+            (self.same_unsigned_value(row.right, subtrahend) == 1);
+    }
+}
+
 // This comparison is between the values read from two checked scalar cells,
 // or between a scalar cell and a slice's length. Only value-preserving
 // unsigned widening and policy removal can retain the source cell identity.
@@ -807,9 +886,20 @@ machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right:
     machine place(a: i32, b: i32) {
         transition (self.place_offsets[a] == 0) && (self.place_fields[a] < 0) &&
             (self.place_indirect[a] == 0) && (omega_unsigned_width(self.place_types[a]) > 0) {
-            true -> return self.ordered_cell_read(b, self.place_roots[a])
+            true -> place_match(a, b)
             _ -> field_place(a, b)
         }
+    }
+    machine place_match(a: i32, b: i32) {
+        transition self.ordered_cell_read(b, self.place_roots[a]) {
+            1 -> return 1
+            _ -> place_alias(a, b, self.immutable_value_source(a), self.immutable_value_source(b))
+        }
+    }
+    machine place_alias(a: i32, b: i32, oa: i32, ob: i32) {
+        return (oa == ob) && ((oa != a) || (ob != b)) &&
+            (self.immutable_integer_place(self.value_states[a], a) == 1) &&
+            (self.immutable_integer_place(self.value_states[b], b) == 1);
     }
     machine field_place(a: i32, b: i32) {
         transition (self.place_fields[a] >= 0) && (self.place_offsets[a] >= 0) &&
