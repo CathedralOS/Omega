@@ -212,33 +212,38 @@ fn invariant_const_policy_operand(
         };
         let _landed_type = LandedIntegerType::from_name(name.as_str())?;
     }
+    for arg in typed
+        .type_reference_table
+        .type_reference_handles(conformance.arguments)
+    {
+        let arg_deps = collect_type_symbol_dependencies(typed, *arg);
+        if params.iter().any(|param| arg_deps.contains(&param.symbol)) {
+            return None;
+        }
+    }
     let refs = collect_selected_program_references(
         typed,
         &DeclarationSelection::from_symbols([plan_machine]),
     );
-    let trait_arg_deps: Vec<SymbolHandle> = typed
-        .type_reference_table
-        .type_reference_handles(conformance.arguments)
+    if params
         .iter()
-        .flat_map(|arg| collect_type_symbol_dependencies(typed, *arg))
-        .collect();
-    let mut representative_args = Vec::with_capacity(params.len());
-    for param in params {
-        if refs.symbols.contains(&param.symbol) || trait_arg_deps.contains(&param.symbol) {
-            return None;
-        }
-        representative_args.push(StaticMachineArgument {
+        .any(|param| refs.symbols.contains(&param.symbol))
+    {
+        return None;
+    }
+    let representative_args: Box<[StaticMachineArgument]> = (0..params.len())
+        .map(|_| StaticMachineArgument {
             const_literal: Some(IntegerLiteral::zero()),
             ..StaticMachineArgument::default()
-        });
-    }
+        })
+        .collect();
     Some(StaticMachineArgument {
         symbol: *base_symbol,
         path: Box::from([base_name.clone()]),
         application: Some(Box::new(StaticSymbolApplication {
             member: arena::Handle::invalid(),
             lifetime_arguments: Box::new([]),
-            arguments: representative_args.into_boxed_slice(),
+            arguments: representative_args,
         })),
         ..StaticMachineArgument::default()
     })
@@ -256,6 +261,7 @@ pub(super) fn has_missing_closed_storage(
         return false;
     }
     let layout_candidates = super::LayoutStorageCandidates::of(typed);
+    let has_existing_plans = !typed.plan_laid_layouts.is_empty();
     !layout_candidates.is_empty()
         && typed
             .type_reference_table
@@ -267,13 +273,16 @@ pub(super) fn has_missing_closed_storage(
                 let Some(storage) = typed.layout_storage_arguments(reference) else {
                     return false;
                 };
-                storage_is_closed(typed, storage) && {
-                    let plan = typed.plan_laid_layout_for_type(storage.application);
-                    scopes.iter().any(|scope| {
-                        plan.and_then(|plan| plan.geometry_for_target(typed, Some(&scope.target)))
+                storage_is_closed(typed, storage)
+                    && (!has_existing_plans || {
+                        let plan = typed.plan_laid_layout_for_type(storage.application);
+                        scopes.iter().any(|scope| {
+                            plan.and_then(|plan| {
+                                plan.geometry_for_target(typed, Some(&scope.target))
+                            })
                             .is_none()
+                        })
                     })
-                }
             })
 }
 
@@ -310,48 +319,69 @@ impl<'scope> Layouts<'scope> {
         // A containing schema may consume another application's layout. The
         // profile must therefore name the same immutable facts across every
         // scope, before any policy runs or nested geometry is consulted.
-        if scopes.len() > 1 {
-            let mut targets = scopes.iter().collect::<Vec<_>>();
-            targets.sort_unstable_by(|left, right| left.target.cmp(&right.target));
-            for pair in targets.windows(2) {
-                if pair[0].target == pair[1].target && pair[0].facts != pair[1].facts {
+        let validate_scope_facts = |scope: &FixedLayoutTargetScope| -> Result<(), Vec<Diagnostic>> {
+            if let Some(facts) = &scope.facts {
+                facts.validate().map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                    ]
+                })?;
+                if facts.profile != scope.target {
                     return Err(vec![
-                        Diagnostic::error("layout scopes disagree on one target's immutable facts")
+                        Diagnostic::error("layout scope and immutable target facts disagree")
                             .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
                     ]);
                 }
             }
-            for scope in targets {
-                if let Some(facts) = &scope.facts {
-                    facts.validate().map_err(|reason| {
-                        vec![
-                            Diagnostic::error(reason)
-                                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
-                        ]
-                    })?;
-                    if facts.profile != scope.target {
-                        return Err(vec![
-                            Diagnostic::error("layout scope and immutable target facts disagree")
-                                .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
-                        ]);
-                    }
-                }
-            }
-        } else if let Some(scope) = scopes.first()
-            && let Some(facts) = &scope.facts
-        {
-            facts.validate().map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
-                ]
-            })?;
-            if facts.profile != scope.target {
+            Ok(())
+        };
+        if scopes.len() == 2 {
+            if scopes[0].target == scopes[1].target && scopes[0].facts != scopes[1].facts {
                 return Err(vec![
-                    Diagnostic::error("layout scope and immutable target facts disagree")
+                    Diagnostic::error("layout scopes disagree on one target's immutable facts")
                         .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
                 ]);
             }
+            validate_scope_facts(&scopes[0])?;
+            validate_scope_facts(&scopes[1])?;
+        } else if scopes.len() > 2 {
+            if scopes
+                .windows(2)
+                .all(|pair| pair[0].target <= pair[1].target)
+            {
+                for pair in scopes.windows(2) {
+                    if pair[0].target == pair[1].target && pair[0].facts != pair[1].facts {
+                        return Err(vec![
+                            Diagnostic::error(
+                                "layout scopes disagree on one target's immutable facts",
+                            )
+                            .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                        ]);
+                    }
+                }
+                for scope in scopes {
+                    validate_scope_facts(scope)?;
+                }
+            } else {
+                let mut targets = scopes.iter().collect::<Vec<_>>();
+                targets.sort_unstable_by(|left, right| left.target.cmp(&right.target));
+                for pair in targets.windows(2) {
+                    if pair[0].target == pair[1].target && pair[0].facts != pair[1].facts {
+                        return Err(vec![
+                            Diagnostic::error(
+                                "layout scopes disagree on one target's immutable facts",
+                            )
+                            .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                        ]);
+                    }
+                }
+                for scope in targets {
+                    validate_scope_facts(scope)?;
+                }
+            }
+        } else if let Some(scope) = scopes.first() {
+            validate_scope_facts(scope)?;
         }
         let mut demanded = Self {
             scopes,
@@ -418,7 +448,12 @@ impl<'scope> Layouts<'scope> {
         {
             DeclarationSelection::all()
         } else {
-            let mut symbols = Vec::new();
+            let capacity = checked.explicit_symbols().map_or(0, <[SymbolHandle]>::len)
+                + selections
+                    .iter()
+                    .filter_map(|selection| selection.explicit_symbols().map(<[SymbolHandle]>::len))
+                    .sum::<usize>();
+            let mut symbols = Vec::with_capacity(capacity);
             if let Some(explicit) = checked.explicit_symbols() {
                 symbols.extend_from_slice(explicit);
             }
@@ -428,12 +463,17 @@ impl<'scope> Layouts<'scope> {
                 }
             }
             let base = DeclarationSelection::from_symbols(symbols.iter().copied());
+            let base_len = symbols.len();
             for symbol in crate::source_state::references::collect_program_declarations(typed) {
                 if !base.contains(symbol) && base.contains(typed.refusal_declaration(symbol)) {
                     symbols.push(symbol);
                 }
             }
-            DeclarationSelection::from_symbols(symbols)
+            if symbols.len() == base_len {
+                base
+            } else {
+                DeclarationSelection::from_symbols(symbols)
+            }
         };
         let (occurrences, recasts) = collect_layout_type_occurrences_in(typed, &active_selection);
         let written_storage = occurrences
@@ -488,10 +528,9 @@ impl<'scope> Layouts<'scope> {
         // placed access view (`LayoutStorage<T, L> in AccessDomain`) also
         // needs its evaluated FixedLayout plan to build that view carrier.
         for &(occurrence, owner, identity, storage) in &written_storage {
-            let in_selection = selections.iter().any(|scope| scope.contains(owner));
-            if checked.contains(owner)
-                && !in_selection
-                && has_access_policy_domain(typed, occurrence.reference)
+            if has_access_policy_domain(typed, occurrence.reference)
+                && checked.contains(owner)
+                && !selections.iter().any(|scope| scope.contains(owner))
             {
                 checked_storage.push((occurrence, owner, identity, storage));
             }
@@ -576,45 +615,63 @@ impl<'scope> Layouts<'scope> {
         non_layout_holders: &[SymbolHandle],
         dependencies: &ComputationDependencyRows,
     ) -> Vec<PlannedCall> {
+        if self.demands.is_empty() {
+            return Vec::new();
+        }
         let Some(facts) = self.scopes.iter().find_map(|scope| scope.facts.as_ref()) else {
             return Vec::new();
         };
-        let Ok(dummy_schema) = schema::argument(&reflection::LayoutSchema::default()) else {
-            return Vec::new();
-        };
-        let arguments: Arc<[BuildTimeValue]> =
-            Arc::new([dummy_schema, BuildTimeValue::LayoutTarget(facts.clone())]);
-        let sym_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
-        let holders = if non_layout_holders.is_empty() {
-            Vec::new()
-        } else {
-            let mut holders = non_layout_holders.to_vec();
-            if holders.len() > 1 {
-                holders.sort_unstable_by_key(|&symbol| sym_key(symbol));
-                holders.dedup_by_key(|symbol| sym_key(*symbol));
+        let nodes = typed.symbols.symbols().nodes();
+        let mut holder_slots: Vec<(bool, u32)> = Vec::new();
+        let mut has_holders = false;
+        for &holder in non_layout_holders {
+            if !nodes.is_valid(holder) {
+                continue;
             }
-            holders
-        };
+            let idx = holder.arena_index() as usize;
+            if idx >= holder_slots.len() {
+                holder_slots.resize(idx + 1, (false, 0));
+            }
+            holder_slots[idx] = (true, holder.generation());
+            has_holders = true;
+        }
 
-        let mut plans = Vec::new();
-        let mut seen: Vec<(u32, u32)> = Vec::new();
+        let mut plans = Vec::with_capacity(self.demands.len());
+        let mut arguments: Option<Arc<[BuildTimeValue]>> = None;
+        let mut seen_stamps: Vec<(u32, u32)> = Vec::new();
+        let mut stamp: u32 = 0;
+        let mut pending: Vec<SymbolHandle> = Vec::new();
         for demand in &self.demands {
-            if !holders.is_empty() {
-                let mut pending = collect_type_symbol_dependencies(typed, demand.storage.policy);
-                seen.clear();
+            if has_holders {
+                pending.clear();
+                pending.extend(collect_type_symbol_dependencies(
+                    typed,
+                    demand.storage.policy,
+                ));
+                if stamp == u32::MAX {
+                    seen_stamps.fill((0, 0));
+                    stamp = 1;
+                } else {
+                    stamp += 1;
+                }
                 let mut depends_on_non_layout = false;
                 while let Some(symbol) = pending.pop() {
-                    if !typed.symbols.symbols().nodes().is_valid(symbol) {
+                    if !nodes.is_valid(symbol) {
                         continue;
                     }
                     let symbol = typed.refusal_declaration(symbol);
-                    let k = sym_key(symbol);
-                    if holders.binary_search_by_key(&k, |&h| sym_key(h)).is_ok() {
+                    let idx = symbol.arena_index() as usize;
+                    let generation = symbol.generation();
+                    if idx < holder_slots.len() && holder_slots[idx] == (true, generation) {
                         depends_on_non_layout = true;
                         break;
                     }
-                    if let Err(pos) = seen.binary_search(&k) {
-                        seen.insert(pos, k);
+                    if idx >= seen_stamps.len() {
+                        seen_stamps.resize(idx + 1, (0, 0));
+                    }
+                    let mark = (stamp, generation);
+                    if seen_stamps[idx] != mark {
+                        seen_stamps[idx] = mark;
                         if let Some((edges, _)) = dependencies.dependencies_of(typed, symbol) {
                             pending.extend(edges.iter().copied());
                         }
@@ -631,12 +688,26 @@ impl<'scope> Layouts<'scope> {
             else {
                 continue;
             };
+            let shared_arguments = match &arguments {
+                Some(args) => Arc::clone(args),
+                None => {
+                    let Ok(dummy_schema) = schema::argument(&reflection::LayoutSchema::default())
+                    else {
+                        return plans;
+                    };
+                    let built: Arc<[BuildTimeValue]> =
+                        Arc::new([dummy_schema, BuildTimeValue::LayoutTarget(facts.clone())]);
+                    let cloned = Arc::clone(&built);
+                    arguments = Some(built);
+                    cloned
+                }
+            };
             if let Ok(plan) = program.plan_selected(
                 demand.requester,
                 demand.requester,
                 &policy,
                 requirement_symbol,
-                Arc::clone(&arguments),
+                shared_arguments,
             ) {
                 plans.push(plan);
             }
