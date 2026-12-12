@@ -1,0 +1,103 @@
+use emit_and_component_wrap.omg as emit_mod;
+
+public trait BackendWasmEmitAndComponentWrapTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_entry_wrapper_materialized_frame_and_indirect_table()
+    satisfies BackendWasmEmitAndComponentWrapTests::run
+    crashes? Trap
+{
+    require_true(|emit_mod|::decide_entry_wrapper_policy(true, true, false, false, false) == |emit_mod|::ENTRY_WRAPPER_NONE);
+    require_true(|emit_mod|::decide_entry_wrapper_policy(false, true, true, true, false) == |emit_mod|::ENTRY_WRAPPER_COMPONENT_RUN);
+    require_true(|emit_mod|::decide_entry_wrapper_policy(false, true, false, true, true) == |emit_mod|::ENTRY_WRAPPER_START_WITH_PROC_EXIT);
+    require_true(|emit_mod|::decide_entry_wrapper_policy(false, true, false, true, false) == |emit_mod|::ENTRY_WRAPPER_START_TRAP_NONZERO);
+    require_true(|emit_mod|::decide_entry_wrapper_policy(false, true, false, false, false) == |emit_mod|::ENTRY_WRAPPER_START_VOID);
+
+    let empty_table: |emit_mod|::IndirectCallTablePlan = |emit_mod|::plan_indirect_call_table(0u64);
+    let live_table: |emit_mod|::IndirectCallTablePlan = |emit_mod|::plan_indirect_call_table(5u64);
+    require_true(!empty_table.emitted && empty_table.table_length == 0u64);
+    require_true(live_table.emitted && live_table.table_length == 6u64 && live_table.first_populated_slot == 1u64);
+
+    // One Extent struct (16 bytes, addr + u64) + one trailing 24-byte sret slot => 40 bytes aligned up to 48 bytes
+    let struct_params: [|emit_mod|::StructuralParamLayoutSpec; 1] = [|emit_mod|::StructuralParamLayoutSpec { size_bytes: 16u64, align_bytes: 8u64, field_count: 2u64, first_field_offset: 0u64, first_field_is_address: true, second_field_offset: 8u64, second_field_size: 8u64 }];
+    mutable frame: |emit_mod|::MaterializedEntryFrame;
+    |emit_mod|::plan_materialized_entry_slots(struct_params[0u64..1u64], 1u64, 24u64, @mutable frame);
+    require_true(frame.slot_count == 2u64 && frame.frame_bytes == 48u64);
+    require_true(frame.slots[0u64].offset_bytes == 0u64 && frame.slots[0u64].init_extent_base);
+    require_true(frame.slots[1u64].offset_bytes == 16u64 && !frame.slots[1u64].init_extent_base);
+}
+
+public machine test_component_shim_partition_and_wit_record_toposort()
+    satisfies BackendWasmEmitAndComponentWrapTests::run
+    crashes? Trap
+{
+    let kinds: [u64; 4] = [
+        |emit_mod|::LOWERING_SCALAR_FUNC,
+        |emit_mod|::LOWERING_RESOURCE_DROP,
+        |emit_mod|::LOWERING_MEMORY_FUNC,
+        |emit_mod|::LOWERING_CABI_MEM_BRIDGE
+    ];
+    let partition: |emit_mod|::ComponentImportPartition = |emit_mod|::partition_component_core_imports(kinds[0u64..4u64]);
+    require_true(partition.external_direct_count == 2u64 && partition.external_memory_shim_count == 1u64);
+    require_true(partition.cabi_mem_bridge_count == 1u64 && partition.total_shim_slots == 2u64 && partition.needs_shim_and_fixup_modules);
+
+    let direct_only: [u64; 1] = [|emit_mod|::LOWERING_SCALAR_FUNC];
+    let no_shim: |emit_mod|::ComponentImportPartition = |emit_mod|::partition_component_core_imports(direct_only[0u64..1u64]);
+    require_true(!no_shim.needs_shim_and_fixup_modules && no_shim.total_shim_slots == 0u64);
+
+    // Record 1 depends on 2; Record 2 depends on 3; Record 3 has no deps
+    let acyclic: [|emit_mod|::WitRecordNode; 3] = [
+        |emit_mod|::WitRecordNode {
+            record_id: 1u64,
+            dependency_count: 1u64,
+            dependency_ids: [2u64, 0u64, 0u64, 0u64]
+        },
+        |emit_mod|::WitRecordNode {
+            record_id: 2u64,
+            dependency_count: 1u64,
+            dependency_ids: [3u64, 0u64, 0u64, 0u64]
+        },
+        |emit_mod|::WitRecordNode {
+            record_id: 3u64,
+            dependency_count: 0u64,
+            dependency_ids: [0u64, 0u64, 0u64, 0u64]
+        }
+    ];
+    mutable topo: |emit_mod|::WitRecordTopoResult;
+    |emit_mod|::toposort_wit_records(acyclic[0u64..3u64], @mutable topo);
+    require_true(topo.status == |emit_mod|::TOPO_OK && topo.emitted_count == 3u64);
+    require_true(topo.emitted_order[0u64] == 3u64 && topo.emitted_order[1u64] == 2u64 && topo.emitted_order[2u64] == 1u64);
+
+    // Cyclic records 1 <-> 2 must fail with TOPO_ERR_CYCLE
+    let cyclic: [|emit_mod|::WitRecordNode; 2] = [
+        |emit_mod|::WitRecordNode {
+            record_id: 1u64,
+            dependency_count: 1u64,
+            dependency_ids: [2u64, 0u64, 0u64, 0u64]
+        },
+        |emit_mod|::WitRecordNode {
+            record_id: 2u64,
+            dependency_count: 1u64,
+            dependency_ids: [1u64, 0u64, 0u64, 0u64]
+        }
+    ];
+    |emit_mod|::toposort_wit_records(cyclic[0u64..2u64], @mutable topo);
+    require_true(topo.status == |emit_mod|::TOPO_ERR_CYCLE);
+}
