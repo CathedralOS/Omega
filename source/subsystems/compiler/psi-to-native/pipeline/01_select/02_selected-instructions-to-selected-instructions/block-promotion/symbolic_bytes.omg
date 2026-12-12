@@ -1,0 +1,531 @@
+// Self-host Omega port of symbolic 8-byte algebra from `block_promotion.rs`:
+// constant packing/extraction, zero/sign extension, byte-granular shifts,
+// bitwise AND/OR/XOR masks & identities, and vector/GPR lane matchers.
+
+public const SYM_BYTE_UNKNOWN: u8 = 0u8;
+public const SYM_BYTE_CONST: u8 = 1u8;
+public const SYM_BYTE_GPR: u8 = 2u8;
+public const SYM_BYTE_VEC_LANE: u8 = 3u8;
+public const SYM_BYTE_FPR: u8 = 4u8;
+
+public const SHIFT_DIR_LEFT: u8 = 0u8;
+public const SHIFT_DIR_RIGHT_UNSIGNED: u8 = 1u8;
+public const SHIFT_DIR_RIGHT_SIGNED: u8 = 2u8;
+
+public data SymByte [copy] {
+    kind: u8;
+    const_value: u8;
+    vreg: u32;
+    byte_index: u8;
+}
+
+public data SymWord8 [copy] {
+    b0: SymByte;
+    b1: SymByte;
+    b2: SymByte;
+    b3: SymByte;
+    b4: SymByte;
+    b5: SymByte;
+    b6: SymByte;
+    b7: SymByte;
+}
+
+public data OptionalSymWord8 [copy] {
+    is_some: bool;
+    word: SymWord8;
+}
+
+public data OptionalU64 [copy] {
+    is_some: bool;
+    value: u64;
+}
+
+public data OptionalVreg [copy] {
+    is_some: bool;
+    vreg: u32;
+}
+
+public machine sym_unknown(
+) -> SymByte {
+    SymByte {
+        kind: SYM_BYTE_UNKNOWN,
+        const_value: 0u8,
+        vreg: 0u32,
+        byte_index: 0u8
+    }
+}
+
+public machine sym_const(
+    value: u8
+) -> SymByte {
+    SymByte {
+        kind: SYM_BYTE_CONST,
+        const_value: value,
+        vreg: 0u32,
+        byte_index: 0u8
+    }
+}
+
+public machine sym_gpr_byte(
+    vreg: u32,
+    byte_index: u8
+) -> SymByte {
+    SymByte {
+        kind: SYM_BYTE_GPR,
+        const_value: 0u8,
+        vreg: vreg,
+        byte_index: byte_index
+    }
+}
+
+public machine sym_vec_lane_byte(
+    vreg: u32,
+    byte_index: u8
+) -> SymByte {
+    SymByte {
+        kind: SYM_BYTE_VEC_LANE,
+        const_value: 0u8,
+        vreg: vreg,
+        byte_index: byte_index
+    }
+}
+
+public machine sym_byte_equal(
+    left: SymByte,
+    right: SymByte
+) -> bool {
+    left.kind == right.kind && left.const_value == right.const_value && left.vreg == right.vreg && left.byte_index == right.byte_index
+}
+
+public machine sym_word_get(
+    word: SymWord8,
+    lane_index: u8
+) -> SymByte {
+    match lane_index == 0u8 {
+        true -> word.b0,
+        false ->
+            match lane_index == 1u8 {
+                true -> word.b1,
+                false ->
+                    match lane_index == 2u8 {
+                        true -> word.b2,
+                        false ->
+                            match lane_index == 3u8 {
+                                true -> word.b3,
+                                false ->
+                                    match lane_index == 4u8 {
+                                        true -> word.b4,
+                                        false ->
+                                            match lane_index == 5u8 {
+                                                true -> word.b5,
+                                                false ->
+                                                    match lane_index == 6u8 {
+                                                        true -> word.b6,
+                                                        false -> word.b7
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine sym_word_from_const_u64(
+    value: u64
+) -> SymWord8 {
+    SymWord8 {
+        b0: sym_const((value & 255u64) as u8),
+        b1: sym_const(((value >> 8u64) & 255u64) as u8),
+        b2: sym_const(((value >> 16u64) & 255u64) as u8),
+        b3: sym_const(((value >> 24u64) & 255u64) as u8),
+        b4: sym_const(((value >> 32u64) & 255u64) as u8),
+        b5: sym_const(((value >> 40u64) & 255u64) as u8),
+        b6: sym_const(((value >> 48u64) & 255u64) as u8),
+        b7: sym_const(((value >> 56u64) & 255u64) as u8)
+    }
+}
+
+public machine sym_word_from_gpr(
+    vreg: u32
+) -> SymWord8 {
+    SymWord8 {
+        b0: sym_gpr_byte(vreg, 0u8),
+        b1: sym_gpr_byte(vreg, 1u8),
+        b2: sym_gpr_byte(vreg, 2u8),
+        b3: sym_gpr_byte(vreg, 3u8),
+        b4: sym_gpr_byte(vreg, 4u8),
+        b5: sym_gpr_byte(vreg, 5u8),
+        b6: sym_gpr_byte(vreg, 6u8),
+        b7: sym_gpr_byte(vreg, 7u8)
+    }
+}
+
+public machine sym_word_from_vec_half(
+    vreg: u32,
+    base_byte: u8
+) -> SymWord8
+    requires base_byte <= 8u8
+{
+    SymWord8 {
+        b0: sym_vec_lane_byte(vreg, base_byte),
+        b1: sym_vec_lane_byte(vreg, base_byte + 1u8),
+        b2: sym_vec_lane_byte(vreg, base_byte + 2u8),
+        b3: sym_vec_lane_byte(vreg, base_byte + 3u8),
+        b4: sym_vec_lane_byte(vreg, base_byte + 4u8),
+        b5: sym_vec_lane_byte(vreg, base_byte + 5u8),
+        b6: sym_vec_lane_byte(vreg, base_byte + 6u8),
+        b7: sym_vec_lane_byte(vreg, base_byte + 7u8)
+    }
+}
+
+public machine sym_word_all_const_u64(
+    word: SymWord8
+) -> OptionalU64 {
+    let all_const: bool = word.b0.kind == SYM_BYTE_CONST && word.b1.kind == SYM_BYTE_CONST && word.b2.kind == SYM_BYTE_CONST && word.b3.kind == SYM_BYTE_CONST
+        && word.b4.kind == SYM_BYTE_CONST && word.b5.kind == SYM_BYTE_CONST && word.b6.kind == SYM_BYTE_CONST && word.b7.kind == SYM_BYTE_CONST;
+    match all_const {
+        false -> OptionalU64 { is_some: false, value: 0u64 },
+        true -> {
+            let lo: u64 = (word.b0.const_value as u64) + (word.b1.const_value as u64) * 256u64 + (word.b2.const_value as u64) * 65536u64 + (word.b3.const_value as u64) * 16777216u64;
+            let hi: u64 = (word.b4.const_value as u64) + (word.b5.const_value as u64) * 256u64 + (word.b6.const_value as u64) * 65536u64 + (word.b7.const_value as u64) * 16777216u64;
+            OptionalU64 { is_some: true, value: lo + hi * 4294967296u64 }
+        }
+    }
+}
+
+public machine sign_fill_for_byte(
+    sign_byte: SymByte,
+    is_signed: bool
+) -> SymByte {
+    match is_signed {
+        false -> sym_const(0u8),
+        true ->
+            match sign_byte.kind == SYM_BYTE_CONST {
+                true ->
+                    match (sign_byte.const_value & 128u8) != 0u8 {
+                        true -> sym_const(255u8),
+                        false -> sym_const(0u8)
+                    },
+                false -> sym_unknown()
+            }
+    }
+}
+
+public machine extend_sym_word(
+    src: SymWord8,
+    keep_bytes: u8,
+    is_signed: bool
+) -> SymWord8
+    requires keep_bytes == 1u8 || keep_bytes == 2u8 || keep_bytes == 4u8
+{
+    let sign_byte: SymByte = sym_word_get(src, keep_bytes - 1u8);
+    let fill: SymByte = sign_fill_for_byte(sign_byte, is_signed);
+    match keep_bytes == 1u8 {
+        true -> SymWord8 {
+                b0: src.b0,
+                b1: fill,
+                b2: fill,
+                b3: fill,
+                b4: fill,
+                b5: fill,
+                b6: fill,
+                b7: fill
+            },
+        false ->
+            match keep_bytes == 2u8 {
+                true -> SymWord8 {
+                        b0: src.b0,
+                        b1: src.b1,
+                        b2: fill,
+                        b3: fill,
+                        b4: fill,
+                        b5: fill,
+                        b6: fill,
+                        b7: fill
+                    },
+                false -> SymWord8 {
+                        b0: src.b0,
+                        b1: src.b1,
+                        b2: src.b2,
+                        b3: src.b3,
+                        b4: fill,
+                        b5: fill,
+                        b6: fill,
+                        b7: fill
+                    }
+            }
+    }
+}
+
+machine shifted_lane_byte(
+    src: SymWord8,
+    shift_direction: u8,
+    byte_shift: u8,
+    lane_index: u8,
+    right_fill: SymByte
+) -> SymByte
+    requires byte_shift < 8u8
+    requires lane_index < 8u8
+{
+    match shift_direction == SHIFT_DIR_LEFT {
+        true ->
+            match lane_index >= byte_shift {
+                true -> sym_word_get(src, lane_index - byte_shift),
+                false -> sym_const(0u8)
+            },
+        false ->
+            match lane_index < 8u8 - byte_shift {
+                true -> sym_word_get(src, lane_index + byte_shift),
+                false -> right_fill
+            }
+    }
+}
+
+public machine shift_bytes_const(
+    src: SymWord8,
+    shift_direction: u8,
+    shift_bits: u8
+) -> OptionalSymWord8 {
+    match shift_bits >= 64u8 || (shift_bits % 8u8) != 0u8 {
+        true -> OptionalSymWord8 { is_some: false, word: src },
+        false -> {
+            let byte_shift: u8 = shift_bits / 8u8;
+            let right_fill: SymByte = match shift_direction == SHIFT_DIR_RIGHT_SIGNED {
+                true -> sign_fill_for_byte(src.b7, true),
+                false -> sym_const(0u8)
+            };
+            OptionalSymWord8 {
+                is_some: true,
+                word: SymWord8 {
+                    b0: shifted_lane_byte(src, shift_direction, byte_shift, 0u8, right_fill),
+                    b1: shifted_lane_byte(src, shift_direction, byte_shift, 1u8, right_fill),
+                    b2: shifted_lane_byte(src, shift_direction, byte_shift, 2u8, right_fill),
+                    b3: shifted_lane_byte(src, shift_direction, byte_shift, 3u8, right_fill),
+                    b4: shifted_lane_byte(src, shift_direction, byte_shift, 4u8, right_fill),
+                    b5: shifted_lane_byte(src, shift_direction, byte_shift, 5u8, right_fill),
+                    b6: shifted_lane_byte(src, shift_direction, byte_shift, 6u8, right_fill),
+                    b7: shifted_lane_byte(src, shift_direction, byte_shift, 7u8, right_fill)
+                }
+            }
+        }
+    }
+}
+
+machine and_mask_lane(
+    src_byte: SymByte,
+    mask_byte: u8,
+    dst_vreg: u32,
+    lane_index: u8
+) -> SymByte {
+    match mask_byte == 255u8 {
+        true -> src_byte,
+        false ->
+            match mask_byte == 0u8 {
+                true -> sym_const(0u8),
+                false ->
+                    match src_byte.kind == SYM_BYTE_CONST {
+                        true -> sym_const(src_byte.const_value & mask_byte),
+                        false -> sym_gpr_byte(dst_vreg, lane_index)
+                    }
+            }
+    }
+}
+
+public machine bitwise_and_mask_bytes(
+    src: SymWord8,
+    mask: u64,
+    dst_vreg: u32
+) -> SymWord8 {
+    SymWord8 {
+        b0: and_mask_lane(src.b0, (mask & 255u64) as u8, dst_vreg, 0u8),
+        b1: and_mask_lane(src.b1, ((mask >> 8u64) & 255u64) as u8, dst_vreg, 1u8),
+        b2: and_mask_lane(src.b2, ((mask >> 16u64) & 255u64) as u8, dst_vreg, 2u8),
+        b3: and_mask_lane(src.b3, ((mask >> 24u64) & 255u64) as u8, dst_vreg, 3u8),
+        b4: and_mask_lane(src.b4, ((mask >> 32u64) & 255u64) as u8, dst_vreg, 4u8),
+        b5: and_mask_lane(src.b5, ((mask >> 40u64) & 255u64) as u8, dst_vreg, 5u8),
+        b6: and_mask_lane(src.b6, ((mask >> 48u64) & 255u64) as u8, dst_vreg, 6u8),
+        b7: and_mask_lane(src.b7, ((mask >> 56u64) & 255u64) as u8, dst_vreg, 7u8)
+    }
+}
+
+machine or_lane_bytes(
+    lhs: SymByte,
+    rhs: SymByte,
+    dst_vreg: u32,
+    lane_index: u8
+) -> SymByte {
+    match lhs.kind == SYM_BYTE_CONST && lhs.const_value == 0u8 {
+        true -> rhs,
+        false ->
+            match rhs.kind == SYM_BYTE_CONST && rhs.const_value == 0u8 {
+                true -> lhs,
+                false ->
+                    match lhs.kind == SYM_BYTE_CONST && rhs.kind == SYM_BYTE_CONST {
+                        true -> sym_const(lhs.const_value | rhs.const_value),
+                        false ->
+                            match lhs.kind != SYM_BYTE_UNKNOWN && sym_byte_equal(lhs, rhs) {
+                                true -> lhs,
+                                false -> sym_gpr_byte(dst_vreg, lane_index)
+                            }
+                    }
+            }
+    }
+}
+
+public machine bitwise_or_bytes(
+    lhs: SymWord8,
+    rhs: SymWord8,
+    dst_vreg: u32
+) -> SymWord8 {
+    SymWord8 {
+        b0: or_lane_bytes(lhs.b0, rhs.b0, dst_vreg, 0u8),
+        b1: or_lane_bytes(lhs.b1, rhs.b1, dst_vreg, 1u8),
+        b2: or_lane_bytes(lhs.b2, rhs.b2, dst_vreg, 2u8),
+        b3: or_lane_bytes(lhs.b3, rhs.b3, dst_vreg, 3u8),
+        b4: or_lane_bytes(lhs.b4, rhs.b4, dst_vreg, 4u8),
+        b5: or_lane_bytes(lhs.b5, rhs.b5, dst_vreg, 5u8),
+        b6: or_lane_bytes(lhs.b6, rhs.b6, dst_vreg, 6u8),
+        b7: or_lane_bytes(lhs.b7, rhs.b7, dst_vreg, 7u8)
+    }
+}
+
+machine and_lane_bytes(
+    lhs: SymByte,
+    rhs: SymByte,
+    dst_vreg: u32,
+    lane_index: u8
+) -> SymByte {
+    match (lhs.kind == SYM_BYTE_CONST && lhs.const_value == 0u8) || (rhs.kind == SYM_BYTE_CONST && rhs.const_value == 0u8) {
+        true -> sym_const(0u8),
+        false ->
+            match lhs.kind == SYM_BYTE_CONST && rhs.kind == SYM_BYTE_CONST {
+                true -> sym_const(lhs.const_value & rhs.const_value),
+                false ->
+                    match lhs.kind != SYM_BYTE_UNKNOWN && sym_byte_equal(lhs, rhs) {
+                        true -> lhs,
+                        false -> sym_gpr_byte(dst_vreg, lane_index)
+                    }
+            }
+    }
+}
+
+public machine bitwise_and_bytes(
+    lhs: SymWord8,
+    rhs: SymWord8,
+    dst_vreg: u32
+) -> SymWord8 {
+    SymWord8 {
+        b0: and_lane_bytes(lhs.b0, rhs.b0, dst_vreg, 0u8),
+        b1: and_lane_bytes(lhs.b1, rhs.b1, dst_vreg, 1u8),
+        b2: and_lane_bytes(lhs.b2, rhs.b2, dst_vreg, 2u8),
+        b3: and_lane_bytes(lhs.b3, rhs.b3, dst_vreg, 3u8),
+        b4: and_lane_bytes(lhs.b4, rhs.b4, dst_vreg, 4u8),
+        b5: and_lane_bytes(lhs.b5, rhs.b5, dst_vreg, 5u8),
+        b6: and_lane_bytes(lhs.b6, rhs.b6, dst_vreg, 6u8),
+        b7: and_lane_bytes(lhs.b7, rhs.b7, dst_vreg, 7u8)
+    }
+}
+
+machine xor_lane_bytes(
+    lhs: SymByte,
+    rhs: SymByte,
+    dst_vreg: u32,
+    lane_index: u8
+) -> SymByte {
+    match lhs.kind == SYM_BYTE_CONST && lhs.const_value == 0u8 {
+        true -> rhs,
+        false ->
+            match rhs.kind == SYM_BYTE_CONST && rhs.const_value == 0u8 {
+                true -> lhs,
+                false ->
+                    match lhs.kind == SYM_BYTE_CONST && rhs.kind == SYM_BYTE_CONST {
+                        true -> sym_const(lhs.const_value ^ rhs.const_value),
+                        false ->
+                            match sym_byte_equal(lhs, rhs) {
+                                true -> sym_const(0u8),
+                                false -> sym_gpr_byte(dst_vreg, lane_index)
+                            }
+                    }
+            }
+    }
+}
+
+public machine bitwise_xor_bytes(
+    lhs: SymWord8,
+    rhs: SymWord8,
+    dst_vreg: u32
+) -> SymWord8 {
+    SymWord8 {
+        b0: xor_lane_bytes(lhs.b0, rhs.b0, dst_vreg, 0u8),
+        b1: xor_lane_bytes(lhs.b1, rhs.b1, dst_vreg, 1u8),
+        b2: xor_lane_bytes(lhs.b2, rhs.b2, dst_vreg, 2u8),
+        b3: xor_lane_bytes(lhs.b3, rhs.b3, dst_vreg, 3u8),
+        b4: xor_lane_bytes(lhs.b4, rhs.b4, dst_vreg, 4u8),
+        b5: xor_lane_bytes(lhs.b5, rhs.b5, dst_vreg, 5u8),
+        b6: xor_lane_bytes(lhs.b6, rhs.b6, dst_vreg, 6u8),
+        b7: xor_lane_bytes(lhs.b7, rhs.b7, dst_vreg, 7u8)
+    }
+}
+
+public machine match_vec_lanes_4(
+    word: SymWord8,
+    vec_offset: u8
+) -> OptionalVreg
+    requires vec_offset <= 12u8
+{
+    let ok: bool = word.b0.kind == SYM_BYTE_VEC_LANE && word.b0.byte_index == vec_offset && sym_byte_equal(
+        word.b1,
+        sym_vec_lane_byte(word.b0.vreg, vec_offset + 1u8)
+    ) && sym_byte_equal(word.b2, sym_vec_lane_byte(word.b0.vreg, vec_offset + 2u8)) && sym_byte_equal(
+        word.b3,
+        sym_vec_lane_byte(word.b0.vreg, vec_offset + 3u8)
+    );
+    match ok {
+        true -> OptionalVreg { is_some: true, vreg: word.b0.vreg },
+        false -> OptionalVreg { is_some: false, vreg: 0u32 }
+    }
+}
+
+public machine match_vec_lanes_8(
+    word: SymWord8,
+    vec_offset: u8
+) -> OptionalVreg
+    requires vec_offset <= 8u8
+{
+    let lo_match: OptionalVreg = match_vec_lanes_4(word, vec_offset);
+    match lo_match.is_some {
+        false -> OptionalVreg { is_some: false, vreg: 0u32 },
+        true -> {
+            let hi_ok: bool = sym_byte_equal(word.b4, sym_vec_lane_byte(lo_match.vreg, vec_offset + 4u8)) && sym_byte_equal(
+                word.b5,
+                sym_vec_lane_byte(lo_match.vreg, vec_offset + 5u8)
+            ) && sym_byte_equal(word.b6, sym_vec_lane_byte(lo_match.vreg, vec_offset + 6u8)) && sym_byte_equal(
+                word.b7,
+                sym_vec_lane_byte(lo_match.vreg, vec_offset + 7u8)
+            );
+            match hi_ok {
+                true -> lo_match,
+                false -> OptionalVreg { is_some: false, vreg: 0u32 }
+            }
+        }
+    }
+}
+
+public machine word_is_all_zero(
+    word: SymWord8,
+    byte_width: u8
+) -> bool {
+    let lo4: bool = word.b0.kind == SYM_BYTE_CONST && word.b0.const_value == 0u8 && word.b1.kind == SYM_BYTE_CONST && word.b1.const_value == 0u8
+        && word.b2.kind == SYM_BYTE_CONST && word.b2.const_value == 0u8 && word.b3.kind == SYM_BYTE_CONST && word.b3.const_value == 0u8;
+    match byte_width == 4u8 {
+        true -> lo4,
+        false ->
+            match byte_width == 8u8 {
+                true ->
+                    lo4 && word.b4.kind == SYM_BYTE_CONST && word.b4.const_value == 0u8 && word.b5.kind == SYM_BYTE_CONST && word.b5.const_value == 0u8
+                        && word.b6.kind == SYM_BYTE_CONST && word.b6.const_value == 0u8 && word.b7.kind == SYM_BYTE_CONST && word.b7.const_value == 0u8,
+                false -> false
+            }
+    }
+}
