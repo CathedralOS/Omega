@@ -144,26 +144,48 @@ public machine test_summary_adoption()
     assert_true(|ss|::classify_summary_adoption(maximum, |ss|::SummaryHeight::NoStates, 0u64, absent) == |ss|::SummaryAdoption::Reuse);
 }
 
-public machine test_specialization_and_export_rules()
+public machine test_result_specialization()
     satisfies DescriptorDataflowStatesSummariesTests::run
     crashes? Trap
 {
-    let d0: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 1u64, origin_mask: 3u64 };
-    let d1: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 2u64, origin_mask: 4u64 };
-    let s0_narrow: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 1u64, origin_mask: 1u64 };
-    let s0_invented: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 1u64, origin_mask: 8u64 };
-    let z: |ss|::ResultSlotMask = |ss|::ResultSlotMask { path_id: 0u64, origin_mask: 0u64 };
+    let declared: [|ss|::ResultSlotMask; 6] = [
+        slot(1u64, 3u64),
+        slot(2u64, 4u64),
+        slot(3u64, 8u64),
+        slot(4u64, 1u64),
+        slot(5u64, 2u64),
+        slot(6u64, 7u64)
+    ];
+    mutable selected: [|ss|::ResultSlotMask; 6] = declared;
+    assert_true(!|ss|::specialization_narrows_result(0u64, @declared[..0u64], @selected[..0u64]));
+    assert_true(!|ss|::specialization_narrows_result(0u64, @declared[..], @selected[..]));
+    selected[5u64].origin_mask = 5u64;
+    assert_true(|ss|::specialization_narrows_result(0u64, @declared[..], @selected[..]));
+    assert_true(!|ss|::specialization_narrows_result(1u64, @declared[..], @selected[..]));
+    assert_true(!|ss|::specialization_narrows_result(0u64, @declared[..5u64], @selected[..]));
+    assert_true(!|ss|::specialization_narrows_result(0u64, @declared[..], @selected[..5u64]));
 
-    // Strict subset narrows -> accepted
-    assert_true(|ss|::specialization_narrows_result(0u64, 2u64, 2u64, [d0, d1, z, z], [s0_narrow, d1, z, z]));
-    // Identical origins -> no narrowing, keep general
-    assert_true(!|ss|::specialization_narrows_result(0u64, 2u64, 2u64, [d0, d1, z, z], [d0, d1, z, z]));
-    // Invented origin outside declared -> rejected
-    assert_true(!|ss|::specialization_narrows_result(0u64, 2u64, 2u64, [d0, d1, z, z], [s0_invented, d1, z, z]));
-    // Unknown result present -> rejected
-    assert_true(!|ss|::specialization_narrows_result(1u64, 2u64, 2u64, [d0, d1, z, z], [s0_narrow, d1, z, z]));
+    selected[0u64].origin_mask = 1u64;
+    assert_true(|ss|::specialization_narrows_result(0u64, @declared[..2u64], @selected[..2u64]));
+    selected[5u64].origin_mask = 0u64;
+    assert_true(!|ss|::specialization_narrows_result(0u64, @declared[..], @selected[..]));
+    selected[5u64].origin_mask = 8u64;
+    assert_true(!|ss|::specialization_narrows_result(0u64, @declared[..], @selected[..]));
+    selected[5u64] = slot(7u64, 1u64);
+    assert_true(!|ss|::specialization_narrows_result(0u64, @declared[..], @selected[..]));
 
-    // Exported argument access & selected target native replacement
+    machine slot(
+        path: u64,
+        origins: u64
+    ) -> |ss|::ResultSlotMask {
+        |ss|::ResultSlotMask { path_id: path, origin_mask: origins }
+    }
+}
+
+public machine test_export_rules()
+    satisfies DescriptorDataflowStatesSummariesTests::run
+    crashes? Trap
+{
     assert_true(|ss|::exported_argument_access_allowed(1u64, false));
     assert_true(|ss|::exported_argument_access_allowed(0u64, true));
     assert_true(!|ss|::exported_argument_access_allowed(0u64, false));

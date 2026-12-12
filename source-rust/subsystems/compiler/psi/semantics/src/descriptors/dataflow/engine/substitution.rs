@@ -2,6 +2,65 @@
 
 use super::*;
 
+/// A known Boolean may remove possible lenders. All other observations and
+/// obligations still come from the general summary.
+fn specialized_result(general: Arc<Summary>, mut checked: Arc<Summary>) -> Arc<Summary> {
+    let ResultObservations::Observed {
+        slots: Some(declared_slots),
+        contents: declared_contents,
+        unknown: declared_unknown,
+    } = &general.result
+    else {
+        return general;
+    };
+    let Some(selected_slots) = checked.result.slots() else {
+        return general;
+    };
+    if !checked.result.unknown().is_empty() || declared_slots.len() != selected_slots.len() {
+        return general;
+    }
+    let mut narrowed = false;
+    for (declared, selected) in declared_slots.iter().zip(selected_slots) {
+        if declared.path != selected.path
+            || selected.origins.is_empty()
+            || !selected
+                .origins
+                .iter()
+                .all(|origin| declared.origins.contains(origin))
+        {
+            return general;
+        }
+        narrowed |= declared.origins.len() != selected.origins.len();
+    }
+    if !narrowed {
+        return general;
+    }
+
+    // Keep the checked slots and reuse the temporary summary's allocation.
+    let Summary {
+        result:
+            ResultObservations::Observed {
+                slots: _,
+                contents,
+                unknown,
+            },
+        result_cases,
+        effects,
+        invalidates_contents,
+        storage_frame,
+    } = Arc::make_mut(&mut checked)
+    else {
+        return general;
+    };
+    contents.clone_from(declared_contents);
+    unknown.clone_from(declared_unknown);
+    result_cases.clone_from(&general.result_cases);
+    effects.clone_from(&general.effects);
+    *invalidates_contents = general.invalidates_contents;
+    storage_frame.clone_from(&general.storage_frame);
+    checked
+}
+
 impl<'a> DescriptorDataflow<'a> {
     pub(super) fn call_boolean(
         &self,
@@ -101,38 +160,9 @@ impl<'a> DescriptorDataflow<'a> {
         let Some(checked) = specialized.summary(callee, depth) else {
             return general;
         };
-        // A known argument may remove potential lenders. It cannot add
-        // another result slot, establish an unknown loan, or release any
-        // independent contents, effects or case obligations of the call.
-        let (Some(all), Some(certain)) = (general.result.slots(), checked.result.slots()) else {
-            return general;
-        };
-        if !checked.result.unknown().is_empty() || all.len() != certain.len() {
-            return general;
-        }
-        let mut narrowed = false;
-        for (declared, selected) in all.iter().zip(certain) {
-            if declared.path != selected.path
-                || selected.origins.is_empty()
-                || !selected
-                    .origins
-                    .iter()
-                    .all(|origin| declared.origins.contains(origin))
-            {
-                return general;
-            }
-            if declared.origins.len() != selected.origins.len() {
-                narrowed = true;
-            }
-        }
-        if !narrowed {
-            return general;
-        }
-        let mut applied = (*general).clone();
-        if let ResultObservations::Observed { slots, .. } = &mut applied.result {
-            *slots = Some(certain.clone());
-        }
-        Arc::new(applied)
+        // Release the cache's reference before specializing the returned summary.
+        drop(specialized);
+        specialized_result(general, checked)
     }
 
     pub(crate) fn invocation_summary(
@@ -682,6 +712,99 @@ impl<'a> DescriptorDataflow<'a> {
                     Some(projection),
                 )
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod specialization_tests {
+    use super::*;
+
+    fn slot(positions: &[usize]) -> DescriptorResultSlot {
+        DescriptorResultSlot {
+            path: Vec::new(),
+            origins: positions
+                .iter()
+                .map(|&position| DescriptorStoredOrigin::IncomingSlot {
+                    position,
+                    path: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+
+    fn summary(positions: &[usize]) -> Summary {
+        Summary {
+            result: ResultObservations::Observed {
+                slots: Some(vec![slot(positions)]),
+                contents: Vec::new(),
+                unknown: Vec::new(),
+            },
+            result_cases: Default::default(),
+            effects: EffectObservations::Observed(Vec::new()),
+            invalidates_contents: false,
+            storage_frame: StorageFrame::default(),
+        }
+    }
+
+    #[test]
+    fn narrowing_reuses_checked_slots_and_keeps_general_obligations() {
+        let mut general = summary(&[0, 1]);
+        let ResultObservations::Observed {
+            contents, unknown, ..
+        } = &mut general.result
+        else {
+            unreachable!()
+        };
+        contents.push(slot(&[2]));
+        unknown.push(vec![DescriptorPathSegment::FixedIndex(3)]);
+        general.invalidates_contents = true;
+        general.effects = EffectObservations::Incomplete {
+            observed: Vec::new(),
+            unobserved: None,
+        };
+        general.storage_frame = StorageFrame::unknown();
+        let general = Arc::new(general);
+        let checked = Arc::new(summary(&[1]));
+        let allocation = Arc::as_ptr(&checked);
+        let slots = checked.result.slots().unwrap().as_ptr();
+        let applied = specialized_result(Arc::clone(&general), checked);
+        assert_eq!(Arc::as_ptr(&applied), allocation);
+        assert_eq!(applied.result.slots().unwrap().as_ptr(), slots);
+        assert!(applied.result.slots().unwrap() == &[slot(&[1])]);
+        assert!(general.result.slots().unwrap() == &[slot(&[0, 1])]);
+        assert!(applied.result.contents() == general.result.contents());
+        assert!(applied.result.unknown() == general.result.unknown());
+        assert!(applied.invalidates_contents);
+        assert!(applied.effects.observed().is_none());
+        assert!(applied.storage_frame.writes.is_some());
+        assert!(applied.storage_frame.accesses.is_some());
+    }
+
+    #[test]
+    fn specialization_leaves_shared_inputs_unchanged() {
+        let mut general = summary(&[0, 1]);
+        general.invalidates_contents = true;
+        let general = Arc::new(general);
+        let checked = Arc::new(summary(&[0]));
+        let applied = specialized_result(Arc::clone(&general), Arc::clone(&checked));
+        assert!(applied.invalidates_contents);
+        assert!(!checked.invalidates_contents);
+        assert!(applied.result.slots() == checked.result.slots());
+
+        let mut unknown_result = summary(&[0]);
+        let ResultObservations::Observed { unknown, .. } = &mut unknown_result.result else {
+            unreachable!()
+        };
+        unknown.push(Vec::new());
+        for rejected in [
+            summary(&[]),
+            summary(&[0, 1]),
+            summary(&[2]),
+            unknown_result,
+        ] {
+            let unchanged = specialized_result(Arc::clone(&general), Arc::new(rejected));
+            assert!(Arc::ptr_eq(&unchanged, &general));
         }
     }
 }
