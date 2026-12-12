@@ -4743,6 +4743,50 @@ machine lower_code_layout_field(
     }
 }
 
+// Intrinsic equality on a fieldless sum observes only its discriminant.
+// An explicit move, a qualified type or a payload retains its usual ownership rules.
+machine observes_sum_tag(
+    prog: @|pops|::ProgramArena,
+    tokens: @|lex|::TokenStream,
+    dot: u64,
+    field: |lcor|::FieldPathResult
+) -> bool
+    terminates?
+{
+    let following: u16 = |lcor|::tok_kind(tokens, field.next_tok);
+    let preceding: u16 = match dot >= 2 {
+        true -> |lcor|::tok_kind(tokens, dot - 2),
+        _ -> 0
+    };
+    let equality: bool = following == |lex|::TOK_EQ2 || following == |lex|::TOK_NEQ || preceding == |lex|::TOK_EQ2 || preceding == |lex|::TOK_NEQ;
+    let declaration: u64 = match equality && field.ok && |psi|::is_data_type(field.type_id) && |psi|::type_domain_mask(prog, field.type_id) == 0
+            && |psi|::type_cleanup_decl(prog, field.type_id) == 0 {
+        true -> |psi|::data_decl_id(field.type_id),
+        _ -> 0
+    };
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, declaration) {
+        true -> {
+            let sum: |ptab|::Decl = prog.decls[declaration];
+            sum.copy_kind == |arena|::COPY_AFFINE && sum.member_count > 0 && sum.first_member < |arena|::MAX_VARIANTS && sum.member_count <= |arena|::MAX_VARIANTS - sum.first_member
+                && fieldless(prog, sum.first_member, sum.member_count)
+        },
+        _ -> false
+    }
+    machine fieldless(
+        prog: @|pops|::ProgramArena,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            slot < |arena|::MAX_VARIANTS && prog.variants[slot].field_count == 0 -> fieldless(prog, slot + 1, remaining - 1),
+            _ -> false
+        }
+    }
+}
+
 // Standalone field read/move `var.field` or `move var.field` -> OP_FIELD_READ / OP_DEREF_FIELD_READ / OP_MOVE / OP_DEREF_MOVE_FIELD / OP_SLICE_LEN.
 public machine lower_field_read(
     src: @[u8],
@@ -4988,7 +5032,12 @@ machine lower_field_read_mode(
             _ -> 0
         };
         let is_some_borrow: bool = fw_k >= |arena|::SOME_FW_BORROW && fw_k <= |arena|::SOME_FW_BORROW_WRITE;
-        let do_move: bool = (force_move || |lcor|::type_copy_kind(prog, fp.type_id) != |arena|::COPY_COPY) && !(is_some_borrow && !force_move);
+        let do_move: bool = force_move || (!is_some_borrow && |lcor|::type_copy_kind(prog, fp.type_id) != |arena|::COPY_COPY && !observes_sum_tag(
+            prog,
+            ts,
+            dot_i,
+            fp
+        ));
         let case_ok: bool = fp.ok && prove_projected_case(prog, rec_ty, fp, pid, is_deref, pos, ir);
         let cur_ic: u64 = ir.inst_count;
         // An atomic field has a receiver and an element type even though reading

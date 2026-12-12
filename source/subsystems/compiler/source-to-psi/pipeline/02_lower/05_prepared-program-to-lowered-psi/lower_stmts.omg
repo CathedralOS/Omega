@@ -2226,6 +2226,238 @@ machine lower_empty_array_field_init(
     }
 }
 
+machine lower_nonempty_array_field(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    cur_i: u64,
+    pid: u64,
+    member_slot: u64,
+    leaf_slot: u64,
+    byte_offset: u64,
+    f_pos: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    requires member_slot < |arena|::MAX_MEMBERS
+    terminates?
+{
+    let tid: u64 = prog.members[member_slot].type_id as u64;
+    let end_i: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
+        true -> fill_arr_lf(src, prog, mono, prov, ts, cur_i, pid, leaf_slot, byte_offset, tid, f_pos, base, ir),
+        _ -> 0
+    };
+    transition end_i > cur_i {
+        true ->
+            match |lcor|::tok_kind(ts, end_i) == |lex|::TOK_COMMA && end_i < |lex|::TOK_LAST {
+                true -> end_i + 1,
+                _ -> end_i
+            },
+        _ -> 0
+    }
+    machine fill_arr_lf(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        cur_i: u64,
+        pid: u64,
+        leaf_slot: u64,
+        byte_off: u64,
+        tid: u64,
+        f_pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        requires tid < |arena|::MAX_TYPES
+        terminates?
+    {
+        let te: |ptab|::TypeEntry = prog.types[tid];
+        let stride: u64 = match te.array_len > 0 {
+            true -> te.byte_size / te.array_len,
+            _ -> 0
+        };
+        let et_idx: u64 = te.elem_ty as u64;
+        let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES {
+            true -> |lcor|::resolve_type_entry_to_psi(prog, et_idx),
+            _ -> |psi|::TY_NONE
+        };
+        transition te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len < |psi|::MAX_INSTS && stride > 0
+                && stride <= 65536 && byte_off <= 4194304 {
+            true -> walk_alf(src, prog, mono, prov, ts, cur_i, 0, te.array_len, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
+            _ -> 0
+        }
+    }
+    machine walk_alf(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        cur_i: u64,
+        k: u64,
+        alen: u64,
+        stride: u64,
+        ety: u16,
+        pid: u64,
+        leaf_slot: u64,
+        byte_off: u64,
+        f_pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
+        terminates?
+    {
+        transition {
+            k == alen && cur_i < 4094 && |lcor|::tok_kind(ts, cur_i) == |lex|::TOK_RBRACKET -> (cur_i + 1),
+            k < alen && cur_i < 4094 -> step_alf(src, prog, mono, prov, ts, cur_i, k, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
+            _ -> 0
+        }
+    }
+    machine step_alf(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        cur_i: u64,
+        k: u64,
+        alen: u64,
+        stride: u64,
+        ety: u16,
+        pid: u64,
+        leaf_slot: u64,
+        byte_off: u64,
+        f_pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        requires k < alen, alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
+        terminates?
+    {
+        let er: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur_i, base, ety, ir);
+        let is_rep: bool = k == 0 && er.val_id > 0 && er.next_tok < 4092 && |lcor|::tok_kind(ts, er.next_tok) == |lex|::TOK_SEMI;
+        transition is_rep {
+            true -> rep_alf(src, prog, mono, ts, er.next_tok + 1, er.val_id, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
+            _ -> {
+                let iid: u64 = match er.val_id > 0 {
+                    true ->
+                        |psi|::push_inst(
+                            ir,
+                            |psi|::Inst {
+                                op: |psi|::OP_FIELD_WRITE,
+                                type_id: ety,
+                                dst: pid,
+                                arg0: er.val_id,
+                                arg1: leaf_slot,
+                                imm: byte_off + k * stride,
+                                src_tok: f_pos
+                            },
+                            f_pos
+                        ),
+                    _ -> 0
+                };
+                match iid > 0 && iid < 1024 && k + 1 < alen {
+                    true -> {
+                        ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ARR_FIELD_INIT;
+                    },
+                    _ -> {
+                    }
+                };
+                let ok_w: bool = iid > 0;
+                let has_c: bool = er.next_tok < 4094 && |lcor|::tok_kind(ts, er.next_tok) == |lex|::TOK_COMMA;
+                let nxt: u64 = match has_c {
+                    true -> er.next_tok + 1,
+                    _ -> er.next_tok
+                };
+                transition ok_w && nxt > cur_i {
+                    true -> walk_alf(src, prog, mono, prov, ts, nxt, k + 1, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
+                    _ -> 0
+                }
+            }
+        }
+    }
+    machine rep_alf(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
+        ts: @|lex|::TokenStream,
+        cnt_i: u64,
+        val_id: u64,
+        alen: u64,
+        stride: u64,
+        ety: u16,
+        pid: u64,
+        leaf_slot: u64,
+        byte_off: u64,
+        f_pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
+        terminates?
+    {
+        let cur_s: |mcor|::TypeSubst = mono.cur_subst;
+        let n_ev: |mcor|::ConstEvalRes = match cnt_i < 4093 {
+            true -> |mono|::eval_const_u64(src, prog, |lcor|::tok_abs_start(ts, cnt_i, base), |lcor|::tok_len(ts, cnt_i), @cur_s),
+            _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
+        };
+        let ok_hdr: bool = n_ev.ok && n_ev.val == alen && cnt_i < 4093 && |lcor|::tok_kind(ts, cnt_i + 1) == |lex|::TOK_RBRACKET;
+        transition ok_hdr && write_rep(val_id, 0, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, ir) {
+            true -> (cnt_i + 2),
+            _ -> 0
+        }
+        machine write_rep(
+            val_id: u64,
+            k: u64,
+            alen: u64,
+            stride: u64,
+            ety: u16,
+            pid: u64,
+            leaf_slot: u64,
+            byte_off: u64,
+            f_pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> bool
+            requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
+            terminates?
+        {
+            transition k < alen {
+                true -> {
+                    let iid: u64 = |psi|::push_inst(
+                        ir,
+                        |psi|::Inst {
+                            op: |psi|::OP_FIELD_WRITE,
+                            type_id: ety,
+                            dst: pid,
+                            arg0: val_id,
+                            arg1: leaf_slot,
+                            imm: byte_off + k * stride,
+                            src_tok: f_pos
+                        },
+                        f_pos
+                    );
+                    match iid > 0 && iid < 1024 && k + 1 < alen {
+                        true -> {
+                            ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ARR_FIELD_INIT;
+                        },
+                        _ -> {
+                        }
+                    };
+                    match iid > 0 {
+                        true -> write_rep(val_id, k + 1, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, ir),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+}
 // Standalone single-field initializer for a nested (inner) record `field: expr [, ]` -> next token (0 = fail).
 machine lower_nested_field_init(
     src: @[u8],
@@ -2249,8 +2481,25 @@ machine lower_nested_field_init(
     transition i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON && fi.found && fi.type_id != |psi|::TY_NONE
             && !|psi|::is_data_type(fi.type_id) && base_leaf <= 64 && fi.leaf_slot <= 64 && base_off <= 1000000 && fi.byte_off <= 1000000 {
         true ->
-            match is_empty_array_field_literal(ts, i + 2, fi.type_id) {
-                true -> lower_empty_array_field_init(prog, ts, i + 2, pid, fi.member_slot, base_leaf + fi.leaf_slot, base_off + fi.byte_off, f_pos, ir),
+            match {
+                is_empty_array_field_literal(ts, i + 2, fi.type_id) ->
+                    lower_empty_array_field_init(prog, ts, i + 2, pid, fi.member_slot, base_leaf + fi.leaf_slot, base_off + fi.byte_off, f_pos, ir),
+                fi.type_id == |psi|::TY_ARRAY && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS && i < 4092 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_LBRACKET ->
+                    lower_nonempty_array_field(
+                        src,
+                        prog,
+                        mono,
+                        prov,
+                        ts,
+                        i + 3,
+                        pid,
+                        fi.member_slot,
+                        base_leaf + fi.leaf_slot,
+                        base_off + fi.byte_off,
+                        f_pos,
+                        base,
+                        ir
+                    ),
                 _ -> eval_f(src, prog, mono, prov, ts, i + 2, pid, base_leaf + fi.leaf_slot, base_off + fi.byte_off, fi.type_id, f_pos, base, ir)
             },
         _ -> |lcor|::fail_zero_d(ir, 182, f_pos)
@@ -2578,239 +2827,9 @@ machine lower_one_field_init(
         transition {
             is_sub_arr && is_empty_array_field_literal(ts, expr_i, fi.type_id) ->
                 lower_empty_array_field_init(prog, ts, expr_i, pid, fi.member_slot, fi.leaf_slot, fi.byte_off, f_pos, ir),
-            is_sub_arr -> eval_arr_f(src, prog, mono, prov, ts, expr_i + 1, pid, fi, f_pos, base, ir),
+            is_sub_arr -> lower_nonempty_array_field(src, prog, mono, prov, ts, expr_i + 1, pid, fi.member_slot, fi.leaf_slot, fi.byte_off, f_pos, base, ir),
             is_sub_lit -> eval_nested(src, prog, mono, prov, ts, expr_i, pid, |psi|::data_decl_id(fi.type_id), fi.leaf_slot, fi.byte_off, base, ir),
             _ -> eval_f(src, prog, mono, prov, ts, expr_i, pid, fi.leaf_slot, fi.byte_off, fi.type_id, f_pos, base, ir)
-        }
-    }
-    machine eval_arr_f(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        mono: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable,
-        ts: @|lex|::TokenStream,
-        cur_i: u64,
-        pid: u64,
-        fi: |lcor|::FieldInfo,
-        f_pos: u64,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> u64
-        requires fi.member_slot < |arena|::MAX_MEMBERS
-        terminates?
-    {
-        let tid: u64 = prog.members[fi.member_slot].type_id as u64;
-        let end_i: u64 = match tid > 0 && tid < |arena|::MAX_TYPES {
-            true -> fill_arr_lf(src, prog, mono, prov, ts, cur_i, pid, fi.leaf_slot, fi.byte_off, tid, f_pos, base, ir),
-            _ -> 0
-        };
-        transition end_i > cur_i {
-            true ->
-                match |lcor|::tok_kind(ts, end_i) == |lex|::TOK_COMMA && end_i < |lex|::TOK_LAST {
-                    true -> end_i + 1,
-                    _ -> end_i
-                },
-            _ -> 0
-        }
-        machine fill_arr_lf(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            prov: @|ptab|::ProviderTable,
-            ts: @|lex|::TokenStream,
-            cur_i: u64,
-            pid: u64,
-            leaf_slot: u64,
-            byte_off: u64,
-            tid: u64,
-            f_pos: u64,
-            base: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> u64
-            requires tid < |arena|::MAX_TYPES
-            terminates?
-        {
-            let te: |ptab|::TypeEntry = prog.types[tid];
-            let stride: u64 = match te.array_len > 0 {
-                true -> te.byte_size / te.array_len,
-                _ -> 0
-            };
-            let et_idx: u64 = te.elem_ty as u64;
-            let ety: u16 = match et_idx > 0 && et_idx < |arena|::MAX_TYPES {
-                true -> |lcor|::resolve_type_entry_to_psi(prog, et_idx),
-                _ -> |psi|::TY_NONE
-            };
-            transition te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len < |psi|::MAX_INSTS && stride > 0
-                    && stride <= 65536 && byte_off <= 4194304 {
-                true -> walk_alf(src, prog, mono, prov, ts, cur_i, 0, te.array_len, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
-                _ -> 0
-            }
-        }
-        machine walk_alf(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            prov: @|ptab|::ProviderTable,
-            ts: @|lex|::TokenStream,
-            cur_i: u64,
-            k: u64,
-            alen: u64,
-            stride: u64,
-            ety: u16,
-            pid: u64,
-            leaf_slot: u64,
-            byte_off: u64,
-            f_pos: u64,
-            base: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> u64
-            requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
-            terminates?
-        {
-            transition {
-                k == alen && cur_i < 4094 && |lcor|::tok_kind(ts, cur_i) == |lex|::TOK_RBRACKET -> (cur_i + 1),
-                k < alen && cur_i < 4094 -> step_alf(src, prog, mono, prov, ts, cur_i, k, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
-                _ -> 0
-            }
-        }
-        machine step_alf(
-            src: @[u8],
-            prog: @mutable |pops|::ProgramArena,
-            mono: @mutable |mcor|::MonoTable,
-            prov: @|ptab|::ProviderTable,
-            ts: @|lex|::TokenStream,
-            cur_i: u64,
-            k: u64,
-            alen: u64,
-            stride: u64,
-            ety: u16,
-            pid: u64,
-            leaf_slot: u64,
-            byte_off: u64,
-            f_pos: u64,
-            base: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> u64
-            requires k < alen, alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
-            terminates?
-        {
-            let er: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur_i, base, ety, ir);
-            let is_rep: bool = k == 0 && er.val_id > 0 && er.next_tok < 4092 && |lcor|::tok_kind(ts, er.next_tok) == |lex|::TOK_SEMI;
-            transition is_rep {
-                true -> rep_alf(src, prog, mono, ts, er.next_tok + 1, er.val_id, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
-                _ -> {
-                    let iid: u64 = match er.val_id > 0 {
-                        true ->
-                            |psi|::push_inst(
-                                ir,
-                                |psi|::Inst {
-                                    op: |psi|::OP_FIELD_WRITE,
-                                    type_id: ety,
-                                    dst: pid,
-                                    arg0: er.val_id,
-                                    arg1: leaf_slot,
-                                    imm: byte_off + k * stride,
-                                    src_tok: f_pos
-                                },
-                                f_pos
-                            ),
-                        _ -> 0
-                    };
-                    match iid > 0 && iid < 1024 && k + 1 < alen {
-                        true -> {
-                            ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ARR_FIELD_INIT;
-                        },
-                        _ -> {
-                        }
-                    };
-                    let ok_w: bool = iid > 0;
-                    let has_c: bool = er.next_tok < 4094 && |lcor|::tok_kind(ts, er.next_tok) == |lex|::TOK_COMMA;
-                    let nxt: u64 = match has_c {
-                        true -> er.next_tok + 1,
-                        _ -> er.next_tok
-                    };
-                    transition ok_w && nxt > cur_i {
-                        true -> walk_alf(src, prog, mono, prov, ts, nxt, k + 1, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
-                        _ -> 0
-                    }
-                }
-            }
-        }
-        machine rep_alf(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            mono: @|mcor|::MonoTable,
-            ts: @|lex|::TokenStream,
-            cnt_i: u64,
-            val_id: u64,
-            alen: u64,
-            stride: u64,
-            ety: u16,
-            pid: u64,
-            leaf_slot: u64,
-            byte_off: u64,
-            f_pos: u64,
-            base: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> u64
-            requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
-            terminates?
-        {
-            let cur_s: |mcor|::TypeSubst = mono.cur_subst;
-            let n_ev: |mcor|::ConstEvalRes = match cnt_i < 4093 {
-                true -> |mono|::eval_const_u64(src, prog, |lcor|::tok_abs_start(ts, cnt_i, base), |lcor|::tok_len(ts, cnt_i), @cur_s),
-                _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
-            };
-            let ok_hdr: bool = n_ev.ok && n_ev.val == alen && cnt_i < 4093 && |lcor|::tok_kind(ts, cnt_i + 1) == |lex|::TOK_RBRACKET;
-            transition ok_hdr && write_rep(val_id, 0, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, ir) {
-                true -> (cnt_i + 2),
-                _ -> 0
-            }
-            machine write_rep(
-                val_id: u64,
-                k: u64,
-                alen: u64,
-                stride: u64,
-                ety: u16,
-                pid: u64,
-                leaf_slot: u64,
-                byte_off: u64,
-                f_pos: u64,
-                ir: @mutable |psi|::TerminalMachine
-            ) -> bool
-                requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
-                terminates?
-            {
-                transition k < alen {
-                    true -> {
-                        let iid: u64 = |psi|::push_inst(
-                            ir,
-                            |psi|::Inst {
-                                op: |psi|::OP_FIELD_WRITE,
-                                type_id: ety,
-                                dst: pid,
-                                arg0: val_id,
-                                arg1: leaf_slot,
-                                imm: byte_off + k * stride,
-                                src_tok: f_pos
-                            },
-                            f_pos
-                        );
-                        match iid > 0 && iid < 1024 && k + 1 < alen {
-                            true -> {
-                                ir.inst_flags[iid] = ir.inst_flags[iid] | |psi|::INST_ARR_FIELD_INIT;
-                            },
-                            _ -> {
-                            }
-                        };
-                        match iid > 0 {
-                            true -> write_rep(val_id, k + 1, alen, stride, ety, pid, leaf_slot, byte_off, f_pos, ir),
-                            _ -> false
-                        }
-                    },
-                    _ -> true
-                }
-            }
         }
     }
     machine eval_nested(
