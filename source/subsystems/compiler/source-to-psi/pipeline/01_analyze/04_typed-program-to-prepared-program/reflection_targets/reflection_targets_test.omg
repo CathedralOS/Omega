@@ -1,0 +1,126 @@
+use reflection_targets.omg as targets;
+
+public data Trap {}
+
+public trait Stage04ReflectionTargetsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine make_symbol(
+    arena_index: u32,
+    generation: u32
+) -> |targets|::SymbolKey {
+    |targets|::SymbolKey {
+        valid: true,
+        arena_index: arena_index,
+        generation: generation
+    }
+}
+
+public machine test_prepare_and_lookup_reflection_targets_handles_unsorted_ranges_and_generations()
+    satisfies Stage04ReflectionTargetsTests::run
+    crashes? Trap
+{
+    mutable entries: [|targets|::ReflectionTargetEntry; 4] = [
+        |targets|::ReflectionTargetEntry {
+            symbol: make_symbol(50u32, 2u32),
+            operation: |targets|::OPERATION_VISIT_ACTIVE_FIELDS_MUTABLE
+        },
+        |targets|::ReflectionTargetEntry {
+            symbol: make_symbol(10u32, 1u32),
+            operation: |targets|::OPERATION_INSPECT_RECORD_FIELDS
+        },
+        |targets|::ReflectionTargetEntry {
+            symbol: make_symbol(30u32, 3u32),
+            operation: |targets|::OPERATION_VISIT_RUNTIME_FIELDS_MUTABLE
+        },
+        |targets|::ReflectionTargetEntry {
+            symbol: make_symbol(30u32, 1u32),
+            operation: |targets|::OPERATION_VISIT_RUNTIME_FIELDS_SHARED
+        }
+    ];
+    let envelope: |targets|::ReflectionTargetEnvelope = |targets|::prepare_reflection_targets(@mutable entries[0u64..4u64], 4u64);
+    assert_true(envelope.entry_count == 4u64);
+    assert_true(envelope.min_arena_index == 10u32);
+    assert_true(envelope.max_arena_index == 50u32);
+
+    // Exact matches including multiple generations at the same arena index.
+    assert_true(|targets|::lookup_reflection_target(@entries[0u64..4u64], envelope, make_symbol(10u32, 1u32)) == |targets|::OPERATION_INSPECT_RECORD_FIELDS);
+    assert_true(|targets|::lookup_reflection_target(@entries[0u64..4u64], envelope, make_symbol(30u32, 1u32)) == |targets|::OPERATION_VISIT_RUNTIME_FIELDS_SHARED);
+    assert_true(|targets|::lookup_reflection_target(@entries[0u64..4u64], envelope, make_symbol(30u32, 3u32)) == |targets|::OPERATION_VISIT_RUNTIME_FIELDS_MUTABLE);
+    assert_true(|targets|::lookup_reflection_target(@entries[0u64..4u64], envelope, make_symbol(50u32, 2u32)) == |targets|::OPERATION_VISIT_ACTIVE_FIELDS_MUTABLE);
+
+    // Range rejects, generation mismatches, and invalid symbols return OPERATION_NONE.
+    assert_true(|targets|::lookup_reflection_target(@entries[0u64..4u64], envelope, make_symbol(9u32, 1u32)) == |targets|::OPERATION_NONE);
+    assert_true(|targets|::lookup_reflection_target(@entries[0u64..4u64], envelope, make_symbol(51u32, 1u32)) == |targets|::OPERATION_NONE);
+    assert_true(|targets|::lookup_reflection_target(@entries[0u64..4u64], envelope, make_symbol(30u32, 2u32)) == |targets|::OPERATION_NONE);
+    let invalid_symbol: |targets|::SymbolKey = |targets|::SymbolKey { valid: false, arena_index: 10u32, generation: 1u32 };
+    assert_true(|targets|::lookup_reflection_target(@entries[0u64..4u64], envelope, invalid_symbol) == |targets|::OPERATION_NONE);
+}
+
+public machine test_find_reflection_site_from_resumes_after_rewritten_prefix()
+    satisfies Stage04ReflectionTargetsTests::run
+    crashes? Trap
+{
+    mutable entries: [|targets|::ReflectionTargetEntry; 2] = [
+        |targets|::ReflectionTargetEntry {
+            symbol: make_symbol(12u32, 1u32),
+            operation: |targets|::OPERATION_INSPECT_RECORD_FIELDS
+        },
+        |targets|::ReflectionTargetEntry {
+            symbol: make_symbol(24u32, 1u32),
+            operation: |targets|::OPERATION_VISIT_ACTIVE_FIELDS_SHARED
+        }
+    ];
+    let envelope: |targets|::ReflectionTargetEnvelope = |targets|::prepare_reflection_targets(@mutable entries[0u64..2u64], 2u64);
+    let statements: [|targets|::StatementDescriptor; 5] = [
+        |targets|::StatementDescriptor {
+            kind: |targets|::STATEMENT_KIND_OTHER,
+            target_symbol: make_symbol(12u32, 1u32)
+        },
+        |targets|::StatementDescriptor {
+            kind: |targets|::STATEMENT_KIND_CALL,
+            target_symbol: make_symbol(99u32, 1u32)
+        },
+        |targets|::StatementDescriptor {
+            kind: |targets|::STATEMENT_KIND_CALL,
+            target_symbol: make_symbol(12u32, 1u32)
+        },
+        |targets|::StatementDescriptor {
+            kind: |targets|::STATEMENT_KIND_CALL,
+            target_symbol: make_symbol(5u32, 1u32)
+        },
+        |targets|::StatementDescriptor {
+            kind: |targets|::STATEMENT_KIND_CALL,
+            target_symbol: make_symbol(24u32, 1u32)
+        }
+    ];
+
+    let first_site: |targets|::ReflectionSiteResult = |targets|::find_reflection_site_from(@statements[0u64..5u64], 0u64, @entries[0u64..2u64], envelope);
+    assert_true(first_site.found);
+    assert_true(first_site.statement_index == 2u64);
+    assert_true(first_site.operation == |targets|::OPERATION_INSPECT_RECORD_FIELDS);
+
+    let second_site: |targets|::ReflectionSiteResult = |targets|::find_reflection_site_from(@statements[0u64..5u64], 3u64, @entries[0u64..2u64], envelope);
+    assert_true(second_site.found);
+    assert_true(second_site.statement_index == 4u64);
+    assert_true(second_site.operation == |targets|::OPERATION_VISIT_ACTIVE_FIELDS_SHARED);
+
+    let done_site: |targets|::ReflectionSiteResult = |targets|::find_reflection_site_from(@statements[0u64..5u64], 5u64, @entries[0u64..2u64], envelope);
+    assert_true(!done_site.found);
+}
