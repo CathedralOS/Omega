@@ -148,8 +148,18 @@ pub(crate) mod callable_signature {
                     } => lifetime_arguments.as_slice(),
                     _ => return None,
                 };
+                if tags.is_empty() {
+                    return None;
+                }
                 let retained = table.operand_lifetimes(reference);
-                let mut changed = false;
+                let any_changed = tags.iter().enumerate().any(|(slot, tag)| {
+                    let original = retained.get(slot).copied().unwrap_or_default();
+                    !original.declaration.is_valid()
+                        && signature.lifetime_parameters.iter().any(|own| own == tag)
+                });
+                if !any_changed {
+                    return None;
+                }
                 let regions = tags
                     .iter()
                     .enumerate()
@@ -161,7 +171,6 @@ pub(crate) mod callable_signature {
                                 .iter()
                                 .position(|own| own == tag)
                         {
-                            changed = true;
                             LifetimeParameterIdentity {
                                 declaration: signature.symbol,
                                 ordinal,
@@ -171,7 +180,7 @@ pub(crate) mod callable_signature {
                         }
                     })
                     .collect::<Vec<_>>();
-                changed.then_some((reference, regions))
+                Some((reference, regions))
             })
             .collect::<Vec<_>>();
         for (reference, regions) in bound {
@@ -253,13 +262,16 @@ pub(crate) mod lexical_context {
         enclosing_declarations(program, machine).flat_map(|owner| &owner.conformance_bounds)
     }
 
-    /// Attach the written group to this occurrence's existing application.
-    /// Its ordinary operands still select types, constants and machines.
-    pub(crate) fn pin_call_lifetimes(
+    fn pin_call_lifetimes_inner(
         source: Option<&resolved::SymbolResolvedTrees>,
         program: &mut typed::TypedTrees,
         owner: SymbolHandle,
-        call: typed::references::StaticArgumentCall<'_>,
+        target: SymbolHandle,
+        mut application: typed::static_applications::StaticMachineApplicationHandle,
+        fallback_call: Option<(
+            typed::name::Identifier,
+            Vec<typed::expression::StaticMachineArgument>,
+        )>,
         written: &[resolved::name::DiagnosticName],
     ) -> Result<typed::static_applications::StaticMachineApplicationHandle, Diagnostic> {
         use crate::lowerer::name::lower_name;
@@ -270,7 +282,6 @@ pub(crate) mod lexical_context {
                 .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument)
                 .with_source_span(written[0].source_span())
         };
-        let target = call.registration_operation(program);
         let source =
             source.ok_or_else(|| error("explicit call lifetimes need a declared target"))?;
         if !source.symbols.symbols().nodes().is_valid(target) {
@@ -282,33 +293,40 @@ pub(crate) mod lexical_context {
         } else {
             target
         };
-        let names: Vec<_> = if let Some(machine) = source.machine(declaration) {
-            machine.lifetime_parameters.iter().map(lower_name).collect()
+        let bindings: Vec<_> = if let Some(machine) = source.machine(declaration) {
+            if written.len() != machine.lifetime_parameters.len() {
+                return Err(error(
+                    "explicit lifetime argument count differs from the selected declaration",
+                ));
+            }
+            machine
+                .lifetime_parameters
+                .iter()
+                .zip(written)
+                .map(|(parameter, argument)| StaticMachineLifetimeBinding {
+                    parameter: lower_name(parameter),
+                    argument: lower_name(argument),
+                })
+                .collect()
         } else {
-            typed::type_identity::declaration_lifetime_parameters(program, declaration)
-                .ok_or_else(|| error("the selected call has no declared lifetime parameters"))?
-                .to_vec()
+            let names = typed::type_identity::declaration_lifetime_parameters(program, declaration)
+                .ok_or_else(|| error("the selected call has no declared lifetime parameters"))?;
+            if written.len() != names.len() {
+                return Err(error(
+                    "explicit lifetime argument count differs from the selected declaration",
+                ));
+            }
+            names
+                .iter()
+                .zip(written)
+                .map(|(parameter, argument)| StaticMachineLifetimeBinding {
+                    parameter: parameter.clone(),
+                    argument: lower_name(argument),
+                })
+                .collect()
         };
-        if written.len() != names.len() {
-            return Err(error(
-                "explicit lifetime argument count differs from the selected declaration",
-            ));
-        }
-        let bindings: Vec<_> = names
-            .into_iter()
-            .zip(written)
-            .map(|(parameter, argument)| StaticMachineLifetimeBinding {
-                parameter,
-                argument: lower_name(argument),
-            })
-            .collect();
-        let mut application = call.application();
         if !application.is_valid() {
-            let arguments = call.arguments(program).to_vec();
-            let name = match call {
-                typed::references::StaticArgumentCall::Expression(_, call) => call.target.clone(),
-                typed::references::StaticArgumentCall::Statement(call) => call.target.clone(),
-            };
+            let (name, arguments) = fallback_call.expect("unapplied call provides name and args");
             application = program
                 .expression_table
                 .retain_static_machine_application(target, name, &arguments);
@@ -324,6 +342,36 @@ pub(crate) mod lexical_context {
         Ok(application)
     }
 
+    /// Attach the written group to this occurrence's existing application.
+    /// Its ordinary operands still select types, constants and machines.
+    pub(crate) fn pin_call_lifetimes(
+        source: Option<&resolved::SymbolResolvedTrees>,
+        program: &mut typed::TypedTrees,
+        owner: SymbolHandle,
+        call: typed::references::StaticArgumentCall<'_>,
+        written: &[resolved::name::DiagnosticName],
+    ) -> Result<typed::static_applications::StaticMachineApplicationHandle, Diagnostic> {
+        let target = call.registration_operation(program);
+        let application = call.application();
+        let fallback_call = (!application.is_valid()).then(|| {
+            let arguments = call.arguments(program).to_vec();
+            let name = match call {
+                typed::references::StaticArgumentCall::Expression(_, call) => call.target.clone(),
+                typed::references::StaticArgumentCall::Statement(call) => call.target.clone(),
+            };
+            (name, arguments)
+        });
+        pin_call_lifetimes_inner(
+            source,
+            program,
+            owner,
+            target,
+            application,
+            fallback_call,
+            written,
+        )
+    }
+
     pub(crate) fn pin_expression_lifetimes(
         source: Option<&resolved::SymbolResolvedTrees>,
         program: &mut typed::TypedTrees,
@@ -331,18 +379,28 @@ pub(crate) mod lexical_context {
         expression: typed::expression::ExpressionHandle,
         written: &[resolved::name::DiagnosticName],
     ) -> Result<(), Diagnostic> {
-        let Some(call) = program.expression_table.call_node(expression).cloned() else {
-            return Err(
-                Diagnostic::error("explicit call lifetimes need a declared target")
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument)
-                    .with_source_span(written[0].source_span()),
-            );
+        let (target, application, fallback_call) = {
+            let Some(call) = program.expression_table.call_node(expression) else {
+                return Err(
+                    Diagnostic::error("explicit call lifetimes need a declared target")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument)
+                        .with_source_span(written[0].source_span()),
+                );
+            };
+            let static_call = typed::references::StaticArgumentCall::Expression(expression, call);
+            let target = static_call.registration_operation(program);
+            let application = static_call.application();
+            let fallback_call = (!application.is_valid())
+                .then(|| (call.target.clone(), static_call.arguments(program).to_vec()));
+            (target, application, fallback_call)
         };
-        let application = pin_call_lifetimes(
+        let application = pin_call_lifetimes_inner(
             source,
             program,
             owner,
-            typed::references::StaticArgumentCall::Expression(expression, &call),
+            target,
+            application,
+            fallback_call,
             written,
         )?;
         if let typed::expression::ExpressionNode::Call(call) =
@@ -398,26 +456,42 @@ pub(crate) mod lexical_context {
         if !enclosing.is_valid() || program.symbols.get(enclosing).kind != SymbolKind::Machine {
             return Vec::new();
         }
-        let machine = program.machine(owner);
-        machine.map_or_else(Vec::new, |machine| {
-            enclosing_parameters(program, machine)
-                .into_iter()
-                .map(|parameter| typed::expression::StaticMachineArgument {
+        let Some(machine) = program.machine(owner) else {
+            return Vec::new();
+        };
+        let mut owners = Vec::new();
+        let mut parent = machine.lexical_parent;
+        while parent.is_valid() {
+            let ancestor = program.machines.get(parent);
+            owners.push(ancestor);
+            parent = ancestor.lexical_parent;
+        }
+        if owners.is_empty() {
+            return Vec::new();
+        }
+        owners.reverse();
+        let mut captured = Vec::new();
+        for ancestor in &owners {
+            for parameter in program.machine_type_parameters(ancestor) {
+                captured.push(typed::expression::StaticMachineArgument {
                     symbol: parameter.symbol,
                     path: vec![crate::lowerer::name::lower_name(&parameter.name)]
                         .into_boxed_slice(),
                     ..Default::default()
-                })
-                .chain(enclosing_bounds(program, machine).map(|bound| {
-                    typed::expression::StaticMachineArgument {
-                        symbol: bound.binder,
-                        path: vec![crate::lowerer::name::lower_name(&bound.binder_name)]
-                            .into_boxed_slice(),
-                        ..Default::default()
-                    }
-                }))
-                .collect()
-        })
+                });
+            }
+        }
+        for ancestor in &owners {
+            for bound in &ancestor.conformance_bounds {
+                captured.push(typed::expression::StaticMachineArgument {
+                    symbol: bound.binder,
+                    path: vec![crate::lowerer::name::lower_name(&bound.binder_name)]
+                        .into_boxed_slice(),
+                    ..Default::default()
+                });
+            }
+        }
+        captured
     }
 }
 pub(crate) mod parameters {
@@ -466,9 +540,11 @@ pub(crate) mod type_parameters {
         lowerer: &mut Lowerer,
         parameters: arena::HandleSpan<resolved::data::TypeParameter>,
     ) -> Result<arena::HandleSpan<typed::data::TypeParameter>, Diagnostic> {
-        let parameters = lowerer
-            .source_trees
-            .data_type_parameters(parameters)
+        let source_parameters = lowerer.source_trees.data_type_parameters(parameters);
+        if source_parameters.is_empty() {
+            return Ok(arena::HandleSpan::empty());
+        }
+        let parameters = source_parameters
             .iter()
             .map(|parameter| lower_type_parameter(lowerer, parameter))
             .collect::<Result<Vec<_>, _>>()?;
