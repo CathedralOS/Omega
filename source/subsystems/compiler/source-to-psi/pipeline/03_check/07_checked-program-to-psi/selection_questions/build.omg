@@ -1,0 +1,8 @@
+use selection_questions_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage07_selection_questions" };
+    _ = builder.tests.group::<|test|::Stage07SelectionQuestionsTests::run>();
+}

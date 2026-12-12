@@ -1,0 +1,1073 @@
+// Stage 07 (`07_checked-program-to-psi`) selection questions indexing and physical-join helpers.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selection_publication/questions.rs`.
+
+public data RequirementSelectionRow [copy] {
+    caller_machine: u64;
+    required_contract: u64;
+    implementation_machine: u64;
+    selection_digest: u64;
+}
+
+public data CanonicalizeOutcome [copy] {
+    refusal_code: u64;
+    count: u64;
+}
+
+public data RequirementLookup [copy] {
+    found: bool;
+    selection_digest: u64;
+}
+
+public data BuildSiteKey [copy] {
+    owner_arena: u64;
+    owner_generation: u64;
+    expression_arena: u64;
+    expression_generation: u64;
+}
+
+public data BuildSiteRow [copy] {
+    key: BuildSiteKey;
+    machine: u64;
+    operation: u64;
+    boundary: u64;
+}
+
+public data BuildSiteLookup [copy] {
+    found: bool;
+    machine: u64;
+    operation: u64;
+    boundary: u64;
+}
+
+public data CallOriginRow [copy] {
+    machine: u64;
+    site_id: u64;
+    owner_symbol: u64;
+    source_node: u64;
+}
+
+public data UniqueCallOriginLookup [copy] {
+    status_code: u64;
+    owner_symbol: u64;
+    source_node: u64;
+}
+
+public data CleanupBindingRow [copy] {
+    carrier: u64;
+    author: u64;
+    question: u64;
+    target_machine: u64;
+}
+
+public data CleanupLookup [copy] {
+    status_code: u64;
+    author: u64;
+    question: u64;
+}
+
+public data SuccessorEdgeRow [copy] {
+    edge_id: u64;
+    target_block: u64;
+}
+
+public data ComponentHeadRow [copy] {
+    block_id: u64;
+    original_machine: u64;
+}
+
+public data FoldedTargetLookup [copy] {
+    found: bool;
+    head_block: u64;
+    original_machine: u64;
+}
+
+public machine requirement_key_equals(
+    left: RequirementSelectionRow,
+    right: RequirementSelectionRow
+) -> bool {
+    left.caller_machine == right.caller_machine && left.required_contract == right.required_contract && left.implementation_machine == right.implementation_machine
+}
+
+public machine requirement_key_less_than(
+    left: RequirementSelectionRow,
+    right: RequirementSelectionRow
+) -> bool {
+    match left.caller_machine < right.caller_machine {
+        true -> true,
+        false ->
+            match left.caller_machine > right.caller_machine {
+                true -> false,
+                false ->
+                    match left.required_contract < right.required_contract {
+                        true -> true,
+                        false ->
+                            match left.required_contract > right.required_contract {
+                                true -> false,
+                                false -> left.implementation_machine < right.implementation_machine
+                            }
+                    }
+            }
+    }
+}
+
+public machine build_site_key_equals(
+    left: BuildSiteKey,
+    right: BuildSiteKey
+) -> bool {
+    left.owner_arena == right.owner_arena && left.owner_generation == right.owner_generation && left.expression_arena == right.expression_arena
+        && left.expression_generation == right.expression_generation
+}
+
+public machine build_site_key_less_than(
+    left: BuildSiteKey,
+    right: BuildSiteKey
+) -> bool {
+    match left.owner_arena < right.owner_arena {
+        true -> true,
+        false ->
+            match left.owner_arena > right.owner_arena {
+                true -> false,
+                false ->
+                    match left.owner_generation < right.owner_generation {
+                        true -> true,
+                        false ->
+                            match left.owner_generation > right.owner_generation {
+                                true -> false,
+                                false ->
+                                    match left.expression_arena < right.expression_arena {
+                                        true -> true,
+                                        false ->
+                                            match left.expression_arena > right.expression_arena {
+                                                true -> false,
+                                                false -> left.expression_generation < right.expression_generation
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine call_site_less_than(
+    left_machine: u64,
+    left_site: u64,
+    right_machine: u64,
+    right_site: u64
+) -> bool {
+    match left_machine < right_machine {
+        true -> true,
+        false ->
+            match left_machine > right_machine {
+                true -> false,
+                false -> left_site < right_site
+            }
+    }
+}
+
+machine requirements_are_sorted_loop(
+    rows: @[RequirementSelectionRow],
+    row_count: u64,
+    current_index: u64
+) -> bool
+    requires row_count <= rows.length
+    requires current_index > 0u64
+    requires current_index <= row_count
+    terminates by row_count - current_index
+{
+    match current_index < row_count {
+        false -> true,
+        true ->
+            match requirement_key_less_than(rows[current_index], rows[current_index - 1u64]) {
+                true -> false,
+                false -> requirements_are_sorted_loop(rows, row_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_requirement_row_loop(
+    rows: @mutable [RequirementSelectionRow],
+    value: RequirementSelectionRow,
+    scan_index: u64
+)
+    requires scan_index < rows.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            rows[0u64] = value;
+        },
+        false -> {
+            let previous: RequirementSelectionRow = rows[scan_index - 1u64];
+            match requirement_key_less_than(value, previous) {
+                true -> {
+                    rows[scan_index] = previous;
+                    insert_requirement_row_loop(rows, value, scan_index - 1u64)
+                },
+                false -> {
+                    rows[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_requirements_loop(
+    rows: @mutable [RequirementSelectionRow],
+    row_count: u64,
+    current_index: u64
+)
+    requires row_count <= rows.length
+    requires current_index <= row_count
+    terminates by row_count - current_index
+{
+    match current_index < row_count {
+        false -> {
+        },
+        true -> {
+            let value: RequirementSelectionRow = rows[current_index];
+            insert_requirement_row_loop(rows, value, current_index);
+            sort_requirements_loop(rows, row_count, current_index + 1u64)
+        }
+    }
+}
+
+machine dedup_and_verify_requirements_loop(
+    rows: @mutable [RequirementSelectionRow],
+    row_count: u64,
+    read_index: u64,
+    write_count: u64
+) -> CanonicalizeOutcome
+    requires row_count <= rows.length
+    requires read_index <= row_count
+    requires write_count <= read_index
+    requires write_count > 0u64
+    ensures result.count <= row_count
+    terminates by row_count - read_index
+{
+    match read_index < row_count {
+        false -> CanonicalizeOutcome { refusal_code: 0u64, count: write_count },
+        true -> {
+            let candidate: RequirementSelectionRow = rows[read_index];
+            let previous: RequirementSelectionRow = rows[write_count - 1u64];
+            match requirement_key_equals(candidate, previous) {
+                true ->
+                    match candidate.selection_digest != previous.selection_digest {
+                        true -> CanonicalizeOutcome { refusal_code: 1u64, count: write_count },
+                        false -> dedup_and_verify_requirements_loop(rows, row_count, read_index + 1u64, write_count)
+                    },
+                false -> {
+                    rows[write_count] = candidate;
+                    dedup_and_verify_requirements_loop(rows, row_count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine canonicalize_requirement_selections(
+    rows: @mutable [RequirementSelectionRow],
+    row_count: u64
+) -> CanonicalizeOutcome
+    requires row_count <= rows.length
+    ensures result.count <= row_count
+{
+    match row_count <= 1u64 {
+        true -> CanonicalizeOutcome { refusal_code: 0u64, count: row_count },
+        false -> {
+            match requirements_are_sorted_loop(rows, row_count, 1u64) {
+                true -> {
+                },
+                false -> {
+                    sort_requirements_loop(rows, row_count, 1u64);
+                }
+            };
+            dedup_and_verify_requirements_loop(rows, row_count, 1u64, 1u64)
+        }
+    }
+}
+
+machine lookup_requirement_loop(
+    rows: @[RequirementSelectionRow],
+    low_index: u64,
+    remaining_span: u64,
+    target: RequirementSelectionRow
+) -> RequirementLookup
+    requires low_index <= rows.length
+    requires remaining_span <= rows.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> RequirementLookup { found: false, selection_digest: 0u64 },
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < rows.length - low_index {
+                false -> RequirementLookup { found: false, selection_digest: 0u64 },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: RequirementSelectionRow = rows[mid_index];
+                    match requirement_key_equals(row, target) {
+                        true -> RequirementLookup { found: true, selection_digest: row.selection_digest },
+                        false ->
+                            match requirement_key_less_than(row, target) {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= rows.length && right_span <= rows.length - next_low {
+                                        true -> lookup_requirement_loop(rows, next_low, right_span, target),
+                                        false -> RequirementLookup { found: false, selection_digest: 0u64 }
+                                    }
+                                },
+                                false -> lookup_requirement_loop(rows, low_index, half_span, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_requirement_selection(
+    rows: @[RequirementSelectionRow],
+    row_count: u64,
+    caller_machine: u64,
+    required_contract: u64,
+    implementation_machine: u64
+) -> RequirementLookup
+    requires row_count <= rows.length
+{
+    let target: RequirementSelectionRow = RequirementSelectionRow {
+        caller_machine: caller_machine,
+        required_contract: required_contract,
+        implementation_machine: implementation_machine,
+        selection_digest: 0u64
+    };
+    lookup_requirement_loop(rows, 0u64, row_count, target)
+}
+
+machine build_sites_are_sorted_loop(
+    sites: @[BuildSiteRow],
+    site_count: u64,
+    current_index: u64
+) -> bool
+    requires site_count <= sites.length
+    requires current_index > 0u64
+    requires current_index <= site_count
+    terminates by site_count - current_index
+{
+    match current_index < site_count {
+        false -> true,
+        true ->
+            match build_site_key_less_than(sites[current_index].key, sites[current_index - 1u64].key) {
+                true -> false,
+                false -> build_sites_are_sorted_loop(sites, site_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_build_site_loop(
+    sites: @mutable [BuildSiteRow],
+    value: BuildSiteRow,
+    scan_index: u64
+)
+    requires scan_index < sites.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            sites[0u64] = value;
+        },
+        false -> {
+            let previous: BuildSiteRow = sites[scan_index - 1u64];
+            match build_site_key_less_than(value.key, previous.key) {
+                true -> {
+                    sites[scan_index] = previous;
+                    insert_build_site_loop(sites, value, scan_index - 1u64)
+                },
+                false -> {
+                    sites[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_build_sites_loop(
+    sites: @mutable [BuildSiteRow],
+    site_count: u64,
+    current_index: u64
+)
+    requires site_count <= sites.length
+    requires current_index <= site_count
+    terminates by site_count - current_index
+{
+    match current_index < site_count {
+        false -> {
+        },
+        true -> {
+            let value: BuildSiteRow = sites[current_index];
+            insert_build_site_loop(sites, value, current_index);
+            sort_build_sites_loop(sites, site_count, current_index + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_build_site_loop(
+    sites: @[BuildSiteRow],
+    site_count: u64,
+    current_index: u64
+) -> bool
+    requires site_count <= sites.length
+    requires current_index > 0u64
+    requires current_index <= site_count
+    terminates by site_count - current_index
+{
+    match current_index < site_count {
+        false -> false,
+        true ->
+            match build_site_key_equals(sites[current_index].key, sites[current_index - 1u64].key) {
+                true -> true,
+                false -> has_duplicate_build_site_loop(sites, site_count, current_index + 1u64)
+            }
+    }
+}
+
+public machine finalize_build_sites(
+    sites: @mutable [BuildSiteRow],
+    site_count: u64
+) -> u64
+    requires site_count <= sites.length
+{
+    match site_count <= 1u64 {
+        true -> 0u64,
+        false -> {
+            match build_sites_are_sorted_loop(sites, site_count, 1u64) {
+                true -> {
+                },
+                false -> {
+                    sort_build_sites_loop(sites, site_count, 1u64);
+                }
+            };
+            match has_duplicate_build_site_loop(sites, site_count, 1u64) {
+                true -> 1u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine lookup_build_site_loop(
+    sites: @[BuildSiteRow],
+    low_index: u64,
+    remaining_span: u64,
+    target_key: BuildSiteKey
+) -> BuildSiteLookup
+    requires low_index <= sites.length
+    requires remaining_span <= sites.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> BuildSiteLookup { found: false, machine: 0u64, operation: 0u64, boundary: 0u64 },
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < sites.length - low_index {
+                false -> BuildSiteLookup { found: false, machine: 0u64, operation: 0u64, boundary: 0u64 },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: BuildSiteRow = sites[mid_index];
+                    match build_site_key_equals(row.key, target_key) {
+                        true -> BuildSiteLookup {
+                                found: true,
+                                machine: row.machine,
+                                operation: row.operation,
+                                boundary: row.boundary
+                            },
+                        false ->
+                            match build_site_key_less_than(row.key, target_key) {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= sites.length && right_span <= sites.length - next_low {
+                                        true -> lookup_build_site_loop(sites, next_low, right_span, target_key),
+                                        false -> BuildSiteLookup { found: false, machine: 0u64, operation: 0u64, boundary: 0u64 }
+                                    }
+                                },
+                                false -> lookup_build_site_loop(sites, low_index, half_span, target_key)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_build_site(
+    sites: @[BuildSiteRow],
+    site_count: u64,
+    target_key: BuildSiteKey
+) -> BuildSiteLookup
+    requires site_count <= sites.length
+{
+    lookup_build_site_loop(sites, 0u64, site_count, target_key)
+}
+
+machine call_origins_are_sorted_loop(
+    origins: @[CallOriginRow],
+    origin_count: u64,
+    current_index: u64
+) -> bool
+    requires origin_count <= origins.length
+    requires current_index > 0u64
+    requires current_index <= origin_count
+    terminates by origin_count - current_index
+{
+    match current_index < origin_count {
+        false -> true,
+        true -> {
+            let current: CallOriginRow = origins[current_index];
+            let previous: CallOriginRow = origins[current_index - 1u64];
+            match call_site_less_than(current.machine, current.site_id, previous.machine, previous.site_id) {
+                true -> false,
+                false -> call_origins_are_sorted_loop(origins, origin_count, current_index + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_call_origin_loop(
+    origins: @mutable [CallOriginRow],
+    value: CallOriginRow,
+    scan_index: u64
+)
+    requires scan_index < origins.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            origins[0u64] = value;
+        },
+        false -> {
+            let previous: CallOriginRow = origins[scan_index - 1u64];
+            match call_site_less_than(value.machine, value.site_id, previous.machine, previous.site_id) {
+                true -> {
+                    origins[scan_index] = previous;
+                    insert_call_origin_loop(origins, value, scan_index - 1u64)
+                },
+                false -> {
+                    origins[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_call_origins_loop(
+    origins: @mutable [CallOriginRow],
+    origin_count: u64,
+    current_index: u64
+)
+    requires origin_count <= origins.length
+    requires current_index <= origin_count
+    terminates by origin_count - current_index
+{
+    match current_index < origin_count {
+        false -> {
+        },
+        true -> {
+            let value: CallOriginRow = origins[current_index];
+            insert_call_origin_loop(origins, value, current_index);
+            sort_call_origins_loop(origins, origin_count, current_index + 1u64)
+        }
+    }
+}
+
+public machine sort_call_origins_guarded(
+    origins: @mutable [CallOriginRow],
+    origin_count: u64
+) -> bool
+    requires origin_count <= origins.length
+{
+    match origin_count <= 1u64 {
+        true -> false,
+        false ->
+            match call_origins_are_sorted_loop(origins, origin_count, 1u64) {
+                true -> false,
+                false -> {
+                    sort_call_origins_loop(origins, origin_count, 1u64);
+                    true
+                }
+            }
+    }
+}
+
+machine call_origin_partition_point_loop(
+    origins: @[CallOriginRow],
+    low_index: u64,
+    remaining_span: u64,
+    machine_id: u64,
+    site_id: u64
+) -> u64
+    requires low_index <= origins.length
+    requires remaining_span <= origins.length - low_index
+    ensures result <= origins.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < origins.length - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: CallOriginRow = origins[mid_index];
+                    match call_site_less_than(row.machine, row.site_id, machine_id, site_id) {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let right_span: u64 = remaining_minus_one - half_span;
+                            match next_low <= origins.length && right_span <= origins.length - next_low {
+                                true -> call_origin_partition_point_loop(origins, next_low, right_span, machine_id, site_id),
+                                false -> low_index
+                            }
+                        },
+                        false -> call_origin_partition_point_loop(origins, low_index, half_span, machine_id, site_id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_unique_call_origin(
+    sorted_origins: @[CallOriginRow],
+    origin_count: u64,
+    machine_id: u64,
+    site_id: u64
+) -> UniqueCallOriginLookup
+    requires origin_count <= sorted_origins.length
+{
+    let start_index: u64 = call_origin_partition_point_loop(sorted_origins, 0u64, origin_count, machine_id, site_id);
+    match start_index < origin_count {
+        false -> UniqueCallOriginLookup { status_code: 1u64, owner_symbol: 0u64, source_node: 0u64 },
+        true -> {
+            let matched: CallOriginRow = sorted_origins[start_index];
+            match matched.machine == machine_id && matched.site_id == site_id {
+                false -> UniqueCallOriginLookup { status_code: 1u64, owner_symbol: 0u64, source_node: 0u64 },
+                true -> {
+                    let next_index: u64 = start_index + 1u64;
+                    let is_competing: bool = match next_index < origin_count {
+                        false -> false,
+                        true -> sorted_origins[next_index].machine == machine_id && sorted_origins[next_index].site_id == site_id
+                    };
+                    match is_competing {
+                        true -> UniqueCallOriginLookup { status_code: 2u64, owner_symbol: 0u64, source_node: 0u64 },
+                        false -> UniqueCallOriginLookup {
+                                status_code: 0u64,
+                                owner_symbol: matched.owner_symbol,
+                                source_node: matched.source_node
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cleanup_bindings_are_sorted_loop(
+    bindings: @[CleanupBindingRow],
+    binding_count: u64,
+    current_index: u64
+) -> bool
+    requires binding_count <= bindings.length
+    requires current_index > 0u64
+    requires current_index <= binding_count
+    terminates by binding_count - current_index
+{
+    match current_index < binding_count {
+        false -> true,
+        true ->
+            match bindings[current_index].carrier < bindings[current_index - 1u64].carrier {
+                true -> false,
+                false -> cleanup_bindings_are_sorted_loop(bindings, binding_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_cleanup_binding_loop(
+    bindings: @mutable [CleanupBindingRow],
+    value: CleanupBindingRow,
+    scan_index: u64
+)
+    requires scan_index < bindings.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            bindings[0u64] = value;
+        },
+        false -> {
+            let previous: CleanupBindingRow = bindings[scan_index - 1u64];
+            match value.carrier < previous.carrier {
+                true -> {
+                    bindings[scan_index] = previous;
+                    insert_cleanup_binding_loop(bindings, value, scan_index - 1u64)
+                },
+                false -> {
+                    bindings[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_cleanup_bindings_loop(
+    bindings: @mutable [CleanupBindingRow],
+    binding_count: u64,
+    current_index: u64
+)
+    requires binding_count <= bindings.length
+    requires current_index <= binding_count
+    terminates by binding_count - current_index
+{
+    match current_index < binding_count {
+        false -> {
+        },
+        true -> {
+            let value: CleanupBindingRow = bindings[current_index];
+            insert_cleanup_binding_loop(bindings, value, current_index);
+            sort_cleanup_bindings_loop(bindings, binding_count, current_index + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_cleanup_carrier_loop(
+    bindings: @[CleanupBindingRow],
+    binding_count: u64,
+    current_index: u64
+) -> bool
+    requires binding_count <= bindings.length
+    requires current_index > 0u64
+    requires current_index <= binding_count
+    terminates by binding_count - current_index
+{
+    match current_index < binding_count {
+        false -> false,
+        true ->
+            match bindings[current_index].carrier == bindings[current_index - 1u64].carrier {
+                true -> true,
+                false -> has_duplicate_cleanup_carrier_loop(bindings, binding_count, current_index + 1u64)
+            }
+    }
+}
+
+public machine finalize_cleanup_bindings(
+    bindings: @mutable [CleanupBindingRow],
+    binding_count: u64
+) -> u64
+    requires binding_count <= bindings.length
+{
+    match binding_count <= 1u64 {
+        true -> 0u64,
+        false -> {
+            match cleanup_bindings_are_sorted_loop(bindings, binding_count, 1u64) {
+                true -> {
+                },
+                false -> {
+                    sort_cleanup_bindings_loop(bindings, binding_count, 1u64);
+                }
+            };
+            match has_duplicate_cleanup_carrier_loop(bindings, binding_count, 1u64) {
+                true -> 1u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine lookup_cleanup_binding_loop(
+    bindings: @[CleanupBindingRow],
+    low_index: u64,
+    remaining_span: u64,
+    carrier: u64,
+    expected_target: u64
+) -> CleanupLookup
+    requires low_index <= bindings.length
+    requires remaining_span <= bindings.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> CleanupLookup { status_code: 1u64, author: 0u64, question: 0u64 },
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < bindings.length - low_index {
+                false -> CleanupLookup { status_code: 1u64, author: 0u64, question: 0u64 },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: CleanupBindingRow = bindings[mid_index];
+                    match row.carrier == carrier {
+                        true ->
+                            match row.target_machine == expected_target {
+                                true -> CleanupLookup {
+                                        status_code: 0u64,
+                                        author: row.author,
+                                        question: row.question
+                                    },
+                                false -> CleanupLookup { status_code: 2u64, author: 0u64, question: 0u64 }
+                            },
+                        false ->
+                            match row.carrier < carrier {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= bindings.length && right_span <= bindings.length - next_low {
+                                        true -> lookup_cleanup_binding_loop(bindings, next_low, right_span, carrier, expected_target),
+                                        false -> CleanupLookup { status_code: 1u64, author: 0u64, question: 0u64 }
+                                    }
+                                },
+                                false -> lookup_cleanup_binding_loop(bindings, low_index, half_span, carrier, expected_target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_cleanup_binding(
+    bindings: @[CleanupBindingRow],
+    binding_count: u64,
+    carrier: u64,
+    expected_target: u64
+) -> CleanupLookup
+    requires binding_count <= bindings.length
+{
+    lookup_cleanup_binding_loop(bindings, 0u64, binding_count, carrier, expected_target)
+}
+
+machine component_heads_strictly_sorted_loop(
+    heads: @[ComponentHeadRow],
+    head_count: u64,
+    current_index: u64
+) -> bool
+    requires head_count <= heads.length
+    requires current_index > 0u64
+    requires current_index <= head_count
+    terminates by head_count - current_index
+{
+    match current_index < head_count {
+        false -> true,
+        true ->
+            match heads[current_index - 1u64].block_id >= heads[current_index].block_id {
+                true -> false,
+                false -> component_heads_strictly_sorted_loop(heads, head_count, current_index + 1u64)
+            }
+    }
+}
+
+public machine validate_component_heads_strict_order(
+    heads: @[ComponentHeadRow],
+    head_count: u64
+) -> bool
+    requires head_count <= heads.length
+{
+    match head_count <= 1u64 {
+        true -> true,
+        false -> component_heads_strictly_sorted_loop(heads, head_count, 1u64)
+    }
+}
+
+machine successor_edges_are_sorted_loop(
+    edges: @[SuccessorEdgeRow],
+    edge_count: u64,
+    current_index: u64
+) -> bool
+    requires edge_count <= edges.length
+    requires current_index > 0u64
+    requires current_index <= edge_count
+    terminates by edge_count - current_index
+{
+    match current_index < edge_count {
+        false -> true,
+        true ->
+            match edges[current_index].edge_id < edges[current_index - 1u64].edge_id {
+                true -> false,
+                false -> successor_edges_are_sorted_loop(edges, edge_count, current_index + 1u64)
+            }
+    }
+}
+
+machine insert_successor_edge_loop(
+    edges: @mutable [SuccessorEdgeRow],
+    value: SuccessorEdgeRow,
+    scan_index: u64
+)
+    requires scan_index < edges.length
+    terminates by scan_index
+{
+    match scan_index == 0u64 {
+        true -> {
+            edges[0u64] = value;
+        },
+        false -> {
+            let previous: SuccessorEdgeRow = edges[scan_index - 1u64];
+            match value.edge_id < previous.edge_id {
+                true -> {
+                    edges[scan_index] = previous;
+                    insert_successor_edge_loop(edges, value, scan_index - 1u64)
+                },
+                false -> {
+                    edges[scan_index] = value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_successor_edges_loop(
+    edges: @mutable [SuccessorEdgeRow],
+    edge_count: u64,
+    current_index: u64
+)
+    requires edge_count <= edges.length
+    requires current_index <= edge_count
+    terminates by edge_count - current_index
+{
+    match current_index < edge_count {
+        false -> {
+        },
+        true -> {
+            let value: SuccessorEdgeRow = edges[current_index];
+            insert_successor_edge_loop(edges, value, current_index);
+            sort_successor_edges_loop(edges, edge_count, current_index + 1u64)
+        }
+    }
+}
+
+public machine sort_successor_edges_guarded(
+    edges: @mutable [SuccessorEdgeRow],
+    edge_count: u64
+) -> bool
+    requires edge_count <= edges.length
+{
+    match edge_count <= 1u64 {
+        true -> false,
+        false ->
+            match successor_edges_are_sorted_loop(edges, edge_count, 1u64) {
+                true -> false,
+                false -> {
+                    sort_successor_edges_loop(edges, edge_count, 1u64);
+                    true
+                }
+            }
+    }
+}
+
+machine lookup_successor_block_loop(
+    edges: @[SuccessorEdgeRow],
+    low_index: u64,
+    remaining_span: u64,
+    edge_id: u64
+) -> u64
+    requires low_index <= edges.length
+    requires remaining_span <= edges.length - low_index
+    ensures result <= edges.length
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> edges.length,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < edges.length - low_index {
+                false -> edges.length,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: SuccessorEdgeRow = edges[mid_index];
+                    match row.edge_id == edge_id {
+                        true -> mid_index,
+                        false ->
+                            match row.edge_id < edge_id {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= edges.length && right_span <= edges.length - next_low {
+                                        true -> lookup_successor_block_loop(edges, next_low, right_span, edge_id),
+                                        false -> edges.length
+                                    }
+                                },
+                                false -> lookup_successor_block_loop(edges, low_index, half_span, edge_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_component_head_loop(
+    heads: @[ComponentHeadRow],
+    low_index: u64,
+    remaining_span: u64,
+    block_id: u64
+) -> FoldedTargetLookup
+    requires low_index <= heads.length
+    requires remaining_span <= heads.length - low_index
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> FoldedTargetLookup { found: false, head_block: 0u64, original_machine: 0u64 },
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < heads.length - low_index {
+                false -> FoldedTargetLookup { found: false, head_block: 0u64, original_machine: 0u64 },
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let row: ComponentHeadRow = heads[mid_index];
+                    match row.block_id == block_id {
+                        true -> FoldedTargetLookup {
+                                found: true,
+                                head_block: row.block_id,
+                                original_machine: row.original_machine
+                            },
+                        false ->
+                            match row.block_id < block_id {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let right_span: u64 = remaining_minus_one - half_span;
+                                    match next_low <= heads.length && right_span <= heads.length - next_low {
+                                        true -> lookup_component_head_loop(heads, next_low, right_span, block_id),
+                                        false -> FoldedTargetLookup { found: false, head_block: 0u64, original_machine: 0u64 }
+                                    }
+                                },
+                                false -> lookup_component_head_loop(heads, low_index, half_span, block_id)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_folded_call_target(
+    sorted_edges: @[SuccessorEdgeRow],
+    edge_count: u64,
+    sorted_heads: @[ComponentHeadRow],
+    head_count: u64,
+    edge_id: u64
+) -> FoldedTargetLookup
+    requires edge_count <= sorted_edges.length
+    requires head_count <= sorted_heads.length
+{
+    let edge_index: u64 = lookup_successor_block_loop(sorted_edges, 0u64, edge_count, edge_id);
+    match edge_index < edge_count {
+        false -> FoldedTargetLookup { found: false, head_block: 0u64, original_machine: 0u64 },
+        true -> {
+            let head_block: u64 = sorted_edges[edge_index].target_block;
+            lookup_component_head_loop(sorted_heads, 0u64, head_count, head_block)
+        }
+    }
+}
