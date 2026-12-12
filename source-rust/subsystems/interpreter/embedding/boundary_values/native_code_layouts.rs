@@ -92,12 +92,19 @@ impl TerminalNativeCodeLayoutEnvironment {
         if machine == first.machine {
             return Some(first);
         }
-        let last = self.layouts.last()?;
+        let last_index = self.layouts.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let last = &self.layouts[last_index];
         if machine > last.machine {
             return None;
         }
         if machine == last.machine {
             return Some(last);
+        }
+        if last_index <= 1 {
+            return None;
         }
         if let Ok(dense_index) = usize::try_from(machine.get() - 1)
             && let Some(candidate) = self.layouts.get(dense_index)
@@ -105,10 +112,10 @@ impl TerminalNativeCodeLayoutEnvironment {
         {
             return Some(candidate);
         }
-        self.layouts
+        self.layouts[1..last_index]
             .binary_search_by_key(&machine, |layout| layout.machine)
             .ok()
-            .map(|position| &self.layouts[position])
+            .map(|offset| &self.layouts[offset + 1])
     }
 }
 

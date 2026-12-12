@@ -142,30 +142,57 @@ machine lookup_sorted_declaration_entry(
                                                 entry_index: last_idx,
                                                 payload_revision: last.payload_revision
                                             },
-                                        false -> {
-                                            transition target_id > 0u64 {
-                                                true -> {
-                                                    let slot: u64 = target_id - 1u64;
-                                                    transition slot < count {
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> missing,
+                                                false -> {
+                                                    transition target_id > 0u64 {
                                                         true -> {
-                                                            let cand: DeclarationEntry = sorted_entries[slot];
-                                                            transition cand.declaration_id == target_id {
-                                                                true ->
-                                                                    DeclarationLookupResult {
-                                                                        source_kind: source_kind,
-                                                                        entry_index: slot,
-                                                                        payload_revision: cand.payload_revision
-                                                                    },
+                                                            let slot: u64 = target_id - 1u64;
+                                                            transition slot < last_idx {
+                                                                true -> {
+                                                                    let cand: DeclarationEntry = sorted_entries[slot];
+                                                                    transition cand.declaration_id == target_id {
+                                                                        true ->
+                                                                            DeclarationLookupResult {
+                                                                                source_kind: source_kind,
+                                                                                entry_index: slot,
+                                                                                payload_revision: cand.payload_revision
+                                                                            },
+                                                                        false ->
+                                                                            binary_search_declaration_loop(
+                                                                                sorted_entries,
+                                                                                last_idx,
+                                                                                target_id,
+                                                                                1u64,
+                                                                                last_idx - 1u64,
+                                                                                source_kind
+                                                                            )
+                                                                    }
+                                                                },
                                                                 false ->
-                                                                    binary_search_declaration_loop(sorted_entries, count, target_id, 0u64, count, source_kind)
+                                                                    binary_search_declaration_loop(
+                                                                        sorted_entries,
+                                                                        last_idx,
+                                                                        target_id,
+                                                                        1u64,
+                                                                        last_idx - 1u64,
+                                                                        source_kind
+                                                                    )
                                                             }
                                                         },
-                                                        false -> binary_search_declaration_loop(sorted_entries, count, target_id, 0u64, count, source_kind)
+                                                        false ->
+                                                            binary_search_declaration_loop(
+                                                                sorted_entries,
+                                                                last_idx,
+                                                                target_id,
+                                                                1u64,
+                                                                last_idx - 1u64,
+                                                                source_kind
+                                                            )
                                                     }
-                                                },
-                                                false -> binary_search_declaration_loop(sorted_entries, count, target_id, 0u64, count, source_kind)
+                                                }
                                             }
-                                        }
                                     }
                                 }
                             }
