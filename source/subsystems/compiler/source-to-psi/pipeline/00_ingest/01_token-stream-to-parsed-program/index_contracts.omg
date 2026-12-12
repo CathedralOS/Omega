@@ -259,6 +259,17 @@ public machine type_spans_match_subst_ex(
         }
     }
 
+    machine span_rem(
+        a: u64,
+        ae: u64,
+        b: u64,
+        be: u64
+    ) -> u64
+        requires a <= ae, ae <= 1000000000, b <= be, be <= 1000000000
+    {
+        (ae - a) + (be - b)
+    }
+
     machine cmp_core(
         src: @[u8],
         prog: @|pops|::ProgramArena,
@@ -279,7 +290,7 @@ public machine type_spans_match_subst_ex(
         transition {
             |icor|::spans_eq(src, rs, rl, is, il) -> true,
             re <= 1000000000 && ie <= 1000000000 ->
-                walk_subst(src, prog, rs, re, is, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, (re - rs) + (ie - is)),
+                walk_subst(src, prog, rs, re, is, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, span_rem(rs, re, is, ie)),
             _ -> false
         }
     }
@@ -291,16 +302,16 @@ public machine type_spans_match_subst_ex(
         ae: u64,
         b0: u64,
         be: u64,
-        fuel: u64
+        cur_rem: u64
     ) -> u64
-        requires a0 <= ae, ae <= src.length, b0 <= be, be <= src.length
-        terminates by fuel
+        requires a0 <= ae, ae <= src.length, ae <= 1000000000, b0 <= be, be <= src.length, be <= 1000000000
+        terminates by cur_rem
     {
         let a: u64 = skip_ws_fwd(src, a0, ae);
         let b: u64 = skip_ws_fwd(src, b0, be);
         transition {
             a >= ae -> b,
-            b >= be || fuel == 0 -> 0,
+            b >= be -> 0,
             _ -> {
                 let ab: u8 = src[a];
                 let bb: u8 = src[b];
@@ -331,14 +342,55 @@ public machine type_spans_match_subst_ex(
                     _ -> b
                 };
                 match {
-                    a_mq > a && a_mq <= ae -> match_norm_prefix(src, a_mq, ae, b, be, fuel - 1),
-                    b_mq > b && b_mq <= be -> match_norm_prefix(src, a, ae, b_mq, be, fuel - 1),
-                    a_c2 && !b_c2 && ae >= 2 && a_id_e <= ae - 2 -> match_norm_prefix(src, a_id_e + 2, ae, b, be, fuel - 1),
-                    b_c2 && !a_c2 && be >= 2 && b_id_e <= be - 2 -> match_norm_prefix(src, a, ae, b_id_e + 2, be, fuel - 1),
-                    ab == 39 && bb == 39 && a_lt_e > a && b_lt_e > b && a_lt_e <= ae && b_lt_e <= be -> match_norm_prefix(src, a_lt_e, ae, b_lt_e, be, fuel - 1),
-                    is_id_byte(ab) && is_id_byte(bb) && a_id_e > a && a_id_e <= ae && b_id_e > b && b_id_e <= be && (a_id_e - a) == (b_id_e - b) && |icor|::spans_eq(src, a, a_id_e - a, b, b_id_e - b) ->
-                        match_norm_prefix(src, a_id_e, ae, b_id_e, be, fuel - 1),
-                    !is_id_byte(ab) && ab == bb -> match_norm_prefix(src, a + 1, ae, b + 1, be, fuel - 1),
+                    a_mq > a && a_mq <= ae -> {
+                        let nr: u64 = span_rem(a_mq, ae, b, be);
+                        match nr < cur_rem {
+                            true -> match_norm_prefix(src, a_mq, ae, b, be, nr),
+                            _ -> 0
+                        }
+                    },
+                    b_mq > b && b_mq <= be -> {
+                        let nr: u64 = span_rem(a, ae, b_mq, be);
+                        match nr < cur_rem {
+                            true -> match_norm_prefix(src, a, ae, b_mq, be, nr),
+                            _ -> 0
+                        }
+                    },
+                    a_c2 && !b_c2 && ae >= 2 && a_id_e <= ae - 2 -> {
+                        let nr: u64 = span_rem(a_id_e + 2, ae, b, be);
+                        match nr < cur_rem {
+                            true -> match_norm_prefix(src, a_id_e + 2, ae, b, be, nr),
+                            _ -> 0
+                        }
+                    },
+                    b_c2 && !a_c2 && be >= 2 && b_id_e <= be - 2 -> {
+                        let nr: u64 = span_rem(a, ae, b_id_e + 2, be);
+                        match nr < cur_rem {
+                            true -> match_norm_prefix(src, a, ae, b_id_e + 2, be, nr),
+                            _ -> 0
+                        }
+                    },
+                    ab == 39 && bb == 39 && a_lt_e > a && b_lt_e > b && a_lt_e <= ae && b_lt_e <= be -> {
+                        let nr: u64 = span_rem(a_lt_e, ae, b_lt_e, be);
+                        match nr < cur_rem {
+                            true -> match_norm_prefix(src, a_lt_e, ae, b_lt_e, be, nr),
+                            _ -> 0
+                        }
+                    },
+                    is_id_byte(ab) && is_id_byte(bb) && a_id_e > a && a_id_e <= ae && b_id_e > b && b_id_e <= be && (a_id_e - a) == (b_id_e - b) && |icor|::spans_eq(src, a, a_id_e - a, b, b_id_e - b) -> {
+                        let nr: u64 = span_rem(a_id_e, ae, b_id_e, be);
+                        match nr < cur_rem {
+                            true -> match_norm_prefix(src, a_id_e, ae, b_id_e, be, nr),
+                            _ -> 0
+                        }
+                    },
+                    !is_id_byte(ab) && ab == bb -> {
+                        let nr: u64 = span_rem(a + 1, ae, b + 1, be);
+                        match nr < cur_rem {
+                            true -> match_norm_prefix(src, a + 1, ae, b + 1, be, nr),
+                            _ -> 0
+                        }
+                    },
                     _ -> 0
                 }
             }
@@ -372,7 +424,7 @@ public machine type_spans_match_subst_ex(
         ) -> bool
             requires as0 <= ae0, ae0 <= src.length, ae0 <= 1000000000, is <= ie, ie <= src.length, ie <= 1000000000
         {
-            let end_b: u64 = match_norm_prefix(src, as0, ae0, is, ie, (ae0 - as0) + (ie - is));
+            let end_b: u64 = match_norm_prefix(src, as0, ae0, is, ie, span_rem(as0, ae0, is, ie));
             end_b > 0 && end_b <= ie && skip_ws_fwd(src, end_b, ie) == ie
         }
     }
@@ -389,16 +441,16 @@ public machine type_spans_match_subst_ex(
         t_args_l: u64,
         req_did: u64,
         impl_did: u64,
-        fuel: u64
+        cur_rem: u64
     ) -> bool
         requires r0 <= re, re <= src.length, re <= 1000000000, i0 <= ie, ie <= src.length, ie <= 1000000000
-        terminates by fuel
+        terminates by cur_rem
     {
         let r: u64 = skip_ws_fwd(src, r0, re);
         let i: u64 = skip_ws_fwd(src, i0, ie);
         transition {
             r == re && i == ie -> true,
-            r < re && i < ie && fuel > 0 -> {
+            r < re && i < ie -> {
                 let rb: u8 = src[r];
                 let ib: u8 = src[i];
                 let r_mq: u64 = match rb == 124 {
@@ -428,22 +480,61 @@ public machine type_spans_match_subst_ex(
                     _ -> i
                 };
                 match {
-                    r_mq > r && r_mq <= re -> walk_subst(src, prog, r_mq, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, fuel - 1),
-                    i_mq > i && i_mq <= ie -> walk_subst(src, prog, r, re, i_mq, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, fuel - 1),
-                    r_c2 && !i_c2 && re >= 2 && r_end <= re - 2 ->
-                        walk_subst(src, prog, r_end + 2, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, fuel - 1),
-                    i_c2 && !r_c2 && ie >= 2 && i_end <= ie - 2 ->
-                        walk_subst(src, prog, r, re, i_end + 2, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, fuel - 1),
-                    rb == 39 && ib == 39 && r_lt_e > r && i_lt_e > i && r_lt_e <= re && i_lt_e <= ie ->
-                        walk_subst(src, prog, r_lt_e, re, i_lt_e, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, fuel - 1),
-                    is_id_byte(rb) -> {
-                        let st: SubstStepRes = match_ident_step(src, prog, r, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did);
-                        match st.ok && st.next_r > r && st.next_r <= re && st.next_i >= i && st.next_i <= ie {
-                            true -> walk_subst(src, prog, st.next_r, re, st.next_i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, fuel - 1),
+                    r_mq > r && r_mq <= re -> {
+                        let nr: u64 = span_rem(r_mq, re, i, ie);
+                        match nr < cur_rem {
+                            true -> walk_subst(src, prog, r_mq, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, nr),
                             _ -> false
                         }
                     },
-                    rb == ib -> walk_subst(src, prog, r + 1, re, i + 1, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, fuel - 1),
+                    i_mq > i && i_mq <= ie -> {
+                        let nr: u64 = span_rem(r, re, i_mq, ie);
+                        match nr < cur_rem {
+                            true -> walk_subst(src, prog, r, re, i_mq, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, nr),
+                            _ -> false
+                        }
+                    },
+                    r_c2 && !i_c2 && re >= 2 && r_end <= re - 2 -> {
+                        let nr: u64 = span_rem(r_end + 2, re, i, ie);
+                        match nr < cur_rem {
+                            true -> walk_subst(src, prog, r_end + 2, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, nr),
+                            _ -> false
+                        }
+                    },
+                    i_c2 && !r_c2 && ie >= 2 && i_end <= ie - 2 -> {
+                        let nr: u64 = span_rem(r, re, i_end + 2, ie);
+                        match nr < cur_rem {
+                            true -> walk_subst(src, prog, r, re, i_end + 2, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, nr),
+                            _ -> false
+                        }
+                    },
+                    rb == 39 && ib == 39 && r_lt_e > r && i_lt_e > i && r_lt_e <= re && i_lt_e <= ie -> {
+                        let nr: u64 = span_rem(r_lt_e, re, i_lt_e, ie);
+                        match nr < cur_rem {
+                            true -> walk_subst(src, prog, r_lt_e, re, i_lt_e, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, nr),
+                            _ -> false
+                        }
+                    },
+                    is_id_byte(rb) -> {
+                        let st: SubstStepRes = match_ident_step(src, prog, r, re, i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did);
+                        match st.ok && st.next_r > r && st.next_r <= re && st.next_i >= i && st.next_i <= ie {
+                            true -> {
+                                let nr: u64 = span_rem(st.next_r, re, st.next_i, ie);
+                                match nr < cur_rem {
+                                    true -> walk_subst(src, prog, st.next_r, re, st.next_i, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, nr),
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    rb == ib -> {
+                        let nr: u64 = span_rem(r + 1, re, i + 1, ie);
+                        match nr < cur_rem {
+                            true -> walk_subst(src, prog, r + 1, re, i + 1, ie, trait_did, t_args_s, t_args_l, req_did, impl_did, nr),
+                            _ -> false
+                        }
+                    },
                     _ -> false
                 }
             },
@@ -513,7 +604,7 @@ public machine type_spans_match_subst_ex(
         let a_ok: bool = an_l > 0 && an_l <= 1000000000 && an_s <= src.length && an_l <= src.length - an_s && an_s <= 1000000000 && an_l <= 1000000000 - an_s;
         transition a_ok {
             true -> {
-                let next_i: u64 = match_norm_prefix(src, an_s, an_s + an_l, i, ie, an_l + (ie - i));
+                let next_i: u64 = match_norm_prefix(src, an_s, an_s + an_l, i, ie, span_rem(an_s, an_s + an_l, i, ie));
                 SubstStepRes {
                     ok: next_i > i && next_i <= ie,
                     next_r: r_end,
