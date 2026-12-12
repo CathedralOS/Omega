@@ -107,8 +107,9 @@ machine canonical_projection_and_qualification_carrier_test()
     fields[0u64] = |sp|::SpFieldRow { field_id: 100u32, erased: false, child_type: 2u32 };
     fields[1u64] = |sp|::SpFieldRow { field_id: 101u32, erased: true, child_type: 2u32 };
 
-    mutable cases: [|sp|::SpCaseRow; 1];
+    mutable cases: [|sp|::SpCaseRow; 2];
     cases[0u64] = |sp|::SpCaseRow { case_id: 10u32, fields_start: 0u64, fields_len: 2u64 };
+    cases[1u64] = cases[0u64];
 
     mutable path: [|sp|::PathSegment; 4];
     path[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: 10u64, b: 0u64 };
@@ -119,6 +120,25 @@ machine canonical_projection_and_qualification_carrier_test()
     // Case(10) -> Field(100) -> AllElements -> Referent reaches Leaf (4).
     let ok: |sp|::TipResult = |sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 4u64);
     expect(ok.found && ok.type_id == 4u32);
+
+    // The same case ID is ambiguous only when both rows belong to this type.
+    types[0u64].items_len = 2u64;
+    expect(!|sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 2u64).found);
+    types[0u64].items_len = 1u64;
+    expect(!|sp|::canonical_projection_tip(@types[..], @fields[..1u64], @cases[..], 1u32, @path[..], 2u64).found);
+    expect(!|sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..0u64], 1u32, @path[..], 2u64).found);
+
+    // An invalid selector cannot match a row whose ID is also zero.
+    path[0u64].a = 0u64;
+    cases[0u64].case_id = 0u32;
+    expect(!|sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 2u64).found);
+    path[0u64].a = 10u64;
+    cases[0u64].case_id = 10u32;
+    path[1u64].a = 0u64;
+    fields[0u64].field_id = 0u32;
+    expect(!|sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 2u64).found);
+    fields[0u64].field_id = 100u32;
+    path[1u64].a = 100u64;
 
     // Dangling Case without Field is rejected.
     let dangling: |sp|::TipResult = |sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 1u64);
@@ -132,6 +152,47 @@ machine canonical_projection_and_qualification_carrier_test()
     path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 100u64, b: 0u64 };
     path[2u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 4u64, b: 0u64 };
     expect(!|sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..], 1u32, @path[..], 3u64).found);
+}
+
+machine projection_requires_unique_nonzero_types_test()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    mutable types: [|sp|::SpTypeRow; 4];
+    types[0u64] = |sp|::SpTypeRow {
+        type_id: 7u32,
+        shape: |sp|::SP_SHAPE_RECORD,
+        child_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        items_start: 0u64,
+        items_len: 1u64
+    };
+    types[1u64] = |sp|::SpTypeRow {
+        type_id: 9u32,
+        shape: |sp|::SP_SHAPE_LEAF,
+        child_type: 0u32,
+        has_literal_len: false,
+        literal_len: 0u64,
+        items_start: 0u64,
+        items_len: 0u64
+    };
+    types[2u64] = types[1u64];
+    types[3u64] = types[0u64];
+    let fields: [|sp|::SpFieldRow; 2] = [
+        |sp|::SpFieldRow { field_id: 3u32, erased: false, child_type: 9u32 },
+        |sp|::SpFieldRow { field_id: 3u32, erased: false, child_type: 7u32 }
+    ];
+    let cases: [|sp|::SpCaseRow; 1] = [|sp|::SpCaseRow { case_id: 1u32, fields_start: 0u64, fields_len: 1u64 }];
+    let path: [|sp|::PathSegment; 1] = [|sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 3u64, b: 0u64 }];
+    let tip: |sp|::TipResult = |sp|::canonical_projection_tip(@types[..2u64], @fields[..], @cases[..0u64], 7u32, @path[..], 1u64);
+    expect(tip.found && tip.type_id == 9u32);
+    expect(!|sp|::canonical_projection_tip(@types[..3u64], @fields[..], @cases[..0u64], 7u32, @path[..], 1u64).found);
+    expect(!|sp|::canonical_projection_tip(@types[..], @fields[..], @cases[..0u64], 7u32, @path[..], 0u64).found);
+    types[0u64].items_len = 2u64;
+    expect(!|sp|::canonical_projection_tip(@types[..2u64], @fields[..], @cases[..0u64], 7u32, @path[..], 1u64).found);
+    types[0u64].type_id = 0u32;
+    expect(!|sp|::canonical_projection_tip(@types[..1u64], @fields[..], @cases[..0u64], 0u32, @path[..], 0u64).found);
 }
 
 machine structural_window_child_origins_and_policy_test()
