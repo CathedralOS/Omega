@@ -103,11 +103,81 @@ pub use language_core::core_vocabulary::{UnsafeAtom, UnsafeAtomSet};
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ExecutionReachPolicy {
     pub root: Option<crate::PackageKeyIdentity>,
-    /// Authored Product names used to display a witnessed call path.
-    pub package_names: std::collections::BTreeMap<crate::PackageKeyIdentity, String>,
+    /// Authored Product names used to display a witnessed call path (sorted by key).
+    pub package_names: Vec<(crate::PackageKeyIdentity, String)>,
     pub edges: Vec<DependencyServiceEdge>,
-    pub enabled_unsafe:
-        std::collections::BTreeMap<Option<crate::PackageKeyIdentity>, UnsafeAtomSet>,
+    /// Per-package enabled unsafe opt-ins (sorted by owner key).
+    pub enabled_unsafe: Vec<(Option<crate::PackageKeyIdentity>, UnsafeAtomSet)>,
+}
+
+impl ExecutionReachPolicy {
+    pub fn package_name(&self, package: crate::PackageKeyIdentity) -> Option<&str> {
+        self.package_names
+            .binary_search_by_key(&package, |(key, _)| *key)
+            .ok()
+            .map(|index| self.package_names[index].1.as_str())
+    }
+
+    pub fn enabled_unsafe_for(&self, owner: Option<crate::PackageKeyIdentity>) -> UnsafeAtomSet {
+        self.enabled_unsafe
+            .binary_search_by_key(&owner, |(key, _)| *key)
+            .ok()
+            .map_or(UnsafeAtomSet::new(), |index| self.enabled_unsafe[index].1)
+    }
+
+    pub fn insert_enabled_unsafe(
+        &mut self,
+        owner: Option<crate::PackageKeyIdentity>,
+        atoms: UnsafeAtomSet,
+    ) {
+        if self
+            .enabled_unsafe
+            .last()
+            .is_none_or(|(last, _)| *last < owner)
+        {
+            self.enabled_unsafe.push((owner, atoms));
+        } else {
+            match self
+                .enabled_unsafe
+                .binary_search_by_key(&owner, |(key, _)| *key)
+            {
+                Ok(index) => self.enabled_unsafe[index].1 = atoms,
+                Err(index) => self.enabled_unsafe.insert(index, (owner, atoms)),
+            }
+        }
+    }
+
+    pub fn extend_package_names(
+        &mut self,
+        entries: impl IntoIterator<Item = (crate::PackageKeyIdentity, String)>,
+    ) {
+        for (package, name) in entries {
+            if self
+                .package_names
+                .last()
+                .is_none_or(|(last, _)| *last < package)
+            {
+                self.package_names.push((package, name));
+            } else {
+                match self
+                    .package_names
+                    .binary_search_by_key(&package, |(key, _)| *key)
+                {
+                    Ok(index) => self.package_names[index].1 = name,
+                    Err(index) => self.package_names.insert(index, (package, name)),
+                }
+            }
+        }
+    }
+
+    pub fn extend_enabled_unsafe(
+        &mut self,
+        entries: impl IntoIterator<Item = (Option<crate::PackageKeyIdentity>, UnsafeAtomSet)>,
+    ) {
+        for (owner, atoms) in entries {
+            self.insert_enabled_unsafe(owner, atoms);
+        }
+    }
 }
 
 pub type UnsafeServices = arena::IdTable<crate::ServiceId, Option<UnsafeAtom>>;

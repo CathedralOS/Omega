@@ -13,7 +13,6 @@ use build_consent::build_output::PackageGeneratedSource;
 use retained_product_selections::{CapturedNativeDeclaration, RetainedProviderSelection};
 use semantic_vocabulary::PackageKeyIdentity;
 use source_declarations::declaration_selection::CapturedNativeIntent;
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -352,6 +351,22 @@ impl PackageCompilationInputs {
                 }
             }
         }
+        let mut enabled_unsafe: Vec<(
+            Option<PackageKeyIdentity>,
+            language_core::core_vocabulary::UnsafeAtomSet,
+        )> = Vec::with_capacity(purpose_handoffs.len());
+        for handoff in purpose_handoffs {
+            let key = Some(handoff.package());
+            let atoms = *handoff.enabled_unsafe_atoms();
+            if enabled_unsafe.last().is_none_or(|(last, _)| *last < key) {
+                enabled_unsafe.push((key, atoms));
+            } else {
+                match enabled_unsafe.binary_search_by_key(&key, |(existing, _)| *existing) {
+                    Ok(index) => enabled_unsafe[index].1 = atoms,
+                    Err(index) => enabled_unsafe.insert(index, (key, atoms)),
+                }
+            }
+        }
         semantic_vocabulary::dependency_reach::ExecutionReachPolicy {
             root: Some(self.root()),
             package_names: self
@@ -361,14 +376,11 @@ impl PackageCompilationInputs {
                 .map(|(package, record)| (*package, record.canonical_name.clone()))
                 .collect(),
             edges,
-            enabled_unsafe: purpose_handoffs
-                .into_iter()
-                .map(|handoff| (Some(handoff.package()), *handoff.enabled_unsafe_atoms()))
-                .collect(),
+            enabled_unsafe,
         }
     }
 
-    fn required_dependency_source_instances_sorted(
+    pub fn required_dependency_source_instances(
         &self,
     ) -> Vec<(PackageKeyIdentity, DependencyPurpose)> {
         let mut required: Vec<(PackageKeyIdentity, DependencyPurpose)> = self
@@ -385,20 +397,12 @@ impl PackageCompilationInputs {
         required
     }
 
-    pub fn required_dependency_source_instances(
-        &self,
-    ) -> BTreeSet<(PackageKeyIdentity, DependencyPurpose)> {
-        self.required_dependency_source_instances_sorted()
-            .into_iter()
-            .collect()
-    }
-
     pub fn with_complete_dependency_build_handoffs(
         mut self,
         bundles: Vec<PackageBuildHandoff>,
     ) -> Result<Self, Vec<PackageCompilationInputError>> {
         let mut errors = Vec::new();
-        let required = self.required_dependency_source_instances_sorted();
+        let required = self.required_dependency_source_instances();
         let mut generated: Vec<((PackageKeyIdentity, DependencyPurpose), PackageBuildHandoff)> =
             Vec::with_capacity(required.len());
         for bundle in bundles {

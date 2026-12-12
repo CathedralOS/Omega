@@ -158,7 +158,7 @@ pub(super) fn path_notes(
     packages.dedup();
     let packages = packages
         .iter()
-        .filter_map(|package| policy.package_names.get(package).map(String::as_str))
+        .filter_map(|package| policy.package_name(*package))
         .collect::<Vec<_>>();
     let calls = path
         .into_iter()
