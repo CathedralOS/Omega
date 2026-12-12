@@ -562,3 +562,38 @@ public machine test_prelude_replacement_and_indexed_attached_machine_lookup()
     require_true(|crb|::check_replaced_prelude_operation(5u32, 6u32, true, true, false, true));
     require_true(!|crb|::check_replaced_prelude_operation(5u32, 6u32, true, true, false, false));
 }
+
+public machine test_late_selected_receiver_equations_and_product_query_fast_path()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    let machines: [|crb|::MachineEquationRow; 3] = [
+        |crb|::MachineEquationRow { machine_symbol: 1u32, has_structural_type_equations: true },
+        |crb|::MachineEquationRow { machine_symbol: 2u32, has_structural_type_equations: false },
+        |crb|::MachineEquationRow { machine_symbol: 2u32, has_structural_type_equations: true }
+    ];
+    let empty_pos: |crb|::AttachedMachinePosition = |crb|::AttachedMachinePosition { present: false, machine_index: 0u32, has_duplicate: false };
+    let positions: [|crb|::AttachedMachinePosition; 4] = [
+        empty_pos,
+        |crb|::AttachedMachinePosition { present: true, machine_index: 0u32, has_duplicate: false },
+        |crb|::AttachedMachinePosition { present: true, machine_index: 1u32, has_duplicate: true },
+        empty_pos
+    ];
+
+    // Unique machine 1 hits O(1) index fast path and reports structural equations.
+    let unique_hit: |crb|::MachineEquationCheck = |crb|::check_late_selected_receiver_equations(@positions[..], @machines[..], 1u32);
+    require_true(unique_hit.has_structural_equations && unique_hit.used_unique_index_fast_path);
+
+    // Absent machine 3 short-circuits on O(1) fast path without linear scan.
+    let absent_miss: |crb|::MachineEquationCheck = |crb|::check_late_selected_receiver_equations(@positions[..], @machines[..], 3u32);
+    require_true(!absent_miss.has_structural_equations && absent_miss.used_unique_index_fast_path);
+
+    // Duplicate machine 2 falls back to linear scan and detects second row's structural equations.
+    let dup_hit: |crb|::MachineEquationCheck = |crb|::check_late_selected_receiver_equations(@positions[..], @machines[..], 2u32);
+    require_true(dup_hit.has_structural_equations && !dup_hit.used_unique_index_fast_path);
+
+    // Product query prelude fast check rejects non-prelude declarations immediately.
+    require_true(!|crb|::product_query_prelude_fast_check(false, true, true));
+    require_true(!|crb|::product_query_prelude_fast_check(true, false, true));
+    require_true(|crb|::product_query_prelude_fast_check(true, true, true));
+}
