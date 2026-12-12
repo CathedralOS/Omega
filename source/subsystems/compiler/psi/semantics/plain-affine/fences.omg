@@ -139,7 +139,7 @@ public machine may_hold_callable(
         0u64
     ];
     stack[0u64] = root_id;
-    dfs(types, num_types, children, @mutable stack[..], 1u64, 0u64, 256u64)
+    dfs(types, num_types, children, @mutable stack[..], 1u64, 0u64, num_types)
 
     machine push_children(
         children: @[u64],
@@ -185,16 +185,17 @@ public machine may_hold_callable(
         stack: @mutable [u64],
         sp: u64,
         visited: u64,
-        fuel: u64
+        rem_unvisited: u64
     ) -> bool
         requires num_types <= MAX_CALLABLE_TYPES
             && num_types <= types.length
             && children.length <= 256u64
             && stack.length == MAX_CALLABLE_TYPES
             && sp <= MAX_CALLABLE_TYPES
-        terminates by fuel
+            && rem_unvisited <= MAX_CALLABLE_TYPES
+        terminates by 65u64 * rem_unvisited + sp
     {
-        transition sp > 0u64 && fuel > 0u64 {
+        transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let cur: u64 = stack[top];
@@ -206,31 +207,39 @@ public machine may_hold_callable(
                             false -> true,
                             _ ->
                                 match (visited & bit_u64(raw)) != 0u64 {
-                                    true -> dfs(types, num_types, children, stack, top, visited, fuel - 1u64),
-                                    _ -> {
-                                        let next_vis: u64 = visited | bit_u64(raw);
-                                        let d: CallableTypeDesc = types[raw];
-                                        match d.kind == CTYPE_OPAQUE_OR_CALLABLE {
-                                            true -> true,
-                                            _ ->
-                                                match d.kind == CTYPE_CHILDREN {
-                                                    true -> {
-                                                        let next_sp: u64 = push_children(
-                                                            children,
-                                                            d.child_start,
-                                                            d.child_len,
-                                                            0u64,
-                                                            stack,
-                                                            top,
-                                                            next_vis,
-                                                            num_types
-                                                        );
-                                                        dfs(types, num_types, children, stack, next_sp, next_vis, fuel - 1u64)
-                                                    },
-                                                    _ -> dfs(types, num_types, children, stack, top, next_vis, fuel - 1u64)
+                                    true -> dfs(types, num_types, children, stack, top, visited, rem_unvisited),
+                                    _ ->
+                                        match rem_unvisited == 0u64 {
+                                            true -> false,
+                                            _ -> {
+                                                let next_vis: u64 = visited | bit_u64(raw);
+                                                let next_rem: u64 = rem_unvisited - 1u64;
+                                                let d: CallableTypeDesc = types[raw];
+                                                match d.kind == CTYPE_OPAQUE_OR_CALLABLE {
+                                                    true -> true,
+                                                    _ ->
+                                                        match d.kind == CTYPE_CHILDREN {
+                                                            true -> {
+                                                                let next_sp: u64 = push_children(
+                                                                    children,
+                                                                    d.child_start,
+                                                                    d.child_len,
+                                                                    0u64,
+                                                                    stack,
+                                                                    top,
+                                                                    next_vis,
+                                                                    num_types
+                                                                );
+                                                                match 65u64 * next_rem + next_sp < 65u64 * rem_unvisited + sp {
+                                                                    true -> dfs(types, num_types, children, stack, next_sp, next_vis, next_rem),
+                                                                    _ -> false
+                                                                }
+                                                            },
+                                                            _ -> dfs(types, num_types, children, stack, top, next_vis, next_rem)
+                                                        }
                                                 }
+                                            }
                                         }
-                                    }
                                 }
                         }
                     }
@@ -374,7 +383,30 @@ public machine propagate_machine_fences(
         0u64
     ];
     let sp0: u64 = seed(num_machines, local_fences, out_fences, @mutable pending[..], 0u64, 0u64);
-    let _done: u64 = work(num_machines, rev_offsets, rev_callers, out_fences, @mutable pending[..], sp0, 128u64);
+    let unf0: u64 = count_unfenced(@out_fences[..], num_machines, 0u64, 0u64);
+    let _done: u64 = work(num_machines, rev_offsets, rev_callers, out_fences, @mutable pending[..], sp0, unf0);
+
+    machine count_unfenced(
+        fences: @[u32],
+        num_machines: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires num_machines <= MAX_MACHINES && num_machines <= fences.length && idx <= num_machines && acc <= idx
+        ensures result <= MAX_MACHINES
+        terminates by num_machines - idx
+    {
+        transition idx < num_machines {
+            false -> acc,
+            true -> {
+                let inc: u64 = match fences[idx] == FENCE_NONE {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                count_unfenced(fences, num_machines, idx + 1u64, acc + inc)
+            }
+        }
+    }
 
     machine seed(
         num_machines: u64,
@@ -455,31 +487,36 @@ public machine propagate_machine_fences(
         out_fences: @mutable [u32],
         pending: @mutable [u64],
         sp: u64,
-        fuel: u64
+        rem_unfenced: u64
     ) -> u64
         requires num_machines <= MAX_MACHINES
             && num_machines <= out_fences.length
             && num_machines + 1u64 <= rev_offsets.length
             && pending.length == MAX_MACHINES
             && sp <= MAX_MACHINES
-        terminates by fuel
+            && rem_unfenced <= MAX_MACHINES
+        terminates by 2u64 * rem_unfenced + sp
     {
-        transition sp > 0u64 && fuel > 0u64 {
+        transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let callee: u64 = pending[top];
                 match callee < num_machines {
-                    false -> work(num_machines, rev_offsets, rev_callers, out_fences, pending, top, fuel - 1u64),
+                    false -> work(num_machines, rev_offsets, rev_callers, out_fences, pending, top, rem_unfenced),
                     _ -> {
                         let fence: u32 = out_fences[callee];
                         let start: u64 = rev_offsets[callee];
                         let end: u64 = rev_offsets[callee + 1u64];
-                        match start <= end && end <= rev_callers.length {
+                        match fence != FENCE_NONE && start <= end && end <= rev_callers.length {
                             true -> {
                                 let next_sp: u64 = spread_callers(num_machines, rev_callers, out_fences, pending, fence, start, end, top);
-                                work(num_machines, rev_offsets, rev_callers, out_fences, pending, next_sp, fuel - 1u64)
+                                let next_unf: u64 = count_unfenced(@out_fences[..], num_machines, 0u64, 0u64);
+                                match 2u64 * next_unf + next_sp < 2u64 * rem_unfenced + sp {
+                                    true -> work(num_machines, rev_offsets, rev_callers, out_fences, pending, next_sp, next_unf),
+                                    _ -> next_sp
+                                }
                             },
-                            _ -> work(num_machines, rev_offsets, rev_callers, out_fences, pending, top, fuel - 1u64)
+                            _ -> work(num_machines, rev_offsets, rev_callers, out_fences, pending, top, rem_unfenced)
                         }
                     }
                 }

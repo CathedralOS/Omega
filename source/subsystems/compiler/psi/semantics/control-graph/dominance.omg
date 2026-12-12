@@ -49,32 +49,31 @@ public machine intersect(
 ) -> u64
     requires limit <= 65u64 && limit <= immediate.length && first < limit && second < limit
 {
-    walk(first, second, immediate, limit, limit * 2u64)
+    walk(first, second, immediate, limit)
 
     machine walk(
         a: u64,
         b: u64,
         immediate: @[u64],
-        limit: u64,
-        fuel: u64
+        limit: u64
     ) -> u64
-        requires limit <= immediate.length && a < limit && b < limit
-        terminates by fuel
+        requires limit <= 65u64 && limit <= immediate.length && a < limit && b < limit
+        terminates by a + b
     {
-        transition fuel > 0u64 && a != b {
+        transition a != b {
             true ->
                 match a > b {
                     true -> {
                         let next_a: u64 = immediate[a];
-                        match next_a < limit {
-                            true -> walk(next_a, b, immediate, limit, fuel - 1u64),
+                        match next_a < a && next_a < limit && next_a + b < a + b {
+                            true -> walk(next_a, b, immediate, limit),
                             _ -> 0u64
                         }
                     },
                     _ -> {
                         let next_b: u64 = immediate[b];
-                        match next_b < limit {
-                            true -> walk(a, next_b, immediate, limit, fuel - 1u64),
+                        match next_b < b && next_b < limit && a + next_b < a + b {
+                            true -> walk(a, next_b, immediate, limit),
                             _ -> 0u64
                         }
                     }
@@ -773,18 +772,7 @@ public machine dominance_forest(
             ];
             stack_parent[0u64] = 0u64;
             stack_child[0u64] = first_child[0u64];
-            euler_tour(
-                ordered,
-                count,
-                @first_child[..],
-                @next_sibling[..],
-                @mutable stack_parent[..],
-                @mutable stack_child[..],
-                nodes_out,
-                1u64,
-                0u64,
-                (count + 1u64) * 3u64
-            );
+            euler_tour(ordered, count, @first_child[..], @next_sibling[..], @mutable stack_parent[..], @mutable stack_child[..], nodes_out, 1u64, 0u64);
             true
         }
     }
@@ -849,8 +837,7 @@ public machine dominance_forest(
         stack_child: @mutable [u64],
         nodes_out: @mutable [DominanceInterval],
         sp: u64,
-        clock: u64,
-        fuel: u64
+        clock: u64
     )
         requires count <= MAX_BLOCKS
             && count <= ordered.length
@@ -861,9 +848,9 @@ public machine dominance_forest(
             && stack_child.length == 65u64
             && sp <= 65u64
             && clock <= 256u64
-        terminates by fuel
+        terminates by 2u64 * (256u64 - clock) + sp
     {
-        transition fuel > 0u64 && sp > 0u64 {
+        transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let parent: u64 = stack_parent[top];
@@ -891,7 +878,7 @@ public machine dominance_forest(
                             _ -> {
                             }
                         };
-                        euler_tour(ordered, count, first_child, next_sibling, stack_parent, stack_child, nodes_out, sp - 1u64, clock, fuel - 1u64)
+                        euler_tour(ordered, count, first_child, next_sibling, stack_parent, stack_child, nodes_out, sp - 1u64, clock)
                     },
                     _ ->
                         match child > 0u64 && child <= count && sp < 65u64 && clock < 256u64 {
@@ -928,18 +915,7 @@ public machine dominance_forest(
                                 };
                                 stack_parent[sp] = child;
                                 stack_child[sp] = first_child[child];
-                                euler_tour(
-                                    ordered,
-                                    count,
-                                    first_child,
-                                    next_sibling,
-                                    stack_parent,
-                                    stack_child,
-                                    nodes_out,
-                                    sp + 1u64,
-                                    clock + 1u64,
-                                    fuel - 1u64
-                                )
+                                euler_tour(ordered, count, first_child, next_sibling, stack_parent, stack_child, nodes_out, sp + 1u64, clock + 1u64)
                             },
                             _ -> {
                             }
