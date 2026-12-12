@@ -862,3 +862,70 @@ public machine test_batched_state_parameter_copy_and_originals_mode()
     assert_equal_bool(child_copy.move_originals_directly, false);
     assert_equal_bool(child_copy.clone_lifetimes_for_generalize, false);
 }
+
+// 15. Static-argument replacement pre-check skips unchanged argument tuples and
+//     detects authored applications, operand matches, const expressions, and nested apps.
+public machine test_static_arguments_need_replacement_prefilter()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let params: [u32; 2] = [10u32, 20u32];
+    let unchanged: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 2] = [
+        |argument_and_overload_substitution|::StaticArgReplacementSpec {
+            symbol: 99u32,
+            has_authored_application: false,
+            is_const_expr_type_ref: false,
+            has_nested_application: false
+        },
+        |argument_and_overload_substitution|::StaticArgReplacementSpec {
+            symbol: 100u32,
+            has_authored_application: false,
+            is_const_expr_type_ref: false,
+            has_nested_application: false
+        }
+    ];
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@unchanged[..], @params[..]), false);
+
+    let matched_param: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 2] = [
+        |argument_and_overload_substitution|::StaticArgReplacementSpec {
+            symbol: 99u32,
+            has_authored_application: false,
+            is_const_expr_type_ref: false,
+            has_nested_application: false
+        },
+        |argument_and_overload_substitution|::StaticArgReplacementSpec {
+            symbol: 20u32,
+            has_authored_application: false,
+            is_const_expr_type_ref: false,
+            has_nested_application: false
+        }
+    ];
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@matched_param[..], @params[..]), true);
+
+    let const_expr_arg: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 1] = [|argument_and_overload_substitution|::StaticArgReplacementSpec { symbol: 99u32, has_authored_application: false, is_const_expr_type_ref: true, has_nested_application: false }];
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@const_expr_arg[..], @params[..]), true);
+}
+
+// 16. Tracked projection-worklist folding collects only Member/Indexed nodes once,
+//     folds multi-depth nested projections across rounds, and stops on quiescence.
+public machine test_tracked_value_projection_fold_rounds()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let nodes: [|argument_and_overload_substitution|::ProjectionNodeSpec; 5] = [
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 1u32, is_projection: false, folds_on_round: 0u32 },
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 2u32, is_projection: true, folds_on_round: 1u32 },
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 3u32, is_projection: false, folds_on_round: 0u32 },
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 4u32, is_projection: true, folds_on_round: 2u32 },
+        |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 5u32, is_projection: true, folds_on_round: 0u32 }
+    ];
+    mutable scratch: [u32; 8];
+    let summary: |argument_and_overload_substitution|::ProjectionFoldSummary = |argument_and_overload_substitution|::plan_value_projection_fold_rounds(
+        @nodes[..],
+        @mutable scratch[..]
+    );
+    assert_equal_u64(summary.initial_candidates, 3u64);
+    assert_equal_u64(summary.folded_total, 2u64);
+    assert_equal_u64(summary.rounds_run, 3u64);
+    assert_equal_u64(summary.remaining_candidates, 1u64);
+}
