@@ -4426,7 +4426,7 @@ public machine check_assert_inst(
                 // nonlinear proof can establish a bound that interval
                 // arithmetic alone did not find. Keep it on that SSA value.
                 match is_req && ins.imm == |psi|::ASSERT_REQ_FATAL && pid == 0 {
-                    true -> retain_proved_bound(ir, cv, idx, cs),
+                    true -> retain_proved_bound(prog, ir, cv, idx, cs),
                     _ -> {
                     }
                 };
@@ -4455,6 +4455,7 @@ public machine check_assert_inst(
         }
     }
     machine retain_proved_bound(
+        program: @|pops|::ProgramArena,
         body: @|psi|::TerminalMachine,
         predicate: u64,
         assertion: u64,
@@ -4465,9 +4466,12 @@ public machine check_assert_inst(
             true -> {
                 let left: u64 = body.insts[definition].arg0;
                 let right: u64 = body.insts[definition].arg1;
-                match left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && |psi|::is_uint_width(body.vals[left].type_id)
-                        && body.vals[left].type_id == body.vals[right].type_id && state.val_known[left] == 1 && state.val_known[right] == 1 && state.val_hi_neg[right] == 0
-                        && state.val_hi_neg[left] == 0 && state.val_lo_neg[left] == 0 && state.val_lo[left] <= state.val_hi[right] && state.val_hi[right] < state.val_hi[left] {
+                match left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && same_unsigned_carrier(
+                        program,
+                        body.vals[left].type_id,
+                        body.vals[right].type_id
+                    ) && state.val_known[left] == 1 && state.val_known[right] == 1 && state.val_hi_neg[right] == 0 && state.val_hi_neg[left] == 0
+                        && state.val_lo_neg[left] == 0 && state.val_lo[left] <= state.val_hi[right] && state.val_hi[right] < state.val_hi[left] {
                     true -> {
                         state.val_hi[left] = state.val_hi[right];
                     },
@@ -4478,6 +4482,16 @@ public machine check_assert_inst(
             _ -> {
             }
         };
+    }
+    machine same_unsigned_carrier(
+        program: @|pops|::ProgramArena,
+        left: u16,
+        right: u16
+    ) -> bool {
+        let carrier: u16 = |psi|::strip_domains(program, left);
+        let unsigned: bool = |psi|::is_uint_width(carrier) || carrier == |psi|::TY_U8 || carrier == |psi|::TY_U16 || carrier == |psi|::TY_U32
+            || carrier == |psi|::TY_U64;
+        unsigned && carrier == |psi|::strip_domains(program, right)
     }
     // A requirement can issue a nominal qualification on its returned value.
     // This discharges only the bare membership at the crossing. No fact is
