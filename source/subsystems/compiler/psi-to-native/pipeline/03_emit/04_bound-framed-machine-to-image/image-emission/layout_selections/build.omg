@@ -1,0 +1,8 @@
+use layout_selections_test.omg as lstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_layout_selections" };
+    _ = builder.tests.group::<|lstest|::LayoutSelectionsTests::run>();
+}

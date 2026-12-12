@@ -83,18 +83,14 @@ pub(crate) fn validate_completion_custody(
     Ok(())
 }
 
-fn insert_unique_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
-    if values.last().is_none_or(|last| *last < value) {
-        values.push(value);
+fn claims_are_unique(seen_claims: &mut [ClaimId]) -> bool {
+    if seen_claims.len() <= 1 {
         return true;
     }
-    match values.binary_search(&value) {
-        Ok(_) => false,
-        Err(index) => {
-            values.insert(index, value);
-            true
-        }
+    if !seen_claims.is_sorted() {
+        seen_claims.sort_unstable();
     }
+    !seen_claims.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 pub fn completion_receipts_have_exact_custody(
@@ -106,22 +102,26 @@ pub fn completion_receipts_have_exact_custody(
     if sources.is_empty() && receipts.is_empty() {
         return true;
     }
+    if sources.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return false;
+    }
     let mut seen_claims = Vec::<ClaimId>::with_capacity(sources.len().max(receipts.len()));
-    if sources.windows(2).any(|pair| pair[0] >= pair[1])
-        || sources.iter().any(|source| {
-            !insert_unique_sorted(&mut seen_claims, source.claim())
-                || !claim_source_is_canonical(source, identities)
-        })
-    {
+    for source in sources {
+        if !claim_source_is_canonical(source, identities) {
+            return false;
+        }
+        seen_claims.push(source.claim());
+    }
+    if !claims_are_unique(&mut seen_claims) {
         return false;
     }
 
+    if !receipts.windows(2).all(|pair| pair[0] < pair[1]) {
+        return false;
+    }
     seen_claims.clear();
-    if !receipts.windows(2).all(|pair| pair[0] < pair[1])
-        || !receipts
-            .iter()
-            .all(|receipt| insert_unique_sorted(&mut seen_claims, receipt.claim))
-    {
+    seen_claims.extend(receipts.iter().map(|receipt| receipt.claim));
+    if !claims_are_unique(&mut seen_claims) {
         return false;
     }
 

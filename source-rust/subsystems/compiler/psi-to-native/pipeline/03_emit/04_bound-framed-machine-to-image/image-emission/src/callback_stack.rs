@@ -46,6 +46,15 @@ impl<'a> Frame<'a> {
     }
 }
 
+fn hash_identity_bytes(bytes: &[u8]) -> usize {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash as usize
+}
+
 fn dedup_preserve_order(values: &mut Vec<MachineFunctionIdentity>) {
     if values.len() <= 1 {
         return;
@@ -62,17 +71,33 @@ fn dedup_preserve_order(values: &mut Vec<MachineFunctionIdentity>) {
         values.truncate(write);
         return;
     }
-    let mut seen = Vec::with_capacity(values.len());
-    values.retain(|&candidate| {
+    let bucket_count = (values.len() * 2).next_power_of_two();
+    let mask = bucket_count - 1;
+    let mut buckets = vec![0usize; bucket_count];
+    let mut write = 0usize;
+    for read in 0..values.len() {
+        let candidate = values[read];
         let key = candidate.to_bytes();
-        match seen.binary_search(&key) {
-            Ok(_) => false,
-            Err(index) => {
-                seen.insert(index, key);
-                true
+        let mut slot = hash_identity_bytes(&key) & mask;
+        let mut duplicate = false;
+        loop {
+            let entry = buckets[slot];
+            if entry == 0 {
+                buckets[slot] = write + 1;
+                break;
             }
+            if values[entry - 1] == candidate {
+                duplicate = true;
+                break;
+            }
+            slot = (slot + 1) & mask;
         }
-    });
+        if !duplicate {
+            values[write] = candidate;
+            write += 1;
+        }
+    }
+    values.truncate(write);
 }
 
 type ChildDemands = Vec<(MachineFunctionIdentity, StackDemand)>;
@@ -153,7 +178,9 @@ fn compose<'a, T>(
         .enumerate()
         .map(|(row, body)| (identity(body).to_bytes(), row))
         .collect();
-    index.sort_unstable();
+    if !index.is_sorted() {
+        index.sort_unstable();
+    }
     let mut states = vec![State::Unseen; roster.len()];
     let mut callers = vec![0usize; roster.len()];
     let mut order = Vec::new();

@@ -1,0 +1,228 @@
+use layout_selections.omg as ls;
+
+public trait LayoutSelectionsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_prepare_selections_ignores_errors_when_no_indexed_addresses()
+    satisfies LayoutSelectionsTests::run
+    crashes? Trap
+{
+    let addresses: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 1u32, instruction_id: 2u32, reference_kind: |ls|::REF_KIND_OTHER, reference_id: 0u32, is_machine_descriptor: false }];
+    assert_true(|ls|::prepare_current_image_selections(@addresses[..], false) == |ls|::PREPARE_ABSENT);
+}
+
+public machine test_prepare_selections_requires_origins_when_indexed()
+    satisfies LayoutSelectionsTests::run
+    crashes? Trap
+{
+    let addresses: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 1u32, instruction_id: 2u32, reference_kind: |ls|::REF_KIND_CODE_DESCRIPTOR, reference_id: 7u32, is_machine_descriptor: true }];
+    assert_true(|ls|::prepare_current_image_selections(@addresses[..], false) == |ls|::PREPARE_MISMATCH);
+    assert_true(|ls|::prepare_current_image_selections(@addresses[..], true) == |ls|::PREPARE_PRESENT);
+}
+
+public machine test_code_descriptor_selections_positive_and_negative_twins()
+    satisfies LayoutSelectionsTests::run
+    crashes? Trap
+{
+    let image_addresses: [|ls|::PlacedImageAddressRow; 2] = [
+        |ls|::PlacedImageAddressRow {
+            machine_id: 3u32,
+            instruction_id: 10u32,
+            reference_kind: |ls|::REF_KIND_CODE_DESCRIPTOR,
+            reference_id: 42u32,
+            is_machine_descriptor: true
+        },
+        |ls|::PlacedImageAddressRow {
+            machine_id: 3u32,
+            instruction_id: 11u32,
+            reference_kind: |ls|::REF_KIND_NATIVE_CODE_LAYOUT,
+            reference_id: 9u32,
+            is_machine_descriptor: false
+        }
+    ];
+    let pool_addresses: [|ls|::PlacedImageAddressRow; 1] = [image_addresses[0u64]];
+    let callables: [|ls|::CallableDescriptorRow; 1] = [|ls|::CallableDescriptorRow { descriptor_id: 42u32, contract_id: 99u32 }];
+    let origins: [|ls|::ImageAddressOriginRow; 1] = [|ls|::ImageAddressOriginRow { machine_id: 3u32, instruction_id: 10u32, reference_kind: |ls|::REF_KIND_CODE_DESCRIPTOR, reference_id: 42u32, has_contract: true, contract_id: 99u32 }];
+    let wrong_origins: [|ls|::ImageAddressOriginRow; 1] = [|ls|::ImageAddressOriginRow { machine_id: 3u32, instruction_id: 10u32, reference_kind: |ls|::REF_KIND_CODE_DESCRIPTOR, reference_id: 42u32, has_contract: true, contract_id: 100u32 }];
+    assert_true(|ls|::validate_code_descriptor_selections(
+        777u64,
+        true,
+        777u64,
+        false,
+        16u64,
+        @image_addresses[..],
+        @pool_addresses[..],
+        @callables[..],
+        true,
+        @origins[..]
+    ) == |ls|::STATUS_OK);
+    assert_true(|ls|::validate_code_descriptor_selections(
+        777u64,
+        true,
+        777u64,
+        false,
+        16u64,
+        @image_addresses[..],
+        @pool_addresses[..],
+        @callables[..],
+        true,
+        @wrong_origins[..]
+    ) == |ls|::STATUS_SELECTION_MISMATCH);
+    assert_true(|ls|::validate_code_descriptor_selections(
+        777u64,
+        false,
+        777u64,
+        false,
+        16u64,
+        @image_addresses[..],
+        @pool_addresses[..],
+        @callables[..],
+        true,
+        @origins[..]
+    ) == |ls|::STATUS_MISSING_DESCRIPTOR_OWNER);
+}
+
+public machine test_native_code_layout_prefix_and_selections()
+    satisfies LayoutSelectionsTests::run
+    crashes? Trap
+{
+    let descriptors: [|ls|::CodeDescriptorSpan; 2] = [
+        |ls|::CodeDescriptorSpan { data_offset: 0u64, byte_count: 16u64 },
+        |ls|::CodeDescriptorSpan { data_offset: 16u64, byte_count: 24u64 }
+    ];
+    let image_addresses: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 5u32, instruction_id: 20u32, reference_kind: |ls|::REF_KIND_NATIVE_CODE_LAYOUT, reference_id: 12u32, is_machine_descriptor: false }];
+    let origins: [|ls|::ImageAddressOriginRow; 1] = [|ls|::ImageAddressOriginRow { machine_id: 5u32, instruction_id: 20u32, reference_kind: |ls|::REF_KIND_NATIVE_CODE_LAYOUT, reference_id: 12u32, has_contract: false, contract_id: 0u32 }];
+    assert_true(|ls|::validate_native_code_layout_selections(
+        true,
+        @descriptors[..],
+        true,
+        40u64,
+        64u64,
+        @image_addresses[..],
+        @image_addresses[..],
+        true,
+        @origins[..]
+    ) == |ls|::STATUS_OK);
+    assert_true(|ls|::validate_native_code_layout_selections(
+        true,
+        @descriptors[..],
+        true,
+        32u64,
+        64u64,
+        @image_addresses[..],
+        @image_addresses[..],
+        true,
+        @origins[..]
+    ) == |ls|::STATUS_LAYOUT_SELECTION_MISMATCH);
+    assert_true(|ls|::validate_native_code_layout_selections(
+        true,
+        @descriptors[..],
+        false,
+        0u64,
+        64u64,
+        @image_addresses[..],
+        @image_addresses[..],
+        true,
+        @origins[..]
+    ) == |ls|::STATUS_MISSING_LAYOUT_OWNER);
+}
+
+public machine test_multi_namespace_data_relocations_and_overflow_refusal()
+    satisfies LayoutSelectionsTests::run
+    crashes? Trap
+{
+    let namespaces: [|ls|::DataNamespaceRow; 2] = [
+        |ls|::DataNamespaceRow {
+            stage14_matches: true,
+            has_code_descriptor_pool: true,
+            has_native_code_layout_pool: false,
+            data_bytes_len: 16u64,
+            symbols_valid: true,
+            symbol_base: 0u32,
+            data_offset: 0u64,
+            relocation_start: 0u64,
+            relocation_count: 2u64
+        },
+        |ls|::DataNamespaceRow {
+            stage14_matches: true,
+            has_code_descriptor_pool: false,
+            has_native_code_layout_pool: true,
+            data_bytes_len: 16u64,
+            symbols_valid: true,
+            symbol_base: 100u32,
+            data_offset: 16u64,
+            relocation_start: 2u64,
+            relocation_count: 1u64
+        }
+    ];
+    let issued: [|ls|::DataRelocationRow; 3] = [
+        |ls|::DataRelocationRow {
+            origin_symbol_handle: 1u32,
+            section_kind: |ls|::SECTION_TEXT,
+            offset: 0u64,
+            byte_width: 4u32,
+            symbol_handle: 2u32,
+            addend: 0i64,
+            relocation_kind: 1u32
+        },
+        |ls|::DataRelocationRow {
+            origin_symbol_handle: 3u32,
+            section_kind: |ls|::SECTION_DATA,
+            offset: 8u64,
+            byte_width: 8u32,
+            symbol_handle: 4u32,
+            addend: 0i64,
+            relocation_kind: 2u32
+        },
+        |ls|::DataRelocationRow {
+            origin_symbol_handle: 5u32,
+            section_kind: |ls|::SECTION_DATA,
+            offset: 8u64,
+            byte_width: 8u32,
+            symbol_handle: 6u32,
+            addend: 4i64,
+            relocation_kind: 2u32
+        }
+    ];
+    let actual_ok: [|ls|::DataRelocationRow; 2] = [
+        |ls|::DataRelocationRow {
+            origin_symbol_handle: 3u32,
+            section_kind: |ls|::SECTION_DATA,
+            offset: 8u64,
+            byte_width: 8u32,
+            symbol_handle: 4u32,
+            addend: 0i64,
+            relocation_kind: 2u32
+        },
+        |ls|::DataRelocationRow {
+            origin_symbol_handle: 105u32,
+            section_kind: |ls|::SECTION_DATA,
+            offset: 24u64,
+            byte_width: 8u32,
+            symbol_handle: 106u32,
+            addend: 4i64,
+            relocation_kind: 2u32
+        }
+    ];
+    let actual_extra: [|ls|::DataRelocationRow; 3] = [actual_ok[0u64], actual_ok[1u64], actual_ok[1u64]];
+    let overflow_ns: [|ls|::DataNamespaceRow; 1] = [|ls|::DataNamespaceRow { stage14_matches: true, has_code_descriptor_pool: true, has_native_code_layout_pool: false, data_bytes_len: 16u64, symbols_valid: true, symbol_base: 0u32, data_offset: 18446744073709551610u64, relocation_start: 1u64, relocation_count: 1u64 }];
+    assert_true(|ls|::validate_image_data_relocations(@namespaces[..], @issued[..], @actual_ok[..]) == |ls|::STATUS_OK);
+    assert_true(|ls|::validate_image_data_relocations(@namespaces[..], @issued[..], @actual_extra[..]) == |ls|::STATUS_RELOCATION_MISMATCH);
+    assert_true(|ls|::validate_image_data_relocations(@overflow_ns[..], @issued[..], @actual_ok[..]) == |ls|::STATUS_OVERFLOW);
+}

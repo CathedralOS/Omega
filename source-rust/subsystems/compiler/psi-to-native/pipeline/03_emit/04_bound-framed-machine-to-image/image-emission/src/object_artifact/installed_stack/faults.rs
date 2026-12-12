@@ -62,21 +62,47 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
         execution.entry().entry().inbound().state.preemption,
     )?
     .require_without_floating_state()?;
+    let mut placed_order: Vec<(semantic_vocabulary::MachineId, usize)> = body
+        .functions()
+        .iter()
+        .enumerate()
+        .map(|(placed_index, placed)| (placed.machine, placed_index))
+        .collect();
+    if !placed_order.is_sorted() {
+        placed_order.sort_unstable();
+    }
+    let mut layout_order: Vec<(semantic_vocabulary::MachineId, usize)> = current
+        .layout
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(layout_index, laid_out)| (laid_out.machine, layout_index))
+        .collect();
+    if !layout_order.is_sorted() {
+        layout_order.sort_unstable();
+    }
     let mut encoded = current.instruction_effects.iter();
     let mut layout_rows = Vec::new();
     for function in &origins.functions {
-        let mut placements = body
-            .functions()
-            .iter()
-            .filter(|placed| placed.machine == function.machine);
-        let placed = placements.next().ok_or(Error::Mismatch(
-            "installed fault analysis has no exact placed function",
-        ))?;
-        if placements.next().is_some() {
-            return Err(Error::Mismatch(
-                "installed function has multiple object placements",
-            ));
-        }
+        let placed_pos = placed_order.partition_point(|&(machine, _)| machine < function.machine);
+        let placed = match placed_order.get(placed_pos) {
+            Some(&(machine, placed_index)) if machine == function.machine => {
+                if placed_order
+                    .get(placed_pos + 1)
+                    .is_some_and(|&(next_machine, _)| next_machine == function.machine)
+                {
+                    return Err(Error::Mismatch(
+                        "installed function has multiple object placements",
+                    ));
+                }
+                &body.functions()[placed_index]
+            }
+            _ => {
+                return Err(Error::Mismatch(
+                    "installed fault analysis has no exact placed function",
+                ));
+            }
+        };
         let function_bytes = placed
             .text_offset
             .checked_add(placed.byte_count)
@@ -93,19 +119,25 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
                 machine: function.machine,
                 source,
             })?;
-        let mut layouts = current
-            .layout
-            .functions
-            .iter()
-            .filter(|laid_out| laid_out.machine == function.machine);
-        let layout_function = layouts.next().ok_or(Error::Mismatch(
-            "installed fault analysis has no exact laid-out function",
-        ))?;
-        if layouts.next().is_some() {
-            return Err(Error::Mismatch(
-                "installed function has multiple layout placements",
-            ));
-        }
+        let layout_pos = layout_order.partition_point(|&(machine, _)| machine < function.machine);
+        let layout_function = match layout_order.get(layout_pos) {
+            Some(&(machine, layout_index)) if machine == function.machine => {
+                if layout_order
+                    .get(layout_pos + 1)
+                    .is_some_and(|&(next_machine, _)| next_machine == function.machine)
+                {
+                    return Err(Error::Mismatch(
+                        "installed function has multiple layout placements",
+                    ));
+                }
+                &current.layout.functions[layout_index]
+            }
+            _ => {
+                return Err(Error::Mismatch(
+                    "installed fault analysis has no exact laid-out function",
+                ));
+            }
+        };
         layout_rows.clear();
         layout_rows.extend(
             layout_function

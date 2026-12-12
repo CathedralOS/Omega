@@ -161,16 +161,25 @@ pub(super) fn produce_current(
     }
     // Sibling edges can share an ordinal. An anchor from one edge must
     // not split a contiguous run of bytes owned by another edge.
-    rows.sort_unstable_by_key(|row| {
+    if !rows.is_sorted_by_key(|row| {
         (
             row.operation_ordinal,
             row.site,
             row.code_offset,
             row.byte_count,
         )
-    });
+    }) {
+        rows.sort_unstable_by_key(|row| {
+            (
+                row.operation_ordinal,
+                row.site,
+                row.code_offset,
+                row.byte_count,
+            )
+        });
+    }
     rows.dedup();
-    let mut joined: Vec<SemanticCodeAttribution> = Vec::new();
+    let mut joined: Vec<SemanticCodeAttribution> = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(previous) = joined
             .last_mut()
@@ -195,8 +204,149 @@ pub(super) fn produce_current(
             joined.push(row);
         }
     }
-    joined.sort_unstable_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
+    if !joined.is_sorted_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count)) {
+        joined.sort_unstable_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count));
+    }
     Ok(joined)
+}
+
+fn hash_semantic_code_site(site: SemanticCodeSite) -> usize {
+    let raw = match site {
+        SemanticCodeSite::Operation(operation) => operation.get() << 1,
+        SemanticCodeSite::Edge(edge) => (edge.get() << 1) | 1,
+    };
+    let mut mixed = raw.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
+struct SiteEndIndex {
+    entries: Vec<(SemanticCodeSite, usize)>,
+    buckets: Vec<usize>,
+    last: Option<(SemanticCodeSite, usize)>,
+}
+
+impl SiteEndIndex {
+    fn new(expected_rows: usize) -> Self {
+        let buckets = if expected_rows > 8 {
+            vec![0usize; (expected_rows * 2).next_power_of_two()]
+        } else {
+            Vec::new()
+        };
+        Self {
+            entries: Vec::with_capacity(expected_rows.min(64)),
+            buckets,
+            last: None,
+        }
+    }
+
+    fn get(&self, site: SemanticCodeSite) -> Option<usize> {
+        if let Some((last_site, last_end)) = self.last
+            && last_site == site
+        {
+            return Some(last_end);
+        }
+        if self.buckets.is_empty() {
+            return self
+                .entries
+                .iter()
+                .find(|&&(entry_site, _)| entry_site == site)
+                .map(|&(_, end)| end);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = hash_semantic_code_site(site) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                return None;
+            }
+            let (entry_site, end) = self.entries[entry - 1];
+            if entry_site == site {
+                return Some(end);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn record(&mut self, site: SemanticCodeSite, end: usize) {
+        self.last = Some((site, end));
+        if self.buckets.is_empty() {
+            if let Some((_, stored_end)) = self
+                .entries
+                .iter_mut()
+                .find(|(entry_site, _)| *entry_site == site)
+            {
+                *stored_end = end;
+                return;
+            }
+            self.entries.push((site, end));
+            if self.entries.len() > 8 {
+                self.rehash(32);
+            }
+            return;
+        }
+        if self.entries.len() * 2 >= self.buckets.len() {
+            self.rehash(self.buckets.len() * 2);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = hash_semantic_code_site(site) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                self.entries.push((site, end));
+                self.buckets[slot] = self.entries.len();
+                return;
+            }
+            if self.entries[entry - 1].0 == site {
+                self.entries[entry - 1].1 = end;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn rehash(&mut self, bucket_count: usize) {
+        let mask = bucket_count - 1;
+        let mut buckets = vec![0usize; bucket_count];
+        for (entry_index, &(site, _)) in self.entries.iter().enumerate() {
+            let mut slot = hash_semantic_code_site(site) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = entry_index + 1;
+        }
+        self.buckets = buckets;
+    }
+}
+
+enum ControlEdges<'inputs> {
+    Empty,
+    One(semantic_vocabulary::EdgeId),
+    Two(semantic_vocabulary::EdgeId, semantic_vocabulary::EdgeId),
+    Slice(&'inputs [semantic_vocabulary::EdgeId]),
+}
+
+impl<'inputs> ControlEdges<'inputs> {
+    fn try_for_each(
+        self,
+        mut visit: impl FnMut(semantic_vocabulary::EdgeId) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Empty => Ok(()),
+            Self::One(edge) => visit(edge),
+            Self::Two(first, second) => {
+                visit(first)?;
+                visit(second)
+            }
+            Self::Slice(edges) => {
+                for &edge in edges {
+                    visit(edge)?;
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 pub(super) fn validate_current(
@@ -206,18 +356,9 @@ pub(super) fn validate_current(
 ) -> Result<(), Error> {
     let physical = PhysicalSpans::prepare(fragment);
     let attributed = AttributionRows::new(rows);
-    let mut previous_ends: Vec<(SemanticCodeSite, usize)> = Vec::new();
+    let mut previous_ends = SiteEndIndex::new(rows.len());
     for row in rows {
-        let prev_end = if let Some(&(site, end)) = previous_ends.last()
-            && site == row.site
-        {
-            Some(end)
-        } else {
-            previous_ends
-                .binary_search_by_key(&row.site, |(site, _)| *site)
-                .ok()
-                .map(|index| previous_ends[index].1)
-        };
+        let prev_end = previous_ends.get(row.site);
         if ordinal(source, row.site)? != row.operation_ordinal
             || prev_end.is_some_and(|end| end >= row.code_offset)
             || !match &physical {
@@ -234,21 +375,7 @@ pub(super) fn validate_current(
             .code_offset
             .checked_add(row.byte_count)
             .ok_or(Error::Overflow)?;
-        if let Some((site, stored_end)) = previous_ends.last_mut()
-            && *site == row.site
-        {
-            *stored_end = end;
-        } else if previous_ends
-            .last()
-            .is_none_or(|(site, _)| *site < row.site)
-        {
-            previous_ends.push((row.site, end));
-        } else {
-            match previous_ends.binary_search_by_key(&row.site, |(site, _)| *site) {
-                Ok(index) => previous_ends[index].1 = end,
-                Err(index) => previous_ends.insert(index, (row.site, end)),
-            }
-        }
+        previous_ends.record(row.site, end);
     }
     if !strictly_increasing(rows, |row| (row.operation_ordinal, row.code_offset)) {
         return Err(Error::Mismatch(
@@ -275,7 +402,7 @@ pub(super) fn validate_current(
                 return Err(Error::Mismatch("object omits an attributed operation"));
             }
         }
-        let edges: Vec<_> = match &instruction.control {
+        let edges = match &instruction.control {
             Control::OperationTrap { operation } => {
                 if instruction.provenance.operations.as_slice() != [*operation]
                     || !instruction.provenance.edges.is_empty()
@@ -285,21 +412,19 @@ pub(super) fn validate_current(
                         "operation trap changed its owning occurrence",
                     ));
                 }
-                Vec::new()
+                ControlEdges::Empty
             }
             Control::EliminateEmpty { psi_edge }
             | Control::Crash { psi_edge, .. }
-            | Control::PrivilegeExit { psi_edge } => {
-                vec![*psi_edge]
-            }
-            Control::HostedExitProcess { completion_edge } => vec![*completion_edge],
+            | Control::PrivilegeExit { psi_edge } => ControlEdges::One(*psi_edge),
+            Control::HostedExitProcess { completion_edge } => ControlEdges::One(*completion_edge),
             Control::Return { psi_return_edge }
             | Control::TailCall {
                 psi_return_edge, ..
-            } => vec![*psi_return_edge],
+            } => ControlEdges::One(*psi_return_edge),
             Control::Jump { successor } => {
                 if successor.role == SelectedSuccessorRole::Semantic {
-                    vec![semantic_edge(successor)?]
+                    ControlEdges::One(semantic_edge(successor)?)
                 } else {
                     if matches!(
                         successor.role,
@@ -310,7 +435,7 @@ pub(super) fn validate_current(
                             "operation jump changed its owning occurrence",
                         ));
                     }
-                    Vec::new()
+                    ControlEdges::Empty
                 }
             }
             Control::ConditionalBranch {
@@ -326,13 +451,22 @@ pub(super) fn validate_current(
                         "conditional successor has nonsemantic attribution role",
                     ));
                 }
-                [when_taken.as_ref(), when_fallthrough.as_ref()]
-                    .into_iter()
-                    .filter(|successor| successor.role == SelectedSuccessorRole::Semantic)
-                    .map(semantic_edge)
-                    .collect::<Result<Vec<_>, _>>()?
+                let taken = (when_taken.role == SelectedSuccessorRole::Semantic)
+                    .then(|| semantic_edge(when_taken))
+                    .transpose()?;
+                let fallthrough = (when_fallthrough.role == SelectedSuccessorRole::Semantic)
+                    .then(|| semantic_edge(when_fallthrough))
+                    .transpose()?;
+                match (taken, fallthrough) {
+                    (Some(first), Some(second)) => ControlEdges::Two(first, second),
+                    (Some(edge), None) | (None, Some(edge)) => ControlEdges::One(edge),
+                    (None, None) => ControlEdges::Empty,
+                }
             }
-            Control::InternalCall { owner, .. } => owner.edge().into_iter().collect(),
+            Control::InternalCall { owner, .. } => match owner.edge() {
+                Some(edge) => ControlEdges::One(edge),
+                None => ControlEdges::Empty,
+            },
             Control::NormalizedForeignCall {
                 invocation_site, ..
             } => match invocation_site {
@@ -342,18 +476,18 @@ pub(super) fn validate_current(
                         "foreign invocation names a module invocation edge",
                     ));
                 }
-                semantic_vocabulary::InvocationSite::Operation(_) => Vec::new(),
+                semantic_vocabulary::InvocationSite::Operation(_) => ControlEdges::Empty,
                 semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => {
-                    vec![*edge]
+                    ControlEdges::One(*edge)
                 }
             },
-            Control::None => instruction.provenance.edges.clone(),
+            Control::None => ControlEdges::Slice(&instruction.provenance.edges),
         };
         let instruction_offset = host(instruction.offset)?;
         let instruction_end = instruction_offset
             .checked_add(instruction.bytes.len())
             .ok_or(Error::Overflow)?;
-        for edge in edges {
+        edges.try_for_each(|edge| {
             if let Control::ConditionalBranch {
                 when_fallthrough, ..
             } = &instruction.control
@@ -367,7 +501,7 @@ pub(super) fn validate_current(
                     0,
                 )
             {
-                continue;
+                return Ok(());
             }
             if !attributed
                 .at(SemanticCodeSite::Edge(edge))
@@ -388,7 +522,8 @@ pub(super) fn validate_current(
             {
                 return Err(Error::Mismatch("object omits an attributed control edge"));
             }
-        }
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -400,7 +535,9 @@ struct AttributionRows<'inputs> {
 impl<'inputs> AttributionRows<'inputs> {
     fn new(rows: &'inputs [SemanticCodeAttribution]) -> Self {
         let mut rows: Vec<_> = rows.iter().collect();
-        rows.sort_unstable_by_key(|row| row.site);
+        if !rows.is_sorted_by_key(|row| row.site) {
+            rows.sort_unstable_by_key(|row| row.site);
+        }
         Self { rows }
     }
 
@@ -464,7 +601,9 @@ impl<'inputs> PhysicalSpans<'inputs> {
             }
             spans.push(span);
         }
-        zero_length_anchors.sort_unstable();
+        if !zero_length_anchors.is_sorted() {
+            zero_length_anchors.sort_unstable();
+        }
         Some(Self {
             spans,
             zero_length_anchors,
