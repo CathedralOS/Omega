@@ -578,11 +578,20 @@ public machine test_package_lock_multi_target_validation_and_lookup()
     assert_true(r_ok.total_requests == 24u64);
     assert_true(r_ok.total_decisions == 6u64);
 
-    // Binary search target lookup.
+    // Binary search target lookup (empty, 1-element, 2-element gap, endpoints, interior, out-of-range).
+    assert_true(|ltv|::lookup_lock_target(@targets, 0u64, 10u64) == 16u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 1u64, 10u64) == 0u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 1u64, 5u64) == 16u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 1u64, 20u64) == 16u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 2u64, 10u64) == 0u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 2u64, 15u64) == 16u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 2u64, 20u64) == 1u64);
     assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 10u64) == 0u64);
     assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 20u64) == 1u64);
     assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 30u64) == 2u64);
     assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 25u64) == 16u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 5u64) == 16u64);
+    assert_true(|ltv|::lookup_lock_target(@targets, 3u64, 40u64) == 16u64);
 
     // Unordered targets rejected.
     let bad_order: [|ltv|::LockTargetSummary; 16] = [

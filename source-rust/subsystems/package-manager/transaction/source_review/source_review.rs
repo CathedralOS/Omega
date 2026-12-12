@@ -33,10 +33,30 @@ pub(super) fn prepare(
     for custody in candidate.custodies() {
         let expected = subject.and_then(|subject| {
             let packages = subject.packages();
-            packages
-                .binary_search_by(|source| source.key().cmp(custody.key()))
+            let target = custody.key();
+            let first = packages.first()?;
+            match first.key().cmp(target) {
+                std::cmp::Ordering::Equal => return Some(first),
+                std::cmp::Ordering::Greater => return None,
+                std::cmp::Ordering::Less => {}
+            }
+            let last_index = packages.len() - 1;
+            if last_index == 0 {
+                return None;
+            }
+            let last = &packages[last_index];
+            match last.key().cmp(target) {
+                std::cmp::Ordering::Equal => return Some(last),
+                std::cmp::Ordering::Less => return None,
+                std::cmp::Ordering::Greater => {}
+            }
+            if last_index <= 1 {
+                return None;
+            }
+            packages[1..last_index]
+                .binary_search_by(|source| source.key().cmp(target))
                 .ok()
-                .map(|index| &packages[index])
+                .map(|offset| &packages[offset + 1])
         });
         let baseline = match (subject, expected) {
             (Some(subject), Some(expected)) => {
