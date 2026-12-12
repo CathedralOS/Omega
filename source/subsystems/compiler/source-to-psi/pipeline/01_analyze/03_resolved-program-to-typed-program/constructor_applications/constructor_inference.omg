@@ -1,0 +1,285 @@
+// Stage 03 constructor inference: array literal carrier inference, call-result
+// generic substitution eligibility, external-binding locator inactive const
+// defaulting, and operand-binding source classification.
+// Mirrors `declarations/constructor_applications/inference.rs`.
+
+public const CTOR_INFER_ABSENT: u32 = 4294967295u32;
+
+public const ARRAY_CARRIER_NONE: u32 = 0u32;
+public const ARRAY_CARRIER_FIXED: u32 = 1u32;
+public const ARRAY_CARRIER_SLICE: u32 = 2u32;
+
+public const CALL_RESULT_NONE: u32 = 0u32;
+public const CALL_RESULT_MONOMORPHIC: u32 = 1u32;
+public const CALL_RESULT_INSTANTIATE: u32 = 2u32;
+
+public const PARAM_KIND_TYPE: u32 = 0u32;
+public const PARAM_KIND_CONST: u32 = 1u32;
+public const PARAM_KIND_VALUE: u32 = 2u32;
+public const PARAM_KIND_OTHER: u32 = 3u32;
+
+public const OPERAND_BIND_SKIP: u32 = 0u32;
+public const OPERAND_BIND_STRING_FIXED_ARRAY: u32 = 1u32;
+public const OPERAND_BIND_UNIFY_ACTUAL: u32 = 2u32;
+
+public data ArrayCarrierResult [copy] {
+    carrier_kind: u32;
+    element_type_identity: u32;
+    fixed_length: u64;
+}
+
+public data CallResultParamRow [copy] {
+    kind: u32;
+    operand_type_valid: bool;
+    const_literal_valid: bool;
+}
+
+public data CallResultDecision [copy] {
+    status: u32;
+    return_type: u32;
+}
+
+public data LocatorParamRow [copy] {
+    symbol: u32;
+    is_const_param: bool;
+    used_in_case_payload: bool;
+}
+
+machine scan_array_element_types(
+    element_types: @[u32],
+    cursor: u64,
+    has_type: bool,
+    current_type: u32
+) -> u32
+    requires cursor <= element_types.length
+    terminates by element_types.length - cursor
+{
+    transition cursor == element_types.length {
+        true -> {
+            transition has_type {
+                true -> current_type,
+                false -> CTOR_INFER_ABSENT
+            }
+        },
+        false -> {
+            let actual: u32 = element_types[cursor];
+            transition actual == CTOR_INFER_ABSENT {
+                true -> CTOR_INFER_ABSENT,
+                false -> {
+                    transition has_type {
+                        false -> scan_array_element_types(element_types, cursor + 1u64, true, actual),
+                        true -> {
+                            transition current_type == actual {
+                                true -> scan_array_element_types(element_types, cursor + 1u64, true, current_type),
+                                false -> CTOR_INFER_ABSENT
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `infer_array`: validates optional receiving destination, checks closed-type
+// element homogeneity, falls back to receiving element for empty literals, and selects
+// `Slice` or `FixedArray(len)`.
+public machine infer_array_literal_carrier(
+    element_types: @[u32],
+    has_destination: bool,
+    receiving_valid: bool,
+    receiving_is_slice: bool,
+    receiving_element_type: u32
+) -> ArrayCarrierResult {
+    let rejected_destination: bool = has_destination && !receiving_valid;
+    transition rejected_destination {
+        true -> ArrayCarrierResult {
+                carrier_kind: ARRAY_CARRIER_NONE,
+                element_type_identity: CTOR_INFER_ABSENT,
+                fixed_length: 0u64
+            },
+        false -> {
+            transition element_types.length == 0u64 {
+                true -> {
+                    let can_use_receiving: bool = receiving_valid && (receiving_element_type != CTOR_INFER_ABSENT);
+                    transition can_use_receiving {
+                        false -> ArrayCarrierResult {
+                                carrier_kind: ARRAY_CARRIER_NONE,
+                                element_type_identity: CTOR_INFER_ABSENT,
+                                fixed_length: 0u64
+                            },
+                        true -> {
+                            transition receiving_is_slice {
+                                true ->
+                                    ArrayCarrierResult {
+                                        carrier_kind: ARRAY_CARRIER_SLICE,
+                                        element_type_identity: receiving_element_type,
+                                        fixed_length: 0u64
+                                    },
+                                false ->
+                                    ArrayCarrierResult {
+                                        carrier_kind: ARRAY_CARRIER_FIXED,
+                                        element_type_identity: receiving_element_type,
+                                        fixed_length: 0u64
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let unified_elem: u32 = scan_array_element_types(element_types, 0u64, false, CTOR_INFER_ABSENT);
+                    transition unified_elem == CTOR_INFER_ABSENT {
+                        true -> ArrayCarrierResult {
+                                carrier_kind: ARRAY_CARRIER_NONE,
+                                element_type_identity: CTOR_INFER_ABSENT,
+                                fixed_length: 0u64
+                            },
+                        false -> {
+                            let use_slice: bool = receiving_valid && receiving_is_slice;
+                            transition use_slice {
+                                true -> ArrayCarrierResult {
+                                        carrier_kind: ARRAY_CARRIER_SLICE,
+                                        element_type_identity: unified_elem,
+                                        fixed_length: 0u64
+                                    },
+                                false ->
+                                    ArrayCarrierResult {
+                                        carrier_kind: ARRAY_CARRIER_FIXED,
+                                        element_type_identity: unified_elem,
+                                        fixed_length: element_types.length
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_call_result_params(
+    params: @[CallResultParamRow],
+    cursor: u64
+) -> bool
+    requires cursor <= params.length
+    terminates by params.length - cursor
+{
+    transition cursor == params.length {
+        true -> true,
+        false -> {
+            let row: CallResultParamRow = params[cursor];
+            let kind_ok: bool = (row.kind == PARAM_KIND_TYPE) || (row.kind == PARAM_KIND_CONST) || (row.kind == PARAM_KIND_VALUE);
+            let is_const_or_val: bool = (row.kind == PARAM_KIND_CONST) || (row.kind == PARAM_KIND_VALUE);
+            let literal_ok: bool = !is_const_or_val || row.const_literal_valid;
+            let row_ok: bool = kind_ok && row.operand_type_valid && literal_ok;
+            transition row_ok {
+                false -> false,
+                true -> scan_call_result_params(params, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `call_result`: checks return validity, monomorphic fast path, parameter/argument
+// arity agreement, parameter kind admission, and const/value integer literal validity.
+public machine check_call_result_substitution(
+    return_type: u32,
+    params: @[CallResultParamRow],
+    argument_count: u64
+) -> CallResultDecision {
+    transition return_type == CTOR_INFER_ABSENT {
+        true -> CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT },
+        false -> {
+            transition params.length == 0u64 {
+                true -> CallResultDecision { status: CALL_RESULT_MONOMORPHIC, return_type: return_type },
+                false -> {
+                    transition params.length != argument_count {
+                        true -> CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT },
+                        false -> {
+                            transition scan_call_result_params(params, 0u64) {
+                                true -> CallResultDecision { status: CALL_RESULT_INSTANTIATE, return_type: return_type },
+                                false -> CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_locator_const_defaults(
+    params: @[LocatorParamRow],
+    inferred_slots: @mutable [u32],
+    zero_const_handle: u32,
+    cursor: u64,
+    filled_count: u64
+) -> u64
+    requires params.length <= 1048576u64
+    requires cursor <= params.length
+    requires filled_count <= cursor
+    requires params.length == inferred_slots.length
+    terminates by params.length - cursor
+{
+    transition cursor == params.length {
+        true -> filled_count,
+        false -> {
+            let row: LocatorParamRow = params[cursor];
+            let slot_val: u32 = inferred_slots[cursor];
+            let should_fill: bool = (slot_val == CTOR_INFER_ABSENT) && row.is_const_param && !row.used_in_case_payload;
+            transition should_fill {
+                true -> {
+                    inferred_slots[cursor] = zero_const_handle;
+                    scan_locator_const_defaults(params, inferred_slots, zero_const_handle, cursor + 1u64, filled_count + 1u64)
+                },
+                false -> scan_locator_const_defaults(params, inferred_slots, zero_const_handle, cursor + 1u64, filled_count)
+            }
+        }
+    }
+}
+
+// Mirrors external-binding locator inactive const-parameter zero defaulting in `infer`.
+public machine fill_locator_inactive_const_defaults(
+    is_external_binding_locator: bool,
+    params: @[LocatorParamRow],
+    inferred_slots: @mutable [u32],
+    zero_const_handle: u32
+) -> u64
+    requires params.length <= 1048576u64
+    requires params.length == inferred_slots.length
+{
+    transition is_external_binding_locator {
+        false -> 0u64,
+        true -> scan_locator_const_defaults(params, inferred_slots, zero_const_handle, 0u64, 0u64)
+    }
+}
+
+// Mirrors `infer_operand_bindings_recording` + `bind_inferred_operand`:
+// routes string literals onto FixedArray formals as owned `[u8; len]`, and prevents
+// bare lifetime-bearing data names from binding generic type parameters.
+public machine classify_operand_binding_source(
+    value_valid: bool,
+    formal_valid: bool,
+    value_is_string_literal: bool,
+    formal_carrier_is_fixed_array: bool,
+    inferred_actual_valid: bool,
+    actual_is_bare_lifetime_data: bool
+) -> u32 {
+    let inputs_ok: bool = value_valid && formal_valid;
+    transition inputs_ok {
+        false -> OPERAND_BIND_SKIP,
+        true -> {
+            let string_to_array: bool = value_is_string_literal && formal_carrier_is_fixed_array;
+            transition string_to_array {
+                true -> OPERAND_BIND_STRING_FIXED_ARRAY,
+                false -> {
+                    let can_unify: bool = inferred_actual_valid && !actual_is_bare_lifetime_data;
+                    transition can_unify {
+                        true -> OPERAND_BIND_UNIFY_ACTUAL,
+                        false -> OPERAND_BIND_SKIP
+                    }
+                }
+            }
+        }
+    }
+}
