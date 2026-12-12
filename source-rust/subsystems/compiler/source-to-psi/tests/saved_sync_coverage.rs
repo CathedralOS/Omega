@@ -7,11 +7,13 @@ mod programs;
 
 use std::collections::{BTreeMap, BTreeSet};
 use terminal_codec::{CanonicalTerminalArtifact, CanonicalTerminalArtifactError, CodecError};
-use terminal_psi::{OperationKind, TargetMachineCallable, Terminator};
+use terminal_psi::{
+    OperationKind, OperationResult, TargetMachineCallable, TerminalMachineResult, Terminator,
+};
 use terminal_semantics::callable_values::boundary_call_reach;
 use terminal_semantics::static_reach::direct_machine_service_reach;
 
-fn unsupported_kind(name: &str, op: &OperationKind) -> &'static str {
+fn operation_family(name: &str, op: &OperationKind) -> &'static str {
     match op {
         OperationKind::BoundaryCall { .. } => "boundary call",
         OperationKind::Call { .. }
@@ -55,7 +57,7 @@ fn inventory(
     // Unbound reach records demand even where a target could supply a provider.
     let reach = boundary_call_reach(module, entry, &[]).unwrap();
     assert_eq!(reach.boundaries.len(), boundaries, "{name}");
-    let mut unsupported = BTreeMap::<&str, usize>::new();
+    let mut reached_kinds = BTreeMap::<&str, usize>::new();
     let mut returns = 0;
     let mut services = BTreeSet::new();
     let mut dormant = BTreeMap::<&str, usize>::new();
@@ -64,13 +66,13 @@ fn inventory(
         let reached = reach.reached_machines.contains(&machine.id);
         let kinds = if reached {
             services.extend(direct_machine_service_reach(module, machine).unwrap());
-            &mut unsupported
+            &mut reached_kinds
         } else {
             &mut dormant
         };
         for block in &machine.blocks {
             for op in &block.operations {
-                let kind = unsupported_kind(name, &op.kind);
+                let kind = operation_family(name, &op.kind);
                 *kinds.entry(kind).or_default() += 1;
             }
             match &block.terminator {
@@ -90,7 +92,7 @@ fn inventory(
         }
     }
     println!(
-        "{name} machines={} reachable={} boundary_demand={boundaries} direct_services={services:?} reached_unit_returns={returns} unsupported={unsupported:?} outside_reach={dormant:?}",
+        "{name} machines={} reachable={} boundary_demand={boundaries} direct_services={services:?} reached_unit_returns={returns} reached_kinds={reached_kinds:?} outside_reach={dormant:?}",
         module.machines.len(),
         reach.reached_machines.len()
     );
@@ -100,16 +102,72 @@ fn inventory(
     );
     assert!(reach.reached_machines.contains(&entry), "{name}");
     assert_eq!(
-        unsupported.keys().copied().collect::<Vec<_>>(),
+        reached_kinds.keys().copied().collect::<Vec<_>>(),
         expected,
         "{name}"
     );
-    // A return-only entry has no synchronization operations. It still
-    // retains extra machine declarations and is outside the saved profile.
-    if unsupported.is_empty() {
-        assert_eq!(returns, 1);
-        assert!(module.machines.len() > 1);
+}
+
+// Compare the production decoder with the unit-call graphs expected by
+// the Lean receiver. Check even the uncalled provider body. An empty
+// boundary-demand set alone would say nothing about its instructions.
+fn check_unit_graph(name: &str, graph: &[&[u64]]) {
+    let artifact = programs::open(fixture_repository::root(), name);
+    let module = artifact.semantic_module();
+    let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
+        panic!("{name} has no local entry");
+    };
+    assert_eq!(entry.get(), 1, "{name}");
+    assert_eq!(module.machines.len(), graph.len(), "{name}");
+    for (index, (machine, callees)) in module.machines.iter().zip(graph).enumerate() {
+        assert_eq!(machine.id.get(), index as u64 + 1, "{name}");
+        assert_eq!(machine.result, TerminalMachineResult::Unit, "{name}");
+        assert!(machine.parameters.is_empty() && machine.structural_parameters.is_empty());
+        assert!(
+            machine.erased_scalar_formals.is_empty() && machine.erased_proof_formals.is_empty()
+        );
+        let [block] = machine.blocks.as_slice() else {
+            panic!("{name} machine {:?} needs exactly one block", machine.id);
+        };
+        assert_eq!(machine.entry, block.id);
+        assert_eq!(block.id.get(), 1);
+        assert!(block.parameters.is_empty() && block.structural_parameters.is_empty());
+        assert!(block.erased_scalar_formals.is_empty() && block.erased_proof_formals.is_empty());
+        assert!(block.assembly_exit.is_none());
+        let Terminator::ReturnUnit {
+            cleanup_actions, ..
+        } = &block.terminator
+        else {
+            panic!("{name} machine {:?} needs a unit return", machine.id);
+        };
+        assert!(cleanup_actions.is_empty(), "{name}");
+        assert_eq!(block.operations.len(), callees.len(), "{name}");
+        for (op, &target) in block.operations.iter().zip(*callees) {
+            assert_eq!(op.result, OperationResult::Unit);
+            assert!(op.suspension_crossing.is_none());
+            assert!(op.static_reach_binding.is_none());
+            assert_eq!(
+                op.kind,
+                OperationKind::CallUnit {
+                    callee: semantic_vocabulary::MachineId::new(target).unwrap(),
+                    arguments: vec![],
+                    erased_arguments: vec![],
+                    erased_proof_arguments: vec![],
+                    structural_arguments: vec![],
+                    claim_transfers: vec![],
+                    requirement_obligations: vec![],
+                    crash_continuations: vec![],
+                },
+                "{name}"
+            );
+        }
     }
+}
+
+#[test]
+fn saved_unit_calls_match_the_lean_fixture_graphs() {
+    check_unit_graph(programs::UNREACHED_DEFAULT, &[&[], &[]]);
+    check_unit_graph(programs::UNREACHED_HELPER, &[&[3], &[], &[]]);
 }
 
 #[test]

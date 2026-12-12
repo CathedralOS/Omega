@@ -1,6 +1,6 @@
-# PSISYNC v1 producers
+# PSISYNC producers
 
-Both producers preserve complete, closed workers for the dedicated
+Both v1 producers preserve complete, closed workers for the dedicated
 [PSISYNC interpreter](https://github.com/CathedralOS/omega-proofs/blob/23ee0e759ba1742975a203a3ed31e45ff9a4be1d/soundness/synchronization/PSISYNC.md).
 A successful encode establishes representability only. The independent
 Lean loader checks the exact translation, ownership and rank evidence
@@ -114,9 +114,49 @@ cd "$PROOFS"
 python3 -B verify_soundness.py --psi-sync --interpreter "$build/omega-program"
 ```
 
-Rust portable artifacts still use a different envelope. Run
-`mbx test -p source-compiler --test saved_sync_coverage -- --nocapture`
-in Omega to inspect all eight tracked fixtures. The inventory distinguishes
-retained machines from reachable ones and identifies provider demands.
-None qualifies for this profile. The unverified general launchers and
-guest native and Wasm execution remain outside the theorem.
+## Structured workers in PSISYNC v2
+
+The [v2 specification and proofs](https://github.com/CathedralOS/omega-proofs/blob/5c8842d8f140db38945e0e87899de56b9244c5f8/soundness/synchronization/PSISYNC-V2.md)
+extend the four v1 operations with conditional try-lock, inline callbacks
+and optional interrupt delivery at declared sites. This is a separate
+version. The saved PSITERM encoding above remains unchanged.
+
+* In Rust use `terminal_semantics::synchronization::sync_executable_v2`.
+  Build a `Worker` tree for each worker and call `encode` with the trees
+  and 15 ranks.
+* In Omega use [structured.omg](structured.omg) with the v1 `Image` type.
+  Use its `begin_image`, `append_worker` and `finish_image` functions.
+  Supply one prefix-ordered slice of `Node` values per worker with zero
+  flags. Stop on any failure.
+
+Every worker has 1–64 nodes including every return. An ordinary effect
+takes one continuation. Try-lock (176) takes success and failure trees.
+Callback (174) and IRQ (175) take a body and a continuation. The handler
+starts by acquiring the named lock. The independent checker validates
+both branches, including skipped handlers. A nested activation cannot
+release any suspended activation's locks.
+
+Both producers test the following two workers with ranks 2, 1 and thirteen
+zeros. Run either delivery policy in the companion proofs checkout.
+
+```text
+acquire:1 callback:3 try:2 release:2 return return irq:2 acquire:2 release:2 return release:1 return
+acquire:2 complete:1 wait:1 release:2 return
+```
+
+```sh
+ex=soundness/synchronization/examples/nested
+python3 -B verify_soundness.py --psi-nested deliver "$ex.sync" "$ex.psisync" "$ex.ranks"
+python3 -B verify_soundness.py --psi-nested skip "$ex.sync" "$ex.psisync" "$ex.ranks"
+```
+
+## Portable Rust artifacts
+
+Run `mbx test -p source-compiler --test saved_sync_coverage -- --nocapture`
+in Omega to inspect all eight tracked fixtures. A separate Lean reader
+admits `unreached_default.psi` and `unreached_helper.psi` as closed graphs
+of zero-argument unit calls and returns. The Rust test checks the same
+graphs with the ordinary decoder. Four provider cases, one scalar program
+and a retired format are rejected. The proof applies to execution of
+the checked graph. General Omega launchers, hardware preemption, guest
+native and Wasm execution remain outside the guarantee.
