@@ -87,11 +87,12 @@ machine walk_lifetime_owners(
     param_names: @[u32],
     cur_owner: u32,
     name: u32,
-    fuel: u64
+    rem_hops: u64
 ) -> LifetimeParamId
-    terminates by fuel
+    requires rem_hops <= decls.length
+    terminates by rem_hops
 {
-    match fuel == 0u64 || cur_owner == 0u32 {
+    match rem_hops == 0u64 || cur_owner == 0u32 {
         true -> LifetimeParamId { found: false, declaration: 0u32, ordinal: 0u64 },
         false -> {
             let d_idx: u64 = find_decl_node(decls, cur_owner, 0u64);
@@ -102,7 +103,7 @@ machine walk_lifetime_owners(
                     let pos: u64 = find_name_in_range(param_names, node.params_start, node.params_len, 0u64, name);
                     match pos < node.params_len {
                         true -> LifetimeParamId { found: true, declaration: cur_owner, ordinal: pos },
-                        false -> walk_lifetime_owners(decls, param_names, node.parent, name, fuel - 1u64)
+                        false -> walk_lifetime_owners(decls, param_names, node.parent, name, rem_hops - 1u64)
                     }
                 }
             }
@@ -134,13 +135,13 @@ public machine resolve_lifetime_parameter(
                             let extra_pos: u64 = find_name_in_range(param_names, lex.params_start, lex.params_len, declared_len, name);
                             match extra_pos < lex.params_len {
                                 true -> LifetimeParamId { found: true, declaration: lexical_owner, ordinal: extra_pos },
-                                false -> walk_lifetime_owners(decls, param_names, owner, name, 32u64)
+                                false -> walk_lifetime_owners(decls, param_names, owner, name, decls.length)
                             }
                         },
-                        false -> walk_lifetime_owners(decls, param_names, owner, name, 32u64)
+                        false -> walk_lifetime_owners(decls, param_names, owner, name, decls.length)
                     }
                 },
-                false -> walk_lifetime_owners(decls, param_names, owner, name, 32u64)
+                false -> walk_lifetime_owners(decls, param_names, owner, name, decls.length)
             }
         }
     }
@@ -229,77 +230,48 @@ machine apply_resolved_step(
     region_decl: u32,
     region_ord: u64,
     scope_count: u64,
-    supplied_so_far: bool,
-    fuel: u64
+    supplied_so_far: bool
 ) -> AppliedLifetimeResult
     requires scope_count <= scopes.length
-    terminates by fuel
+    terminates by scope_count
 {
-    match fuel == 0u64 {
+    let pname: u32 = lifetime_param_name_at(decls, param_names, region_decl, region_ord);
+    match pname == 0u32 {
         true -> AppliedLifetimeResult {
-                found: true,
-                declaration: region_decl,
-                ordinal: region_ord,
-                supplied: supplied_so_far
+                found: false,
+                declaration: 0u32,
+                ordinal: 0u64,
+                supplied: false
             },
-        false -> {
-            let pname: u32 = lifetime_param_name_at(decls, param_names, region_decl, region_ord);
-            match pname == 0u32 {
+        false ->
+            match scope_count == 0u64 {
                 true -> AppliedLifetimeResult {
-                        found: false,
-                        declaration: 0u32,
-                        ordinal: 0u64,
-                        supplied: false
+                        found: true,
+                        declaration: region_decl,
+                        ordinal: region_ord,
+                        supplied: supplied_so_far
                     },
-                false ->
-                    match scope_count == 0u64 {
-                        true -> AppliedLifetimeResult {
-                                found: true,
-                                declaration: region_decl,
-                                ordinal: region_ord,
-                                supplied: supplied_so_far
-                            },
+                false -> {
+                    let idx: u64 = scope_count - 1u64;
+                    let sc: AppliedScopeFrame = scopes[idx];
+                    match sc.declaration_owner != region_decl {
+                        true -> apply_resolved_step(decls, param_names, scopes, bindings, region_decl, region_ord, idx, supplied_so_far),
                         false -> {
-                            let idx: u64 = scope_count - 1u64;
-                            let sc: AppliedScopeFrame = scopes[idx];
-                            match sc.declaration_owner != region_decl {
-                                true -> apply_resolved_step(decls, param_names, scopes, bindings, region_decl, region_ord, idx, supplied_so_far, fuel - 1u64),
-                                false -> {
-                                    let bpos: u64 = find_binding_in_frame(bindings, sc.bindings_start, sc.bindings_len, 0u64, pname);
-                                    match bpos < sc.bindings_len && sc.bindings_start <= 4294967295u64 && bpos <= 4294967295u64 {
+                            let bpos: u64 = find_binding_in_frame(bindings, sc.bindings_start, sc.bindings_len, 0u64, pname);
+                            match bpos < sc.bindings_len && sc.bindings_start <= 4294967295u64 && bpos <= 4294967295u64 {
+                                true -> {
+                                    let bidx: u64 = sc.bindings_start + bpos;
+                                    match bidx < bindings.length {
                                         true -> {
-                                            let bidx: u64 = sc.bindings_start + bpos;
-                                            match bidx < bindings.length {
-                                                true -> {
-                                                    let arg_name: u32 = bindings[bidx].arg_name;
-                                                    let actual: LifetimeParamId = resolve_lifetime_parameter(decls, param_names, sc.argument_owner, arg_name);
-                                                    match actual.found {
-                                                        true ->
-                                                            apply_resolved_step(
-                                                                decls,
-                                                                param_names,
-                                                                scopes,
-                                                                bindings,
-                                                                actual.declaration,
-                                                                actual.ordinal,
-                                                                idx,
-                                                                true,
-                                                                fuel - 1u64
-                                                            ),
-                                                        false -> AppliedLifetimeResult {
-                                                                found: false,
-                                                                declaration: 0u32,
-                                                                ordinal: 0u64,
-                                                                supplied: false
-                                                            }
-                                                    }
-                                                },
-                                                false ->
-                                                    AppliedLifetimeResult {
-                                                        found: true,
-                                                        declaration: region_decl,
-                                                        ordinal: region_ord,
-                                                        supplied: supplied_so_far
+                                            let arg_name: u32 = bindings[bidx].arg_name;
+                                            let actual: LifetimeParamId = resolve_lifetime_parameter(decls, param_names, sc.argument_owner, arg_name);
+                                            match actual.found {
+                                                true -> apply_resolved_step(decls, param_names, scopes, bindings, actual.declaration, actual.ordinal, idx, true),
+                                                false -> AppliedLifetimeResult {
+                                                        found: false,
+                                                        declaration: 0u32,
+                                                        ordinal: 0u64,
+                                                        supplied: false
                                                     }
                                             }
                                         },
@@ -310,12 +282,18 @@ machine apply_resolved_step(
                                                 supplied: supplied_so_far
                                             }
                                     }
-                                }
+                                },
+                                false -> AppliedLifetimeResult {
+                                        found: true,
+                                        declaration: region_decl,
+                                        ordinal: region_ord,
+                                        supplied: supplied_so_far
+                                    }
                             }
                         }
                     }
+                }
             }
-        }
     }
 }
 
@@ -350,7 +328,7 @@ machine scan_applied_scopes_rev(
                             let arg_name: u32 = bindings[bidx].arg_name;
                             let actual: LifetimeParamId = resolve_lifetime_parameter(decls, param_names, sc.argument_owner, arg_name);
                             match actual.found {
-                                true -> apply_resolved_step(decls, param_names, scopes, bindings, actual.declaration, actual.ordinal, idx, true, 32u64),
+                                true -> apply_resolved_step(decls, param_names, scopes, bindings, actual.declaration, actual.ordinal, idx, true),
                                 false -> AppliedLifetimeResult {
                                         found: false,
                                         declaration: 0u32,

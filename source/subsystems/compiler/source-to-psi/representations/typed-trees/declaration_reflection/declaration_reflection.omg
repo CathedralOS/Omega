@@ -359,14 +359,13 @@ machine walk_member_chain_step(
     has_owner: bool,
     owner_step: u64,
     visited: @mutable [u64],
-    visited_len: u64,
-    fuel: u64
+    visited_len: u64
 ) -> MemberChainOutcome
     requires visited_len <= visited.length
     reaches none
-    terminates by fuel
+    terminates by visited.length - visited_len
 {
-    match fuel == 0u64 || current >= steps.length {
+    match current >= steps.length {
         true -> MemberChainOutcome {
                 status: CHAIN_OK,
                 owner_step: owner_step,
@@ -404,20 +403,11 @@ machine walk_member_chain_step(
                                                         owner_step: owner_step,
                                                         leaf_index: current
                                                     },
-                                                false -> walk_member_chain_step(steps, step.next_index, true, current, visited, visited_len + 1u64, fuel - 1u64)
+                                                false -> walk_member_chain_step(steps, step.next_index, true, current, visited, visited_len + 1u64)
                                             },
                                         false ->
                                             match step.kind == STEP_VARIANT && !step.has_args {
-                                                true ->
-                                                    walk_member_chain_step(
-                                                        steps,
-                                                        step.next_index,
-                                                        has_owner,
-                                                        owner_step,
-                                                        visited,
-                                                        visited_len + 1u64,
-                                                        fuel - 1u64
-                                                    ),
+                                                true -> walk_member_chain_step(steps, step.next_index, has_owner, owner_step, visited, visited_len + 1u64),
                                                 false -> MemberChainOutcome {
                                                         status: CHAIN_NON_TYPE_SUPPLIER,
                                                         owner_step: owner_step,
@@ -440,5 +430,5 @@ public machine walk_member_chain(
 ) -> MemberChainOutcome
     reaches none
 {
-    walk_member_chain_step(steps, start, false, INVALID_NODE, visited, 0u64, 64u64)
+    walk_member_chain_step(steps, start, false, INVALID_NODE, visited, 0u64)
 }
