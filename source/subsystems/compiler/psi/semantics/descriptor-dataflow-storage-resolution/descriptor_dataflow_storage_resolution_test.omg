@@ -7,11 +7,12 @@ public trait DescriptorDataflowStorageResolutionTests {
 }
 
 machine assert_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
+    ensures condition
 {
-    transition (cond) {
+    transition condition {
         true -> {
         },
         false -> {
@@ -20,28 +21,90 @@ machine assert_true(
     }
 }
 
+machine accepted(
+    status: |re|::ExpansionStatus
+) -> bool {
+    match status {
+        |re|::ExpansionStatus::Accepted -> true,
+        _ -> false
+    }
+}
+
+machine cycle(
+    status: |re|::ExpansionStatus
+) -> bool {
+    match status {
+        |re|::ExpansionStatus::Cycle -> true,
+        _ -> false
+    }
+}
+
+machine full(
+    status: |re|::ExpansionStatus
+) -> bool {
+    match status {
+        |re|::ExpansionStatus::Full -> true,
+        _ -> false
+    }
+}
+
 public machine test_expansion_history_cycle_guard()
     satisfies DescriptorDataflowStorageResolutionTests::run
     crashes? Trap
 {
-    let h0: |re|::ExpansionHistory = |re|::expansion_history_empty();
-    let e1: |re|::ExpandResult = |re|::expand_storage(h0, 10u64, 3u64);
-    assert_true(e1.accepted && e1.history.len == 1u64);
+    mutable entries: [|re|::StorageExpansion; 2];
+    let parent: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], 0u64, 0u64, 10u64, 5u64);
+    assert_true(accepted(parent.status) && parent.count == 1u64);
+    let equal: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, parent.count, 10u64, 5u64);
+    assert_true(cycle(equal.status) && equal.count == 1u64);
 
-    // Revisiting same equation with equal or larger remaining suffix is rejected as cyclic
-    let e_same: |re|::ExpandResult = |re|::expand_storage(e1.history, 10u64, 3u64);
-    assert_true(!e_same.accepted);
-    let e_grow: |re|::ExpandResult = |re|::expand_storage(e1.history, 10u64, 4u64);
-    assert_true(!e_grow.accepted);
+    // The child needs its own row for the inherited equation.
+    let short: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..1u64], parent.count, parent.count, 10u64, 3u64);
+    assert_true(full(short.status) && short.count == 1u64 && entries[0u64].remaining == 5u64);
+    let child: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, parent.count, 10u64, 3u64);
+    assert_true(accepted(child.status) && child.count == 2u64);
+    let smaller: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, child.count, 10u64, 1u64);
+    assert_true(accepted(smaller.status) && smaller.count == 2u64);
+    let larger: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, smaller.count, 10u64, 2u64);
+    assert_true(cycle(larger.status) && larger.count == 2u64);
+    assert_true(entries[0u64].remaining == 5u64 && entries[1u64].remaining == 1u64);
 
-    // Strictly smaller remaining suffix is accepted and updates the bound
-    let e_shrink: |re|::ExpandResult = |re|::expand_storage(e1.history, 10u64, 1u64);
-    assert_true(e_shrink.accepted && e_shrink.history.len == 1u64);
-    assert_true(e_shrink.history.remaining[0u64] == 1u64);
+    // A sibling starts from the parent's count and can reuse the discarded row.
+    let sibling: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], parent.count, parent.count, 10u64, 4u64);
+    assert_true(accepted(sibling.status) && sibling.count == 2u64);
+    assert_true(entries[0u64].remaining == 5u64 && entries[1u64].remaining == 4u64);
+}
 
-    // Distinct equation appends cleanly
-    let e2: |re|::ExpandResult = |re|::expand_storage(e_shrink.history, 20u64, 2u64);
-    assert_true(e2.accepted && e2.history.len == 2u64);
+public machine test_expansion_history_uses_the_supplied_capacity()
+    satisfies DescriptorDataflowStorageResolutionTests::run
+    crashes? Trap
+{
+    mutable entries: [|re|::StorageExpansion; 12];
+    fill(@mutable entries[..], 0u64);
+    let overflow: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], 0u64, 12u64, 13u64, 3u64);
+    assert_true(full(overflow.status) && overflow.count == 12u64);
+    let first: |re|::ExpandResult = |re|::expand_storage(@mutable entries[..], 0u64, 12u64, 1u64, 0u64);
+    assert_true(accepted(first.status) && first.count == 12u64);
+    assert_true(entries[0u64].remaining == 0u64 && entries[11u64].equation == 12u64);
+
+    machine fill(
+        entries: @mutable [|re|::StorageExpansion],
+        count: u64
+    )
+        crashes? Trap
+        requires count <= entries.length
+        terminates by entries.length - count
+    {
+        transition count < entries.length {
+            false -> {
+            },
+            true -> {
+                let next: |re|::ExpandResult = |re|::expand_storage(entries, 0u64, count, count + 1u64, 3u64);
+                assert_true(accepted(next.status) && next.count == count + 1u64);
+                fill(entries, count + 1u64)
+            }
+        }
+    }
 }
 
 public machine test_alternatives_collapse_and_flow_location()

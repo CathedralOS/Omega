@@ -425,7 +425,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 &values,
                 &depth,
                 None,
-                Vec::new(),
+                &mut Vec::new(),
                 None,
             )
             .ok_or("borrowed argument has missing or unresolved captured storage")?;

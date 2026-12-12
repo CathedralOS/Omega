@@ -2,6 +2,55 @@
 
 use super::*;
 
+pub(crate) struct StorageExpansion {
+    equation: DescriptorLocation,
+    remaining: usize,
+}
+
+// A branch borrows all ancestor bounds. Only rows from its own start onward
+// can change, so even an early return restores the caller's history.
+struct ExpansionBranch<'a> {
+    entries: &'a mut Vec<StorageExpansion>,
+    start: usize,
+}
+
+impl<'a> ExpansionBranch<'a> {
+    fn new(entries: &'a mut Vec<StorageExpansion>) -> Self {
+        Self {
+            start: entries.len(),
+            entries,
+        }
+    }
+
+    fn record(&mut self, equation: DescriptorLocation, remaining: usize) -> Option<()> {
+        if let Some(index) = self
+            .entries
+            .iter()
+            .rposition(|entry| entry.equation == equation)
+        {
+            if remaining >= self.entries[index].remaining {
+                return None;
+            }
+            if index >= self.start {
+                self.entries[index].remaining = remaining;
+                return Some(());
+            }
+        }
+        // The nearest row supersedes any inherited bound until this branch exits.
+        self.entries.push(StorageExpansion {
+            equation,
+            remaining,
+        });
+        Some(())
+    }
+}
+
+impl Drop for ExpansionBranch<'_> {
+    fn drop(&mut self) {
+        self.entries.truncate(self.start);
+    }
+}
+
 // Normalize the owned buffer in place. Only a single distinct origin can
 // establish a projection, even when several branches resolve to it.
 fn collapse_storage_alternatives(
@@ -380,23 +429,14 @@ impl<'a> DescriptorDataflow<'a> {
             let _guard = depth.enter()?;
             return Some(StorageResolution::Unique(location.clone()));
         }
-        self.resolve_storage_branch(machine, state, location.clone(), depth, None, Vec::new())
-    }
-
-    pub(super) fn expand_storage(
-        expansions: &mut Vec<(DescriptorLocation, usize)>,
-        equation: DescriptorLocation,
-        remaining: usize,
-    ) -> Option<()> {
-        if let Some((_, previous)) = expansions.iter_mut().find(|(key, _)| *key == equation) {
-            if remaining >= *previous {
-                return None;
-            }
-            *previous = remaining;
-        } else {
-            expansions.push((equation, remaining));
-        }
-        Some(())
+        self.resolve_storage_branch(
+            machine,
+            state,
+            location.clone(),
+            depth,
+            None,
+            &mut Vec::new(),
+        )
     }
 
     fn storage_alternatives(
@@ -514,14 +554,14 @@ impl<'a> DescriptorDataflow<'a> {
 
     /// An already captured account never consults a replacement pointer for
     /// its prefix. Only a newly projected crossing needs current lineage.
-    pub(super) fn append_storage_capture(
+    fn append_storage_capture(
         &self,
         machine: &DescriptorMachine,
         state: &State,
         account: &StorageResolution,
         suffix: &[StructuralPathSegment],
         depth: &DescriptorReadDepth<'_>,
-        expansions: Vec<(DescriptorLocation, usize)>,
+        expansions: &mut Vec<StorageExpansion>,
     ) -> Option<StorageResolution> {
         let (origin, entry, unavailable) = match account {
             StorageResolution::Unique(location) => {
@@ -630,7 +670,7 @@ impl<'a> DescriptorDataflow<'a> {
     }
 
     /// Formation and forwarding interpret the same captured values.
-    /// Each alternative keeps its own expansion history and entry account.
+    /// Each alternative inherits the same expansion bounds and entry account.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn captured_value_storage<'origin>(
         &self,
@@ -640,7 +680,7 @@ impl<'a> DescriptorDataflow<'a> {
         origins: impl IntoIterator<Item = &'origin Origin>,
         depth: &DescriptorReadDepth<'_>,
         captured_entry: Option<DescriptorLocation>,
-        expansions: Vec<(DescriptorLocation, usize)>,
+        expansions: &mut Vec<StorageExpansion>,
         unavailable: Option<&'static str>,
     ) -> Option<StorageResolution> {
         let mut active = origins
@@ -649,7 +689,7 @@ impl<'a> DescriptorDataflow<'a> {
         let first = active.next()?;
         let suffix_path = machine.location_path_indexed(&self.type_index, current, None)?;
         let suffix = Projection::new(&suffix_path);
-        let resolve = |origin: &Origin| {
+        let mut resolve = |origin: &Origin| {
             let (source, prefix) = match origin {
                 Origin::CapturedStorage(account) => {
                     return self.append_storage_capture(
@@ -658,7 +698,7 @@ impl<'a> DescriptorDataflow<'a> {
                         account,
                         &suffix_path,
                         depth,
-                        expansions.clone(),
+                        expansions,
                     );
                 }
                 Origin::Storage(backing) => {
@@ -670,7 +710,7 @@ impl<'a> DescriptorDataflow<'a> {
                         target,
                         depth,
                         captured_entry.clone(),
-                        expansions.clone(),
+                        expansions,
                     );
                 }
                 Origin::Backing(
@@ -683,7 +723,7 @@ impl<'a> DescriptorDataflow<'a> {
                         &StorageResolution::Projected(origin.clone()),
                         &suffix_path,
                         depth,
-                        expansions.clone(),
+                        expansions,
                     );
                 }
                 Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {
@@ -698,7 +738,7 @@ impl<'a> DescriptorDataflow<'a> {
                         target,
                         depth,
                         Some(incoming.clone()),
-                        expansions.clone(),
+                        expansions,
                     );
                 }
                 Origin::IncomingContents(query, projection) => {
@@ -789,7 +829,7 @@ impl<'a> DescriptorDataflow<'a> {
             captured,
             depth,
             None,
-            Vec::new(),
+            &mut Vec::new(),
             None,
         )?;
         if !has_external {
@@ -799,18 +839,19 @@ impl<'a> DescriptorDataflow<'a> {
         self.storage_alternatives(machine, [Some(local), Some(external)])
     }
 
-    /// Each branch owns its expansion history. Sharing a visited set between
-    /// alternatives would mistake reconvergence for a cycle and drop a real source.
-    pub(super) fn resolve_storage_branch(
+    /// Siblings can reach the same equation independently. A cycle is only
+    /// possible along the active branch.
+    fn resolve_storage_branch(
         &self,
         machine: &DescriptorMachine,
         state: &State,
         mut current: DescriptorLocation,
         depth: &DescriptorReadDepth<'_>,
         mut captured_entry: Option<DescriptorLocation>,
-        mut expansions: Vec<(DescriptorLocation, usize)>,
+        history: &mut Vec<StorageExpansion>,
     ) -> Option<StorageResolution> {
         let _guard = depth.enter()?;
+        let mut branch = ExpansionBranch::new(history);
         let mut unavailable = None;
         loop {
             let root_type = *machine.place_types.get(&current.root)?;
@@ -868,11 +909,7 @@ impl<'a> DescriptorDataflow<'a> {
                         .iter()
                         .any(|origin| !matches!(origin, Origin::Storage(_)))
                 {
-                    Self::expand_storage(
-                        &mut expansions,
-                        DescriptorLocation::whole(current.root),
-                        current.path.len(),
-                    )?;
+                    branch.record(DescriptorLocation::whole(current.root), current.path.len())?;
                     return self.captured_value_storage(
                         machine,
                         state,
@@ -880,7 +917,7 @@ impl<'a> DescriptorDataflow<'a> {
                         origins,
                         depth,
                         captured_entry,
-                        expansions,
+                        branch.entries,
                         unavailable,
                     );
                 }
@@ -899,11 +936,7 @@ impl<'a> DescriptorDataflow<'a> {
                         self.storage_origins_with_depth(machine, state, &current, depth)?;
                     let (first, remaining) = locations.split_first()?;
                     if remaining.iter().any(|candidate| candidate != first) {
-                        Self::expand_storage(
-                            &mut expansions,
-                            DescriptorLocation::whole(current.root),
-                            current.path.len(),
-                        )?;
+                        branch.record(DescriptorLocation::whole(current.root), current.path.len())?;
                         let resolutions = locations.into_iter().map(|target| {
                             self.resolve_storage_branch(
                                 machine,
@@ -911,17 +944,13 @@ impl<'a> DescriptorDataflow<'a> {
                                 target,
                                 depth,
                                 captured_entry.clone(),
-                                expansions.clone(),
+                                branch.entries,
                             )
                         });
                         return self.storage_alternatives(machine, resolutions);
                     }
                     if *first != current {
-                        Self::expand_storage(
-                            &mut expansions,
-                            DescriptorLocation::whole(current.root),
-                            current.path.len(),
-                        )?;
+                        branch.record(DescriptorLocation::whole(current.root), current.path.len())?;
                         current = locations.into_iter().next()?;
                         continue;
                     }
@@ -1041,7 +1070,7 @@ impl<'a> DescriptorDataflow<'a> {
                                 &StorageResolution::Projected(origin.clone()),
                                 suffix,
                                 depth,
-                                expansions.clone(),
+                                branch.entries,
                             )?);
                             continue;
                         }
@@ -1089,7 +1118,7 @@ impl<'a> DescriptorDataflow<'a> {
                                     }),
                                     suffix,
                                     depth,
-                                    expansions.clone(),
+                                    branch.entries,
                                 )?);
                                 continue;
                             }
@@ -1140,7 +1169,7 @@ impl<'a> DescriptorDataflow<'a> {
                                     }),
                                     suffix,
                                     depth,
-                                    expansions.clone(),
+                                    branch.entries,
                                 )?);
                             }
                             continue;
@@ -1162,7 +1191,7 @@ impl<'a> DescriptorDataflow<'a> {
                                 account,
                                 &full[prefix_path.len() + 1..],
                                 depth,
-                                expansions.clone(),
+                                branch.entries,
                             )?);
                             continue;
                         }
@@ -1241,7 +1270,7 @@ impl<'a> DescriptorDataflow<'a> {
                                     }),
                                     suffix,
                                     depth,
-                                    expansions.clone(),
+                                    branch.entries,
                                 )?);
                                 continue;
                             };
@@ -1294,7 +1323,7 @@ impl<'a> DescriptorDataflow<'a> {
                 if unavailable.is_some() {
                     continue;
                 }
-                Self::expand_storage(&mut expansions, prefix, current.path.len() - position - 1)?;
+                branch.record(prefix, current.path.len() - position - 1)?;
                 if !projected.is_empty() || targets.len() > 1 {
                     for (target, entry) in targets {
                         projected.push(self.resolve_storage_branch(
@@ -1303,7 +1332,7 @@ impl<'a> DescriptorDataflow<'a> {
                             target,
                             depth,
                             entry.or_else(|| captured_entry.clone()),
-                            expansions.clone(),
+                            branch.entries,
                         )?);
                     }
                     return if projected.len() == 1 {
@@ -1691,6 +1720,55 @@ impl<'a> DescriptorDataflow<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn equation(root: u64) -> DescriptorLocation {
+        DescriptorLocation::whole(PlaceId::new(root).unwrap())
+    }
+
+    #[test]
+    fn expansion_bounds_are_local_to_each_branch_even_after_failure() {
+        fn cyclic_branch(entries: &mut Vec<StorageExpansion>) -> Option<()> {
+            let mut branch = ExpansionBranch::new(entries);
+            branch.record(equation(1), 3)?;
+            branch.record(equation(2), 2)?;
+            branch.record(equation(1), 1)?;
+            assert_eq!(branch.entries.len(), 3);
+            assert_eq!(branch.entries[0].remaining, 5);
+            branch.record(equation(1), 2)
+        }
+
+        let mut entries = Vec::with_capacity(3);
+        let storage = entries.as_ptr();
+        let mut root = ExpansionBranch::new(&mut entries);
+        root.record(equation(1), 5).unwrap();
+        assert!(cyclic_branch(root.entries).is_none());
+        assert_eq!(root.entries.len(), 1);
+        assert_eq!(root.entries[0].remaining, 5);
+        {
+            let mut sibling = ExpansionBranch::new(root.entries);
+            sibling.record(equation(1), 4).unwrap();
+            sibling.record(equation(2), 2).unwrap();
+            assert!(sibling.record(equation(1), 4).is_none());
+            assert_eq!(sibling.entries.as_ptr(), storage);
+        }
+        assert_eq!(root.entries.len(), 1);
+        assert!(root.record(equation(1), 5).is_none());
+    }
+
+    #[test]
+    fn expansion_history_tracks_more_than_eight_distinct_equations() {
+        let mut entries = Vec::new();
+        {
+            let mut branch = ExpansionBranch::new(&mut entries);
+            for root in 1..=12 {
+                branch.record(equation(root), 3).unwrap();
+            }
+            branch.record(equation(1), 0).unwrap();
+            assert!(branch.record(equation(1), 0).is_none());
+            assert_eq!(branch.entries.len(), 12);
+        }
+        assert!(entries.is_empty());
+    }
 
     fn argument(source: u64) -> DescriptorCallOrigin {
         DescriptorCallOrigin::Argument {
