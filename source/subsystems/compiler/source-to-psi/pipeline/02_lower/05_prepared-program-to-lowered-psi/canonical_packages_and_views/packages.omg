@@ -1,0 +1,284 @@
+// Port of Stage 05 `src/lower/packages.rs`:
+// Package opening deduplication (checking cache hits before constructing rows),
+// store/projection/invocation sites, and demand-sized descriptor tracking.
+//
+// Event kinds: 0 = Store, 1 = Project, 2 = Invoke
+// Status codes: 0 = Ok, 1 = MismatchedOpening, 2 = TooManyOpenings, 3 = InvalidDescriptor
+
+public data FieldOpening [copy] {
+    slot: u64;
+    handle_id: u64;
+    witness_hash: u64;
+}
+
+public data PackageOpeningRow [copy] {
+    machine_id: u64;
+    record_id: u64;
+    subject_id: u64;
+    witness_hash: u64;
+}
+
+public data PackageSiteRow [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    event_kind: u64;
+    opening_id: u64;
+    field_id: u64;
+}
+
+public data PackageState [copy] {
+    machine_id: u64;
+    value_count: u64;
+    openings: [PackageOpeningRow; 8];
+    opening_count: u64;
+    slot_present: [bool; 8];
+    slot_handles: [u64; 8];
+    slot_openings: [u64; 8];
+    sites: [PackageSiteRow; 16];
+    site_count: u64;
+    descriptors: [u64; 16];
+    descriptor_present: [bool; 16];
+    descriptor_len: u64;
+    rows_constructed: u64;
+}
+
+public data OpeningOutcome [copy] {
+    status: u64;
+    opening_id: u64;
+}
+
+public machine empty_package_state(
+    machine_id: u64,
+    value_count: u64
+) -> PackageState
+    terminates?
+{
+    let r: PackageOpeningRow = PackageOpeningRow {
+        machine_id: 0u64,
+        record_id: 0u64,
+        subject_id: 0u64,
+        witness_hash: 0u64
+    };
+    let s: PackageSiteRow = PackageSiteRow {
+        machine_id: 0u64,
+        operation_id: 0u64,
+        event_kind: 0u64,
+        opening_id: 0u64,
+        field_id: 0u64
+    };
+    PackageState {
+        machine_id: machine_id,
+        value_count: value_count,
+        openings: [r, r, r, r, r, r, r, r],
+        opening_count: 0u64,
+        slot_present: [false, false, false, false, false, false, false, false],
+        slot_handles: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        slot_openings: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        sites: [s, s, s, s, s, s, s, s, s, s, s, s, s, s, s, s],
+        site_count: 0u64,
+        descriptors: [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ],
+        descriptor_present: [
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false
+        ],
+        descriptor_len: 0u64,
+        rows_constructed: 0u64
+    }
+}
+
+machine package_opening(
+    state: @mutable PackageState,
+    source: FieldOpening,
+    subject_id: u64,
+    record_id: u64
+) -> OpeningOutcome
+    terminates?
+{
+    match source.slot < 8u64 {
+        false -> OpeningOutcome { status: 2u64, opening_id: 0u64 },
+        true ->
+            match state.slot_present[source.slot] {
+                true -> {
+                    let handle: u64 = state.slot_handles[source.slot];
+                    let opening_id: u64 = state.slot_openings[source.slot];
+                    match opening_id < 8u64 {
+                        false -> OpeningOutcome { status: 1u64, opening_id: 0u64 },
+                        true -> {
+                            let existing: PackageOpeningRow = state.openings[opening_id];
+                            match (handle != source.handle_id) || (existing.machine_id != state.machine_id) || (existing.record_id != record_id)
+                                    || (existing.witness_hash != source.witness_hash) {
+                                true -> OpeningOutcome { status: 1u64, opening_id: 0u64 },
+                                false -> OpeningOutcome { status: 0u64, opening_id: opening_id }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let next_id: u64 = state.opening_count;
+                    match next_id < 8u64 {
+                        false -> OpeningOutcome { status: 2u64, opening_id: 0u64 },
+                        true -> {
+                            state.openings[next_id] = PackageOpeningRow {
+                                machine_id: state.machine_id,
+                                record_id: record_id,
+                                subject_id: subject_id,
+                                witness_hash: source.witness_hash
+                            };
+                            state.opening_count = next_id + 1u64;
+                            match state.rows_constructed < 1000u64 {
+                                true -> {
+                                    state.rows_constructed = state.rows_constructed + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            state.slot_present[source.slot] = true;
+                            state.slot_handles[source.slot] = source.handle_id;
+                            state.slot_openings[source.slot] = next_id;
+                            OpeningOutcome { status: 0u64, opening_id: next_id }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine push_site(
+    state: @mutable PackageState,
+    operation_id: u64,
+    event_kind: u64,
+    opening_id: u64,
+    field_id: u64
+) -> bool
+    terminates?
+{
+    let idx: u64 = state.site_count;
+    match idx < 16u64 {
+        false -> false,
+        true -> {
+            state.sites[idx] = PackageSiteRow {
+                machine_id: state.machine_id,
+                operation_id: operation_id,
+                event_kind: event_kind,
+                opening_id: opening_id,
+                field_id: field_id
+            };
+            state.site_count = idx + 1u64;
+            true
+        }
+    }
+}
+
+public machine package_store_site(
+    state: @mutable PackageState,
+    source: FieldOpening,
+    subject_id: u64,
+    record_id: u64,
+    field_id: u64,
+    operation_id: u64
+) -> u64
+    terminates?
+{
+    let res: OpeningOutcome = package_opening(state, source, subject_id, record_id);
+    match res.status != 0u64 {
+        true -> res.status,
+        false -> {
+            _ = push_site(state, operation_id, 0u64, res.opening_id, field_id);
+            0u64
+        }
+    }
+}
+
+public machine package_projection_site(
+    state: @mutable PackageState,
+    source: FieldOpening,
+    subject_id: u64,
+    record_id: u64,
+    field_id: u64,
+    operation_id: u64,
+    has_descriptor: bool,
+    descriptor_val: u64
+) -> u64
+    terminates?
+{
+    let res: OpeningOutcome = package_opening(state, source, subject_id, record_id);
+    match res.status != 0u64 {
+        true -> res.status,
+        false -> {
+            _ = push_site(state, operation_id, 1u64, res.opening_id, field_id);
+            match has_descriptor {
+                false -> 0u64,
+                true ->
+                    match (descriptor_val > 0u64) && (descriptor_val <= state.value_count) && (descriptor_val <= 16u64) {
+                        false -> 3u64,
+                        true -> {
+                            let d_idx: u64 = descriptor_val - 1u64;
+                            state.descriptors[d_idx] = res.opening_id;
+                            state.descriptor_present[d_idx] = true;
+                            match descriptor_val > state.descriptor_len {
+                                true -> {
+                                    state.descriptor_len = descriptor_val;
+                                },
+                                false -> {
+                                }
+                            };
+                            0u64
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine package_invocation_site(
+    state: @mutable PackageState,
+    descriptor_val: u64,
+    operation_id: u64
+) -> bool
+    terminates?
+{
+    match (descriptor_val > 0u64) && (descriptor_val <= state.descriptor_len) && (descriptor_val <= 16u64) {
+        false -> false,
+        true -> {
+            let d_idx: u64 = descriptor_val - 1u64;
+            match state.descriptor_present[d_idx] {
+                false -> false,
+                true -> {
+                    let opening_id: u64 = state.descriptors[d_idx];
+                    push_site(state, operation_id, 2u64, opening_id, 0u64)
+                }
+            }
+        }
+    }
+}

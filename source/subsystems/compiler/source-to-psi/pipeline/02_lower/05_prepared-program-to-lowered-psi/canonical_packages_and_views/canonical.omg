@@ -1,0 +1,307 @@
+// Port of Stage 05 `src/canonical.rs`:
+// Static index literals, canonical associated clause sorting/deduplication
+// with empty and single-element fast paths, float meaning source validation,
+// and canonical equality restatement.
+//
+// DecodedConst kind: 0 = Boolean, 1 = FixedInteger, 2 = Other
+// ScalarTerm kind: 0 = None, 1 = Boolean, 2 = Integer, 3 = IeeeFloatLiteral, 4 = Value
+// Repeated mode: 0 = Deduplicate (keep first), 1 = Refuse
+// ValueOrigin: 0 = MachineParameter, 1 = BlockParameter, 2 = Operation,
+//              3 = MachineResult, 4 = StorageContent, 5 = StorageCase
+// Status codes: 0 = Ok, 1 = Unencodable, 2 = DuplicateClause, 3 = MissingValue,
+//               4 = TypeOrRigidMismatch, 5 = NonExecutableProducer, 6 = BadSourceKind,
+//               7 = MissingActual
+
+public data DecodedConst [copy] {
+    kind: u64;
+    bool_val: bool;
+    carrier_bits: u64;
+    int_val: u64;
+    compact_ok: bool;
+}
+
+public data ScalarTermVal [copy] {
+    kind: u64;
+    scalar_type: u64;
+    payload: u64;
+}
+
+public data AssociatedClause [copy] {
+    order_key: u64;
+    prop_id: u64;
+    associated: u64;
+    encodable: bool;
+}
+
+public data ClausesResult [copy] {
+    status: u64;
+    items: [AssociatedClause; 8];
+    len: u64;
+    did_sort: bool;
+}
+
+public data ValueRow [copy] {
+    scalar_type: u64;
+    origin: u64;
+    is_rigid: bool;
+}
+
+public data MachineValuesTable [copy] {
+    rows: [ValueRow; 8];
+    len: u64;
+}
+
+public data CanonicalEqualResult [copy] {
+    status: u64;
+    left: u64;
+    right: u64;
+}
+
+public machine index_literal(
+    decoded: DecodedConst
+) -> ScalarTermVal
+    terminates?
+{
+    match decoded.kind == 0u64 {
+        true ->
+            ScalarTermVal {
+                kind: 1u64,
+                scalar_type: 1u64,
+                payload: match decoded.bool_val {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            },
+        false ->
+            match decoded.kind == 1u64 {
+                true ->
+                    match (decoded.carrier_bits > 0u64) && decoded.compact_ok {
+                        true -> ScalarTermVal {
+                                kind: 2u64,
+                                scalar_type: decoded.carrier_bits,
+                                payload: decoded.int_val
+                            },
+                        false -> ScalarTermVal { kind: 0u64, scalar_type: 0u64, payload: 0u64 }
+                    },
+                false -> ScalarTermVal { kind: 0u64, scalar_type: 0u64, payload: 0u64 }
+            }
+    }
+}
+
+public machine empty_clause(
+) -> AssociatedClause
+    terminates?
+{
+    AssociatedClause {
+        order_key: 0u64,
+        prop_id: 0u64,
+        associated: 0u64,
+        encodable: true
+    }
+}
+
+machine check_encodable_loop(
+    items: @[AssociatedClause; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < len) && (idx < 8u64) {
+        false -> true,
+        true ->
+            match items[idx].encodable {
+                false -> false,
+                true ->
+                    match idx < 7u64 {
+                        true -> check_encodable_loop(items, len, idx + 1u64),
+                        false -> true
+                    }
+            }
+    }
+}
+
+// Stable insertion of element `key_item` downward into sorted prefix `arr[0..pos]`.
+machine stable_insert_down(
+    arr: @mutable [AssociatedClause; 8],
+    key_item: AssociatedClause,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos > 0u64) && (pos < 8u64) {
+        false -> {
+            arr[0u64] = key_item;
+            true
+        },
+        true -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: AssociatedClause = arr[prev_idx];
+            match prev.order_key <= key_item.order_key {
+                true -> {
+                    arr[pos] = key_item;
+                    true
+                },
+                false -> {
+                    arr[pos] = prev;
+                    stable_insert_down(arr, key_item, prev_idx)
+                }
+            }
+        }
+    }
+}
+
+machine stable_sort_loop(
+    arr: @mutable [AssociatedClause; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < len) && (idx < 8u64) {
+        false -> true,
+        true -> {
+            let item: AssociatedClause = arr[idx];
+            _ = stable_insert_down(arr, item, idx);
+            match idx < 7u64 {
+                true -> stable_sort_loop(arr, len, idx + 1u64),
+                false -> true
+            }
+        }
+    }
+}
+
+machine has_adjacent_dup(
+    arr: @[AssociatedClause; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match (idx < 7u64) && (idx + 1u64 < len) && (idx + 1u64 < 8u64) {
+        false -> false,
+        true ->
+            match arr[idx].order_key == arr[idx + 1u64].order_key {
+                true -> true,
+                false -> has_adjacent_dup(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine dedup_sorted_loop(
+    arr: @mutable [AssociatedClause; 8],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    terminates?
+{
+    match (read_idx < len) && (read_idx < 8u64) && (write_idx > 0u64) && (write_idx <= 8u64) {
+        false -> write_idx,
+        true -> {
+            let prev_w: u64 = write_idx - 1u64;
+            let cur: AssociatedClause = arr[read_idx];
+            let next_w: u64 = match (prev_w < 8u64) && (arr[prev_w].order_key == cur.order_key) {
+                true -> write_idx,
+                false ->
+                    match write_idx < 8u64 {
+                        true -> {
+                            arr[write_idx] = cur;
+                            write_idx + 1u64
+                        },
+                        false -> write_idx
+                    }
+            };
+            match read_idx < 7u64 {
+                true -> dedup_sorted_loop(arr, len, read_idx + 1u64, next_w),
+                false -> next_w
+            }
+        }
+    }
+}
+
+public machine associated_clauses(
+    input: [AssociatedClause; 8],
+    len: u64,
+    repeated_mode: u64
+) -> ClausesResult
+    terminates?
+{
+    match (len == 0u64) || (len > 8u64) {
+        true -> ClausesResult { status: 0u64, items: input, len: 0u64, did_sort: false },
+        false ->
+            match len == 1u64 {
+                true ->
+                    match input[0u64].encodable {
+                        false -> ClausesResult { status: 1u64, items: input, len: 0u64, did_sort: false },
+                        true -> ClausesResult { status: 0u64, items: input, len: 1u64, did_sort: false }
+                    },
+                false ->
+                    match check_encodable_loop(@input, len, 0u64) {
+                        false -> ClausesResult { status: 1u64, items: input, len: 0u64, did_sort: false },
+                        true -> {
+                            mutable out: [AssociatedClause; 8] = input;
+                            _ = stable_sort_loop(@mutable out, len, 1u64);
+                            match (repeated_mode == 1u64) && has_adjacent_dup(@out, len, 0u64) {
+                                true -> ClausesResult { status: 2u64, items: out, len: 0u64, did_sort: true },
+                                false -> {
+                                    let final_len: u64 = dedup_sorted_loop(@mutable out, len, 1u64, 1u64);
+                                    ClausesResult { status: 0u64, items: out, len: final_len, did_sort: true }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine float_meaning_source(
+    source: ScalarTermVal,
+    values: @MachineValuesTable
+) -> u64
+    terminates?
+{
+    match source.kind == 3u64 {
+        true -> 0u64,
+        false ->
+            match source.kind == 4u64 {
+                false -> 6u64,
+                true ->
+                    match (source.payload > 0u64) && (source.payload <= values.len) && (source.payload <= 8u64) {
+                        false -> 3u64,
+                        true -> {
+                            let row: ValueRow = values.rows[source.payload - 1u64];
+                            match (row.scalar_type != source.scalar_type) || row.is_rigid {
+                                true -> 4u64,
+                                false ->
+                                    match row.origin <= 2u64 {
+                                        true -> 0u64,
+                                        false -> 5u64
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine substitute_canonical_equal(
+    lhs_formal: u64,
+    rhs_formal: u64,
+    actuals: @[u64; 8],
+    actual_len: u64
+) -> CanonicalEqualResult
+    terminates?
+{
+    match (lhs_formal > 0u64) && (rhs_formal > 0u64) && (lhs_formal <= actual_len) && (rhs_formal <= actual_len) && (actual_len <= 8u64) {
+        false -> CanonicalEqualResult { status: 7u64, left: 0u64, right: 0u64 },
+        true -> {
+            let l_val: u64 = actuals[lhs_formal - 1u64];
+            let r_val: u64 = actuals[rhs_formal - 1u64];
+            match l_val <= r_val {
+                true -> CanonicalEqualResult { status: 0u64, left: l_val, right: r_val },
+                false -> CanonicalEqualResult { status: 0u64, left: r_val, right: l_val }
+            }
+        }
+    }
+}
