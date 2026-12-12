@@ -125,17 +125,11 @@ pub fn structure_cfg<Op: Clone>(
 
     // 1. Collect reachable blocks from entry_id.
     let reachable = compute_reachable(blocks, &by_id, entry_id);
-    // 2. Compute Tarjan SCCs on reachable subgraph and map each block to its SCC once.
+    // 2. Compute Tarjan SCCs on reachable subgraph directly into `scc_of` + `scc_sizes`.
     let sccs = compute_tarjan_sccs(blocks, &by_id, &reachable);
-    let mut scc_of = vec![0usize; blocks.len()];
-    for (scc_index, scc) in sccs.iter().enumerate() {
-        for &block_index in scc {
-            scc_of[block_index] = scc_index;
-        }
-    }
     // 3. Check reducibility in a single O(V + E) pass: any non-trivial SCC with >1 distinct
     //    external entry header is irreducible.
-    let is_irreducible = check_any_scc_irreducible(blocks, &by_id, &reachable, &sccs, &scc_of);
+    let is_irreducible = check_any_scc_irreducible(blocks, &by_id, &reachable, &sccs);
 
     if is_irreducible {
         return build_dispatch_fallback(
@@ -149,7 +143,7 @@ pub fn structure_cfg<Op: Clone>(
     }
 
     // 4. Compute natural-loop-contiguous RPO order.
-    let order = compute_loop_aware_rpo(blocks, &by_id, entry_id, &reachable, &scc_of);
+    let order = compute_loop_aware_rpo(blocks, &by_id, entry_id, &reachable, &sccs.scc_of);
     if order.is_empty() {
         return StructuredFunctionCfg {
             strategy: StructuringStrategy::Stackifier,
@@ -170,7 +164,7 @@ pub fn structure_cfg<Op: Clone>(
     //    compute natural loop span `[pos[v] ..= loop_end[v]]`.
     //    Build reverse predecessors lazily at most once per function and reuse stamp/stack scratch.
     let mut loop_headers: Vec<Option<usize>> = vec![None; n_order];
-    let mut reverse_preds: Option<Vec<Vec<usize>>> = None;
+    let mut reverse_preds: Option<RpoPredecessors> = None;
     let mut in_loop_stamp: Vec<u32> = Vec::new();
     let mut stamp_counter: u32 = 0;
     let mut loop_work_stack: Vec<usize> = Vec::new();
@@ -334,9 +328,11 @@ pub fn structure_cfg<Op: Clone>(
     // inside `Loop` `[l_start, l_end]` AND open at `l_start`?
     // If `open == l_start` and `close < l_end`, we want `Loop` OUTSIDE `ForwardBlock` (`Loop` close = `l_end` > `ForwardBlock` close),
     // which DESCENDING close_pos handles automatically!
-    let mut opens_at: Vec<Vec<(usize, bool, ScopeKind)>> = vec![Vec::new(); n_order];
+    let mut scope_opens: Vec<(usize, usize, bool, ScopeKind)> =
+        Vec::with_capacity(fwd_spans.len() + loops.len());
     for &(k_pos, open_pos) in &fwd_spans {
-        opens_at[open_pos].push((
+        scope_opens.push((
+            open_pos,
             k_pos - 1,
             false,
             ScopeKind::Forward {
@@ -346,7 +342,8 @@ pub fn structure_cfg<Op: Clone>(
         ));
     }
     for &(l_start, l_end) in &loops {
-        opens_at[l_start].push((
+        scope_opens.push((
+            l_start,
             l_end,
             true,
             ScopeKind::Loop {
@@ -355,15 +352,16 @@ pub fn structure_cfg<Op: Clone>(
             },
         ));
     }
-    for list in &mut opens_at {
-        // Larger close_pos opens first (outer); on tie, Forward wraps Loop (`is_loop = false` first).
-        if list.len() > 1
-            && !list.is_sorted_by(|a, b| {
-                b.0.cmp(&a.0).then(a.1.cmp(&b.1)) != std::cmp::Ordering::Greater
-            })
-        {
-            list.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        }
+    // Sort by ascending open_pos, then descending close_pos (outer first);
+    // on close_pos tie, Forward wraps Loop (`is_loop = false` first).
+    let scope_open_cmp = |a: &(usize, usize, bool, ScopeKind),
+                          b: &(usize, usize, bool, ScopeKind)| {
+        a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2))
+    };
+    if scope_opens.len() > 1
+        && !scope_opens.is_sorted_by(|a, b| scope_open_cmp(a, b) != std::cmp::Ordering::Greater)
+    {
+        scope_opens.sort_unstable_by(scope_open_cmp);
     }
 
     struct OpenContainer<Op> {
@@ -379,12 +377,14 @@ pub fn structure_cfg<Op: Clone>(
         nodes: Vec::new(),
     }];
 
+    let mut open_cursor = 0usize;
     for (pos, &bid) in order.iter().enumerate() {
-        for &(_, _, kind) in &opens_at[pos] {
+        while open_cursor < scope_opens.len() && scope_opens[open_cursor].0 == pos {
             stack.push(OpenContainer {
-                kind,
+                kind: scope_opens[open_cursor].3,
                 nodes: Vec::new(),
             });
+            open_cursor += 1;
         }
 
         let blk = &blocks[by_id[&bid]];
@@ -611,18 +611,26 @@ fn compute_reachable<Op>(
     visited
 }
 
+struct TarjanSccs {
+    scc_of: Vec<usize>,
+    scc_sizes: Vec<usize>,
+    has_nontrivial_scc: bool,
+}
+
 fn compute_tarjan_sccs<Op>(
     blocks: &[CfgBlock<Op>],
     by_id: &FlatIdMap<CfgBlockId, usize>,
     reachable: &[bool],
-) -> Vec<Vec<usize>> {
+) -> TarjanSccs {
     struct Tarjan {
         index: usize,
         indices: Vec<Option<usize>>,
         lowlink: Vec<usize>,
         on_stack: Vec<bool>,
         stack: Vec<usize>,
-        sccs: Vec<Vec<usize>>,
+        scc_of: Vec<usize>,
+        scc_sizes: Vec<usize>,
+        has_nontrivial_scc: bool,
     }
 
     fn strongconnect<Op>(
@@ -660,16 +668,21 @@ fn compute_tarjan_sccs<Op>(
         });
 
         if Some(st.lowlink[v_idx]) == st.indices[v_idx] {
-            let mut scc = Vec::new();
+            let scc_id = st.scc_sizes.len();
+            let mut scc_size = 0usize;
             loop {
                 let w_idx = st.stack.pop().unwrap();
                 st.on_stack[w_idx] = false;
-                scc.push(w_idx);
+                st.scc_of[w_idx] = scc_id;
+                scc_size += 1;
                 if w_idx == v_idx {
                     break;
                 }
             }
-            st.sccs.push(scc);
+            if scc_size > 1 {
+                st.has_nontrivial_scc = true;
+            }
+            st.scc_sizes.push(scc_size);
         }
     }
 
@@ -680,40 +693,45 @@ fn compute_tarjan_sccs<Op>(
         lowlink: vec![0; n],
         on_stack: vec![false; n],
         stack: Vec::new(),
-        sccs: Vec::new(),
+        scc_of: vec![0; n],
+        scc_sizes: Vec::new(),
+        has_nontrivial_scc: false,
     };
     for block_index in 0..n {
         if reachable[block_index] && st.indices[block_index].is_none() {
             strongconnect(block_index, blocks, by_id, reachable, &mut st);
         }
     }
-    st.sccs
+    TarjanSccs {
+        scc_of: st.scc_of,
+        scc_sizes: st.scc_sizes,
+        has_nontrivial_scc: st.has_nontrivial_scc,
+    }
 }
 
 fn check_any_scc_irreducible<Op>(
     blocks: &[CfgBlock<Op>],
     by_id: &FlatIdMap<CfgBlockId, usize>,
     reachable: &[bool],
-    sccs: &[Vec<usize>],
-    scc_of: &[usize],
+    sccs: &TarjanSccs,
 ) -> bool {
-    if !sccs.iter().any(|scc| scc.len() > 1) {
+    if !sccs.has_nontrivial_scc {
         return false;
     }
-    let mut first_entry_of_scc: Vec<Option<usize>> = vec![None; sccs.len()];
+    let mut first_entry_of_scc: Vec<Option<usize>> = vec![None; sccs.scc_sizes.len()];
     let mut irreducible = false;
     for (u_idx, blk) in blocks.iter().enumerate() {
         if !reachable[u_idx] {
             continue;
         }
-        let u_scc = scc_of[u_idx];
+        let u_scc = sccs.scc_of[u_idx];
         for_each_terminator_succ(&blk.terminator, |succ| {
             if irreducible {
                 return;
             }
             if let Some(&s_idx) = by_id.get(&succ) {
-                let target_scc = scc_of[s_idx];
-                if target_scc != u_scc && sccs[target_scc].len() > 1 {
+                let target_scc = sccs.scc_of[s_idx];
+                if target_scc != u_scc && sccs.scc_sizes[target_scc] > 1 {
                     match first_entry_of_scc[target_scc] {
                         None => first_entry_of_scc[target_scc] = Some(s_idx),
                         Some(prev_entry) if prev_entry != s_idx => {
@@ -793,27 +811,56 @@ fn compute_loop_aware_rpo<Op>(
     postorder
 }
 
+struct RpoPredecessors {
+    offsets: Vec<usize>,
+    preds: Vec<usize>,
+}
+
+impl RpoPredecessors {
+    #[inline]
+    fn preds_of(&self, rpo_pos: usize) -> &[usize] {
+        &self.preds[self.offsets[rpo_pos]..self.offsets[rpo_pos + 1]]
+    }
+}
+
 fn build_rpo_predecessors<Op>(
     blocks: &[CfgBlock<Op>],
     by_id: &FlatIdMap<CfgBlockId, usize>,
     rpo_pos_by_idx: &[Option<usize>],
     order: &[CfgBlockId],
-) -> Vec<Vec<usize>> {
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); order.len()];
+) -> RpoPredecessors {
+    let n_order = order.len();
+    let mut pred_counts = vec![0usize; n_order];
+    let mut raw_edges: Vec<(usize, usize)> = Vec::new();
     for (u_pos, &u_id) in order.iter().enumerate() {
         for_each_terminator_succ(&blocks[by_id[&u_id]].terminator, |succ| {
             if let Some(&s_idx) = by_id.get(&succ)
                 && let Some(v_pos) = rpo_pos_by_idx[s_idx]
             {
-                preds[v_pos].push(u_pos);
+                pred_counts[v_pos] += 1;
+                raw_edges.push((u_pos, v_pos));
             }
         });
     }
-    preds
+    let mut offsets = Vec::with_capacity(n_order + 1);
+    let mut total_preds = 0usize;
+    offsets.push(0);
+    for &count in &pred_counts {
+        total_preds += count;
+        offsets.push(total_preds);
+    }
+    let mut preds = vec![0usize; total_preds];
+    pred_counts.copy_from_slice(&offsets[..n_order]);
+    for (u_pos, v_pos) in raw_edges {
+        let cursor = pred_counts[v_pos];
+        preds[cursor] = u_pos;
+        pred_counts[v_pos] = cursor + 1;
+    }
+    RpoPredecessors { offsets, preds }
 }
 
 fn natural_loop_max_pos(
-    preds: &[Vec<usize>],
+    preds: &RpoPredecessors,
     in_loop_stamp: &mut [u32],
     stamp: u32,
     work_stack: &mut Vec<usize>,
@@ -826,7 +873,7 @@ fn natural_loop_max_pos(
     work_stack.push(tail_pos);
     let mut max_pos = tail_pos;
     while let Some(cur_pos) = work_stack.pop() {
-        for &pred_pos in &preds[cur_pos] {
+        for &pred_pos in preds.preds_of(cur_pos) {
             if pred_pos >= header_pos && in_loop_stamp[pred_pos] != stamp {
                 in_loop_stamp[pred_pos] = stamp;
                 if pred_pos > max_pos {

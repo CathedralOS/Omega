@@ -499,3 +499,209 @@ data PushPredsResult [copy] {
     stack_len: u64;
     max_pos: u64;
 }
+
+// Mirrors flat sorted `scope_opens` in `stackifier.rs`: ascending `open_pos`,
+// descending `close_pos` (outer first), and Forward (`is_loop = false`) before Loop on tie.
+public data ScopeOpenEntry [copy] {
+    open_pos: u64;
+    close_pos: u64;
+    is_loop: bool;
+    label_id: u64;
+}
+
+machine scope_open_comes_after(
+    left_entry: ScopeOpenEntry,
+    right_entry: ScopeOpenEntry
+) -> bool {
+    match left_entry.open_pos != right_entry.open_pos {
+        true -> left_entry.open_pos > right_entry.open_pos,
+        false ->
+            match left_entry.close_pos != right_entry.close_pos {
+                true -> left_entry.close_pos < right_entry.close_pos,
+                false -> left_entry.is_loop && !right_entry.is_loop
+            }
+    }
+}
+
+machine insert_scope_open_loop(
+    entries: @mutable [ScopeOpenEntry],
+    cursor: u64,
+    key_entry: ScopeOpenEntry
+)
+    requires cursor < entries.length
+    terminates by cursor
+{
+    transition cursor == 0u64 {
+        true -> {
+            entries[0u64] = key_entry;
+        },
+        false -> {
+            let prev_index: u64 = cursor - 1u64;
+            let prev_entry: ScopeOpenEntry = entries[prev_index];
+            match scope_open_comes_after(prev_entry, key_entry) {
+                true -> {
+                    entries[cursor] = prev_entry;
+                    insert_scope_open_loop(entries, prev_index, key_entry)
+                },
+                false -> {
+                    entries[cursor] = key_entry;
+                }
+            }
+        }
+    }
+}
+
+machine sort_scope_opens_loop(
+    entries: @mutable [ScopeOpenEntry],
+    entry_count: u64,
+    scan_index: u64
+)
+    requires entry_count <= entries.length && scan_index <= entry_count
+    terminates by entry_count - scan_index
+{
+    transition scan_index >= entry_count {
+        true -> {
+        },
+        false -> {
+            let key_entry: ScopeOpenEntry = entries[scan_index];
+            insert_scope_open_loop(entries, scan_index, key_entry);
+            sort_scope_opens_loop(entries, entry_count, scan_index + 1u64)
+        }
+    }
+}
+
+public machine sort_scope_opens_flat(
+    entries: @mutable [ScopeOpenEntry],
+    entry_count: u64
+)
+    requires entry_count <= entries.length
+{
+    match entry_count <= 1u64 {
+        true -> {
+        },
+        false -> {
+            sort_scope_opens_loop(entries, entry_count, 1u64);
+        }
+    }
+}
+
+machine zero_rpo_pred_buf_loop(
+    buf: @mutable [u64],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= buf.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index >= limit {
+        true -> {
+        },
+        false -> {
+            buf[slot_index] = 0u64;
+            zero_rpo_pred_buf_loop(buf, limit, slot_index + 1u64)
+        }
+    }
+}
+
+machine count_rpo_preds_loop(
+    node_count: u64,
+    edge_list: @[CfgEdgePair],
+    edge_count: u64,
+    pred_offsets: @mutable [u64],
+    edge_index: u64
+)
+    requires edge_count <= edge_list.length && node_count < pred_offsets.length && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let edge: CfgEdgePair = edge_list[edge_index];
+            match edge.dst_node < node_count && edge.dst_node + 1u64 < pred_offsets.length {
+                true -> {
+                    pred_offsets[edge.dst_node + 1u64] = pred_offsets[edge.dst_node + 1u64] +% 1u64;
+                },
+                false -> {
+                }
+            };
+            count_rpo_preds_loop(node_count, edge_list, edge_count, pred_offsets, edge_index + 1u64)
+        }
+    }
+}
+
+machine prefix_sum_rpo_preds_loop(
+    node_count: u64,
+    pred_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    node_index: u64,
+    running_total: u64
+) -> u64
+    requires node_count < pred_offsets.length && node_count <= write_cursors.length && node_index <= node_count
+    terminates by node_count - node_index
+{
+    transition node_index >= node_count {
+        true -> running_total,
+        false -> {
+            let next_slot: u64 = node_index + 1u64;
+            write_cursors[node_index] = running_total;
+            let next_total: u64 = running_total +% pred_offsets[next_slot];
+            pred_offsets[next_slot] = next_total;
+            prefix_sum_rpo_preds_loop(node_count, pred_offsets, write_cursors, next_slot, next_total)
+        }
+    }
+}
+
+machine scatter_rpo_preds_loop(
+    node_count: u64,
+    edge_list: @[CfgEdgePair],
+    edge_count: u64,
+    write_cursors: @mutable [u64],
+    pred_nodes: @mutable [u64],
+    edge_index: u64
+)
+    requires edge_count <= edge_list.length && node_count <= write_cursors.length && edge_index <= edge_count
+    terminates by edge_count - edge_index
+{
+    transition edge_index >= edge_count {
+        true -> {
+        },
+        false -> {
+            let edge: CfgEdgePair = edge_list[edge_index];
+            match edge.dst_node < node_count && edge.dst_node < write_cursors.length {
+                true -> {
+                    let write_index: u64 = write_cursors[edge.dst_node];
+                    match write_index < pred_nodes.length {
+                        true -> {
+                            pred_nodes[write_index] = edge.src_node;
+                            write_cursors[edge.dst_node] = write_index +% 1u64;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            scatter_rpo_preds_loop(node_count, edge_list, edge_count, write_cursors, pred_nodes, edge_index + 1u64)
+        }
+    }
+}
+
+// Mirrors 2-pass flat CSR `RpoPredecessors` construction in `stackifier.rs::build_rpo_predecessors`.
+public machine build_rpo_predecessors_csr(
+    node_count: u64,
+    edge_list: @[CfgEdgePair],
+    edge_count: u64,
+    pred_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    pred_nodes: @mutable [u64]
+) -> u64
+    requires node_count < pred_offsets.length && node_count <= write_cursors.length && edge_count <= edge_list.length
+{
+    zero_rpo_pred_buf_loop(pred_offsets, node_count + 1u64, 0u64);
+    count_rpo_preds_loop(node_count, edge_list, edge_count, pred_offsets, 0u64);
+    let total_preds: u64 = prefix_sum_rpo_preds_loop(node_count, pred_offsets, write_cursors, 0u64, 0u64);
+    scatter_rpo_preds_loop(node_count, edge_list, edge_count, write_cursors, pred_nodes, 0u64);
+    total_preds
+}
