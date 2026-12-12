@@ -162,7 +162,11 @@ pub(crate) fn stage(
                         _ => None,
                     })
                     .collect::<Vec<_>>();
-                source_cases.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+                if source_cases.len() > 1
+                    && !source_cases.is_sorted_by(|left, right| left.0 <= right.0)
+                {
+                    source_cases.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+                }
                 let prefix_end = relative
                     .iter()
                     .position(|step| matches!(step, StructuralPathSegment::Referent))
@@ -172,6 +176,18 @@ pub(crate) fn stage(
                     selected.referent.structural_type,
                     &relative[..prefix_end],
                     &|prefix| {
+                        let first = source_cases.first()?;
+                        match prefix.cmp(first.0.as_slice()) {
+                            std::cmp::Ordering::Less => return None,
+                            std::cmp::Ordering::Equal => return Some(first.1),
+                            std::cmp::Ordering::Greater => {}
+                        }
+                        let last = source_cases.last()?;
+                        match prefix.cmp(last.0.as_slice()) {
+                            std::cmp::Ordering::Greater => return None,
+                            std::cmp::Ordering::Equal => return Some(last.1),
+                            std::cmp::Ordering::Less => {}
+                        }
                         source_cases
                             .binary_search_by(|(path, _)| path.as_slice().cmp(prefix))
                             .ok()
@@ -326,8 +342,12 @@ pub(crate) fn stage(
                 &[StructuralPathSegment::Referent],
                 &mut projected,
             );
-            projected.sort();
-            projected.dedup();
+            if projected.len() > 1 && !projected.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !projected.is_sorted() {
+                    projected.sort();
+                }
+                projected.dedup();
+            }
             let captured = execution.capture_reference(
                 &argument,
                 endpoint.id,
