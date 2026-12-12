@@ -124,10 +124,16 @@ impl VirtualInterferences {
         }
     }
 
-    /// O(log R + log K) membership test when pairs are sorted and run-coalesced.
+    /// O(1)/O(log R) + O(log K) membership test when pairs are sorted and run-coalesced.
     pub fn contains_sorted(&self, pair: VirtualInterference) -> bool {
-        let Ok(run) = self.lower_ids.binary_search(&pair.lower) else {
-            return false;
+        let probe = pair.lower.0 as usize;
+        let run = if self.lower_ids.get(probe) == Some(&pair.lower) {
+            probe
+        } else {
+            let Ok(run) = self.lower_ids.binary_search(&pair.lower) else {
+                return false;
+            };
+            run
         };
         let start = if run == 0 { 0 } else { self.run_ends[run - 1] };
         let end = self.run_ends[run];
@@ -170,6 +176,35 @@ impl VirtualInterferences {
 
     pub fn sort_unstable_and_dedup(&mut self) {
         if self.len() <= 1 || self.is_strictly_sorted() {
+            return;
+        }
+        // Fast path: when lower runs are already strictly increasing and valid,
+        // sort and deduplicate each run's `higher_ids` in place with zero heap allocations.
+        if self.lower_ids.windows(2).all(|pair| pair[0] < pair[1])
+            && self.run_ends.iter().try_fold(0usize, |prev, &end| {
+                (prev < end && end <= self.higher_ids.len()).then_some(end)
+            }) == Some(self.higher_ids.len())
+        {
+            let mut write = 0usize;
+            let mut prev_end = 0usize;
+            for run in 0..self.lower_ids.len() {
+                let end = self.run_ends[run];
+                if end - prev_end > 1 {
+                    self.higher_ids[prev_end..end].sort_unstable();
+                }
+                let mut last: Option<VirtualRegisterId> = None;
+                for idx in prev_end..end {
+                    let higher = self.higher_ids[idx];
+                    if last != Some(higher) {
+                        self.higher_ids[write] = higher;
+                        write += 1;
+                        last = Some(higher);
+                    }
+                }
+                self.run_ends[run] = write;
+                prev_end = end;
+            }
+            self.higher_ids.truncate(write);
             return;
         }
         let mut pairs: Vec<_> = self.iter().collect();

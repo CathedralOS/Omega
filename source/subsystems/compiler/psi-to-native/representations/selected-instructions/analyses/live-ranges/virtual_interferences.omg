@@ -1,0 +1,436 @@
+// Run-length-encoded virtual register interference storage.
+// Mirrors `representations/selected-instructions/src/analysis/live_ranges/interference.rs` 1:1.
+
+use interference.omg as intf;
+
+public data VirtualInterferencesHeader [copy] {
+    run_count: u64;
+    edge_count: u64;
+}
+
+public data PushResult [copy] {
+    ok: bool;
+    header: VirtualInterferencesHeader;
+}
+
+public data PairLookupResult [copy] {
+    found: bool;
+    pair: |intf|::InterferencePair;
+}
+
+// Mirrors `VirtualInterferences::push`.
+public machine vi_push(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    header: VirtualInterferencesHeader,
+    pair: |intf|::InterferencePair
+) -> PushResult {
+    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count < higher_ids.length {
+        true -> {
+            higher_ids[header.edge_count] = pair.higher;
+            let new_end: u64 = header.edge_count + 1u64;
+            transition header.run_count > 0u64 {
+                true -> {
+                    let last_run: u64 = header.run_count - 1u64;
+                    match lower_ids[last_run] == pair.lower {
+                        true -> {
+                            run_ends[last_run] = new_end;
+                            PushResult {
+                                ok: true,
+                                header: VirtualInterferencesHeader { run_count: header.run_count, edge_count: new_end }
+                            }
+                        },
+                        _ -> {
+                            transition header.run_count < lower_ids.length && header.run_count < run_ends.length {
+                                true -> {
+                                    lower_ids[header.run_count] = pair.lower;
+                                    run_ends[header.run_count] = new_end;
+                                    PushResult {
+                                        ok: true,
+                                        header: VirtualInterferencesHeader { run_count: header.run_count + 1u64, edge_count: new_end }
+                                    }
+                                },
+                                _ -> PushResult { ok: false, header: header }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition header.run_count < lower_ids.length && header.run_count < run_ends.length {
+                        true -> {
+                            lower_ids[0u64] = pair.lower;
+                            run_ends[0u64] = new_end;
+                            PushResult {
+                                ok: true,
+                                header: VirtualInterferencesHeader { run_count: 1u64, edge_count: new_end }
+                            }
+                        },
+                        _ -> PushResult { ok: false, header: header }
+                    }
+                }
+            }
+        },
+        _ -> PushResult { ok: false, header: header }
+    }
+}
+
+machine partition_point_u64_le(
+    arr: @[u64],
+    target: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= arr.length && span <= arr.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= arr.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match arr[mid] <= target {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem >= 1u64 {
+                                true -> partition_point_u64_le(arr, target, mid + 1u64, rem - 1u64),
+                                _ -> lo
+                            }
+                        },
+                        _ -> partition_point_u64_le(arr, target, lo, half)
+                    }
+                },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+machine bsearch_u32_index(
+    arr: @[u32],
+    target: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= arr.length && span <= arr.length - lo
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= arr.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u32 = arr[mid];
+                    match cur == target {
+                        true -> mid,
+                        _ ->
+                            match cur < target {
+                                true -> {
+                                    let rem: u64 = span - half;
+                                    transition rem >= 1u64 {
+                                        true -> bsearch_u32_index(arr, target, mid + 1u64, rem - 1u64),
+                                        _ -> arr.length
+                                    }
+                                },
+                                _ -> bsearch_u32_index(arr, target, lo, half)
+                            }
+                    }
+                },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+// Mirrors `VirtualInterferences::get`.
+public machine vi_get(
+    lower_ids: @[u32],
+    run_ends: @[u64],
+    higher_ids: @[u32],
+    header: VirtualInterferencesHeader,
+    index: u64
+) -> PairLookupResult {
+    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length && index < header.edge_count {
+        true -> {
+            let ends_slice: @[u64] = @run_ends[0u64..header.run_count];
+            let run: u64 = partition_point_u64_le(ends_slice, index, 0u64, header.run_count);
+            transition run < header.run_count {
+                true -> PairLookupResult {
+                        found: true,
+                        pair: |intf|::InterferencePair { lower: lower_ids[run], higher: higher_ids[index] }
+                    },
+                _ -> PairLookupResult {
+                        found: false,
+                        pair: |intf|::InterferencePair { lower: 0u32, higher: 0u32 }
+                    }
+            }
+        },
+        _ -> PairLookupResult {
+                found: false,
+                pair: |intf|::InterferencePair { lower: 0u32, higher: 0u32 }
+            }
+    }
+}
+
+machine find_lower_run(
+    lower_ids: @[u32],
+    run_count: u64,
+    lower: u32
+) -> u64
+    requires run_count <= lower_ids.length
+{
+    let probe: u64 = lower as u64;
+    transition probe < run_count {
+        true ->
+            match lower_ids[probe] == lower {
+                true -> probe,
+                _ -> {
+                    let lowers: @[u32] = @lower_ids[0u64..run_count];
+                    bsearch_u32_index(lowers, lower, 0u64, run_count)
+                }
+            },
+        _ -> {
+            let lowers: @[u32] = @lower_ids[0u64..run_count];
+            bsearch_u32_index(lowers, lower, 0u64, run_count)
+        }
+    }
+}
+
+// Mirrors `VirtualInterferences::contains_sorted`: O(1) dense lower probe +
+// O(log R) fallback, followed by O(log K) binary search within the run.
+public machine vi_contains_sorted(
+    lower_ids: @[u32],
+    run_ends: @[u64],
+    higher_ids: @[u32],
+    header: VirtualInterferencesHeader,
+    pair: |intf|::InterferencePair
+) -> bool {
+    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length {
+        true -> {
+            let run: u64 = find_lower_run(lower_ids, header.run_count, pair.lower);
+            transition run < header.run_count {
+                true -> {
+                    let start: u64 = match run == 0u64 {
+                        true -> 0u64,
+                        _ -> run_ends[run - 1u64]
+                    };
+                    let end: u64 = run_ends[run];
+                    transition start <= end && end <= header.edge_count && end <= higher_ids.length {
+                        true -> {
+                            let run_highers: @[u32] = @higher_ids[start..end];
+                            let hit: u64 = bsearch_u32_index(run_highers, pair.higher, 0u64, run_highers.length);
+                            hit < run_highers.length
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine is_strictly_increasing_u32(
+    arr: @[u32],
+    idx: u64
+) -> bool
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    transition idx < arr.length {
+        true -> {
+            transition idx > 0u64 {
+                true ->
+                    match arr[idx - 1u64] >= arr[idx] {
+                        true -> false,
+                        _ -> is_strictly_increasing_u32(arr, idx + 1u64)
+                    },
+                _ -> is_strictly_increasing_u32(arr, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_runs_strictly_sorted(
+    lower_ids: @[u32],
+    run_ends: @[u64],
+    higher_ids: @[u32],
+    run_count: u64,
+    edge_count: u64,
+    run: u64,
+    prev_end: u64
+) -> bool
+    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count
+    terminates by run_count - run
+{
+    transition run < run_count {
+        true -> {
+            let lower_ok: bool = match run > 0u64 {
+                true -> lower_ids[run - 1u64] < lower_ids[run],
+                _ -> true
+            };
+            let end: u64 = run_ends[run];
+            transition lower_ok && prev_end < end && end <= edge_count && end <= higher_ids.length {
+                true -> {
+                    let slice: @[u32] = @higher_ids[prev_end..end];
+                    match is_strictly_increasing_u32(slice, 0u64) {
+                        true -> check_runs_strictly_sorted(lower_ids, run_ends, higher_ids, run_count, edge_count, run + 1u64, end),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> {
+            prev_end == edge_count
+        }
+    }
+}
+
+// Mirrors `VirtualInterferences::is_strictly_sorted`.
+public machine vi_is_strictly_sorted(
+    lower_ids: @[u32],
+    run_ends: @[u64],
+    higher_ids: @[u32],
+    header: VirtualInterferencesHeader
+) -> bool {
+    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length {
+        true -> check_runs_strictly_sorted(lower_ids, run_ends, higher_ids, header.run_count, header.edge_count, 0u64, 0u64),
+        _ -> false
+    }
+}
+
+machine insert_u32_asc(
+    arr: @mutable [u32],
+    pos: u64,
+    key: u32
+)
+    requires pos < arr.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev: u32 = arr[pos - 1u64];
+            match prev > key {
+                true -> {
+                    arr[pos] = prev;
+                    insert_u32_asc(arr, pos - 1u64, key)
+                },
+                _ -> {
+                    arr[pos] = key;
+                }
+            }
+        },
+        _ -> {
+            arr[0u64] = key;
+        }
+    }
+}
+
+machine sort_u32_slice(
+    arr: @mutable [u32],
+    idx: u64
+)
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    transition idx < arr.length {
+        true -> {
+            let key: u32 = arr[idx];
+            insert_u32_asc(arr, idx, key);
+            sort_u32_slice(arr, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine compact_run_dedup(
+    higher_ids: @mutable [u32],
+    read_idx: u64,
+    end: u64,
+    write_idx: u64,
+    has_last: bool,
+    last_val: u32
+) -> u64
+    requires end <= higher_ids.length && read_idx <= end && write_idx <= read_idx
+    terminates by end - read_idx
+{
+    transition read_idx < end {
+        true -> {
+            let cur: u32 = higher_ids[read_idx];
+            match !has_last || cur != last_val {
+                true -> {
+                    higher_ids[write_idx] = cur;
+                    compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx + 1u64, true, cur)
+                },
+                _ -> compact_run_dedup(higher_ids, read_idx + 1u64, end, write_idx, true, last_val)
+            }
+        },
+        _ -> write_idx
+    }
+}
+
+machine dedup_runs_in_place_loop(
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    run_count: u64,
+    edge_count: u64,
+    run: u64,
+    prev_end: u64,
+    write_idx: u64
+) -> u64
+    requires run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count && prev_end <= edge_count && write_idx <= prev_end
+    terminates by run_count - run
+{
+    transition run < run_count {
+        true -> {
+            let end: u64 = run_ends[run];
+            transition prev_end < end && end <= edge_count {
+                true -> {
+                    let sub: @mutable [u32] = @mutable higher_ids[prev_end..end];
+                    sort_u32_slice(sub, 0u64);
+                    let next_write: u64 = compact_run_dedup(higher_ids, prev_end, end, write_idx, false, 0u32);
+                    transition next_write <= end {
+                        true -> {
+                            run_ends[run] = next_write;
+                            dedup_runs_in_place_loop(run_ends, higher_ids, run_count, edge_count, run + 1u64, end, next_write)
+                        },
+                        _ -> write_idx
+                    }
+                },
+                _ -> write_idx
+            }
+        },
+        _ -> write_idx
+    }
+}
+
+// Mirrors the zero-allocation in-place fast path in `VirtualInterferences::sort_unstable_and_dedup`
+// when `lower_ids` are already strictly increasing.
+public machine vi_sort_and_dedup_strict_lowers_in_place(
+    lower_ids: @[u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    header: VirtualInterferencesHeader
+) -> VirtualInterferencesHeader {
+    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length {
+        true -> {
+            let lowers: @[u32] = @lower_ids[0u64..header.run_count];
+            match is_strictly_increasing_u32(lowers, 0u64) {
+                true -> {
+                    let new_edges: u64 = dedup_runs_in_place_loop(run_ends, higher_ids, header.run_count, header.edge_count, 0u64, 0u64, 0u64);
+                    VirtualInterferencesHeader { run_count: header.run_count, edge_count: new_edges }
+                },
+                _ -> header
+            }
+        },
+        _ -> header
+    }
+}
