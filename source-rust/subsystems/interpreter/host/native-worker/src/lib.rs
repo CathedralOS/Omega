@@ -27,9 +27,9 @@ mod host_clock;
 #[path = "host_filesystem/host_filesystem.rs"]
 mod host_filesystem;
 mod host_process;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod host_windows_gui;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod host_windows_network;
 mod ipc;
 #[path = "private_filesystem/private_filesystem.rs"]
