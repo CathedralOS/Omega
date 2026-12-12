@@ -57,7 +57,7 @@ pub(super) fn load_provider_sources(
     loop {
         let mut added = false;
         for path in providers.required_source_paths(&storage.sources)? {
-            if let Err(index) = queued.binary_search(&path) {
+            if let Err(index) = search_sorted(&queued, &path) {
                 queued.insert(index, path.clone());
                 imports.seed(path, source_provenance::DependencyScope::Build);
                 added = true;
@@ -74,6 +74,34 @@ pub(super) fn load_provider_sources(
                 ))
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
             ]);
+        }
+    }
+}
+
+fn search_sorted<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search(target) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
         }
     }
 }
