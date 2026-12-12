@@ -1,0 +1,135 @@
+use package_handoff.omg as handoff;
+use registered_tests.omg as tests;
+
+public trait CompilerDriverRegisteredTestsAndPackageHandoffTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_registered_test_selection_validation_and_filtering()
+    satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
+    crashes? Trap
+{
+    let available_groups: [u64; 3] = [10u64, 20u64, 30u64];
+    let available_tags: [u64; 3] = [100u64, 200u64, 300u64];
+
+    let valid_filter: |tests|::TestSelectionFilter = |tests|::TestSelectionFilter {
+        group_count: 1u64,
+        group_ids: [20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        include_tag_count: 1u64,
+        include_tag_ids: [100u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        exclude_tag_count: 1u64,
+        exclude_tag_ids: [300u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    require_true(|tests|::validate_test_selection(@valid_filter, available_groups[0u64..3u64], available_tags[0u64..3u64]) == |tests|::TEST_SELECT_OK);
+
+    let tags_fast: [u64; 1] = [100u64];
+    let tags_fast_and_slow: [u64; 2] = [100u64, 300u64];
+    require_true(|tests|::test_selection_includes(@valid_filter, 20u64, tags_fast[0u64..1u64]));
+    require_true(!|tests|::test_selection_includes(@valid_filter, 10u64, tags_fast[0u64..1u64]));
+    require_true(!|tests|::test_selection_includes(@valid_filter, 20u64, tags_fast_and_slow[0u64..2u64]));
+
+    // Negative twin: unknown excluded tag refuses
+    mutable bad_exclude: |tests|::TestSelectionFilter = valid_filter;
+    bad_exclude.exclude_tag_ids[0u64] = 999u64;
+    require_true(|tests|::validate_test_selection(@bad_exclude, available_groups[0u64..3u64], available_tags[0u64..3u64]) == |tests|::TEST_SELECT_UNKNOWN_EXCLUDED_TAG);
+
+    // Deferred subject machine policy: private or direct root in closure
+    require_true(|tests|::machine_is_deferred_test_subject(false, false, true));
+    require_true(|tests|::machine_is_deferred_test_subject(true, true, true));
+    require_true(!|tests|::machine_is_deferred_test_subject(true, false, true));
+}
+
+public machine test_package_handoff_defaults_and_required_source_paths()
+    satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
+    crashes? Trap
+{
+    let incoming_defaults: [|handoff|::RetainedProviderEntry; 3] = [
+        // Native-only target -> ignored for interpreter
+        |handoff|::RetainedProviderEntry {
+            selection_id: 1u64,
+            has_target: true,
+            target_kind: |handoff|::TARGET_NATIVE,
+            subject_path_id: 10u64,
+            subject_stratum: |handoff|::STRATUM_BASE,
+            record_path_id: 99u64,
+            record_stratum: |handoff|::STRATUM_BASE,
+            has_application_anchor: false,
+            application_source_present: false,
+            application_path_id: 0u64,
+            application_stratum: |handoff|::STRATUM_BASE
+        },
+        // Interpreter-applicable default whose subject (10) IS in Build -> requires missing record (50)
+        |handoff|::RetainedProviderEntry {
+            selection_id: 2u64,
+            has_target: false,
+            target_kind: |handoff|::TARGET_INTERPRETER,
+            subject_path_id: 10u64,
+            subject_stratum: |handoff|::STRATUM_BASE,
+            record_path_id: 50u64,
+            record_stratum: |handoff|::STRATUM_BASE,
+            has_application_anchor: true,
+            application_source_present: true,
+            application_path_id: 60u64,
+            application_stratum: |handoff|::STRATUM_GENERATED
+        },
+        // Interpreter-applicable default whose subject (77) is NOT in Build -> stays dormant
+        |handoff|::RetainedProviderEntry {
+            selection_id: 3u64,
+            has_target: true,
+            target_kind: |handoff|::TARGET_INTERPRETER,
+            subject_path_id: 77u64,
+            subject_stratum: |handoff|::STRATUM_BASE,
+            record_path_id: 88u64,
+            record_stratum: |handoff|::STRATUM_BASE,
+            has_application_anchor: false,
+            application_source_present: false,
+            application_path_id: 0u64,
+            application_stratum: |handoff|::STRATUM_BASE
+        }
+    ];
+
+    mutable defaults_table: |handoff|::InterpretedDefaultTable;
+    defaults_table.count = 0u64;
+    let ext_status: u8 = |handoff|::extend_interpreter_package_defaults(incoming_defaults[0u64..3u64], @mutable defaults_table);
+    require_true(ext_status == |handoff|::HANDOFF_OK && defaults_table.count == 2u64);
+
+    // Override requires missing base path 25 and 50 (deduped with active default -> [25, 50])
+    let overrides: [|handoff|::RetainedProviderEntry; 1] = [|handoff|::RetainedProviderEntry { selection_id: 9u64, has_target: true, target_kind: |handoff|::TARGET_INTERPRETER, subject_path_id: 25u64, subject_stratum: |handoff|::STRATUM_BASE, record_path_id: 50u64, record_stratum: |handoff|::STRATUM_BASE, has_application_anchor: false, application_source_present: false, application_path_id: 0u64, application_stratum: |handoff|::STRATUM_BASE }];
+    let sorted_build_paths: [u64; 1] = [10u64];
+    mutable required: |handoff|::RequiredSourcePathTable;
+    let req_status: u8 = |handoff|::collect_required_handoff_source_paths(
+        overrides[0u64..1u64],
+        defaults_table.entries[0u64..2u64],
+        sorted_build_paths[0u64..1u64],
+        @mutable required
+    );
+    require_true(req_status == |handoff|::HANDOFF_OK && required.count == 2u64);
+    require_true(required.path_ids[0u64] == 25u64 && required.path_ids[1u64] == 50u64);
+
+    // Negative twin: override with missing captured application source refuses
+    let broken_override: [|handoff|::RetainedProviderEntry; 1] = [|handoff|::RetainedProviderEntry { selection_id: 10u64, has_target: false, target_kind: |handoff|::TARGET_INTERPRETER, subject_path_id: 10u64, subject_stratum: |handoff|::STRATUM_BASE, record_path_id: 10u64, record_stratum: |handoff|::STRATUM_BASE, has_application_anchor: true, application_source_present: false, application_path_id: 0u64, application_stratum: |handoff|::STRATUM_BASE }];
+    mutable broken_required: |handoff|::RequiredSourcePathTable;
+    let broken_status: u8 = |handoff|::collect_required_handoff_source_paths(
+        broken_override[0u64..1u64],
+        defaults_table.entries[0u64..0u64],
+        sorted_build_paths[0u64..1u64],
+        @mutable broken_required
+    );
+    require_true(broken_status == |handoff|::HANDOFF_MISSING_CAPTURED_SOURCE);
+}

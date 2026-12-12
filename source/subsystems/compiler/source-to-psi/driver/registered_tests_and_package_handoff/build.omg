@@ -1,0 +1,8 @@
+use registered_tests_and_package_handoff_test.omg as handoff_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_registered_tests_and_package_handoff" };
+    _ = builder.tests.group::<|handoff_tests|::CompilerDriverRegisteredTestsAndPackageHandoffTests::run>();
+}

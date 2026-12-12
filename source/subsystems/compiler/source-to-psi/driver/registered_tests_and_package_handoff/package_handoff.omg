@@ -1,0 +1,368 @@
+/*
+source-to-psi/driver/registered_tests_and_package_handoff/package_handoff.omg:
+1:1 Omega port of interpreted provider selection handoff, package-default
+filtering/deduplication, and required base-stratum source path computation from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/package_handoff.rs`
+
+Zero `terminates?`: every binary search and traversal uses a proved `terminates by` bound.
+*/
+
+public const TARGET_INTERPRETER: u8 = 0u8;
+public const TARGET_NATIVE: u8 = 1u8;
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_GENERATED: u8 = 1u8;
+
+public const HANDOFF_OK: u8 = 0u8;
+public const HANDOFF_MISSING_CAPTURED_SOURCE: u8 = 1u8;
+public const HANDOFF_CAPACITY_EXCEEDED: u8 = 2u8;
+
+public const MAX_HANDOFF_DEFAULTS: u64 = 16u64;
+public const MAX_REQUIRED_PATHS: u64 = 16u64;
+
+public data RetainedProviderEntry [copy] {
+    selection_id: u64;
+    has_target: bool;
+    target_kind: u8;
+    subject_path_id: u64;
+    subject_stratum: u8;
+    record_path_id: u64;
+    record_stratum: u8;
+    has_application_anchor: bool;
+    application_source_present: bool;
+    application_path_id: u64;
+    application_stratum: u8;
+}
+
+public data InterpretedDefaultTable [copy] {
+    count: u64;
+    entries: [RetainedProviderEntry; 16];
+}
+
+public data RequiredSourcePathTable [copy] {
+    status: u8;
+    count: u64;
+    path_ids: [u64; 16];
+}
+
+public machine provider_applies_to_interpreter(
+    entry: RetainedProviderEntry
+) -> bool
+    reaches none
+{
+    !entry.has_target || entry.target_kind == TARGET_INTERPRETER
+}
+
+machine defaults_contains_id(
+    table: @InterpretedDefaultTable,
+    selection_id: u64
+) -> bool
+    reaches none
+{
+    let bounded_count: u64 = match table.count <= MAX_HANDOFF_DEFAULTS {
+        true -> table.count,
+        false -> MAX_HANDOFF_DEFAULTS
+    };
+    scan(table, bounded_count, selection_id)
+
+    machine scan(
+        table: @InterpretedDefaultTable,
+        remaining: u64,
+        selection_id: u64
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_HANDOFF_DEFAULTS
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let row_index: u64 = remaining - 1u64;
+                match table.entries[row_index].selection_id == selection_id {
+                    true -> true,
+                    false -> scan(table, row_index, selection_id)
+                }
+            }
+        }
+    }
+}
+
+public machine extend_interpreter_package_defaults(
+    incoming_defaults: @[RetainedProviderEntry],
+    table: @mutable InterpretedDefaultTable
+) -> u8
+    reaches none
+{
+    walk(incoming_defaults, 0u64, table)
+
+    machine walk(
+        incoming_defaults: @[RetainedProviderEntry],
+        incoming_index: u64,
+        table: @mutable InterpretedDefaultTable
+    ) -> u8
+        reaches none
+        requires incoming_index <= incoming_defaults.length
+        terminates by incoming_defaults.length - incoming_index
+    {
+        match incoming_index == incoming_defaults.length {
+            true -> HANDOFF_OK,
+            false -> {
+                let entry: RetainedProviderEntry = incoming_defaults[incoming_index];
+                match provider_applies_to_interpreter(entry) && !defaults_contains_id(table, entry.selection_id) {
+                    false -> walk(incoming_defaults, incoming_index + 1u64, table),
+                    true ->
+                        match table.count >= MAX_HANDOFF_DEFAULTS {
+                            true -> HANDOFF_CAPACITY_EXCEEDED,
+                            false -> {
+                                let write_index: u64 = table.count;
+                                table.entries[write_index] = entry;
+                                table.count = write_index + 1u64;
+                                walk(incoming_defaults, incoming_index + 1u64, table)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine sorted_paths_contains(
+    sorted_build_paths: @[u64],
+    target_path_id: u64
+) -> bool
+    reaches none
+{
+    search(sorted_build_paths, 0u64, sorted_build_paths.length, target_path_id)
+
+    machine search(
+        sorted_build_paths: @[u64],
+        low_index: u64,
+        high_index: u64,
+        target_path_id: u64
+    ) -> bool
+        reaches none
+        requires high_index <= sorted_build_paths.length
+        requires low_index <= high_index
+        terminates by high_index - low_index
+    {
+        match low_index == high_index {
+            true -> false,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let next_low: u64 = midpoint + 1u64;
+                match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
+                        && midpoint - low_index < high_index - low_index {
+                    false -> false,
+                    true -> {
+                        let candidate: u64 = sorted_build_paths[midpoint];
+                        match candidate == target_path_id {
+                            true -> true,
+                            false ->
+                                match candidate < target_path_id {
+                                    true -> search(sorted_build_paths, next_low, high_index, target_path_id),
+                                    false -> search(sorted_build_paths, low_index, midpoint, target_path_id)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_sorted_unique_path(
+    items: @mutable [u64; 16],
+    current_count: u64,
+    value: u64
+) -> u64
+    reaches none
+    requires current_count <= 16u64
+    ensures result <= 17u64
+{
+    let insert_pos: u64 = find_pos(items, current_count, 0u64, value);
+    match insert_pos < current_count && items[insert_pos] == value {
+        true -> current_count,
+        false ->
+            match current_count >= 16u64 {
+                true -> 17u64,
+                false -> {
+                    shift_right(items, current_count, insert_pos);
+                    items[insert_pos] = value;
+                    current_count + 1u64
+                }
+            }
+    }
+
+    machine find_pos(
+        items: @[u64; 16],
+        count: u64,
+        scan_index: u64,
+        value: u64
+    ) -> u64
+        reaches none
+        requires count <= 16u64
+        requires scan_index <= count
+        ensures result <= count
+        terminates by count - scan_index
+    {
+        match scan_index == count {
+            true -> count,
+            false ->
+                match items[scan_index] >= value {
+                    true -> scan_index,
+                    false -> find_pos(items, count, scan_index + 1u64, value)
+                }
+        }
+    }
+
+    machine shift_right(
+        items: @mutable [u64; 16],
+        write_index: u64,
+        stop_index: u64
+    )
+        reaches none
+        requires write_index < 16u64
+        requires stop_index <= write_index
+        terminates by write_index - stop_index
+    {
+        match write_index == stop_index {
+            true -> {
+            },
+            false -> {
+                let prev_index: u64 = write_index - 1u64;
+                items[write_index] = items[prev_index];
+                shift_right(items, prev_index, stop_index)
+            }
+        }
+    }
+}
+
+machine record_missing_base_path(
+    sorted_build_paths: @[u64],
+    path_id: u64,
+    stratum: u8,
+    output: @mutable RequiredSourcePathTable
+) -> u8
+    reaches none
+{
+    match stratum == STRATUM_BASE && !sorted_paths_contains(sorted_build_paths, path_id) {
+        false -> HANDOFF_OK,
+        true -> {
+            let bounded_count: u64 = match output.count <= MAX_REQUIRED_PATHS {
+                true -> output.count,
+                false -> MAX_REQUIRED_PATHS
+            };
+            let next_count: u64 = insert_sorted_unique_path(@mutable output.path_ids, bounded_count, path_id);
+            match next_count > MAX_REQUIRED_PATHS {
+                true -> HANDOFF_CAPACITY_EXCEEDED,
+                false -> {
+                    output.count = next_count;
+                    HANDOFF_OK
+                }
+            }
+        }
+    }
+}
+
+machine collect_entry_required_paths(
+    sorted_build_paths: @[u64],
+    entry: RetainedProviderEntry,
+    output: @mutable RequiredSourcePathTable
+) -> u8
+    reaches none
+{
+    let s1: u8 = record_missing_base_path(sorted_build_paths, entry.subject_path_id, entry.subject_stratum, output);
+    match s1 != HANDOFF_OK {
+        true -> s1,
+        false -> {
+            let s2: u8 = record_missing_base_path(sorted_build_paths, entry.record_path_id, entry.record_stratum, output);
+            match s2 != HANDOFF_OK {
+                true -> s2,
+                false ->
+                    match !entry.has_application_anchor {
+                        true -> HANDOFF_OK,
+                        false ->
+                            match !entry.application_source_present {
+                                true -> HANDOFF_MISSING_CAPTURED_SOURCE,
+                                false -> record_missing_base_path(sorted_build_paths, entry.application_path_id, entry.application_stratum, output)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_required_handoff_source_paths(
+    overrides: @[RetainedProviderEntry],
+    defaults: @[RetainedProviderEntry],
+    sorted_build_paths: @[u64],
+    output: @mutable RequiredSourcePathTable
+) -> u8
+    reaches none
+{
+    output.status = HANDOFF_OK;
+    output.count = 0u64;
+    match overrides.length == 0u64 && defaults.length == 0u64 {
+        true -> HANDOFF_OK,
+        false -> {
+            let override_status: u8 = walk_overrides(overrides, sorted_build_paths, 0u64, output);
+            let final_status: u8 = match override_status != HANDOFF_OK {
+                true -> override_status,
+                false -> walk_defaults(defaults, sorted_build_paths, 0u64, output)
+            };
+            output.status = final_status;
+            final_status
+        }
+    }
+
+    machine walk_overrides(
+        overrides: @[RetainedProviderEntry],
+        sorted_build_paths: @[u64],
+        override_index: u64,
+        output: @mutable RequiredSourcePathTable
+    ) -> u8
+        reaches none
+        requires override_index <= overrides.length
+        terminates by overrides.length - override_index
+    {
+        match override_index == overrides.length {
+            true -> HANDOFF_OK,
+            false -> {
+                let status: u8 = collect_entry_required_paths(sorted_build_paths, overrides[override_index], output);
+                match status != HANDOFF_OK {
+                    true -> status,
+                    false -> walk_overrides(overrides, sorted_build_paths, override_index + 1u64, output)
+                }
+            }
+        }
+    }
+
+    machine walk_defaults(
+        defaults: @[RetainedProviderEntry],
+        sorted_build_paths: @[u64],
+        default_index: u64,
+        output: @mutable RequiredSourcePathTable
+    ) -> u8
+        reaches none
+        requires default_index <= defaults.length
+        terminates by defaults.length - default_index
+    {
+        match default_index == defaults.length {
+            true -> HANDOFF_OK,
+            false -> {
+                let entry: RetainedProviderEntry = defaults[default_index];
+                // Package defaults enter only when their subject is already loaded in Build.
+                match !sorted_paths_contains(sorted_build_paths, entry.subject_path_id) {
+                    true -> walk_defaults(defaults, sorted_build_paths, default_index + 1u64, output),
+                    false -> {
+                        let status: u8 = collect_entry_required_paths(sorted_build_paths, entry, output);
+                        match status != HANDOFF_OK {
+                            true -> status,
+                            false -> walk_defaults(defaults, sorted_build_paths, default_index + 1u64, output)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

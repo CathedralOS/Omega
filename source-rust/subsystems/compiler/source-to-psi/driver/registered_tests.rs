@@ -336,15 +336,25 @@ impl TestSelection {
         if self.is_empty() {
             return Ok(());
         }
-        let mut available_names: Vec<_> = names.iter().map(String::as_str).collect();
-        let mut available_tags: Vec<_> = groups
-            .iter()
-            .flat_map(|group| group.configuration.tags.iter().map(String::as_str))
-            .collect();
-        available_names.sort_unstable();
-        available_names.dedup();
-        available_tags.sort_unstable();
-        available_tags.dedup();
+        let available_names = if self.groups.is_empty() {
+            Vec::new()
+        } else {
+            let mut names: Vec<_> = names.iter().map(String::as_str).collect();
+            names.sort_unstable();
+            names.dedup();
+            names
+        };
+        let available_tags = if self.tags.is_empty() && self.excluded_tags.is_empty() {
+            Vec::new()
+        } else {
+            let mut tags: Vec<_> = groups
+                .iter()
+                .flat_map(|group| group.configuration.tags.iter().map(String::as_str))
+                .collect();
+            tags.sort_unstable();
+            tags.dedup();
+            tags
+        };
         let mut refusals = Vec::new();
         for (flag, kind, requested, available) in [
             ("--group", "group", &self.groups, &available_names),
@@ -629,5 +639,40 @@ impl<'a> RegisteredTests<'a> {
             publication,
             entries,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TestSelection;
+
+    #[test]
+    fn test_selection_validates_groups_and_applies_include_exclude_filters() {
+        let selection = TestSelection {
+            groups: vec!["Alpha::run".to_owned()],
+            tags: vec!["fast".to_owned()],
+            excluded_tags: vec!["slow".to_owned()],
+        };
+        let names = vec!["Alpha::run".to_owned(), "Beta::run".to_owned()];
+
+        // Unknown group is refused.
+        let bad_group = TestSelection {
+            groups: vec!["Missing::run".to_owned()],
+            ..Default::default()
+        };
+        assert!(bad_group.validate(&[], &names).is_err());
+
+        // Group-only selection validates without needing tags.
+        let group_only = TestSelection {
+            groups: vec!["Alpha::run".to_owned()],
+            ..Default::default()
+        };
+        assert!(group_only.validate(&[], &names).is_ok());
+
+        // Include/exclude precedence: excluded tag overrides matching included tag.
+        assert!(selection.includes("Alpha::run", &["fast".to_owned()]));
+        assert!(!selection.includes("Beta::run", &["fast".to_owned()]));
+        assert!(!selection.includes("Alpha::run", &["fast".to_owned(), "slow".to_owned()]));
+        assert!(!selection.includes("Alpha::run", &["other".to_owned()]));
     }
 }
