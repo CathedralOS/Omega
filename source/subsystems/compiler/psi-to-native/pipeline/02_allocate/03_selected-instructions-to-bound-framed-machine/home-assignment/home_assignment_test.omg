@@ -4,6 +4,7 @@ use prepared_affinities.omg as pa;
 use preservation_preference.omg as pp;
 use prepared_conflicts.omg as pc;
 use domain.omg as dm;
+use physical_requirement_and_two_address.omg as pt;
 
 public trait HomeAssignmentTests {
     machine run()
@@ -453,4 +454,97 @@ public machine test_domain_construction_interference_and_edge_mapping()
     mutable members2: [|dm|::VirtualRegLegalityDesc; 2] = [regs[1u64], regs[0u64]];
     let failed: |dm|::BuiltDomain = |dm|::build_component_domain(@mutable members2[..], @span_masks[..], @ec_disjoint[..], @edges[..]);
     require_ok(failed.status.error_code == |dm|::ERR_UNSUPPORTED_EDGE_TRANSFER && failed.status.detail_a == 42u32);
+}
+
+public machine test_physical_requirement_validation_and_two_address_narrow_mask()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. Physical-requirement validation (`physical_requirement.rs`):
+    mutable ref_words: [u64; 2] = [0u64, 0u64];
+    let pairs: [|pt|::RegisterPairRef; 1] = [|pt|::RegisterPairRef { first: 5u32, second: 70u32 }];
+    |pt|::mark_relation_pairs(@pairs[..], @mutable ref_words[..]);
+    require_ok(|pt|::referenced_contains(@ref_words[..], 5u32) && |pt|::referenced_contains(@ref_words[..], 70u32) && !|pt|::referenced_contains(
+        @ref_words[..],
+        6u32
+    ));
+
+    let empty_unreferenced: |pt|::PhysicalReqFacts = |pt|::PhysicalReqFacts {
+        legality_vreg: 6u32,
+        legality_class: 0u16,
+        range_vreg: 6u32,
+        range_class: 0u16,
+        span_count: 0u32,
+        entry_transition_count: 0u32,
+        early_clobber_point_count: 0u32,
+        occurrence_count: 0u32,
+        fragment_count: 0u32,
+        edge_connector_count: 0u32,
+        fixed_constraint_count: 0u32
+    };
+    mutable empty_referenced: |pt|::PhysicalReqFacts = empty_unreferenced;
+    empty_referenced.legality_vreg = 70u32;
+    empty_referenced.range_vreg = 70u32;
+    mutable class_mismatch: |pt|::PhysicalReqFacts = empty_unreferenced;
+    class_mismatch.range_class = 1u16;
+    mutable entry_trans: |pt|::PhysicalReqFacts = empty_unreferenced;
+    entry_trans.entry_transition_count = 2u32;
+    require_ok(|pt|::validate_physical_requirement(empty_unreferenced, @ref_words[..], true) == |pt|::REQ_OK && |pt|::validate_physical_requirement(
+        empty_referenced,
+        @ref_words[..],
+        true
+    ) == |pt|::REQ_ERR_NO_LIVE_POINTS && |pt|::validate_physical_requirement(class_mismatch, @ref_words[..], true) == |pt|::REQ_ERR_VREG_MISMATCH
+        && |pt|::validate_physical_requirement(entry_trans, @ref_words[..], true) == |pt|::REQ_ERR_UNRESOLVED_ENTRY_TRANSITIONS);
+
+    // 2. Two-address CSR build & `narrow_mask` (exact 1:1 mirror of Rust `narrow_mask_tests`):
+    //    Domain 0: +1 hint to unassigned domain 1 (vreg 1), -2 hint to assigned vreg 2 at view 0.
+    //    Domain 1: -2 hint to assigned vreg 3 at view 1.
+    let raw_edges: [|pt|::TwoAddressRawEdge; 3] = [
+        |pt|::TwoAddressRawEdge {
+            a: 0u32,
+            da: 0u32,
+            b: 1u32,
+            db: |pt|::DOMAIN_NONE,
+            weight: 1i16
+        },
+        |pt|::TwoAddressRawEdge {
+            a: 0u32,
+            da: 0u32,
+            b: 2u32,
+            db: |pt|::DOMAIN_NONE,
+            weight: -2i16
+        },
+        |pt|::TwoAddressRawEdge {
+            a: 1u32,
+            da: 1u32,
+            b: 3u32,
+            db: |pt|::DOMAIN_NONE,
+            weight: -2i16
+        }
+    ];
+    mutable offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    let zh: |pt|::TwoAddressHint = |pt|::empty_hint();
+    mutable entries: [|pt|::TwoAddressHint; 4] = [zh, zh, zh, zh];
+    let total: u64 = |pt|::build_two_address_csr(2u64, @raw_edges[..], @mutable offsets[..], @mutable entries[..]);
+    // Set partner_domain = 1 on domain 0's hint to vreg 1 (matching Rust fixture).
+    entries[0u64].partner_domain = 1u32;
+    let viable: [u64; 2] = [15u64, 7u64];
+    let active_both: [bool; 2] = [true, true];
+    let active_only0: [bool; 2] = [true, false];
+    let homes: [u16; 4] = [|pt|::VIEW_NONE, |pt|::VIEW_NONE, 0u16, 1u16];
+    let empty_assigned: [u64; 0] = [];
+    // Multi-hint path: view 2 (mask 4) beats view 0 (-2, 1), view 1 (0, 0), view 3 (0, 0)!
+    let chosen: u64 = |pt|::narrow_two_address_mask(@offsets[..], @entries[..], 0u64, 15u64, @viable[..], @active_both[..], @homes[..], @empty_assigned[..]);
+    // Single-hint fast path (domain 1 inactive => only the -2 hint to view 0 is active => views {1,2,3} = 14)!
+    let chosen_inactive: u64 = |pt|::narrow_two_address_mask(
+        @offsets[..],
+        @entries[..],
+        0u64,
+        15u64,
+        @viable[..],
+        @active_only0[..],
+        @homes[..],
+        @empty_assigned[..]
+    );
+    require_ok(total == 3u64 && chosen == 4u64 && chosen_inactive == 14u64);
 }
