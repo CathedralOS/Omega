@@ -96,12 +96,9 @@ public machine test_tarjan_reaches_unranked_cycle_matches_rust_oracle()
     let adj_offsets: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 4u64, 5u64, 5u64];
     let adj_targets: [u64; 5] = [1u64, 2u64, 1u64, 4u64, 6u64];
 
-    mutable index_arr: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable discovery: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable lowlink: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable on_stack: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     mutable tarjan_stack: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable scc_id: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable scc_reaches: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     mutable dfs_node: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable dfs_edge: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable out_reaches: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -112,16 +109,12 @@ public machine test_tarjan_reaches_unranked_cycle_matches_rust_oracle()
         @has_self_loop[..],
         @adj_offsets[..],
         @adj_targets[..],
-        @mutable index_arr[..],
+        @mutable discovery[..],
         @mutable lowlink[..],
-        @mutable on_stack[..],
         @mutable tarjan_stack[..],
-        @mutable scc_id[..],
-        @mutable scc_reaches[..],
         @mutable dfs_node[..],
         @mutable dfs_edge[..],
-        @mutable out_reaches[..],
-        64u64
+        @mutable out_reaches[..]
     );
     expect_true(out_reaches[0u64] == 1u8);
     expect_true(out_reaches[1u64] == 1u8);
@@ -130,6 +123,57 @@ public machine test_tarjan_reaches_unranked_cycle_matches_rust_oracle()
     expect_true(out_reaches[4u64] == 0u8);
     expect_true(out_reaches[5u64] == 0u8);
     expect_true(out_reaches[6u64] == 0u8);
+}
+
+public machine test_cycle_reach_reuses_scratch_and_reads_settled_callees()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // A ranked pair reaches an unranked self-loop twice. A second
+    // pair is isolated. The last output slot is outside the graph.
+    let unranked: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 0u8];
+    let ranked: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    let self_loops: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 0u8];
+    let offsets: [u64; 6] = [0u64, 0u64, 1u64, 4u64, 5u64, 6u64];
+    let targets: [u64; 6] = [2u64, 1u64, 0u64, 0u64, 4u64, 3u64];
+    mutable discovery: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable lowlink: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable stack: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable dfs_node: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable dfs_edge: [u64; 5] = [9u64, 9u64, 9u64, 9u64, 9u64];
+    mutable output: [u8; 6] = [7u8, 7u8, 7u8, 7u8, 7u8, 7u8];
+
+    |env|::compute_reaches_unranked_cycle(
+        5u64,
+        @unranked[..],
+        @self_loops[..],
+        @offsets[..],
+        @targets[..],
+        @mutable discovery[..],
+        @mutable lowlink[..],
+        @mutable stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable output[..]
+    );
+    expect_true(output[0] == 1u8 && output[1] == 1u8 && output[2] == 1u8);
+    expect_true(output[3] == 0u8 && output[4] == 0u8 && output[5] == 7u8);
+
+    |env|::compute_reaches_unranked_cycle(
+        5u64,
+        @ranked[..],
+        @self_loops[..],
+        @offsets[..],
+        @targets[..],
+        @mutable discovery[..],
+        @mutable lowlink[..],
+        @mutable stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable output[..]
+    );
+    expect_true(output[0] == 0u8 && output[1] == 0u8 && output[2] == 0u8);
+    expect_true(output[3] == 0u8 && output[4] == 0u8 && output[5] == 7u8);
 }
 
 public machine test_callback_termination_downgrade_propagation()

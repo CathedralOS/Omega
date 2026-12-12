@@ -112,7 +112,6 @@ impl Program<'_> {
                         CallTarget::Machine(target) => Some(target),
                         _ => None,
                     })
-                    .collect()
             }))
         } else {
             None
@@ -916,128 +915,121 @@ impl Program<'_> {
 /// Return whether each machine can reach any unranked machine that lies on a
 /// call cycle. A callback-instantiated wrapper that enters an unranked loop
 /// helper must not be promoted to `terminates` via `callback_only_opt_out`.
-fn compute_reaches_unranked_cycle(
+fn compute_reaches_unranked_cycle<Callees: IntoIterator<Item = MachineId>>(
     unranked: &IdTable<MachineId, bool>,
-    direct_callees: impl Fn(MachineId) -> Vec<MachineId>,
+    direct_callees: impl Fn(MachineId) -> Callees,
 ) -> IdTable<MachineId, bool> {
-    let n = unranked.len();
-    if n == 0 || !unranked.values().any(|&flag| flag) {
-        return unranked.map(|_, _| false);
+    let mut reaches = unranked.map(|_, _| false);
+    if !unranked.values().any(|&flag| flag) {
+        return reaches;
     }
-    let mut adj_offsets: Vec<usize> = Vec::with_capacity(n + 1);
-    let mut adj_targets: Vec<usize> = Vec::new();
-    let mut is_unranked: Vec<bool> = Vec::with_capacity(n);
-    let mut has_self_loop: Vec<bool> = vec![false; n];
-    adj_offsets.push(0);
-    for (id, &flag) in unranked.iter() {
-        let u = (id.get() - 1) as usize;
-        is_unranked.push(flag);
-        let start = adj_targets.len();
+
+    // Machine IDs form a dense run, which can start above one.
+    let first = unranked
+        .keys()
+        .next()
+        .expect("at least one unranked machine");
+    let count = unranked.len();
+    let mut offsets = Vec::with_capacity(count + 1);
+    let mut targets = Vec::new();
+    let mut has_self_loop = vec![false; count];
+    offsets.push(0);
+    for (caller, id) in unranked.keys().enumerate() {
+        let start = targets.len();
         for callee in direct_callees(id) {
             if unranked.get(callee).is_some() {
-                let v = (callee.get() - 1) as usize;
-                if v == u {
-                    has_self_loop[u] = true;
+                let target = (callee.get() - first.get()) as usize;
+                if target == caller {
+                    has_self_loop[caller] = true;
                 } else {
-                    adj_targets.push(v);
+                    targets.push(target);
                 }
             }
         }
-        if adj_targets.len() - start > 1 {
-            adj_targets[start..].sort_unstable();
+        if targets.len() - start > 1 {
+            targets[start..].sort_unstable();
             let mut write = start + 1;
-            for read in (start + 1)..adj_targets.len() {
-                if adj_targets[read] != adj_targets[write - 1] {
-                    adj_targets[write] = adj_targets[read];
+            for read in (start + 1)..targets.len() {
+                if targets[read] != targets[write - 1] {
+                    targets[write] = targets[read];
                     write += 1;
                 }
             }
-            adj_targets.truncate(write);
+            targets.truncate(write);
         }
-        adj_offsets.push(adj_targets.len());
+        offsets.push(targets.len());
     }
 
-    // Iterative Tarjan SCC in O(V + E). Tarjan pops SCCs in reverse topological
-    // order, so every outgoing edge from an SCC points to an already-settled SCC.
-    let mut index = vec![u32::MAX; n];
-    let mut lowlink = vec![0u32; n];
-    let mut on_stack = vec![false; n];
-    let mut tarjan_stack: Vec<usize> = Vec::with_capacity(n);
-    let mut scc_id = vec![u32::MAX; n];
-    let mut scc_reaches: Vec<bool> = Vec::with_capacity(n);
-    let mut next_index: u32 = 0;
-    let mut dfs_stack: Vec<(usize, usize)> = Vec::new();
-
-    for start in 0..n {
-        if index[start] != u32::MAX {
+    // Discovery numbers start at one. Zero means unseen in discovery and
+    // off the active stack in lowlink. Each node is discovered exactly once.
+    let mut discovery = vec![0u32; count];
+    let mut lowlink = vec![0u32; count];
+    let mut active = Vec::with_capacity(count);
+    let mut visited = 0;
+    let mut dfs = Vec::new();
+    let unranked = unranked.values().as_slice();
+    for root in 0..count {
+        if discovery[root] != 0 {
             continue;
         }
-        index[start] = next_index;
-        lowlink[start] = next_index;
-        next_index += 1;
-        tarjan_stack.push(start);
-        on_stack[start] = true;
-        dfs_stack.push((start, adj_offsets[start]));
+        visited += 1;
+        discovery[root] = visited;
+        lowlink[root] = visited;
+        active.push(root);
+        dfs.push((root, offsets[root]));
 
-        while let Some((u, edge_pos)) = dfs_stack.last_mut() {
-            let u = *u;
-            if *edge_pos < adj_offsets[u + 1] {
-                let v = adj_targets[*edge_pos];
-                *edge_pos += 1;
-                if index[v] == u32::MAX {
-                    index[v] = next_index;
-                    lowlink[v] = next_index;
-                    next_index += 1;
-                    tarjan_stack.push(v);
-                    on_stack[v] = true;
-                    dfs_stack.push((v, adj_offsets[v]));
-                } else if on_stack[v] {
-                    lowlink[u] = lowlink[u].min(index[v]);
+        while let Some((node, edge)) = dfs.last_mut() {
+            let node = *node;
+            if *edge < offsets[node + 1] {
+                let target = targets[*edge];
+                *edge += 1;
+                if discovery[target] == 0 {
+                    visited += 1;
+                    discovery[target] = visited;
+                    lowlink[target] = visited;
+                    active.push(target);
+                    dfs.push((target, offsets[target]));
+                } else if lowlink[target] != 0 {
+                    lowlink[node] = lowlink[node].min(discovery[target]);
                 }
-            } else {
-                dfs_stack.pop();
-                if let Some(&(parent, _)) = dfs_stack.last() {
-                    lowlink[parent] = lowlink[parent].min(lowlink[u]);
-                }
-                if lowlink[u] == index[u] {
-                    let c = scc_reaches.len() as u32;
-                    let mut member_start = tarjan_stack.len();
-                    loop {
-                        member_start -= 1;
-                        let w = tarjan_stack[member_start];
-                        on_stack[w] = false;
-                        scc_id[w] = c;
-                        if w == u {
-                            break;
-                        }
-                    }
-                    let members = &tarjan_stack[member_start..];
-                    let multi = members.len() > 1;
-                    let mut reaches = false;
-                    for &member in members {
-                        if is_unranked[member] && (multi || has_self_loop[member]) {
-                            reaches = true;
-                            break;
-                        }
-                        for &v in &adj_targets[adj_offsets[member]..adj_offsets[member + 1]] {
-                            let target_scc = scc_id[v];
-                            if target_scc != c && scc_reaches[target_scc as usize] {
-                                reaches = true;
-                                break;
-                            }
-                        }
-                        if reaches {
-                            break;
-                        }
-                    }
-                    tarjan_stack.truncate(member_start);
-                    scc_reaches.push(reaches);
+                continue;
+            }
+
+            dfs.pop();
+            if let Some(&(parent, _)) = dfs.last() {
+                lowlink[parent] = lowlink[parent].min(lowlink[node]);
+            }
+            if lowlink[node] != discovery[node] {
+                continue;
+            }
+
+            // Tarjan settles callees first. Internal edges still read false
+            // until we publish the result to all members of this component.
+            let start = active
+                .iter()
+                .rposition(|&member| member == node)
+                .expect("component root is on the active stack");
+            let members = &active[start..];
+            let settled = reaches.values().as_slice();
+            let found = members.iter().any(|&member| {
+                (unranked[member] && (members.len() > 1 || has_self_loop[member]))
+                    || targets[offsets[member]..offsets[member + 1]]
+                        .iter()
+                        .any(|&target| settled[target])
+            });
+            for &member in members {
+                lowlink[member] = 0;
+                if found {
+                    let id = reaches
+                        .identity_at(member)
+                        .expect("active machine has a row");
+                    *reaches.get_mut(id).expect("machine belongs to this table") = true;
                 }
             }
+            active.truncate(start);
         }
     }
-
-    unranked.map(|id, _| scc_reaches[scc_id[(id.get() - 1) as usize] as usize])
+    reaches
 }
 
 impl Program<'_> {
@@ -1136,9 +1128,8 @@ mod tests {
             (m7, vec![]),
         ])
         .unwrap();
-        let reaches = compute_reaches_unranked_cycle(&unranked, |id| {
-            edges.get(id).cloned().unwrap_or_default()
-        });
+        let reaches =
+            compute_reaches_unranked_cycle(&unranked, |id| edges.get(id).unwrap().iter().copied());
 
         assert_eq!(reaches.get(m1), Some(&true));
         assert_eq!(reaches.get(m2), Some(&true));
@@ -1147,5 +1138,81 @@ mod tests {
         assert_eq!(reaches.get(m5), Some(&false));
         assert_eq!(reaches.get(m6), Some(&false));
         assert_eq!(reaches.get(m7), Some(&false));
+    }
+
+    #[test]
+    fn cycle_reach_matches_transitive_closure_on_three_machines() {
+        let machines = [1, 2, 3].map(machine);
+        for graph in 0..512u16 {
+            // Include self calls, but do not add reflexive edges. A nonempty
+            // path from a node to itself is exactly a cycle.
+            let edges: [[bool; 3]; 3] = std::array::from_fn(|caller| {
+                std::array::from_fn(|callee| graph & (1 << (3 * caller + callee)) != 0)
+            });
+            let mut paths = edges;
+            for via in 0..3 {
+                for caller in 0..3 {
+                    for callee in 0..3 {
+                        paths[caller][callee] |= paths[caller][via] && paths[via][callee];
+                    }
+                }
+            }
+            for mask in 0..8u8 {
+                let unranked = IdTable::from_rows(
+                    machines
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, id)| (id, mask & (1 << index) != 0)),
+                )
+                .unwrap();
+                let reaches = compute_reaches_unranked_cycle(&unranked, |id| {
+                    let row = edges[id.get() as usize - 1];
+                    machines
+                        .into_iter()
+                        .zip(row)
+                        .filter_map(|(callee, present)| present.then_some(callee))
+                });
+                let expected = paths.map(|row| {
+                    (0..3).any(|target| {
+                        row[target] && paths[target][target] && mask & (1 << target) != 0
+                    })
+                });
+                assert_eq!(
+                    reaches.values().as_slice(),
+                    expected,
+                    "graph {graph}, mask {mask}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cycle_reach_uses_table_ordinals_and_settled_callees() {
+        // A ranked pair reaches an unranked self-loop twice. Another
+        // ranked pair is isolated and must stay clear.
+        let [leaf, caller, partner, isolated, peer] = [41, 42, 43, 44, 45].map(machine);
+        let unranked = IdTable::from_rows([
+            (leaf, true),
+            (caller, false),
+            (partner, false),
+            (isolated, false),
+            (peer, false),
+        ])
+        .unwrap();
+        let edges: [&[MachineId]; 5] = [
+            &[leaf],
+            &[partner],
+            &[caller, leaf, leaf],
+            &[peer],
+            &[isolated, machine(40), machine(46)],
+        ];
+        let reaches = compute_reaches_unranked_cycle(&unranked, |id| {
+            edges[(id.get() - leaf.get()) as usize].iter().copied()
+        });
+        assert_eq!(reaches.get(leaf), Some(&true));
+        assert_eq!(
+            reaches.values().as_slice(),
+            [true, true, true, false, false]
+        );
     }
 }
