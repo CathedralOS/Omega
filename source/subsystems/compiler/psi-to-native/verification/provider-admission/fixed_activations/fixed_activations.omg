@@ -1,0 +1,1011 @@
+/*
+1:1 structurally total Omega port of
+`source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/entries/fixed_activations.rs`.
+
+Covers:
+- `profile_supports_fixed_activation` (exact hosted x86-64 / AArch64 / Wasm allowlist)
+- `build_activation_signature` (interleaved scalar/structural `parameter_order`,
+  borrowed byte carrier vs raw pointer word vs owned structural carrier,
+  incomplete parameter order check, Unit/Scalar/Structural result carrier)
+- `extract_sum_tag`, `extract_anchor_field` (including scalar-reference address
+  narrowing & checked offset addition), `extract_fixed_case` (non-erased field
+  placement + native tag selector)
+- `settle_fixed_activations` (`has_owned_activation` early-out, reached boundary
+  deduplication, target check, signature + action lowering across all 12
+  `ActivationOperation` variants, authority policy classification, and compiler
+  catalog check)
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_BOUNDARIES: u64 = 16;
+public const MAX_OPS: u64 = 32;
+public const MAX_PARAMS: u64 = 8;
+public const MAX_TYPES: u64 = 16;
+public const MAX_CASES: u64 = 4;
+public const MAX_FIELDS: u64 = 4;
+
+// Target profile tags.
+public const PROFILE_LINUX_X64: u64 = 1;
+public const PROFILE_LINUX_ARM64: u64 = 2;
+public const PROFILE_MACOS_ARM64: u64 = 3;
+public const PROFILE_MACOS_X64: u64 = 4;
+public const PROFILE_WINDOWS_X64: u64 = 5;
+public const PROFILE_WINDOWS_ARM64: u64 = 6;
+public const PROFILE_WASM32_WASI: u64 = 7;
+public const PROFILE_WASM32_FREESTANDING: u64 = 8;
+public const PROFILE_WASM32_WASIP2: u64 = 9;
+public const PROFILE_WASM64_WASI: u64 = 10;
+public const PROFILE_WASM64_FREESTANDING: u64 = 11;
+public const PROFILE_UEFI_X64: u64 = 12;
+
+// ActivationOperation tags (0 = not an OwnedActivation boundary).
+public const ACT_NONE: u64 = 0;
+public const ACT_PREPARE: u64 = 1;
+public const ACT_STEP_FIXED: u64 = 2;
+public const ACT_STEP_FIXED_PROGRESS: u64 = 3;
+public const ACT_STEP_SPLIT: u64 = 4;
+public const ACT_STEP_SPLIT_PROGRESS: u64 = 5;
+public const ACT_PARK: u64 = 6;
+public const ACT_RESUME: u64 = 7;
+public const ACT_PARK_SHARED: u64 = 8;
+public const ACT_PARK_MUTABLE: u64 = 9;
+public const ACT_OPEN_LEASE: u64 = 10;
+public const ACT_LEASE_GET: u64 = 11;
+public const ACT_LEASE_GET_MUTABLE: u64 = 12;
+public const ACT_RESUME_LEASE: u64 = 13;
+
+// Boundary parameter kind tags.
+public const PARAM_SCALAR: u64 = 0;
+public const PARAM_STRUCTURAL: u64 = 1;
+
+// Structural access & multiplicity tags.
+public const ACCESS_OWNED: u64 = 0;
+public const ACCESS_BORROWED: u64 = 1;
+public const MULT_UNRESTRICTED: u64 = 0;
+public const MULT_AFFINE: u64 = 1;
+
+// Result kind tags.
+public const RES_UNIT: u64 = 0;
+public const RES_SCALAR: u64 = 1;
+public const RES_STRUCTURAL: u64 = 2;
+
+// Sum discriminant encoding tags.
+public const SUM_UNTAGGED: u64 = 0;
+public const SUM_TAGGED: u64 = 1;
+
+// Plan operation kind tags.
+public const OP_OTHER: u64 = 0;
+public const OP_BOUNDARY_CALL: u64 = 1;
+
+// Status codes.
+public const FA_OK: u64 = 0;
+public const FA_ERR_UNSUPPORTED_TARGET: u64 = 1;
+public const FA_ERR_CATALOG_INVALID: u64 = 2;
+public const FA_ERR_PARAM_NO_CARRIER: u64 = 3;
+public const FA_ERR_PARAM_ORDER_INCOMPLETE: u64 = 4;
+public const FA_ERR_RESULT_UNCLOSED: u64 = 5;
+public const FA_ERR_ABI_TRANSPORT_FAILED: u64 = 6;
+public const FA_ERR_NO_SUM_LAYOUT: u64 = 7;
+public const FA_ERR_SUM_NOT_TAGGED: u64 = 8;
+public const FA_ERR_ANCHOR_MISSING: u64 = 9;
+public const FA_ERR_ANCHOR_OVERFLOW: u64 = 10;
+public const FA_ERR_CASE_OR_FIELD_MISSING: u64 = 11;
+public const FA_ERR_MISSING_REPLY_PARAM: u64 = 12;
+public const FA_ERR_POLICY_REFUSED: u64 = 13;
+public const FA_ERR_BUILTIN_ABSENT: u64 = 14;
+
+public data FixedField [copy] {
+    offset: u64;
+    bytes: u64;
+}
+
+public data FixedCase3 [copy] {
+    tag: u64;
+    field_count: u64;
+    fields: [FixedField; 3];
+}
+
+public data FieldLayout [copy] {
+    field_id: u64;
+    erased: bool;
+    byte_offset: u64;
+    byte_size: u64;
+}
+
+public data CaseLayout [copy] {
+    case_id: u64;
+    has_tag: bool;
+    tag_value: u64;
+    field_count: u64;
+    fields: [FieldLayout; 4];
+}
+
+public data StructuralTypeInfo [copy] {
+    type_id: u64;
+    is_borrowed_byte_carrier: bool;
+    has_physical_shape: bool;
+    shape_bytes: u64;
+    shape_align: u64;
+    has_sum_layout: bool;
+    discriminant: u64;
+    tag_byte_offset: u64;
+    tag_byte_size: u64;
+    case_count: u64;
+    cases: [CaseLayout; 4];
+    record_field_count: u64;
+    record_fields: [FieldLayout; 4];
+}
+
+public data StructuralParamSpec [copy] {
+    type_id: u64;
+    access: u64;
+    multiplicity: u64;
+}
+
+public data ActivationShapeSpec [copy] {
+    worker_machine: u64;
+    storage_id: u64;
+    result_type_id: u64;
+    case0_id: u64;
+    case0_field_count: u64;
+    case0_roles: [u64; 3];
+    case1_id: u64;
+    case1_field_count: u64;
+    case1_roles: [u64; 3];
+    has_case2: bool;
+    case2_id: u64;
+    case2_field_count: u64;
+    case2_roles: [u64; 3];
+    anchor_field_id: u64;
+    lease_mode: u64;
+}
+
+public data BoundaryDecl [copy] {
+    boundary_id: u64;
+    activation_op: u64;
+    param_order_len: u64;
+    param_order: [u64; 8];
+    scalar_param_len: u64;
+    scalar_param_bytes: [u64; 8]; // 0 == no physical carrier
+    struct_param_len: u64;
+    struct_params: [StructuralParamSpec; 8];
+    result_kind: u64;
+    result_scalar_bytes: u64; // 0 == unclosed
+    result_struct_type: u64;
+    abi_transport_ok: bool;
+    policy_allowed: bool;
+    in_builtin_catalog: bool;
+    shape_spec: ActivationShapeSpec;
+}
+
+public data PlanOp [copy] {
+    kind: u64;
+    boundary_id: u64;
+}
+
+public data CallSignatureResult [copy] {
+    status: u64;
+    param_count: u64;
+    param_bytes: [u64; 8];
+    has_result: bool;
+    result_bytes: u64;
+}
+
+public data SettledActivation [copy] {
+    boundary_id: u64;
+    activation_op: u64;
+    worker_machine: u64;
+    progress: bool;
+    mutable_access: bool;
+    tag: FixedField;
+    anchor: FixedField;
+    reply_bytes: u64;
+    case0: FixedCase3;
+    case1: FixedCase3;
+    case2: FixedCase3;
+}
+
+public data SettleInput [copy] {
+    profile: u64;
+    pointer_size: u64;
+    scalar_ref_bytes: u64;
+    scalar_ref_addr_offset: u64;
+    scalar_ref_addr_bytes: u64;
+    catalog_valid: bool;
+    type_count: u64;
+    types: [StructuralTypeInfo; 16];
+    boundary_count: u64;
+    boundaries: [BoundaryDecl; 16];
+    op_count: u64;
+    ops: [PlanOp; 32];
+}
+
+public data SettleResult [copy] {
+    status: u64;
+    settled_count: u64;
+    settled: [SettledActivation; 16];
+    fast_path_skipped: bool;
+}
+
+// =========================================================================
+// Pure helpers
+// =========================================================================
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+public machine profile_supports_fixed_activation(
+    profile: u64
+) -> bool {
+    profile >= PROFILE_LINUX_X64 && profile <= PROFILE_WASM64_FREESTANDING
+}
+
+machine has_any_owned_activation(
+    bounds: @[BoundaryDecl; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match bounds[i].activation_op != ACT_NONE {
+                true -> true,
+                _ -> has_any_owned_activation(bounds, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine find_boundary(
+    bounds: @[BoundaryDecl; 16],
+    i: u64,
+    n: u64,
+    bid: u64
+) -> u64
+    requires i <= n && n <= 16
+    ensures result <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match bounds[i].boundary_id == bid {
+                true -> i,
+                _ -> find_boundary(bounds, i + 1, n, bid)
+            },
+        _ -> 16
+    }
+}
+
+machine find_type(
+    types: @[StructuralTypeInfo; 16],
+    i: u64,
+    n: u64,
+    tid: u64
+) -> u64
+    requires i <= n && n <= 16
+    ensures result <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match types[i].type_id == tid {
+                true -> i,
+                _ -> find_type(types, i + 1, n, tid)
+            },
+        _ -> 16
+    }
+}
+
+machine reached_contains(
+    arr: @[u64; 16],
+    i: u64,
+    n: u64,
+    bid: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match arr[i] == bid {
+                true -> true,
+                _ -> reached_contains(arr, i + 1, n, bid)
+            },
+        _ -> false
+    }
+}
+
+// =========================================================================
+// build_activation_signature (`signature`)
+// =========================================================================
+
+machine build_sig_params_loop(
+    decl: @BoundaryDecl,
+    i: u64,
+    order_n: u64,
+    sc_i: u64,
+    sc_n: u64,
+    st_i: u64,
+    st_n: u64,
+    types: @[StructuralTypeInfo; 16],
+    types_n: u64,
+    pointer_size: u64,
+    out: @mutable CallSignatureResult
+) -> u64
+    requires i <= order_n && order_n <= 8 && sc_i <= sc_n && sc_n <= 8 && st_i <= st_n && st_n <= 8 && types_n <= 16
+    terminates by order_n - i
+{
+    transition i < order_n {
+        true ->
+            match decl.param_order[i] == PARAM_SCALAR {
+                true ->
+                    match sc_i >= sc_n || decl.scalar_param_bytes[sc_i] == 0 {
+                        true -> FA_ERR_PARAM_NO_CARRIER,
+                        _ -> {
+                            out.param_bytes[i] = decl.scalar_param_bytes[sc_i];
+                            out.param_count = i + 1;
+                            build_sig_params_loop(decl, i + 1, order_n, sc_i + 1, sc_n, st_i, st_n, types, types_n, pointer_size, out)
+                        }
+                    },
+                _ ->
+                    match st_i >= st_n {
+                        true -> FA_ERR_PARAM_NO_CARRIER,
+                        _ -> {
+                            let sp: StructuralParamSpec = decl.struct_params[st_i];
+                            let t_idx: u64 = find_type(types, 0, types_n, sp.type_id);
+                            match t_idx >= types_n {
+                                true -> FA_ERR_PARAM_NO_CARRIER,
+                                _ -> {
+                                    let ti: StructuralTypeInfo = types[t_idx];
+                                    let carrier_bytes: u64 = match ti.is_borrowed_byte_carrier && sp.access != ACCESS_OWNED && sp.multiplicity == MULT_UNRESTRICTED {
+                                        true ->
+                                            match ti.has_physical_shape {
+                                                true -> ti.shape_bytes,
+                                                _ -> 0
+                                            },
+                                        _ ->
+                                            match sp.access != ACCESS_OWNED {
+                                                true -> pointer_size,
+                                                _ ->
+                                                    match ti.has_physical_shape {
+                                                        true -> ti.shape_bytes,
+                                                        _ -> 0
+                                                    }
+                                            }
+                                    };
+                                    match carrier_bytes == 0 {
+                                        true -> FA_ERR_PARAM_NO_CARRIER,
+                                        _ -> {
+                                            out.param_bytes[i] = carrier_bytes;
+                                            out.param_count = i + 1;
+                                            build_sig_params_loop(decl, i + 1, order_n, sc_i, sc_n, st_i + 1, st_n, types, types_n, pointer_size, out)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            },
+        _ ->
+            match sc_i < sc_n || st_i < st_n {
+                true -> FA_ERR_PARAM_ORDER_INCOMPLETE,
+                _ -> FA_OK
+            }
+    }
+}
+
+public machine build_activation_signature(
+    decl: @BoundaryDecl,
+    types: @[StructuralTypeInfo; 16],
+    types_n: u64,
+    pointer_size: u64
+) -> CallSignatureResult
+    requires types_n <= 16
+{
+    mutable out: CallSignatureResult;
+    let order_n: u64 = clamp_u64(decl.param_order_len, MAX_PARAMS);
+    let sc_n: u64 = clamp_u64(decl.scalar_param_len, MAX_PARAMS);
+    let st_n: u64 = clamp_u64(decl.struct_param_len, MAX_PARAMS);
+    let p_st: u64 = build_sig_params_loop(decl, 0, order_n, 0, sc_n, 0, st_n, types, types_n, pointer_size, @mutable out);
+    transition p_st != FA_OK {
+        true -> {
+            out.status = p_st;
+            out
+        },
+        _ ->
+            match decl.result_kind == RES_UNIT {
+                true -> {
+                    out.status = FA_OK;
+                    out.has_result = false;
+                    out.result_bytes = 0;
+                    out
+                },
+                _ ->
+                    match decl.result_kind == RES_SCALAR {
+                        true ->
+                            match decl.result_scalar_bytes == 0 {
+                                true -> {
+                                    out.status = FA_ERR_RESULT_UNCLOSED;
+                                    out
+                                },
+                                _ -> {
+                                    out.status = FA_OK;
+                                    out.has_result = true;
+                                    out.result_bytes = decl.result_scalar_bytes;
+                                    out
+                                }
+                            },
+                        _ -> {
+                            let t_idx: u64 = find_type(types, 0, types_n, decl.result_struct_type);
+                            match t_idx >= types_n || !types[t_idx].has_physical_shape {
+                                true -> {
+                                    out.status = FA_ERR_RESULT_UNCLOSED;
+                                    out
+                                },
+                                _ -> {
+                                    out.status = FA_OK;
+                                    out.has_result = true;
+                                    out.result_bytes = types[t_idx].shape_bytes;
+                                    out
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// Tag, anchor, and case field extraction (`tag`, `anchor`, `case`)
+// =========================================================================
+
+data FieldExtractResult [copy] {
+    status: u64;
+    field: FixedField;
+}
+
+data CaseExtractResult [copy] {
+    status: u64;
+    fixed_case: FixedCase3;
+}
+
+machine extract_sum_tag(
+    types: @[StructuralTypeInfo; 16],
+    types_n: u64,
+    root: u64
+) -> FieldExtractResult
+    requires types_n <= 16
+{
+    let t_idx: u64 = find_type(types, 0, types_n, root);
+    transition t_idx >= types_n || !types[t_idx].has_sum_layout {
+        true -> FieldExtractResult {
+                status: FA_ERR_NO_SUM_LAYOUT,
+                field: FixedField { offset: 0, bytes: 0 }
+            },
+        _ ->
+            match types[t_idx].discriminant != SUM_TAGGED {
+                true -> FieldExtractResult {
+                        status: FA_ERR_SUM_NOT_TAGGED,
+                        field: FixedField { offset: 0, bytes: 0 }
+                    },
+                _ -> FieldExtractResult {
+                        status: FA_OK,
+                        field: FixedField {
+                            offset: types[t_idx].tag_byte_offset,
+                            bytes: types[t_idx].tag_byte_size
+                        }
+                    }
+            }
+    }
+}
+
+machine find_non_erased_field(
+    fields: @[FieldLayout; 4],
+    i: u64,
+    n: u64,
+    fid: u64
+) -> u64
+    requires i <= n && n <= 4
+    ensures result <= 4
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match fields[i].field_id == fid && !fields[i].erased {
+                true -> i,
+                _ -> find_non_erased_field(fields, i + 1, n, fid)
+            },
+        _ -> 4
+    }
+}
+
+machine extract_anchor_field(
+    input: @SettleInput,
+    decl: @BoundaryDecl,
+    param_idx: u64,
+    anchor_fid: u64,
+    types_n: u64
+) -> FieldExtractResult
+    requires types_n <= 16
+{
+    let st_n: u64 = clamp_u64(decl.struct_param_len, MAX_PARAMS);
+    transition param_idx >= st_n {
+        true -> FieldExtractResult {
+                status: FA_ERR_ANCHOR_MISSING,
+                field: FixedField { offset: 0, bytes: 0 }
+            },
+        _ -> {
+            let root: u64 = decl.struct_params[param_idx].type_id;
+            let t_idx: u64 = find_type(@input.types, 0, types_n, root);
+            match t_idx >= types_n {
+                true -> FieldExtractResult {
+                        status: FA_ERR_ANCHOR_MISSING,
+                        field: FixedField { offset: 0, bytes: 0 }
+                    },
+                _ -> {
+                    let rf_n: u64 = clamp_u64(input.types[t_idx].record_field_count, MAX_FIELDS);
+                    let f_idx: u64 = find_non_erased_field(@input.types[t_idx].record_fields, 0, rf_n, anchor_fid);
+                    match f_idx >= rf_n {
+                        true -> FieldExtractResult {
+                                status: FA_ERR_ANCHOR_MISSING,
+                                field: FixedField { offset: 0, bytes: 0 }
+                            },
+                        _ -> {
+                            let f: FieldLayout = input.types[t_idx].record_fields[f_idx];
+                            match f.byte_size == input.scalar_ref_bytes {
+                                true ->
+                                    match f.byte_offset > 4294967295 || input.scalar_ref_addr_offset > 4294967295 || f.byte_offset + input.scalar_ref_addr_offset > 4294967295 {
+                                        true -> FieldExtractResult {
+                                                status: FA_ERR_ANCHOR_OVERFLOW,
+                                                field: FixedField { offset: 0, bytes: 0 }
+                                            },
+                                        _ ->
+                                            FieldExtractResult {
+                                                status: FA_OK,
+                                                field: FixedField {
+                                                    offset: f.byte_offset + input.scalar_ref_addr_offset,
+                                                    bytes: input.scalar_ref_addr_bytes
+                                                }
+                                            }
+                                    },
+                                _ -> FieldExtractResult {
+                                        status: FA_OK,
+                                        field: FixedField { offset: f.byte_offset, bytes: f.byte_size }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_case(
+    cases: @[CaseLayout; 4],
+    i: u64,
+    n: u64,
+    cid: u64
+) -> u64
+    requires i <= n && n <= 4
+    ensures result <= 4
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match cases[i].case_id == cid {
+                true -> i,
+                _ -> find_case(cases, i + 1, n, cid)
+            },
+        _ -> 4
+    }
+}
+
+machine fill_case_roles_loop(
+    c: @CaseLayout,
+    cf_n: u64,
+    roles: @[u64; 3],
+    i: u64,
+    role_n: u64,
+    out: @mutable FixedCase3
+) -> u64
+    requires i <= role_n && role_n <= 3 && cf_n <= 4
+    terminates by role_n - i
+{
+    transition i < role_n {
+        true -> {
+            let f_idx: u64 = find_non_erased_field(@c.fields, 0, cf_n, roles[i]);
+            match f_idx >= cf_n {
+                true -> FA_ERR_CASE_OR_FIELD_MISSING,
+                _ -> {
+                    out.fields[i] = FixedField {
+                        offset: c.fields[f_idx].byte_offset,
+                        bytes: c.fields[f_idx].byte_size
+                    };
+                    fill_case_roles_loop(c, cf_n, roles, i + 1, role_n, out)
+                }
+            }
+        },
+        _ -> FA_OK
+    }
+}
+
+machine extract_fixed_case(
+    types: @[StructuralTypeInfo; 16],
+    types_n: u64,
+    root: u64,
+    case_id: u64,
+    roles: @[u64; 3],
+    role_n_raw: u64
+) -> CaseExtractResult
+    requires types_n <= 16
+{
+    mutable out: CaseExtractResult;
+    let role_n: u64 = clamp_u64(role_n_raw, 3);
+    let t_idx: u64 = find_type(types, 0, types_n, root);
+    transition t_idx >= types_n || !types[t_idx].has_sum_layout {
+        true -> {
+            out.status = FA_ERR_NO_SUM_LAYOUT;
+            out
+        },
+        _ -> {
+            let c_n: u64 = clamp_u64(types[t_idx].case_count, MAX_CASES);
+            let c_idx: u64 = find_case(@types[t_idx].cases, 0, c_n, case_id);
+            match c_idx >= c_n || !types[t_idx].cases[c_idx].has_tag {
+                true -> {
+                    out.status = FA_ERR_CASE_OR_FIELD_MISSING;
+                    out
+                },
+                _ -> {
+                    let cf_n: u64 = clamp_u64(types[t_idx].cases[c_idx].field_count, MAX_FIELDS);
+                    out.fixed_case.tag = types[t_idx].cases[c_idx].tag_value;
+                    out.fixed_case.field_count = role_n;
+                    let f_st: u64 = fill_case_roles_loop(@types[t_idx].cases[c_idx], cf_n, roles, 0, role_n, @mutable out.fixed_case);
+                    out.status = f_st;
+                    out
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Action lowering (`action`) & main settlement loop (`settle`)
+// =========================================================================
+
+machine lower_activation_action(
+    input: @SettleInput,
+    decl: @BoundaryDecl,
+    sig: @CallSignatureResult,
+    types_n: u64,
+    row: @mutable SettledActivation
+) -> u64
+    requires types_n <= 16
+{
+    let op: u64 = decl.activation_op;
+    let s: ActivationShapeSpec = decl.shape_spec;
+    row.boundary_id = decl.boundary_id;
+    row.activation_op = op;
+    row.worker_machine = s.worker_machine;
+    row.progress = op == ACT_STEP_FIXED_PROGRESS || op == ACT_STEP_SPLIT_PROGRESS;
+    row.mutable_access = op == ACT_LEASE_GET_MUTABLE;
+
+    transition op == ACT_PREPARE || op == ACT_STEP_FIXED || op == ACT_STEP_FIXED_PROGRESS {
+        true -> {
+            let tg: FieldExtractResult = extract_sum_tag(@input.types, types_n, s.result_type_id);
+            match tg.status != FA_OK {
+                true -> tg.status,
+                _ -> {
+                    let c0: CaseExtractResult = extract_fixed_case(@input.types, types_n, s.result_type_id, s.case0_id, @s.case0_roles, s.case0_field_count);
+                    match c0.status != FA_OK {
+                        true -> c0.status,
+                        _ -> {
+                            let c1: CaseExtractResult = extract_fixed_case(
+                                @input.types,
+                                types_n,
+                                s.result_type_id,
+                                s.case1_id,
+                                @s.case1_roles,
+                                s.case1_field_count
+                            );
+                            match c1.status != FA_OK {
+                                true -> c1.status,
+                                _ -> {
+                                    row.tag = tg.field;
+                                    row.case0 = c0.fixed_case;
+                                    row.case1 = c1.fixed_case;
+                                    FA_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ ->
+            match op == ACT_STEP_SPLIT || op == ACT_STEP_SPLIT_PROGRESS {
+                true ->
+                    match !s.has_case2 {
+                        true -> FA_ERR_CASE_OR_FIELD_MISSING,
+                        _ -> {
+                            let tg: FieldExtractResult = extract_sum_tag(@input.types, types_n, s.result_type_id);
+                            match tg.status != FA_OK {
+                                true -> tg.status,
+                                _ -> {
+                                    let c0: CaseExtractResult = extract_fixed_case(
+                                        @input.types,
+                                        types_n,
+                                        s.result_type_id,
+                                        s.case0_id,
+                                        @s.case0_roles,
+                                        s.case0_field_count
+                                    );
+                                    match c0.status != FA_OK {
+                                        true -> c0.status,
+                                        _ -> {
+                                            let c1: CaseExtractResult = extract_fixed_case(
+                                                @input.types,
+                                                types_n,
+                                                s.result_type_id,
+                                                s.case1_id,
+                                                @s.case1_roles,
+                                                s.case1_field_count
+                                            );
+                                            match c1.status != FA_OK {
+                                                true -> c1.status,
+                                                _ -> {
+                                                    let c2: CaseExtractResult = extract_fixed_case(
+                                                        @input.types,
+                                                        types_n,
+                                                        s.result_type_id,
+                                                        s.case2_id,
+                                                        @s.case2_roles,
+                                                        s.case2_field_count
+                                                    );
+                                                    match c2.status != FA_OK {
+                                                        true -> c2.status,
+                                                        _ -> {
+                                                            row.tag = tg.field;
+                                                            row.case0 = c0.fixed_case;
+                                                            row.case1 = c1.fixed_case;
+                                                            row.case2 = c2.fixed_case;
+                                                            FA_OK
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ ->
+                    match op == ACT_PARK || op == ACT_PARK_SHARED || op == ACT_PARK_MUTABLE {
+                        true -> {
+                            let anc: FieldExtractResult = extract_anchor_field(input, decl, 0, s.anchor_field_id, types_n);
+                            match anc.status != FA_OK {
+                                true -> anc.status,
+                                _ -> {
+                                    row.anchor = anc.field;
+                                    row.reply_bytes = match sig.has_result {
+                                        true -> sig.result_bytes,
+                                        _ -> 0
+                                    };
+                                    FA_OK
+                                }
+                            }
+                        },
+                        _ ->
+                            match op == ACT_RESUME || op == ACT_OPEN_LEASE {
+                                true -> {
+                                    let anc: FieldExtractResult = extract_anchor_field(input, decl, 1, s.anchor_field_id, types_n);
+                                    match anc.status != FA_OK {
+                                        true -> anc.status,
+                                        _ ->
+                                            match op == ACT_RESUME && sig.param_count <= 2 {
+                                                true -> FA_ERR_MISSING_REPLY_PARAM,
+                                                _ -> {
+                                                    let tg: FieldExtractResult = extract_sum_tag(@input.types, types_n, s.result_type_id);
+                                                    match tg.status != FA_OK {
+                                                        true -> tg.status,
+                                                        _ -> {
+                                                            let c0: CaseExtractResult = extract_fixed_case(
+                                                                @input.types,
+                                                                types_n,
+                                                                s.result_type_id,
+                                                                s.case0_id,
+                                                                @s.case0_roles,
+                                                                s.case0_field_count
+                                                            );
+                                                            match c0.status != FA_OK {
+                                                                true -> c0.status,
+                                                                _ -> {
+                                                                    let c1: CaseExtractResult = extract_fixed_case(
+                                                                        @input.types,
+                                                                        types_n,
+                                                                        s.result_type_id,
+                                                                        s.case1_id,
+                                                                        @s.case1_roles,
+                                                                        s.case1_field_count
+                                                                    );
+                                                                    match c1.status != FA_OK {
+                                                                        true -> c1.status,
+                                                                        _ -> {
+                                                                            row.anchor = anc.field;
+                                                                            row.reply_bytes = match op == ACT_RESUME {
+                                                                                true -> sig.param_bytes[2],
+                                                                                _ -> 0
+                                                                            };
+                                                                            row.tag = tg.field;
+                                                                            row.case0 = c0.fixed_case;
+                                                                            row.case1 = c1.fixed_case;
+                                                                            FA_OK
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                _ ->
+                                    match op == ACT_LEASE_GET || op == ACT_LEASE_GET_MUTABLE {
+                                        true -> FA_OK,
+                                        _ ->
+                                            match op == ACT_RESUME_LEASE {
+                                                true ->
+                                                    match sig.param_count <= 1 {
+                                                        true -> FA_ERR_MISSING_REPLY_PARAM,
+                                                        _ -> {
+                                                            row.reply_bytes = sig.param_bytes[1];
+                                                            FA_OK
+                                                        }
+                                                    },
+                                                _ -> FA_OK
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine settle_ops_loop(
+    input: @SettleInput,
+    i: u64,
+    ops_n: u64,
+    bounds_n: u64,
+    types_n: u64,
+    profile_ok: bool,
+    reached: @mutable [u64; 16],
+    reached_len: @mutable u64,
+    out: @mutable SettleResult
+) -> u64
+    requires i <= ops_n && ops_n <= 32 && bounds_n <= 16 && types_n <= 16
+    terminates by ops_n - i
+{
+    transition i < ops_n {
+        true -> {
+            let op: PlanOp = input.ops[i];
+            match op.kind != OP_BOUNDARY_CALL {
+                true -> settle_ops_loop(input, i + 1, ops_n, bounds_n, types_n, profile_ok, reached, reached_len, out),
+                _ -> {
+                    let r_n: u64 = clamp_u64($reached_len, 16);
+                    match reached_contains(reached, 0, r_n, op.boundary_id) {
+                        true -> settle_ops_loop(input, i + 1, ops_n, bounds_n, types_n, profile_ok, reached, reached_len, out),
+                        _ -> {
+                            match r_n < 16 {
+                                true -> {
+                                    reached[r_n] = op.boundary_id;
+                                    $reached_len = r_n + 1;
+                                },
+                                _ -> {
+                                }
+                            };
+                            let b_idx: u64 = find_boundary(@input.boundaries, 0, bounds_n, op.boundary_id);
+                            match b_idx >= bounds_n || input.boundaries[b_idx].activation_op == ACT_NONE {
+                                true -> settle_ops_loop(input, i + 1, ops_n, bounds_n, types_n, profile_ok, reached, reached_len, out),
+                                _ ->
+                                    match !profile_ok {
+                                        true -> FA_ERR_UNSUPPORTED_TARGET,
+                                        _ ->
+                                            match !input.catalog_valid {
+                                                true -> FA_ERR_CATALOG_INVALID,
+                                                _ -> {
+                                                    let decl: BoundaryDecl = input.boundaries[b_idx];
+                                                    let sig: CallSignatureResult = build_activation_signature(@decl, @input.types, types_n, input.pointer_size);
+                                                    match sig.status != FA_OK {
+                                                        true -> sig.status,
+                                                        _ ->
+                                                            match !decl.abi_transport_ok {
+                                                                true -> FA_ERR_ABI_TRANSPORT_FAILED,
+                                                                _ -> {
+                                                                    mutable row: SettledActivation;
+                                                                    let act_st: u64 = lower_activation_action(input, @decl, @sig, types_n, @mutable row);
+                                                                    match act_st != FA_OK {
+                                                                        true -> act_st,
+                                                                        _ ->
+                                                                            match !decl.policy_allowed {
+                                                                                true -> FA_ERR_POLICY_REFUSED,
+                                                                                _ ->
+                                                                                    match !decl.in_builtin_catalog {
+                                                                                        true -> FA_ERR_BUILTIN_ABSENT,
+                                                                                        _ -> {
+                                                                                            let s_n: u64 = clamp_u64(out.settled_count, 16);
+                                                                                            match s_n < 16 {
+                                                                                                true -> {
+                                                                                                    out.settled[s_n] = row;
+                                                                                                    out.settled_count = s_n + 1;
+                                                                                                },
+                                                                                                _ -> {
+                                                                                                }
+                                                                                            };
+                                                                                            settle_ops_loop(
+                                                                                                input,
+                                                                                                i + 1,
+                                                                                                ops_n,
+                                                                                                bounds_n,
+                                                                                                types_n,
+                                                                                                profile_ok,
+                                                                                                reached,
+                                                                                                reached_len,
+                                                                                                out
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> FA_OK
+    }
+}
+
+public machine settle_fixed_activations(
+    input: @SettleInput
+) -> SettleResult {
+    mutable out: SettleResult;
+    let bounds_n: u64 = clamp_u64(input.boundary_count, MAX_BOUNDARIES);
+    transition !has_any_owned_activation(@input.boundaries, 0, bounds_n) {
+        true -> {
+            out.status = FA_OK;
+            out.fast_path_skipped = true;
+            out
+        },
+        _ -> {
+            let ops_n: u64 = clamp_u64(input.op_count, MAX_OPS);
+            let types_n: u64 = clamp_u64(input.type_count, MAX_TYPES);
+            let profile_ok: bool = profile_supports_fixed_activation(input.profile);
+            mutable reached: [u64; 16];
+            mutable reached_len: u64 = 0;
+            let st: u64 = settle_ops_loop(input, 0, ops_n, bounds_n, types_n, profile_ok, @mutable reached, @mutable reached_len, @mutable out);
+            out.status = st;
+            out
+        }
+    }
+}
