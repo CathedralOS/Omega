@@ -723,8 +723,17 @@ fn frames_past_the_shared_displacement_reach_are_refused_by_name() {
         assert!(matches!(
             layout(0x8000_0000),
             Err(TargetFrameLayoutError::FrameExceedsAddressableExtent {
-                frame_size_bytes
+                machine_id: 1,
+                frame_size_bytes,
+                outgoing_bytes,
+                largest_local: Some((
+                    selected_instructions::LocalStorageSlotId::Structural { operation, place },
+                    0x8000_0000,
+                )),
             }) if frame_size_bytes > MAX_FRAME_BYTES
+                && outgoing_bytes == 0
+                && operation.get() == 7
+                && place.get() == 11
         ));
     }
 }

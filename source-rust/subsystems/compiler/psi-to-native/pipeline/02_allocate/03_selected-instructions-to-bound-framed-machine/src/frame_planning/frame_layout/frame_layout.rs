@@ -444,7 +444,12 @@ fn function_layout(
     };
 
     if frame_size_bytes > MAX_FRAME_BYTES {
-        return Err(TargetFrameLayoutError::FrameExceedsAddressableExtent { frame_size_bytes });
+        return Err(TargetFrameLayoutError::oversized_frame(
+            machine.get(),
+            frame_size_bytes,
+            outgoing_extent,
+            &local_storage_slots,
+        ));
     }
 
     let preservation_offset = match unwind.continuation {

@@ -45,8 +45,33 @@ pub enum TargetFrameLayoutError {
     GeometryOverflow,
     NonCanonicalLayout,
     FrameExceedsAddressableExtent {
-        frame_size_bytes: u64, // Frame exceeds MAX_FRAME_BYTES addressable by nonnegative i32 displacements.
+        machine_id: u64,
+        frame_size_bytes: u64,
+        outgoing_bytes: u64,
+        largest_local: Option<(LocalStorageSlotId, u32)>,
     },
+}
+
+impl TargetFrameLayoutError {
+    /// Report the responsible Psi machine and storage demand when a frame
+    /// cannot be addressed by nonnegative i32 displacements. Only inspect
+    /// the local roster on failure. Overlaid slots need no summation.
+    pub fn oversized_frame(
+        machine_id: u64,
+        frame_size_bytes: u64,
+        outgoing_bytes: u64,
+        locals: &[machine_code::LocalStorageFrameSlot],
+    ) -> Self {
+        Self::FrameExceedsAddressableExtent {
+            machine_id,
+            frame_size_bytes,
+            outgoing_bytes,
+            largest_local: locals
+                .iter()
+                .max_by_key(|slot| slot.size_bytes)
+                .map(|slot| (slot.id, slot.size_bytes)),
+        }
+    }
 }
 
 diagnostics::failed_display!(TargetFrameLayoutError, "target frame layout failed");
@@ -1063,9 +1088,12 @@ fn validate_frame_layout_plan(
             .checked_add(preservation_offset)
             .ok_or(Error::GeometryOverflow)?;
         if row.frame_size_bytes > MAX_FRAME_BYTES {
-            return Err(Error::FrameExceedsAddressableExtent {
-                frame_size_bytes: row.frame_size_bytes,
-            });
+            return Err(Error::oversized_frame(
+                row.machine.get(),
+                row.frame_size_bytes,
+                outgoing,
+                &row.local_storage_slots,
+            ));
         }
         let resident = row.red_zone_resident_bytes;
         let committed = committed_extent(row).ok_or(Error::NonCanonicalLayout)?;
