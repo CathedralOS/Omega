@@ -233,3 +233,75 @@ public machine test_destination_uniqueness_accepts_distinct_and_rejects_duplicat
     let duplicate: [|fvc|::AuthenticatedBoundary; 2] = [b1, b1];
     require_ok(|fvc|::destinations_are_canonical(@distinct[..]) && !|fvc|::destinations_are_canonical(@duplicate[..]));
 }
+
+public machine test_flat_sorted_runs_and_single_boundary_fast_path()
+    satisfies FixedViewCopyRecoveryTests::run
+    crashes? Trap
+{
+    let b_group_a_0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 1u32,
+        source_segment: 0u32,
+        source_domain: 10u32,
+        from_view: 1u16,
+        dest_segment: 1u32,
+        dest_domain: 11u32,
+        block_id: 2u32,
+        to_view: 2u16,
+        has_incoming: true,
+        connector_source: 1u32,
+        connector_terminator: 50u32,
+        site_instruction: 20u32,
+        site_operand: 0u16
+    };
+    let b_group_b_0: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 2u32,
+        source_segment: 0u32,
+        source_domain: 20u32,
+        from_view: 3u16,
+        dest_segment: 3u32,
+        dest_domain: 21u32,
+        block_id: 4u32,
+        to_view: 4u16,
+        has_incoming: false,
+        connector_source: 0u32,
+        connector_terminator: 0u32,
+        site_instruction: 40u32,
+        site_operand: 0u16
+    };
+    let b_group_a_1: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
+        virtual_register: 1u32,
+        source_segment: 0u32,
+        source_domain: 10u32,
+        from_view: 1u16,
+        dest_segment: 2u32,
+        dest_domain: 12u32,
+        block_id: 3u32,
+        to_view: 2u16,
+        has_incoming: true,
+        connector_source: 1u32,
+        connector_terminator: 50u32,
+        site_instruction: 30u32,
+        site_operand: 0u16
+    };
+    let zero_summary: |fvc|::CopyEmissionSummary = |fvc|::CopyEmissionSummary {
+        member_count: 0u64,
+        has_shared_exit: false,
+        exit_source_block: 0u32,
+        exit_terminator: 0u32
+    };
+
+    // Single-boundary fast path.
+    let single_boundary: [|fvc|::AuthenticatedBoundary; 1] = [b_group_b_0];
+    mutable single_out: [|fvc|::CopyEmissionSummary; 1] = [zero_summary];
+    let single_count: u64 = |fvc|::plan_copy_emissions(@single_boundary[..], @mutable single_out[..]);
+    require_ok(single_count == 1u64 && single_out[0u64].member_count == 1u64 && !single_out[0u64].has_shared_exit);
+
+    // Interleaved boundaries grouped via sorted indices [0, 2, 1].
+    let interleaved: [|fvc|::AuthenticatedBoundary; 3] = [b_group_a_0, b_group_b_0, b_group_a_1];
+    let ordered_indices: [u64; 3] = [0u64, 2u64, 1u64];
+    mutable sorted_out: [|fvc|::CopyEmissionSummary; 3] = [zero_summary, zero_summary, zero_summary];
+    let sorted_count: u64 = |fvc|::plan_copy_emissions_from_sorted_indices(@interleaved[..], @ordered_indices[..], @mutable sorted_out[..]);
+    require_ok(sorted_count == 2u64);
+    require_ok(sorted_out[0u64].has_shared_exit && sorted_out[0u64].member_count == 2u64 && sorted_out[0u64].exit_source_block == 1u32);
+    require_ok(!sorted_out[1u64].has_shared_exit && sorted_out[1u64].member_count == 1u64);
+}
