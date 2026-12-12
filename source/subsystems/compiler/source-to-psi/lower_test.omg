@@ -1014,6 +1014,34 @@ machine lower_add_consts(
     require_true(test_lower_add_consts(ts, prog, mono, ir));
 }
 
+machine lower_constants_in_reused_slots(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // A match result inherits its first arm's element type. Lowering the
+    // same scalar after a reference must reproduce the same result place.
+    let selection: @[u8] = "machine pick(select: bool) -> u32 { match select { true -> 7, false -> 9 } }";
+    require_true(|index|::scan_file(selection, tokens, program));
+    require_true(lower_plain(selection, program, mono, 1, tokens, ir) && ir.ok);
+    ir.val_elem_types[2] = |psi|::TY_U8;
+    ir.val_is_accessor[2] = 1;
+    require_true(lower_plain(selection, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(ir.vals[2].kind == |psi|::VAL_CONST_INT && ir.val_elem_types[2] == |psi|::TY_NONE && ir.val_is_accessor[2] == 0);
+
+    let floating: @[u8] = "machine scalar() -> f64 { 1.5f64 }";
+    require_true(|index|::scan_file(floating, tokens, program));
+    ir.val_elem_types[1] = |psi|::TY_U8;
+    ir.val_is_accessor[1] = 1;
+    require_true(lower_plain(floating, program, mono, 1, tokens, ir) && ir.ok);
+    require_true(ir.insts[1].op == |psi|::OP_CONST_FLOAT && ir.val_elem_types[1] == |psi|::TY_NONE && ir.val_is_accessor[1] == 0);
+}
+
 machine lower_params_locals_assign(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
