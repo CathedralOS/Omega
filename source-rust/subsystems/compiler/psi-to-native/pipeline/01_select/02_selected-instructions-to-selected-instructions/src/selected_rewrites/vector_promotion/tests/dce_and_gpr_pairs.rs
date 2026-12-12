@@ -592,7 +592,11 @@ fn scalar_unsigned_immediate_limit_queries_target_architecture() {
             .unwrap();
 
     assert!(aarch64.admits_scalar_unsigned_immediate(4095));
-    assert!(!aarch64.admits_scalar_unsigned_immediate(4096));
+    assert!(aarch64.admits_scalar_unsigned_immediate(4096));
+    assert!(aarch64.admits_scalar_unsigned_immediate(4095 << 12));
+    assert!(!aarch64.admits_scalar_unsigned_immediate(4097));
+    assert!(!aarch64.admits_scalar_unsigned_immediate(4096 << 12));
+    assert!(!aarch64.admits_scalar_unsigned_immediate(u64::MAX));
 
     assert!(x86_64.admits_scalar_unsigned_immediate(4096));
     assert!(x86_64.admits_scalar_unsigned_immediate(i32::MAX as u64));

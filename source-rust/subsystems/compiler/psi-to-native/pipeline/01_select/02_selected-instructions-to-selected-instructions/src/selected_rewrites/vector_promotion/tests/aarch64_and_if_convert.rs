@@ -4988,7 +4988,21 @@ fn folds_wrapping_subtract_u12_immediate_and_rejects_out_of_range() {
         "dead MaterializeI64(55) should be eliminated after folding"
     );
 
-    // Negative twin: out-of-range u12 immediate (5000 > 4095) stays materialized + register sub.
+    for factor in [4096, 42 << 12, 4095 << 12] {
+        let mut shifted = build(factor);
+        promote_and_simplify(std::slice::from_mut(&mut shifted), &env).unwrap();
+        assert!(matches!(
+            shifted.blocks[0].instructions.as_slice(),
+            [SelectedInstruction {
+                kind: SelectedInstructionKind::WrappingSubtractI64Immediate {
+                    immediate: IntegerValue::Unsigned(bits),
+                },
+                ..
+            }] if *bits == u128::from(factor)
+        ));
+    }
+
+    // A mixed high and low immediate still needs a register.
     let mut unsplit = build(5000);
     promote_and_simplify(std::slice::from_mut(&mut unsplit), &env).unwrap();
     assert!(

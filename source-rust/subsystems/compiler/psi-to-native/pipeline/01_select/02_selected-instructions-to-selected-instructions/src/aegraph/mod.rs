@@ -1211,9 +1211,28 @@ fn is_pure_aegraph_inst(
         SelectedInstructionKind::BitwiseAndI64Mask { width } => {
             n_ops == 2 && (1..=63).contains(&width)
         }
-        SelectedInstructionKind::WrappingAddI64Immediate { .. } => n_ops == 2,
-        SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
-            n_ops == 2 && integer_value_to_u64(immediate).is_some_and(|v| v <= 4095)
+        SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
+            n_ops == 2
+                && emit_rows.add_imm_key.is_some()
+                && register_environment::admits_scalar_add_offset(emit_rows.arch, offset)
+        }
+        SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
+        | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
+        | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
+            let row = if matches!(
+                inst.kind,
+                SelectedInstructionKind::ExactAddI64Immediate { .. }
+            ) {
+                emit_rows.add_imm_key
+            } else {
+                emit_rows.sub_imm_key
+            };
+            n_ops == 2
+                && row.is_some()
+                && matches!(immediate, IntegerValue::Unsigned(_))
+                && integer_value_to_u64(immediate).is_some_and(|value| {
+                    register_environment::admits_scalar_unsigned_immediate(emit_rows.arch, value)
+                })
         }
         SelectedInstructionKind::WrappingAddI64
         | SelectedInstructionKind::ExactAddI64 { .. }
@@ -1391,7 +1410,7 @@ fn optimize_pure_region(
     // Baseline cost of the unoptimized region (sum of latencies of instructions
     // currently in the region).
     let mut baseline_cycles: u32 = 0;
-    let mut checked_products = Vec::new();
+    let mut checked_arithmetic = Vec::new();
 
     for inst in region {
         let dst = inst.operands[inst.operands.len() - 1].virtual_register;
@@ -1409,49 +1428,93 @@ fn optimize_pure_region(
                 get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register)
             }
             SelectedInstructionKind::WrappingAddI64
-            | SelectedInstructionKind::ExactAddI64 { .. } => {
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
-                let n = ENode::Add(a, b);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
-            }
-            SelectedInstructionKind::WrappingSubtractI64
-            | SelectedInstructionKind::ExactSubtractI64 { .. } => {
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
-                let n = ENode::Sub(a, b);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
-            }
-            SelectedInstructionKind::WrappingMultiplyI64
+            | SelectedInstructionKind::ExactAddI64 { .. }
+            | SelectedInstructionKind::WrappingSubtractI64
+            | SelectedInstructionKind::ExactSubtractI64 { .. }
+            | SelectedInstructionKind::WrappingMultiplyI64
             | SelectedInstructionKind::ExactMultiplyI64 { .. } => {
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let b = get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
-                let n = ENode::Mul(a, b);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                let product = eg.add(n);
-                if let SelectedInstructionKind::ExactMultiplyI64 {
+                use SelectedInstructionKind as Kind;
+                let left =
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let right =
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[1].virtual_register);
+                let node = match inst.kind {
+                    Kind::WrappingAddI64 | Kind::ExactAddI64 { .. } => ENode::Add(left, right),
+                    Kind::WrappingSubtractI64 | Kind::ExactSubtractI64 { .. } => {
+                        ENode::Sub(left, right)
+                    }
+                    Kind::WrappingMultiplyI64 | Kind::ExactMultiplyI64 { .. } => {
+                        ENode::Mul(left, right)
+                    }
+                    _ => return None,
+                };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(node));
+                let result = eg.add(node);
+                if let Kind::ExactAddI64 {
+                    obligation,
+                    accepted_fact,
+                }
+                | Kind::ExactSubtractI64 {
+                    obligation,
+                    accepted_fact,
+                }
+                | Kind::ExactMultiplyI64 {
                     obligation,
                     accepted_fact,
                 } = inst.kind
                 {
-                    checked_products.push((product, a, b, obligation, accepted_fact));
+                    checked_arithmetic.push((result, node, obligation, accepted_fact));
                 }
-                product
+                result
             }
-            SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let n = ENode::AddImm(a, offset);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
-            }
-            SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
-                let imm = integer_value_to_u64(immediate)? as u16;
-                let a = get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
-                let n = ENode::SubImm(a, imm);
-                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(n));
-                eg.add(n)
+            SelectedInstructionKind::WrappingAddI64Immediate { .. }
+            | SelectedInstructionKind::ExactAddI64Immediate { .. }
+            | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
+            | SelectedInstructionKind::ExactSubtractI64Immediate { .. } => {
+                let source =
+                    get_or_external(&mut eg, vreg_to_class, inst.operands[0].virtual_register);
+                let (node, register_form) = match inst.kind {
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset } => {
+                        let literal = eg.add(ENode::Const(offset as i64 as u64));
+                        (ENode::AddImm(source, offset), ENode::Add(source, literal))
+                    }
+                    SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
+                        let value = integer_value_to_u64(immediate)?;
+                        let literal = eg.add(ENode::Const(value));
+                        (
+                            ENode::AddImm(source, i32::try_from(value).ok()?),
+                            ENode::Add(source, literal),
+                        )
+                    }
+                    SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
+                    | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
+                        let value = integer_value_to_u64(immediate)?;
+                        let literal = eg.add(ENode::Const(value));
+                        (
+                            ENode::SubImm(source, u32::try_from(value).ok()?),
+                            ENode::Sub(source, literal),
+                        )
+                    }
+                    _ => return None,
+                };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(node));
+                // An earlier scalar fold must not hide the register alternative.
+                let class = eg.add(node);
+                eg.add_equivalent(class, register_form);
+                if let SelectedInstructionKind::ExactAddI64Immediate {
+                    obligation,
+                    accepted_fact,
+                    ..
+                }
+                | SelectedInstructionKind::ExactSubtractI64Immediate {
+                    obligation,
+                    accepted_fact,
+                    ..
+                } = inst.kind
+                {
+                    checked_arithmetic.push((class, register_form, obligation, accepted_fact));
+                }
+                eg.find(class)
             }
             SelectedInstructionKind::AddShiftedLeftI64 { shift } => {
                 let base =
@@ -1846,6 +1909,10 @@ fn optimize_pure_region(
 
     let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
     rewrites::saturate(&mut eg, caps, MAX_SATURATION_ITERS);
+    for (result, ..) in &mut checked_arithmetic {
+        *result = eg.find_const(*result);
+    }
+    checked_arithmetic.sort_unstable_by_key(|(result, ..)| result.0);
 
     scratch.root_classes.extend(
         scratch.live_out_vregs.iter().map(|&(v, _)| {
@@ -2182,21 +2249,16 @@ fn optimize_pure_region(
         let mut inst = emit_rows.build_instruction(node, dst_vreg, inst_id, prov, |child| {
             class_vreg[eg.find_const(child).0 as usize]
         })?;
-        // Carry the proof only for the same checked multiplication. An
-        // equivalent result alone does not identify the original operands.
-        if let ENode::MulImm(source, immediate) = node {
-            let matches = |input, factor| {
-                eg.find_const(input) == eg.find_const(source)
-                    && eg.const_val(factor) == Some(i64::from(immediate) as u64)
-            };
-            for &(product, left, right, obligation, accepted_fact) in &checked_products {
-                if eg.find_const(product) == root && (matches(left, right) || matches(right, left))
+        if !checked_arithmetic.is_empty() {
+            let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < root.0);
+            for &(result, checked, obligation, accepted_fact) in &checked_arithmetic[start..] {
+                if result != root {
+                    break;
+                }
+                if let Some(kind) =
+                    checked_arithmetic_kind(&eg, checked, node, obligation, accepted_fact)
                 {
-                    inst.kind = SelectedInstructionKind::ExactMultiplyI64Immediate {
-                        immediate,
-                        obligation,
-                        accepted_fact,
-                    };
+                    inst.kind = kind;
                     break;
                 }
             }
@@ -2548,13 +2610,10 @@ impl<'env> EmitRows<'env> {
                 .filter(|row| is_untied(row, 2))
                 .map(|row| (key, row))
         });
-        let add_imm_key = (arch == Architecture::X86_64)
-            .then(|| {
-                env.constraint(keys.add_i64_immediate)
-                    .filter(|r| is_untied(r, 2))
-                    .map(|r| (keys.add_i64_immediate, r))
-            })
-            .flatten();
+        let add_imm_key = env
+            .constraint(keys.add_i64_immediate)
+            .filter(|r| is_untied(r, 2))
+            .map(|r| (keys.add_i64_immediate, r));
         let sub_imm_key = env
             .constraint(keys.subtract_i64_immediate)
             .filter(|r| is_untied(r, 2))
@@ -2656,7 +2715,8 @@ impl<'env> EmitRows<'env> {
             has_add_imm: self
                 .add_imm_key
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
-            has_sub_imm_u12: self
+            architecture: self.arch,
+            has_sub_imm: self
                 .sub_imm_key
                 .is_some_and(|(_, r)| row_safe_for_live_units(r, live_units)),
             can_introduce_shift_or_mask: ext_safe,
@@ -2716,13 +2776,24 @@ impl<'env> EmitRows<'env> {
                 Some((_, row)) => row,
                 None => return false,
             },
-            ENode::AddImm(_, _) => match self.add_imm_key {
-                Some((_, r)) => r,
-                None => return false,
+            ENode::AddImm(_, offset) => match self.add_imm_key {
+                Some((_, row))
+                    if register_environment::admits_scalar_add_offset(self.arch, offset) =>
+                {
+                    row
+                }
+                _ => return false,
             },
-            ENode::SubImm(_, _) => match self.sub_imm_key {
-                Some((_, r)) => r,
-                None => return false,
+            ENode::SubImm(_, value) => match self.sub_imm_key {
+                Some((_, row))
+                    if register_environment::admits_scalar_unsigned_immediate(
+                        self.arch,
+                        u64::from(value),
+                    ) =>
+                {
+                    row
+                }
+                _ => return false,
             },
             ENode::AddShiftedLeft { shift, .. } => {
                 let max_s = match self.arch {
@@ -3487,6 +3558,67 @@ fn make_operands(
             early_clobber: spec.early_clobber,
         })
         .collect()
+}
+
+/// A proof belongs to a particular operation and operands. Equality of the
+/// result class alone cannot authorize a reassociated expression.
+fn checked_arithmetic_kind(
+    graph: &AeGraph,
+    checked: ENode,
+    emitted: ENode,
+    obligation: semantic_vocabulary::ObligationId,
+    accepted_fact: optimization_core::AcceptedObligationFactIdentity,
+) -> Option<SelectedInstructionKind> {
+    use SelectedInstructionKind as Kind;
+    let checked = checked.canonicalize(|class| graph.find_const(class));
+    let emitted = emitted.canonicalize(|class| graph.find_const(class));
+    let matches =
+        |left, right, source, literal| left == source && graph.const_val(right) == Some(literal);
+    let commuted = |left, right, source, literal| {
+        matches(left, right, source, literal) || matches(right, left, source, literal)
+    };
+    Some(match (checked, emitted) {
+        (ENode::Add(..), _) if checked == emitted => Kind::ExactAddI64 {
+            obligation,
+            accepted_fact,
+        },
+        (ENode::Sub(..), _) if checked == emitted => Kind::ExactSubtractI64 {
+            obligation,
+            accepted_fact,
+        },
+        (ENode::Mul(..), _) if checked == emitted => Kind::ExactMultiplyI64 {
+            obligation,
+            accepted_fact,
+        },
+        (ENode::Add(left, right), ENode::AddImm(source, offset))
+            if offset >= 0 && commuted(left, right, source, offset as u64) =>
+        {
+            Kind::ExactAddI64Immediate {
+                immediate: IntegerValue::Unsigned(offset as u128),
+                obligation,
+                accepted_fact,
+            }
+        }
+        (ENode::Sub(left, right), ENode::SubImm(source, immediate))
+            if matches(left, right, source, u64::from(immediate)) =>
+        {
+            Kind::ExactSubtractI64Immediate {
+                immediate: IntegerValue::Unsigned(u128::from(immediate)),
+                obligation,
+                accepted_fact,
+            }
+        }
+        (ENode::Mul(left, right), ENode::MulImm(source, immediate))
+            if commuted(left, right, source, i64::from(immediate) as u64) =>
+        {
+            Kind::ExactMultiplyI64Immediate {
+                immediate,
+                obligation,
+                accepted_fact,
+            }
+        }
+        _ => return None,
+    })
 }
 
 const fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {

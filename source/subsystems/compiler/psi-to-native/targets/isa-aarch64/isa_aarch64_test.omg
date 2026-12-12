@@ -537,7 +537,7 @@ machine test_scalar_and_materialization_forms(
         |sfs|::SIMPLE_COPY,
         0u32,
         0u32,
-        0u16,
+        0u32,
         0u8,
         5u8,
         5u8,
@@ -550,7 +550,7 @@ machine test_scalar_and_materialization_forms(
         |sfs|::SIMPLE_COPY,
         0u32,
         0u32,
-        0u16,
+        0u32,
         0u8,
         5u8,
         6u8,
@@ -563,7 +563,7 @@ machine test_scalar_and_materialization_forms(
         |sfs|::SIMPLE_REM,
         2596277248u32,
         0u32,
-        0u16,
+        0u32,
         0u8,
         0u8,
         1u8,
@@ -572,7 +572,49 @@ machine test_scalar_and_materialization_forms(
         @mutable bufs.buf_a[..]
     );
     assert_true(rem_ok.ok && rem_ok.next_len == 8u64);
-    assert_true(!|sfs|::encode_simple_scalar_form(|sfs|::SIMPLE_REM, 2596277248u32, 0u32, 0u16, 0u8, 0u8, 1u8, 0u8, 0u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|sfs|::encode_simple_scalar_form(|sfs|::SIMPLE_REM, 2596277248u32, 0u32, 0u32, 0u8, 0u8, 1u8, 0u8, 0u8, @mutable bufs.buf_a[..]).ok);
+
+    let shifted_add: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_RRI12,
+        0x91000000u32,
+        0u32,
+        4096u32,
+        0u8,
+        1u8,
+        2u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(shifted_add.ok && shifted_add.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0x91400422u32);
+    let shifted_sub: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_RRI12,
+        0xD1000000u32,
+        0u32,
+        16773120u32,
+        0u8,
+        1u8,
+        2u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(shifted_sub.ok && shifted_sub.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xD17FFC22u32);
+    let shifted_cmp: |io|::AppendBytesResult = |sfs|::encode_simple_scalar_form(
+        |sfs|::SIMPLE_CMP_IMM,
+        0u32,
+        0u32,
+        16773120u32,
+        0u8,
+        1u8,
+        2u8,
+        0u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(shifted_cmp.ok && shifted_cmp.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 0xF17FFC3Fu32);
+    assert_true(!|sfs|::encode_simple_scalar_form(|sfs|::SIMPLE_CMP_IMM, 0u32, 0u32, 4097u32, 0u8, 1u8, 2u8, 0u8, 0u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|sfs|::encode_simple_scalar_form(|sfs|::SIMPLE_RRI12, 0xD1000000u32, 0u32, 16777216u32, 0u8, 1u8, 2u8, 0u8, 0u8, @mutable bufs.buf_a[..]).ok);
 
     let img: |io|::AppendBytesResult = |sfs|::encode_image_address(7u8, @mutable bufs.buf_a[..]);
     assert_true(img.ok && img.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 0u64) == 2415919111u32);

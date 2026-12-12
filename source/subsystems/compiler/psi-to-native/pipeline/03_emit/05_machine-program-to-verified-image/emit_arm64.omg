@@ -3248,9 +3248,11 @@ machine emit_a64_inst(
             true ->
                 emit_word(
                     out,
-                    match kind == 1 {
-                        true -> enc_add_imm(rd, rn, (sh_bits & 4095) as u32),
-                        _ -> enc_sub_imm(rd, rn, (sh_bits & 4095) as u32)
+                    match {
+                        kind == 1 && sh_bits <= 4095 -> enc_add_imm(rd, rn, sh_bits as u32),
+                        sh_bits <= 4095 -> enc_sub_imm(rd, rn, sh_bits as u32),
+                        kind == 1 -> |enc|::enc_add_imm_lsl12(rd, rn, ((sh_bits >> 12u64) & 4095) as u32),
+                        _ -> |enc|::enc_sub_imm_lsl12(rd, rn, ((sh_bits >> 12u64) & 4095) as u32)
                     }
                 ),
             _ ->
@@ -3899,7 +3901,14 @@ machine emit_a64_inst(
             _ -> |enc|::a64_load_val_gpr(ir, plan, pc, a0, REG_X16, out)
         };
         ok0 && match |ra|::is_const_imm(plan, a1) {
-            true -> emit_word(out, enc_cmp_imm(rn, (|ra|::val_const_bits(ir, plan, a1) & 4095) as u32)),
+            true -> {
+                let immediate: u64 = |ra|::val_const_bits(ir, plan, a1);
+                let word: u32 = match immediate <= 4095 {
+                    true -> enc_cmp_imm(rn, immediate as u32),
+                    _ -> enc_cmp_imm(rn, ((immediate >> 12u64) & 4095) as u32) | 0x00400000u32
+                };
+                emit_word(out, word)
+            },
             _ ->
                 match r1 != |ra|::REG_NONE {
                     true -> emit_word(out, enc_cmp(rn, r1 as u32)),

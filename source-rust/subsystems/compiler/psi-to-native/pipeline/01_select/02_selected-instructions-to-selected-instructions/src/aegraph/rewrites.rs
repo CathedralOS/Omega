@@ -21,8 +21,8 @@
      - `a + (b << k)` / `a + (b * 2^k)` <-> `AddShiftedLeft(a, b, k)`
      - `a + (b * c)` <-> `Madd(b, c, a)` (AArch64 `madd`)
      - `a op (b shift k)` <-> `ShiftedAlu(op, dir, a, b, k)` (AArch64)
-     - `x + Const(c)` <-> `AddImm(x, c)` (x86-64 `lea`) / `SubImm(x, -c)` (u12)
-     - `x - Const(c)` <-> `SubImm(x, c)` (u12) / `AddImm(x, -c)` (x86-64 `lea`)
+     - `x + Const(c)` <-> `AddImm(x, c)` / `SubImm(x, -c)` when encodable
+     - `x - Const(c)` <-> `SubImm(x, c)` / `AddImm(x, -c)` when encodable
      - `x & Const((1 << w) - 1)` <-> `AndMask(x, w)` or zero-extension for 8, 16, 32 bits
   4. `ProvedValueRanges`-aware rewrites:
      - `Zext(x, w)` <-> `x` when `ValueRange(x)` proves `0 <= x < 2^w`
@@ -73,12 +73,12 @@ pub(crate) struct TargetRewriteCaps {
     /// Whether `ShiftedAluI64` is available (AArch64).
     pub(crate) has_shifted_alu: bool,
     pub(crate) has_select_transform: bool,
-    /// Whether `WrappingAddI64Immediate { offset: i32 }` is available (x86-64).
+    pub(crate) architecture: target::Architecture,
+    /// The row must preserve all live units in addition to encoding the offset.
     pub(crate) has_add_imm: bool,
     /// The target has a two-operand product row whose clobbers are safe here.
     pub(crate) has_mul_imm: bool,
-    /// Whether `WrappingSubtractI64Immediate { immediate: u12 }` is available (both ISAs).
-    pub(crate) has_sub_imm_u12: bool,
+    pub(crate) has_sub_imm: bool,
     /// Whether `Shift*I64Immediate` / `BitwiseAndI64Mask` are safe to introduce
     /// (always true on AArch64; on x86-64 requires condition flags not live).
     pub(crate) can_introduce_shift_or_mask: bool,
@@ -103,6 +103,19 @@ pub(crate) struct TargetRewriteCaps {
     pub(crate) has_vec_pack_i32x4_to_i16x8: bool,
     /// Statically known flag outcome from a preceding constant/self compare, if any.
     pub(crate) known_flags: Option<KnownFlagOutcome>,
+}
+
+impl TargetRewriteCaps {
+    fn admits_subtract(self, magnitude: u64) -> bool {
+        self.has_sub_imm
+            && magnitude != 0
+            && register_environment::admits_scalar_unsigned_immediate(self.architecture, magnitude)
+    }
+
+    fn admits_add(self, offset: i32) -> bool {
+        self.has_add_imm
+            && register_environment::admits_scalar_add_offset(self.architecture, offset)
+    }
 }
 
 /// Reusable scratch buffers hoisted across all saturation rounds and nodes
@@ -206,14 +219,14 @@ fn collect_node_rewrites(
             // Immediate forms for `x + Const(c)`
             for (var, c_opt) in [(a, cb), (b, ca)] {
                 if let Some(c) = c_opt {
-                    if caps.has_add_imm
-                        && let Ok(off) = i32::try_from(c as i64)
+                    if let Ok(off) = i32::try_from(c as i64)
+                        && caps.admits_add(off)
                     {
                         equivs.push((class, ENode::AddImm(var, off)));
                     }
                     let neg = c.wrapping_neg();
-                    if caps.has_sub_imm_u12 && (1..=4095).contains(&neg) {
-                        equivs.push((class, ENode::SubImm(var, neg as u16)));
+                    if caps.admits_subtract(neg) {
+                        equivs.push((class, ENode::SubImm(var, neg as u32)));
                     }
                 }
             }
@@ -234,7 +247,7 @@ fn collect_node_rewrites(
             let pairs = [(a, b), (b, a)];
             let active_pairs = if a == b { &pairs[..1] } else { &pairs[..] };
             for &(other, operand) in active_pairs {
-                if !caps.has_add_imm {
+                if !caps.has_add_imm || caps.architecture != target::Architecture::X86_64 {
                     // Read-only fast path (e.g. AArch64): no `eg.add` mutation, zero copy.
                     for &child_nid in eg.class_nodes(operand) {
                         #[allow(clippy::wildcard_enum_match_arm)]
@@ -394,17 +407,18 @@ fn collect_node_rewrites(
                 unions.push((class, a));
             }
             if let Some(c) = eg.const_val(b) {
-                if caps.has_sub_imm_u12 && (1..=4095).contains(&c) {
-                    equivs.push((class, ENode::SubImm(a, c as u16)));
+                if caps.admits_subtract(c) {
+                    equivs.push((class, ENode::SubImm(a, c as u32)));
                 }
-                if caps.has_add_imm
-                    && let Ok(neg_off) = i32::try_from(c.wrapping_neg() as i64)
+                if let Ok(neg_off) = i32::try_from(c.wrapping_neg() as i64)
+                    && caps.admits_add(neg_off)
                 {
                     equivs.push((class, ENode::AddImm(a, neg_off)));
                     // `(x + c1) - c2 -> AddImm(x, c1 - c2)`
                     for &lhs_nid in eg.class_nodes(a) {
                         if let ENode::AddImm(inner, c1) = eg.node(lhs_nid)
                             && let Some(diff) = c1.checked_add(neg_off)
+                            && caps.admits_add(diff)
                         {
                             equivs.push((class, ENode::AddImm(inner, diff)));
                         }
@@ -542,12 +556,16 @@ fn collect_node_rewrites(
                     // Fold nested immediate add/sub chains; other operands stay unchanged.
                     match eg.node(child_nid) {
                         ENode::AddImm(inner, c1) => {
-                            if let Some(sum) = c1.checked_add(off) {
+                            if let Some(sum) = c1.checked_add(off)
+                                && caps.admits_add(sum)
+                            {
                                 equivs.push((class, ENode::AddImm(inner, sum)));
                             }
                         }
                         ENode::SubImm(inner, c1) => {
-                            if let Some(diff) = off.checked_sub(i32::from(c1)) {
+                            if let Ok(diff) = i32::try_from(i64::from(off) - i64::from(c1))
+                                && caps.admits_add(diff)
+                            {
                                 equivs.push((class, ENode::AddImm(inner, diff)));
                             }
                         }
@@ -568,17 +586,19 @@ fn collect_node_rewrites(
                     // Fold nested immediate sub/add chains; other operands stay unchanged.
                     match eg.node(child_nid) {
                         ENode::SubImm(inner, c1) => {
-                            let total = u32::from(c1) + u32::from(imm);
-                            if caps.has_sub_imm_u12 && total <= 4095 {
-                                equivs.push((class, ENode::SubImm(inner, total as u16)));
-                            } else if caps.has_add_imm
-                                && let Ok(neg) = i32::try_from(-(total as i64))
+                            let total = u64::from(c1) + u64::from(imm);
+                            if caps.admits_subtract(total) {
+                                equivs.push((class, ENode::SubImm(inner, total as u32)));
+                            } else if let Ok(neg) = i32::try_from(-(total as i64))
+                                && caps.admits_add(neg)
                             {
                                 equivs.push((class, ENode::AddImm(inner, neg)));
                             }
                         }
                         ENode::AddImm(inner, c1) if caps.has_add_imm => {
-                            if let Some(diff) = c1.checked_sub(i32::from(imm)) {
+                            if let Ok(diff) = i32::try_from(i64::from(c1) - i64::from(imm))
+                                && caps.admits_add(diff)
+                            {
                                 equivs.push((class, ENode::AddImm(inner, diff)));
                             }
                         }

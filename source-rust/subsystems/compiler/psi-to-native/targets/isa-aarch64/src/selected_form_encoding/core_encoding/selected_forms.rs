@@ -187,7 +187,7 @@ impl SimpleForm {
             }
             Self::RmRd(op) => w.push(op | (u32::from(r[0]) << 16) | u32::from(r[1])),
             Self::Cmp0 => w.push(enc::cmp_imm(true, r[0], 0)),
-            Self::CmpImm(imm) => w.push(enc::cmp_imm(true, r[0], u12(imm)?)),
+            Self::CmpImm(imm) => w.push(enc::cmp_imm(true, r[0], add_sub_field(imm)?)),
             Self::CmpReg(bits) => w.push(enc::rrr(bits, 31, r[0], r[1])),
             Self::CcmpReg(cond, nzcv) => {
                 if nzcv > 15 {
@@ -213,7 +213,7 @@ impl SimpleForm {
                         | u32::from(nzcv),
                 );
             }
-            Self::Rri12(op, imm) => w.push(enc::rri12(op, r[1], r[0], u12(imm)?)),
+            Self::Rri12(op, imm) => w.push(enc::rri12(op, r[1], r[0], add_sub_field(imm)?)),
             Self::Rrr(op) => w.push(enc::rrr(op, r[2], r[0], r[1])),
             Self::Rrrr(op) => w.push(
                 op | (u32::from(r[1]) << 16)
@@ -326,6 +326,11 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::TestShiftedI32 { shift_kind, shift } if shift < 32 => (Fam::TestShiftedI32, S::CmpReg(0x6a00_0000 | shifted_register_bits(shift_kind, shift))),
         Kind::ExactAddI64Immediate { immediate, .. } => (Fam::ExactAddI64Immediate, S::Rri12(0x9100_0000, immediate)),
         Kind::ExactSubtractI64Immediate { immediate, .. } => (Fam::ExactSubtractI64Immediate, S::Rri12(0xd100_0000, immediate)),
+        Kind::WrappingAddI64Immediate { offset } => {
+            let opcode = if offset < 0 { 0xd100_0000 } else { 0x9100_0000 };
+            let magnitude = IntegerValue::Unsigned(u128::from(offset.unsigned_abs()));
+            (Fam::WrappingAddI64Immediate, S::Rri12(opcode, magnitude))
+        }
         Kind::WrappingSubtractI64Immediate { immediate } => (Fam::WrappingSubtractI64Immediate, S::Rri12(0xd100_0000, immediate)),
         Kind::ShiftLeftI64Immediate { shift } if (1..=63).contains(&shift) => {
             let immr = u32::from(64 - shift);
@@ -591,11 +596,14 @@ fn integer_bits(value: IntegerValue) -> Result<u64, Error> {
     }
 }
 
-fn u12(value: IntegerValue) -> Result<u16, Error> {
-    match value {
-        IntegerValue::Unsigned(v) if v <= 4095 => Ok(v as u16),
-        _ => Err(Error::ImmediateOutsideU12),
-    }
+fn add_sub_field(value: IntegerValue) -> Result<u16, Error> {
+    let IntegerValue::Unsigned(bits) = value else {
+        return Err(Error::ImmediateOutsideU12);
+    };
+    u64::try_from(bits)
+        .ok()
+        .and_then(target_aarch64::form_effects::add_sub_immediate_field)
+        .ok_or(Error::ImmediateOutsideU12)
 }
 
 fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {

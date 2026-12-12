@@ -503,3 +503,156 @@ fn compare_small_rewritten_graphs_to_exhaustive_selection() {
         "(architecture, products, shifts, join, actual, optimum): {failures:?}"
     );
 }
+
+#[test]
+fn arm64_checked_immediates_keep_proof_only_on_matching_arithmetic() {
+    use SelectedInstructionKind as Kind;
+    let target = NativeTarget::linux_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([53; 32]);
+    let immediate = IntegerValue::Unsigned(41 << 12);
+    for (node, checked, expected) in [
+        (
+            ENode::Add(EClassId(1), EClassId(0)),
+            Kind::ExactAddI64 {
+                obligation,
+                accepted_fact,
+            },
+            Kind::ExactAddI64Immediate {
+                immediate,
+                obligation,
+                accepted_fact,
+            },
+        ),
+        (
+            ENode::Sub(EClassId(0), EClassId(1)),
+            Kind::ExactSubtractI64 {
+                obligation,
+                accepted_fact,
+            },
+            Kind::ExactSubtractI64Immediate {
+                immediate,
+                obligation,
+                accepted_fact,
+            },
+        ),
+    ] {
+        let build = |node, destination| {
+            rows.build_instruction(
+                node,
+                VirtualRegisterId(destination),
+                SelectedInstructionId(destination - 1),
+                SelectedInstructionProvenance::default(),
+                |child| Some(VirtualRegisterId(child.0)),
+            )
+            .unwrap()
+        };
+        let literal = build(ENode::Const(41 << 12), 1);
+        let mut arithmetic = build(node, 2);
+        arithmetic.kind = checked;
+        let (mut function, environment, keys, class) = tests::build_single_block_fn(
+            target,
+            1,
+            2,
+            vec![literal, arithmetic],
+            VirtualRegisterId(2),
+        );
+        optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+        selected_instructions::verify_selected_function_invariants(&function).unwrap();
+        let selected = &function.blocks[0].instructions;
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].kind, expected);
+    }
+    let mut graph = AeGraph::with_capacity(4);
+    let source = graph.add(ENode::External(VirtualRegisterId(0)));
+    let literal = graph.add(ENode::Const(41 << 12));
+    for other in [
+        ENode::SubImm(source, 42 << 12),
+        ENode::AddImm(source, 41 << 12),
+        ENode::SubImm(literal, 41 << 12),
+    ] {
+        assert_eq!(
+            checked_arithmetic_kind(
+                &graph,
+                ENode::Sub(source, literal),
+                other,
+                obligation,
+                accepted_fact
+            ),
+            None
+        );
+    }
+}
+
+#[test]
+fn arm64_immediate_graph_preserves_magnitudes_and_register_alternatives() {
+    let target = NativeTarget::linux_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let rows = EmitRows::resolve(
+        &environment,
+        &environment.selected_keys(),
+        target.architecture,
+    )
+    .unwrap();
+    let input = EClassId(0);
+    let magnitude = 4095 << 12;
+    for node in [
+        ENode::AddImm(input, magnitude),
+        ENode::SubImm(input, magnitude as u32),
+    ] {
+        assert!(rows.can_emit_node(node, &[]));
+        let selected = rows
+            .build_instruction(
+                node,
+                VirtualRegisterId(1),
+                SelectedInstructionId(0),
+                SelectedInstructionProvenance::default(),
+                |child| Some(VirtualRegisterId(child.0)),
+            )
+            .unwrap();
+        assert!(is_pure_aegraph_inst(
+            &selected,
+            &[0, 1],
+            &[true; 2],
+            &[false; 2],
+            &[false; 2],
+            &[],
+            &[],
+            &rows
+        ));
+    }
+    for value in [4097, 4096 << 12] {
+        assert!(!rows.can_emit_node(ENode::SubImm(input, value), &[]));
+        assert!(!rows.can_emit_node(ENode::AddImm(input, -(value as i32)), &[]));
+    }
+
+    let mut graph = AeGraph::with_capacity(32);
+    let source = graph.add(ENode::External(VirtualRegisterId(0)));
+    let constant = graph.add(ENode::Const(41 << 12));
+    let difference = graph.add(ENode::Sub(source, constant));
+    let page = graph.add(ENode::SubImm(difference, 4096));
+    let mixed = graph.add(ENode::SubImm(difference, 1));
+    let added = graph.add(ENode::AddImm(source, 16 << 12));
+    let one = graph.add(ENode::Const(1));
+    let near_page = graph.add(ENode::Sub(added, one));
+    rewrites::saturate(
+        &mut graph,
+        rows.rewrite_caps(&[], None),
+        MAX_SATURATION_ITERS,
+    );
+    let contains = |class, node| {
+        graph
+            .class_nodes(class)
+            .iter()
+            .any(|&index| graph.node(index) == node)
+    };
+    assert!(contains(difference, ENode::Sub(source, constant)));
+    assert!(contains(difference, ENode::SubImm(source, 41 << 12)));
+    assert!(contains(page, ENode::SubImm(source, 42 << 12)));
+    assert!(!contains(near_page, ENode::AddImm(source, 65_535)));
+    assert!(!contains(mixed, ENode::SubImm(source, (41 << 12) + 1)));
+    assert!(!contains(mixed, ENode::AddImm(source, -((41 << 12) + 1))));
+}
