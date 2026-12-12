@@ -1,0 +1,175 @@
+use terminal_authority_policy.omg as tap;
+
+public trait TerminalAuthorityPolicyTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_intrinsic_classification_and_host_cohorts()
+    satisfies TerminalAuthorityPolicyTests::run
+    crashes? Trap
+    reaches none
+{
+    let base: |tap|::TerminalAuthorityPolicy = |tap|::current_terminal_authority_policy();
+    require_true(base.status == |tap|::POLICY_OK);
+    require_true(base.row_count == 0);
+
+    // Worker / storage intrinsics have empty authority.
+    mutable worker_mech: |tap|::MechanismIdentity;
+    worker_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    worker_mech.intrinsic_family = |tap|::INTRINSIC_PURE_STORAGE_OR_ACTIVATION;
+    let r_worker: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, worker_mech);
+    require_true(r_worker.status == |tap|::POLICY_OK);
+    require_true(r_worker.disposition_mask == |tap|::AUTH_NONE);
+
+    // Hosted exit requires ProcessTermination.
+    mutable exit_mech: |tap|::MechanismIdentity;
+    exit_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    exit_mech.intrinsic_family = |tap|::INTRINSIC_HOSTED_EXIT;
+    let r_exit: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, exit_mech);
+    require_true(r_exit.status == |tap|::POLICY_OK);
+    require_true(r_exit.disposition_mask == |tap|::AUTH_PROCESS_TERMINATION);
+
+    // Software interrupt requires MachineControl | InterruptControl.
+    mutable swi_mech: |tap|::MechanismIdentity;
+    swi_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    swi_mech.intrinsic_family = |tap|::INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT;
+    let r_swi: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, swi_mech);
+    require_true(r_swi.status == |tap|::POLICY_OK);
+    require_true(r_swi.disposition_mask == (|tap|::AUTH_MACHINE_CONTROL | |tap|::AUTH_INTERRUPT_CONTROL));
+
+    // Source special form is excluded from committed inventory.
+    mutable special_mech: |tap|::MechanismIdentity;
+    special_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    special_mech.intrinsic_family = |tap|::INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM;
+    let r_special: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, special_mech);
+    require_true(r_special.status == |tap|::ERR_UNCLASSIFIED);
+
+    // Parameterized caller-RAM scalar access requires nonzero contract & placement.
+    mutable ram_ok: |tap|::MechanismIdentity;
+    ram_ok.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    ram_ok.intrinsic_family = |tap|::INTRINSIC_PARAM_ACCESSOR_SCALAR;
+    ram_ok.impl_contract_nonzero = 1;
+    ram_ok.authority_commitment_nonzero = 1;
+    let r_ram_ok: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, ram_ok);
+    require_true(r_ram_ok.status == |tap|::POLICY_OK);
+    require_true(r_ram_ok.disposition_mask == |tap|::AUTH_NONE);
+
+    ram_ok.authority_commitment_nonzero = 0;
+    let r_ram_bad: |tap|::ClassificationResult = |tap|::classify_mechanism(@base, ram_ok);
+    require_true(r_ram_bad.status == |tap|::ERR_UNCLASSIFIED);
+
+    // Filesystem & time host cohorts + Darwin clock review.
+    let fs_create: |tap|::HostCohortResult = |tap|::permitted_filesystem_facets(|tap|::FS_OP_CREATE);
+    require_true(fs_create.status == |tap|::POLICY_OK);
+    require_true(fs_create.facet_mask == |tap|::FACET_CREATE);
+    let fs_unknown: |tap|::HostCohortResult = |tap|::permitted_filesystem_facets(999);
+    require_true(fs_unknown.status == |tap|::ERR_UNKNOWN_HOST_REQUIREMENT);
+    require_true(|tap|::settled_time_host_cohort(|tap|::TIME_OP_SLEEP));
+    require_true(!|tap|::settled_time_host_cohort(99));
+
+    mutable darwin_clock: |tap|::MechanismIdentity;
+    darwin_clock.kind = |tap|::MECH_NORMALIZED_FOREIGN;
+    darwin_clock.target = |tap|::TARGET_MACOS_ARM64;
+    darwin_clock.arg_contract_kind = |tap|::FOREIGN_ARG_ADMITTED_PLAN;
+    darwin_clock.locator_digest = |tap|::DARWIN_LOCATOR_ARM64_CLOCK_NS;
+    require_true(|tap|::is_reviewed_darwin_clock_import(darwin_clock, |tap|::DARWIN_CLOCK_TRAIT_ID, |tap|::DARWIN_CLOCK_TRAIT_ID, |tap|::DARWIN_CLOCK_NS_METHOD));
+    darwin_clock.target = |tap|::TARGET_LINUX_X64;
+    require_true(!|tap|::is_reviewed_darwin_clock_import(
+        darwin_clock,
+        |tap|::DARWIN_CLOCK_TRAIT_ID,
+        |tap|::DARWIN_CLOCK_TRAIT_ID,
+        |tap|::DARWIN_CLOCK_NS_METHOD
+    ));
+}
+
+public machine test_explicit_rows_validation_sorting_and_merge()
+    satisfies TerminalAuthorityPolicyTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable rows: [|tap|::PolicyRow; 16];
+    // Out-of-order canonical keys 500 then 200 to exercise insertion sort + binary search.
+    rows[0].mechanism.kind = |tap|::MECH_SYSCALL;
+    rows[0].mechanism.canonical_key = 500;
+    rows[0].mechanism.target = |tap|::TARGET_LINUX_X64;
+    rows[0].mechanism.arg_contract_nonzero = 1;
+    rows[0].disposition_mask = |tap|::AUTH_PROCESS_OUTPUT;
+
+    rows[1].mechanism.kind = |tap|::MECH_CHECKED_PHYSICAL;
+    rows[1].mechanism.canonical_key = 200;
+    rows[1].mechanism.physical_op = |tap|::PHYSICAL_PORT_WRITE;
+    rows[1].disposition_mask = |tap|::AUTH_PORT_IO;
+
+    let pol: |tap|::TerminalAuthorityPolicy = |tap|::terminal_authority_policy_with_rows(@rows, 2);
+    require_true(pol.status == |tap|::POLICY_OK);
+    require_true(pol.row_count == 2);
+    require_true(pol.rows[0].mechanism.canonical_key == 200);
+    require_true(pol.rows[1].mechanism.canonical_key == 500);
+
+    let c0: |tap|::ClassificationResult = |tap|::classify_mechanism(@pol, rows[0].mechanism);
+    require_true(c0.status == |tap|::POLICY_OK);
+    require_true(c0.disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
+
+    let c1: |tap|::ClassificationResult = |tap|::classify_mechanism(@pol, rows[1].mechanism);
+    require_true(c1.status == |tap|::POLICY_OK);
+    require_true(c1.disposition_mask == |tap|::AUTH_PORT_IO);
+
+    // Receiver precedence on with_reviewed_operations: duplicate key 500 ignored, new key 350 added.
+    mutable reviewed: [|tap|::PolicyRow; 16];
+    reviewed[0] = rows[0];
+    reviewed[0].disposition_mask = |tap|::AUTH_NONE;
+    reviewed[1].mechanism.kind = |tap|::MECH_NORMALIZED_FOREIGN;
+    reviewed[1].mechanism.canonical_key = 350;
+    reviewed[1].mechanism.impl_contract_nonzero = 1;
+    reviewed[1].mechanism.arg_contract_kind = |tap|::FOREIGN_ARG_ADMITTED_PLAN;
+    reviewed[1].disposition_mask = |tap|::AUTH_PROCESS_INPUT;
+
+    let merged: |tap|::TerminalAuthorityPolicy = |tap|::with_reviewed_operations(@pol, @reviewed, 2);
+    require_true(merged.status == |tap|::POLICY_OK);
+    require_true(merged.row_count == 3);
+    require_true(|tap|::classify_mechanism(@merged, rows[0].mechanism).disposition_mask == |tap|::AUTH_PROCESS_OUTPUT);
+    require_true(|tap|::classify_mechanism(@merged, reviewed[1].mechanism).disposition_mask == |tap|::AUTH_PROCESS_INPUT);
+
+    // Refusals: reserved compiler intrinsic, port write missing PortIo, non-Linux syscall, duplicate.
+    mutable bad_rows: [|tap|::PolicyRow; 16];
+    bad_rows[0].mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+
+    bad_rows[0].mechanism.kind = |tap|::MECH_CHECKED_PHYSICAL;
+    bad_rows[0].mechanism.physical_op = |tap|::PHYSICAL_PORT_WRITE;
+    bad_rows[0].disposition_mask = |tap|::AUTH_NONE;
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_PORT_WRITE_REQUIRES_PORT_IO);
+
+    bad_rows[0].mechanism.kind = |tap|::MECH_SYSCALL;
+    bad_rows[0].mechanism.target = |tap|::TARGET_MACOS_ARM64;
+    bad_rows[0].mechanism.arg_contract_nonzero = 1;
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 1).status == |tap|::ERR_UNSUPPORTED_SYSCALL_TARGET);
+
+    bad_rows[0] = rows[0];
+    bad_rows[1] = rows[0];
+    require_true(|tap|::terminal_authority_policy_with_rows(@bad_rows, 2).status == |tap|::ERR_DUPLICATE_MECHANISM);
+}

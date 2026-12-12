@@ -1,0 +1,8 @@
+use terminal_authority_policy_test.omg as taptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "provider_admission_terminal_authority_policy" };
+    _ = builder.tests.group::<|taptest|::TerminalAuthorityPolicyTests::run>();
+}
