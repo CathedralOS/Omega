@@ -14,6 +14,7 @@ use crate::record::{
 use application_identity::callback_declarations::BOUNDARY_CALLBACK_CAPACITY;
 use application_identity::type_identity::encoding::CoordinateTag;
 use application_identity::type_identity::vocabulary::Spelled;
+use std::collections::BTreeSet;
 
 impl PackagePolicyCallingPlan {
     pub(crate) fn lifetime_scope(&self) -> Result<(u32, u32), &'static str> {
@@ -197,7 +198,7 @@ impl PackagePolicyCallingPlan {
         shapes::validate(self)?;
         let mut semantic_native_counts = [0u16; 256];
         let mut names_strictly_ascending = true;
-        let mut seen_native_names: Option<Vec<&str>> = None;
+        let mut seen_native_names: Option<BTreeSet<&str>> = None;
         for (ordinal, parameter) in self.native_parameters.iter().enumerate() {
             if parameter.name.is_empty() {
                 return Err("calling native names are empty or repeated");
@@ -284,7 +285,7 @@ fn is_duplicate_native_name<'a>(
     parameters: &'a [super::PackagePolicyNativeParameter],
     ordinal: usize,
     strictly_ascending: &mut bool,
-    seen: &mut Option<Vec<&'a str>>,
+    seen: &mut Option<BTreeSet<&'a str>>,
 ) -> bool {
     if ordinal == 0 {
         return false;
@@ -300,23 +301,12 @@ fn is_duplicate_native_name<'a>(
     *strictly_ascending = false;
     if parameters.len() > 16 {
         let name_set = seen.get_or_insert_with(|| {
-            let mut prior = Vec::with_capacity(parameters.len());
-            prior.extend(parameters[..ordinal].iter().map(|p| p.name.as_str()));
-            debug_assert!(prior.windows(2).all(|pair| pair[0] < pair[1]));
-            prior
+            parameters[..ordinal]
+                .iter()
+                .map(|parameter| parameter.name.as_str())
+                .collect()
         });
-        if name_set.last().is_none_or(|&last| last < current_name) {
-            name_set.push(current_name);
-            false
-        } else {
-            match name_set.binary_search(&current_name) {
-                Ok(_) => true,
-                Err(insert_index) => {
-                    name_set.insert(insert_index, current_name);
-                    false
-                }
-            }
-        }
+        !name_set.insert(current_name)
     } else {
         parameters[..ordinal]
             .iter()

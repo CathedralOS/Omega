@@ -42,6 +42,9 @@ fn check_unique_keys<T, K: Ord>(
         }
         return Ok(());
     }
+    if items.windows(2).all(|pair| key(&pair[0]) < key(&pair[1])) {
+        return Ok(());
+    }
     let mut keys: Vec<&K> = items.iter().map(key).collect();
     keys.sort_unstable();
     if keys.windows(2).any(|pair| pair[0] == pair[1]) {
