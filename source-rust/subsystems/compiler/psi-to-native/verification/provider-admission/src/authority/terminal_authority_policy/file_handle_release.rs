@@ -1461,48 +1461,42 @@ fn classify_thin_acquire_wrapper(
         }
     }
     let (acq_val, info) = found_acq?;
-    // Track aliases of `acq_val` across simple straight-line/block-arg returns.
-    let mut aliases = ValueSet::singleton(acq_val);
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for block in &machine.blocks {
-            for op in &block.operations {
-                if let OperationKind::ScalarRepresentationView { operand, .. } = op.kind
-                    && aliases.contains(operand)
-                    && let Some(res) = op.result.scalar_ref()
-                    && index.scalar_type(operand).and_then(scalar_bit_width)
-                        == scalar_bit_width(res.scalar_type)
-                    && aliases.insert(res.id)
-                {
-                    changed = true;
-                }
-            }
-            let scalar_edges: Vec<(BlockId, &[ValueId])> = match &block.terminator {
-                Terminator::Jump {
-                    target, arguments, ..
-                } => vec![(*target, arguments.as_slice())],
-                Terminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => vec![
-                    (when_true.target, when_true.arguments.as_slice()),
-                    (when_false.target, when_false.arguments.as_slice()),
-                ],
-                _ => Vec::new(),
-            };
-            for (target, arguments) in scalar_edges {
-                if let Some(target_block) = machine.block(&target) {
-                    for (arg, param) in arguments.iter().zip(&target_block.parameters) {
-                        if aliases.contains(*arg) && aliases.insert(param.id) {
-                            changed = true;
-                        }
-                    }
-                }
+    // Track aliases of `acq_val` across simple straight-line/block-arg returns
+    // in a single pass + sorted worklist BFS (zero per-block Vec allocations).
+    let mut alias_edges: Vec<(ValueId, ValueId)> = Vec::new();
+    for block in &machine.blocks {
+        for op in &block.operations {
+            if let OperationKind::ScalarRepresentationView { operand, .. } = op.kind
+                && let Some(res) = op.result.scalar_ref()
+                && index.scalar_type(operand).and_then(scalar_bit_width)
+                    == scalar_bit_width(res.scalar_type)
+            {
+                alias_edges.push((operand, res.id));
             }
         }
+        let mut push_edge_bindings = |target: BlockId, arguments: &[ValueId]| {
+            if let Some(target_block) = machine.block(&target) {
+                for (&arg, param) in arguments.iter().zip(&target_block.parameters) {
+                    alias_edges.push((arg, param.id));
+                }
+            }
+        };
+        match &block.terminator {
+            Terminator::Jump {
+                target, arguments, ..
+            } => push_edge_bindings(*target, arguments),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                push_edge_bindings(when_true.target, &when_true.arguments);
+                push_edge_bindings(when_false.target, &when_false.arguments);
+            }
+            _ => {}
+        }
     }
+    let aliases = collect_handle_aliases_worklist(acq_val, &mut alias_edges);
     // Verify the handle never escapes or passes to any non-comparison op, and
     // every Return returns either an alias or a failure sentinel.
     for block in &machine.blocks {
@@ -2805,4 +2799,51 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn alias_worklist_propagates_chains_fanout_and_cycles_without_unrelated_values() {
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+        let v4 = ValueId::new(4).unwrap();
+        let v5 = ValueId::new(5).unwrap();
+        let v6 = ValueId::new(6).unwrap();
+        let mut edges = vec![(v3, v4), (v1, v2), (v4, v1), (v2, v3), (v5, v6), (v1, v4)];
+        let aliases = collect_handle_aliases_worklist(v1, &mut edges);
+        assert!(aliases.contains(v1));
+        assert!(aliases.contains(v2));
+        assert!(aliases.contains(v3));
+        assert!(aliases.contains(v4));
+        assert!(!aliases.contains(v5));
+        assert!(!aliases.contains(v6));
+    }
+}
+
+fn collect_handle_aliases_worklist(
+    seed: ValueId,
+    alias_edges: &mut [(ValueId, ValueId)],
+) -> ValueSet {
+    let mut aliases = ValueSet::singleton(seed);
+    if alias_edges.is_empty() {
+        return aliases;
+    }
+    if !alias_edges.is_sorted_by_key(|&(source, _)| source) {
+        alias_edges.sort_unstable_by_key(|&(source, _)| source);
+    }
+    let mut worklist = vec![seed];
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let source = worklist[head_index];
+        head_index += 1;
+        let start_index = alias_edges.partition_point(|&(edge_source, _)| edge_source < source);
+        for &(edge_source, target) in &alias_edges[start_index..] {
+            if edge_source != source {
+                break;
+            }
+            if aliases.insert(target) {
+                worklist.push(target);
+            }
+        }
+    }
+    aliases
 }
