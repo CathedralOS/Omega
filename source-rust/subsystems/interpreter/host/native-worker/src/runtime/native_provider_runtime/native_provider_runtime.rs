@@ -251,7 +251,11 @@ impl NativeProviderProcess {
         }
         let ordinal = u64::try_from(self.adapters.len())
             .map_err(|_| invalid("native adapter occurrence identities exhausted"))?;
-        let mut packet = Packet(Vec::new());
+        let mut packet = Packet(Vec::with_capacity(
+            8usize
+                .saturating_add(plan.parameters.len().saturating_mul(33))
+                .saturating_add(34),
+        ));
         packet.number(plan.parameters.len() as u64);
         for (parameter, storage) in plan.parameters.iter().zip(storage) {
             geometry(parameter.shape, *storage)?.write(&mut packet);
@@ -408,7 +412,15 @@ impl NativeProviderProcess {
         arguments: &[NativeArgument<'_>],
     ) -> Result<Packet, NativeProviderError> {
         self.installed_result_storage(adapter)?;
-        let mut packet = Packet::with_capacity(3, 16 + arguments.len() * 17);
+        let payload_bytes: usize = arguments.iter().fold(16usize, |acc, argument| {
+            let entry_bytes = match argument {
+                NativeArgument::Value(value) => 9usize.saturating_add(value.len()),
+                NativeArgument::Borrowed { .. } => 17usize,
+                NativeArgument::ByteView { .. } => 25usize,
+            };
+            acc.saturating_add(entry_bytes)
+        });
+        let mut packet = Packet::with_capacity(3, payload_bytes);
         packet.number(adapter.ordinal);
         packet.number(arguments.len() as u64);
         for argument in arguments {
