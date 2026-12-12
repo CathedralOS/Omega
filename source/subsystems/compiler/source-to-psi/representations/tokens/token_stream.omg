@@ -33,9 +33,7 @@ public data TokenStream {
 public machine stream_init(
     s: @mutable TokenStream,
     source: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     s.token_count = 0u64;
     s.decoded_range_count = 0u64;
     s.decoded_byte_len = 0u64;
@@ -57,7 +55,7 @@ public machine stream_init(
         i: u64
     )
         requires i <= src.length && src.length <= TS_MAX_SOURCE_BYTES
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -106,9 +104,7 @@ public machine stream_push_decoded(
     s: @mutable TokenStream,
     span: |tk|::Span,
     decoded: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let tn: u64 = s.token_count;
     let rn: u64 = s.decoded_range_count;
     let bl: u64 = s.decoded_byte_len;
@@ -139,7 +135,7 @@ public machine stream_push_decoded(
         i: u64
     )
         requires i <= src.length && base <= TS_MAX_DECODED_BYTES && src.length <= TS_MAX_DECODED_BYTES - base
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -174,9 +170,7 @@ public machine stream_literal_span(
 machine slices_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> scan(a, b, 0u64),
         _ -> false
@@ -188,7 +182,7 @@ machine slices_eq(
         i: u64
     ) -> bool
         requires i <= a.length && a.length == b.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -205,9 +199,7 @@ public machine stream_spelling_eq(
     s: @TokenStream,
     tok: |tk|::Token,
     expected: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match tok.span.start <= tok.span.end && tok.span.end <= s.source_len && s.source_len <= TS_MAX_SOURCE_BYTES {
         true -> slices_eq(@s.source_bytes[tok.span.start..tok.span.end], expected),
         _ -> false
@@ -218,9 +210,7 @@ public machine stream_literal_eq(
     s: @TokenStream,
     tok: |tk|::Token,
     expected: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let sp: DecodedSliceSpan = stream_literal_span(s, tok);
     match sp.present && sp.start <= sp.end && sp.end <= TS_MAX_DECODED_BYTES {
         true -> slices_eq(@s.decoded_bytes[sp.start..sp.end], expected),
@@ -231,9 +221,7 @@ public machine stream_literal_eq(
 public machine stream_eq(
     a: @TokenStream,
     b: @TokenStream
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.source_len != b.source_len || a.token_count != b.token_count || a.source_len > TS_MAX_SOURCE_BYTES || a.token_count > TS_MAX_TOKENS {
         true -> false,
         _ ->
@@ -250,7 +238,7 @@ public machine stream_eq(
         i: u64
     ) -> bool
         requires i <= n && n <= TS_MAX_TOKENS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {

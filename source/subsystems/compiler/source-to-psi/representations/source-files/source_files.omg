@@ -76,7 +76,7 @@ machine copy_bytes_2048(
     i: u64
 )
     requires i <= src.length && base <= 2048u64 && src.length <= 2048u64 - base
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -95,7 +95,7 @@ machine copy_bytes_8192(
     i: u64
 )
     requires i <= src.length && base <= 8192u64 && src.length <= 8192u64 - base
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -114,9 +114,7 @@ public machine loaded_sources_push(
     text: @[u8],
     origin: u8,
     scope: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = s.count;
     let plen: u64 = s.path_bytes_len;
     let tlen: u64 = s.text_bytes_len;
@@ -145,9 +143,7 @@ public machine loaded_sources_push(
 public machine loaded_sources_find_by_id(
     s: @LoadedSources,
     source_id: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     let n: u64 = s.count;
     match n <= SOURCE_FILES_MAX_ITEMS {
         true -> scan(s, 0u64, n, source_id),
@@ -161,7 +157,7 @@ public machine loaded_sources_find_by_id(
         target: u32
     ) -> u64
         requires i <= n && n <= SOURCE_FILES_MAX_ITEMS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -178,9 +174,7 @@ public machine loaded_sources_text_matches(
     s: @LoadedSources,
     index: u64,
     expected: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = s.count;
     match index < n && n <= SOURCE_FILES_MAX_ITEMS {
         true -> {
@@ -200,7 +194,7 @@ public machine loaded_sources_text_matches(
         i: u64
     ) -> bool
         requires i <= expected.length && base <= 8192u64 && expected.length <= 8192u64 - base
-        terminates?
+        terminates by expected.length - i
     {
         transition i < expected.length {
             true ->
