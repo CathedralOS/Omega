@@ -39,29 +39,9 @@ fn plan_internal(
 ) -> Result<StackDemand, Vec<Diagnostic>> {
     let root = describe_for_entry(body, entry, 0);
     if allow_cohort_entry {
-        derive_cohort_callback_stack(
-            root,
-            private,
-            |body| body.identity,
-            |private| {
-                let cost = private.entry.bridge().map_or(0, |bridge| {
-                    u64::from(bridge.frame_bytes()) + u64::from(bridge.call_stack_bias())
-                });
-                describe(&private.callable.body, cost)
-            },
-        )
+        derive_cohort_callback_stack(root, private, |body| body.identity, describe_private)
     } else {
-        derive_callback_stack(
-            root,
-            private,
-            |body| body.identity,
-            |private| {
-                let cost = private.entry.bridge().map_or(0, |bridge| {
-                    u64::from(bridge.frame_bytes()) + u64::from(bridge.call_stack_bias())
-                });
-                describe(&private.callable.body, cost)
-            },
-        )
+        derive_callback_stack(root, private, |body| body.identity, describe_private)
     }
     .map_err(|error| {
         let reason = match error {
@@ -80,6 +60,13 @@ fn plan_internal(
     })
 }
 
+fn describe_private(private: &PlannedPrivateBody) -> CallbackStackBody<'_> {
+    let cost = private.entry.bridge().map_or(0, |bridge| {
+        u64::from(bridge.frame_bytes()) + u64::from(bridge.call_stack_bias())
+    });
+    describe(&private.callable.body, cost)
+}
+
 fn describe(body: &PreparedPhysicalBody, entry_cost: u64) -> CallbackStackBody<'_> {
     describe_for_entry(
         body,
@@ -94,15 +81,24 @@ fn describe_for_entry(
     entry_cost: u64,
 ) -> CallbackStackBody<'_> {
     let program = &body.stage.facts().physical.stack;
+    let callback_count: usize = program
+        .functions
+        .iter()
+        .flat_map(|function| &function.foreign_calls)
+        .map(|call| call.invoked_callbacks.len())
+        .sum();
+    let mut callbacks = Vec::with_capacity(callback_count);
+    if callback_count > 0 {
+        for function in &program.functions {
+            for call in &function.foreign_calls {
+                callbacks.extend_from_slice(&call.invoked_callbacks);
+            }
+        }
+    }
     CallbackStackBody {
         program,
         entry,
-        callbacks: program
-            .functions
-            .iter()
-            .flat_map(|function| &function.foreign_calls)
-            .flat_map(|call| call.invoked_callbacks.iter().copied())
-            .collect(),
+        callbacks,
         entry_cost,
     }
 }

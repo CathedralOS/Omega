@@ -43,7 +43,9 @@ impl<Root, Private: Send> BodyRoster<Root, Private> {
         private: impl Fn(Private) -> Result<NextPrivate, Error> + Send + Sync,
     ) -> Result<BodyRoster<NextRoot, NextPrivate>, Error> {
         let root = root(self.root)?;
-        let private = if worker_budget::current_workers() > 1 && self.private.len() > 1 {
+        let private = if self.private.is_empty() {
+            Vec::new()
+        } else if worker_budget::current_workers() > 1 && self.private.len() > 1 {
             use worker_budget::prelude::*;
             // Collect in declaration order so the same body owns the first
             // diagnostic and each object keeps its original position.
@@ -406,7 +408,7 @@ pub(crate) fn emit_cohort_realization_object(
         |body| body.encode()?.publish_object(),
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
-    let mut private_originals = Vec::new();
+    let mut private_originals = Vec::with_capacity(objects.private.len());
     for body in objects.private {
         private_originals.push((body.object.identity, body.physical_original));
         private_functions.push(body.object);

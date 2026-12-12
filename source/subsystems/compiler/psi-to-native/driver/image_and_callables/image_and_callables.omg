@@ -1,0 +1,337 @@
+/*
+psi-to-native/driver/image_and_callables/image_and_callables.omg:
+1:1 Omega port of native image assembly, callback closure demand, stack bridge
+costing, and cohort/UEFI entry admission policies from:
+- `source-rust/subsystems/compiler/psi-to-native/driver/image/plan_callables.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/image/body_resources.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/image/object_emission.rs`
+- `source-rust/subsystems/compiler/psi-to-native/driver/image/image.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const MAX_CALLBACK_OCCURRENCES: u64 = 16u64;
+
+public const DEMAND_OK: u64 = 0u64;
+public const DEMAND_ERR_OUT_OF_RANGE_PLACEMENT: u64 = 1u64;
+public const DEMAND_ERR_DUPLICATE_PLACEMENT: u64 = 2u64;
+public const DEMAND_ERR_PSI_MISMATCH: u64 = 3u64;
+public const DEMAND_ERR_MISSING_PLACEMENT: u64 = 4u64;
+public const DEMAND_ERR_OCCURRENCE_MISMATCH: u64 = 5u64;
+
+public const PIPELINE_FAIL_UNIMPLEMENTED_OPT: u64 = 0u64;
+public const PIPELINE_FAIL_IDENTITY_PIPELINE: u64 = 1u64;
+public const PIPELINE_FAIL_SELECTED_OPT: u64 = 2u64;
+
+public data CallbackOccurrenceRow [copy] {
+    placement_index: u64;
+    terminal_operation_id: u64;
+    callback_function_id: u64;
+}
+
+public data PrivateReferenceRow [copy] {
+    caller_psi_id: u64;
+    has_placement_index: bool;
+    placement_index: u64;
+    callback_function_id: u64;
+    admitted_matches_occurrence: bool;
+}
+
+public data PrivateBodyDemandTable [copy] {
+    occurrence_count: u64;
+    occurrences: [CallbackOccurrenceRow; 16];
+    has_placement: [bool; 16];
+    by_placement: [u64; 16];
+    queued: [bool; 16];
+    pending: [u64; 16];
+    pending_count: u64;
+}
+
+public machine demand_init_roster(
+    rows: @[CallbackOccurrenceRow],
+    table: @mutable PrivateBodyDemandTable
+) -> u64
+    reaches none
+{
+    let count: u64 = match rows.length <= MAX_CALLBACK_OCCURRENCES {
+        true -> rows.length,
+        false -> MAX_CALLBACK_OCCURRENCES
+    };
+    table.occurrence_count = count;
+    table.pending_count = 0u64;
+    reset_arrays(table, 0u64);
+    index_placements(rows, count, 0u64, table)
+
+    machine reset_arrays(
+        target: @mutable PrivateBodyDemandTable,
+        slot_index: u64
+    )
+        reaches none
+        requires slot_index <= MAX_CALLBACK_OCCURRENCES
+        terminates by MAX_CALLBACK_OCCURRENCES - slot_index
+    {
+        match slot_index < MAX_CALLBACK_OCCURRENCES {
+            false -> {
+            },
+            true -> {
+                target.has_placement[slot_index] = false;
+                target.by_placement[slot_index] = 0u64;
+                target.queued[slot_index] = false;
+                target.pending[slot_index] = 0u64;
+                reset_arrays(target, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine index_placements(
+        input_rows: @[CallbackOccurrenceRow],
+        total_count: u64,
+        row_index: u64,
+        target: @mutable PrivateBodyDemandTable
+    ) -> u64
+        reaches none
+        requires total_count <= input_rows.length
+        requires total_count <= MAX_CALLBACK_OCCURRENCES
+        requires row_index <= total_count
+        terminates by total_count - row_index
+    {
+        match row_index < total_count {
+            false -> DEMAND_OK,
+            true -> {
+                let row: CallbackOccurrenceRow = input_rows[row_index];
+                target.occurrences[row_index] = row;
+                match row.placement_index >= total_count {
+                    true -> DEMAND_ERR_OUT_OF_RANGE_PLACEMENT,
+                    false ->
+                        match target.has_placement[row.placement_index] {
+                            true -> DEMAND_ERR_DUPLICATE_PLACEMENT,
+                            false -> {
+                                target.has_placement[row.placement_index] = true;
+                                target.by_placement[row.placement_index] = row_index;
+                                index_placements(input_rows, total_count, row_index + 1u64, target)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine demand_enqueue_references(
+    body_psi_id: u64,
+    callbacks_psi_id: u64,
+    interrupts_psi_id: u64,
+    references: @[PrivateReferenceRow],
+    table: @mutable PrivateBodyDemandTable
+) -> u64
+    reaches none
+{
+    match callbacks_psi_id != body_psi_id || interrupts_psi_id != body_psi_id {
+        true -> DEMAND_ERR_PSI_MISMATCH,
+        false ->
+            match references.length == 0u64 {
+                true -> DEMAND_OK,
+                false -> {
+                    let first_new: u64 = match table.pending_count <= MAX_CALLBACK_OCCURRENCES {
+                        true -> table.pending_count,
+                        false -> MAX_CALLBACK_OCCURRENCES
+                    };
+                    let status: u64 = walk_references(body_psi_id, references, 0u64, table);
+                    match status == DEMAND_OK {
+                        true -> {
+                            let new_end: u64 = match table.pending_count <= MAX_CALLBACK_OCCURRENCES {
+                                true -> table.pending_count,
+                                false -> MAX_CALLBACK_OCCURRENCES
+                            };
+                            match first_new < new_end {
+                                true -> {
+                                    sort_pending_range(table, first_new, new_end, first_new + 1u64);
+                                },
+                                false -> {
+                                }
+                            };
+                            DEMAND_OK
+                        },
+                        false -> status
+                    }
+                }
+            }
+    }
+
+    machine walk_references(
+        psi_id: u64,
+        ref_list: @[PrivateReferenceRow],
+        ref_index: u64,
+        target: @mutable PrivateBodyDemandTable
+    ) -> u64
+        reaches none
+        requires ref_index <= ref_list.length
+        terminates by ref_list.length - ref_index
+    {
+        match ref_index < ref_list.length {
+            false -> DEMAND_OK,
+            true -> {
+                let ref_row: PrivateReferenceRow = ref_list[ref_index];
+                let occ_count: u64 = match target.occurrence_count <= MAX_CALLBACK_OCCURRENCES {
+                    true -> target.occurrence_count,
+                    false -> MAX_CALLBACK_OCCURRENCES
+                };
+                match !ref_row.has_placement_index || ref_row.placement_index >= occ_count {
+                    true -> DEMAND_ERR_MISSING_PLACEMENT,
+                    false ->
+                        match !target.has_placement[ref_row.placement_index] {
+                            true -> DEMAND_ERR_MISSING_PLACEMENT,
+                            false -> {
+                                let occ_index: u64 = target.by_placement[ref_row.placement_index];
+                                match occ_index >= occ_count {
+                                    true -> DEMAND_ERR_MISSING_PLACEMENT,
+                                    false -> {
+                                        let occ: CallbackOccurrenceRow = target.occurrences[occ_index];
+                                        let matches_row: bool = ref_row.caller_psi_id == psi_id && ref_row.callback_function_id == occ.callback_function_id
+                                            && ref_row.admitted_matches_occurrence;
+                                        match matches_row {
+                                            false -> DEMAND_ERR_OCCURRENCE_MISMATCH,
+                                            true -> {
+                                                match !target.queued[occ_index] {
+                                                    true -> {
+                                                        target.queued[occ_index] = true;
+                                                        let write_index: u64 = target.pending_count;
+                                                        match write_index < MAX_CALLBACK_OCCURRENCES {
+                                                            true -> {
+                                                                target.pending[write_index] = occ_index;
+                                                                target.pending_count = write_index + 1u64;
+                                                            },
+                                                            false -> {
+                                                            }
+                                                        };
+                                                    },
+                                                    false -> {
+                                                    }
+                                                };
+                                                walk_references(psi_id, ref_list, ref_index + 1u64, target)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine insert_descending(
+        target: @mutable PrivateBodyDemandTable,
+        range_start: u64,
+        cursor: u64
+    )
+        reaches none
+        requires range_start <= cursor
+        requires cursor < MAX_CALLBACK_OCCURRENCES
+        terminates by cursor - range_start
+    {
+        match cursor > range_start {
+            false -> {
+            },
+            true -> {
+                let prev_val: u64 = target.pending[cursor - 1u64];
+                let curr_val: u64 = target.pending[cursor];
+                match prev_val > curr_val {
+                    true -> {
+                        target.pending[cursor - 1u64] = curr_val;
+                        target.pending[cursor] = prev_val;
+                        insert_descending(target, range_start, cursor - 1u64)
+                    },
+                    false -> {
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_pending_range(
+        target: @mutable PrivateBodyDemandTable,
+        range_start: u64,
+        range_end: u64,
+        next_index: u64
+    )
+        reaches none
+        requires range_start <= next_index
+        requires range_end <= MAX_CALLBACK_OCCURRENCES
+        requires next_index <= range_end
+        terminates by range_end - next_index
+    {
+        match next_index < range_end {
+            false -> {
+            },
+            true -> {
+                insert_descending(target, range_start, next_index);
+                sort_pending_range(target, range_start, range_end, next_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine bridge_entry_stack_cost(
+    has_bridge: bool,
+    frame_bytes: u32,
+    call_stack_bias: u32
+) -> u64
+    reaches none
+{
+    match has_bridge {
+        false -> 0u64,
+        true -> (frame_bytes as u64) + (call_stack_bias as u64)
+    }
+}
+
+public machine cohort_image_rejects_entry(
+    is_uefi: bool,
+    has_physical_entry: bool,
+    has_private_entry_ram: bool,
+    has_access_view_establishments: bool,
+    is_shared_library: bool
+) -> bool
+    reaches none
+{
+    is_uefi || has_physical_entry || has_private_entry_ram || has_access_view_establishments || is_shared_library
+}
+
+public machine classify_selected_pipeline_failure(
+    has_unimplemented_optimization: bool,
+    selection_count: u64
+) -> u64
+    reaches none
+{
+    match has_unimplemented_optimization {
+        true -> PIPELINE_FAIL_UNIMPLEMENTED_OPT,
+        false ->
+            match selection_count == 0u64 {
+                true -> PIPELINE_FAIL_IDENTITY_PIPELINE,
+                false -> PIPELINE_FAIL_SELECTED_OPT
+            }
+    }
+}
+
+public machine should_parallelize_private_bodies(
+    worker_count: u64,
+    private_body_count: u64
+) -> bool
+    reaches none
+{
+    worker_count > 1u64 && private_body_count > 1u64
+}
+
+public machine validate_physical_root_adapter(
+    is_uefi: bool,
+    has_physical_entry: bool,
+    physical_adapter_id: u64,
+    emitted_root_id: u64
+) -> bool
+    reaches none
+{
+    match is_uefi && has_physical_entry {
+        false -> true,
+        true -> physical_adapter_id == emitted_root_id
+    }
+}

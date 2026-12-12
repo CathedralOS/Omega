@@ -1,0 +1,118 @@
+use image_and_callables.omg as image_mod;
+
+public trait NativeDriverImageAndCallablesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_private_body_demand_closure_and_sibling_order()
+    satisfies NativeDriverImageAndCallablesTests::run
+    crashes? Trap
+{
+    // Placements listed out of numeric order: occ[0] has placement 2, occ[1] has placement 0, occ[2] has placement 1
+    let occurrences: [|image_mod|::CallbackOccurrenceRow; 3] = [
+        |image_mod|::CallbackOccurrenceRow {
+            placement_index: 2u64,
+            terminal_operation_id: 10u64,
+            callback_function_id: 100u64
+        },
+        |image_mod|::CallbackOccurrenceRow {
+            placement_index: 0u64,
+            terminal_operation_id: 11u64,
+            callback_function_id: 101u64
+        },
+        |image_mod|::CallbackOccurrenceRow {
+            placement_index: 1u64,
+            terminal_operation_id: 12u64,
+            callback_function_id: 102u64
+        }
+    ];
+    mutable table: |image_mod|::PrivateBodyDemandTable;
+    require_true(|image_mod|::demand_init_roster(occurrences[0u64..3u64], @mutable table) == |image_mod|::DEMAND_OK);
+
+    // Enqueue placement 1 (occ 2) then placement 2 (occ 0), plus duplicate placement 1:
+    // newly added siblings must be sorted in producer occurrence order [0, 2]!
+    let refs: [|image_mod|::PrivateReferenceRow; 3] = [
+        |image_mod|::PrivateReferenceRow {
+            caller_psi_id: 77u64,
+            has_placement_index: true,
+            placement_index: 1u64,
+            callback_function_id: 102u64,
+            admitted_matches_occurrence: true
+        },
+        |image_mod|::PrivateReferenceRow {
+            caller_psi_id: 77u64,
+            has_placement_index: true,
+            placement_index: 2u64,
+            callback_function_id: 100u64,
+            admitted_matches_occurrence: true
+        },
+        |image_mod|::PrivateReferenceRow {
+            caller_psi_id: 77u64,
+            has_placement_index: true,
+            placement_index: 1u64,
+            callback_function_id: 102u64,
+            admitted_matches_occurrence: true
+        }
+    ];
+    require_true(|image_mod|::demand_enqueue_references(77u64, 77u64, 77u64, refs[0u64..3u64], @mutable table) == |image_mod|::DEMAND_OK);
+    require_true(table.pending_count == 2u64);
+    require_true(table.pending[0u64] == 0u64 && table.pending[1u64] == 2u64);
+
+    // PSI mismatch is refused
+    require_true(|image_mod|::demand_enqueue_references(77u64, 88u64, 77u64, refs[0u64..0u64], @mutable table) == |image_mod|::DEMAND_ERR_PSI_MISMATCH);
+
+    // Duplicate placement in roster is refused
+    let dup_occ: [|image_mod|::CallbackOccurrenceRow; 2] = [
+        |image_mod|::CallbackOccurrenceRow {
+            placement_index: 0u64,
+            terminal_operation_id: 10u64,
+            callback_function_id: 100u64
+        },
+        |image_mod|::CallbackOccurrenceRow {
+            placement_index: 0u64,
+            terminal_operation_id: 11u64,
+            callback_function_id: 101u64
+        }
+    ];
+    require_true(|image_mod|::demand_init_roster(dup_occ[0u64..2u64], @mutable table) == |image_mod|::DEMAND_ERR_DUPLICATE_PLACEMENT);
+}
+
+public machine test_stack_cost_cohort_guards_and_parallel_policy()
+    satisfies NativeDriverImageAndCallablesTests::run
+    crashes? Trap
+{
+    require_true(|image_mod|::bridge_entry_stack_cost(false, 64u32, 16u32) == 0u64);
+    require_true(|image_mod|::bridge_entry_stack_cost(true, 64u32, 16u32) == 80u64);
+
+    require_true(!|image_mod|::cohort_image_rejects_entry(false, false, false, false, false));
+    require_true(|image_mod|::cohort_image_rejects_entry(true, false, false, false, false));
+    require_true(|image_mod|::cohort_image_rejects_entry(false, false, false, false, true));
+
+    require_true(|image_mod|::classify_selected_pipeline_failure(true, 2u64) == |image_mod|::PIPELINE_FAIL_UNIMPLEMENTED_OPT);
+    require_true(|image_mod|::classify_selected_pipeline_failure(false, 0u64) == |image_mod|::PIPELINE_FAIL_IDENTITY_PIPELINE);
+    require_true(|image_mod|::classify_selected_pipeline_failure(false, 3u64) == |image_mod|::PIPELINE_FAIL_SELECTED_OPT);
+
+    require_true(!|image_mod|::should_parallelize_private_bodies(4u64, 1u64));
+    require_true(!|image_mod|::should_parallelize_private_bodies(1u64, 4u64));
+    require_true(|image_mod|::should_parallelize_private_bodies(4u64, 2u64));
+
+    require_true(|image_mod|::validate_physical_root_adapter(false, true, 5u64, 9u64));
+    require_true(|image_mod|::validate_physical_root_adapter(true, true, 5u64, 5u64));
+    require_true(!|image_mod|::validate_physical_root_adapter(true, true, 5u64, 9u64));
+}
