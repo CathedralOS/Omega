@@ -55,34 +55,36 @@ impl Decomposition {
             let selectors = trees
                 .statements
                 .outcome_proof_selectors(self.pattern.proof_selectors);
-            if fields.len() <= 8 {
-                for (index, field) in fields.iter().enumerate() {
-                    let name = field.binding.as_str(trees);
-                    let duplicate = fields[..index]
-                        .iter()
-                        .any(|earlier| earlier.binding.as_str(trees) == name)
-                        || selectors
+            if fields.len() > 1 || !selectors.is_empty() {
+                if fields.len() <= 8 {
+                    for (index, field) in fields.iter().enumerate() {
+                        let name = field.binding.as_str(trees);
+                        let duplicate = fields[..index]
                             .iter()
-                            .any(|selector| selector.binding.as_str(trees) == name);
-                    if duplicate {
-                        return Err(input.error_here(format!(
-                            "pattern binding `{name}` is introduced more than once in this arm"
-                        )));
+                            .any(|earlier| earlier.binding.as_str(trees) == name)
+                            || selectors
+                                .iter()
+                                .any(|selector| selector.binding.as_str(trees) == name);
+                        if duplicate {
+                            return Err(input.error_here(format!(
+                                "pattern binding `{name}` is introduced more than once in this arm"
+                            )));
+                        }
                     }
-                }
-            } else {
-                let mut names = FlatBindingSubjectSet::new();
-                for field in fields {
-                    let name = field.binding.as_str(trees);
-                    let duplicate = names.record(name, 0).is_some();
-                    if duplicate
-                        || selectors
-                            .iter()
-                            .any(|selector| selector.binding.as_str(trees) == name)
-                    {
-                        return Err(input.error_here(format!(
-                            "pattern binding `{name}` is introduced more than once in this arm"
-                        )));
+                } else {
+                    let mut names = FlatBindingSubjectSet::new();
+                    for field in fields {
+                        let name = field.binding.as_str(trees);
+                        let duplicate = names.record(name, 0).is_some();
+                        if duplicate
+                            || selectors
+                                .iter()
+                                .any(|selector| selector.binding.as_str(trees) == name)
+                        {
+                            return Err(input.error_here(format!(
+                                "pattern binding `{name}` is introduced more than once in this arm"
+                            )));
+                        }
                     }
                 }
             }
@@ -150,33 +152,45 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
     // parenthesis, as in `(a + b) > a -> grow()`. Only a parenthesized list
     // with a top-level comma is read as a tuple pattern, which is refused
     // below with its own message.
-    let (patterns, pattern_rest) =
-        if subject.is_empty() && !pattern_input.leading_paren_group_has_top_level_comma() {
-            let (pattern, rest) =
-                parse_component::<Option<ExpressionHandle>>(syntax_trees, pattern_input, true)?;
-            (vec![pattern], rest)
-        } else {
-            parse_components(syntax_trees, pattern_input, true)?
-        };
-    if subject.is_empty() && !pattern_rest.is_empty() {
-        return Err(pattern_rest.error_here("expected transition pattern"));
-    }
-
     if subject.is_empty() {
+        if !pattern_input.leading_paren_group_has_top_level_comma() {
+            let (guard, pattern_rest) =
+                parse_component::<Option<ExpressionHandle>>(syntax_trees, pattern_input, true)?;
+            if !pattern_rest.is_empty() {
+                return Err(pattern_rest.error_here("expected transition pattern"));
+            }
+            return Ok((ParsedRow::guard(guard), rest));
+        }
+        let (patterns, pattern_rest) = parse_components(syntax_trees, pattern_input, true)?;
+        if !pattern_rest.is_empty() {
+            return Err(pattern_rest.error_here("expected transition pattern"));
+        }
         if patterns.len() == 1 {
             let guard = patterns.into_iter().next().flatten();
-            return Ok((
-                ParsedRow {
-                    guard,
-                    patterns: Box::default(),
-                    bindings: Vec::new(),
-                },
-                rest,
-            ));
+            return Ok((ParsedRow::guard(guard), rest));
         }
         return Err(input.error_here("anonymous transition blocks do not support tuple patterns"));
     }
 
+    if subject.len() == 1 && !pattern_input.at_punctuation(PunctuationKind::LeftParen) {
+        let (pattern, pattern_rest) =
+            parse_component::<Option<ExpressionHandle>>(syntax_trees, pattern_input, true)?;
+        let guard = parse_row_guard(syntax_trees, pattern_rest, &[])?;
+        if pattern.is_none() {
+            return Ok((ParsedRow::guard(guard), rest));
+        }
+        return Ok((
+            ParsedRow {
+                guard,
+                patterns: Box::new([value_pattern(pattern)]),
+                bindings: Vec::new(),
+            },
+            rest,
+        ));
+    }
+
+    let (patterns, pattern_rest) =
+        parse_components::<Option<ExpressionHandle>>(syntax_trees, pattern_input, true)?;
     let guard = parse_row_guard(syntax_trees, pattern_rest, &[])?;
     if patterns.len() == 1 && patterns[0].is_none() {
         return Ok((ParsedRow::guard(guard), rest));
