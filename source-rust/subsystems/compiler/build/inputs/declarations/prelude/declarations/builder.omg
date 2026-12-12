@@ -89,6 +89,7 @@ public data ProofWorkPolicy [copy] {
 
 // Stored views in this plan share one explicit backing lifetime.
 public data BuildPlan<'storage> {
+    arguments: @'storage[@'storage[u8]];
     product: BuildProduct<'storage>;
     package_root: BuildPackageRoot;
     directories: BuildDirectories;

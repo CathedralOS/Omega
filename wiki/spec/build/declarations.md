@@ -20,7 +20,11 @@ From this intent, the compiler derives the native candidate and executable plan 
 
 ## Project role
 
-Every build file declares one free entry. The invoker owns the plan and passes it by mutable borrow:
+Each authored Build has a default free `build` entry and can declare
+[named profiles](command_line.md#build-profiles). The invoker selects one
+entry and passes the plan by mutable borrow. Its `arguments` field contains
+the ordered [Build arguments](command_line.md#build-arguments) for this
+activation, with type `@'storage [@'storage [u8]]`.
 
 ```omega
 machine build(plan: @mutable BuildPlan) {

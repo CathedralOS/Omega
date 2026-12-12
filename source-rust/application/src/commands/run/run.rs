@@ -54,6 +54,8 @@ pub(crate) fn run(mut arguments: RunArguments, output: DiagnosticOutput) -> ! {
             program_launch,
             guest_arguments: arguments.guest_arguments,
             build_snapshot: crate::arguments::build_snapshot(
+                arguments.profile_name,
+                arguments.build_arguments,
                 arguments.build_inputs,
                 arguments.build_directories,
             ),
@@ -179,6 +181,8 @@ fn run_cases(
             program_launch,
             guest_arguments: arguments.guest_arguments,
             build_snapshot: crate::arguments::build_snapshot(
+                arguments.profile_name,
+                arguments.build_arguments,
                 arguments.build_inputs,
                 arguments.build_directories,
             ),

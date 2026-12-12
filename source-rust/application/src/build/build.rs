@@ -74,6 +74,8 @@ pub struct ProjectBuildRequest {
     pub test_selection: Option<compiler::TestSelection>,
     pub programs: BuildProgramInvocation,
     pub network: BuildNetworkInvocation,
+    pub profile_name: Option<String>,
+    pub build_arguments: Vec<String>,
     pub build_inputs: Option<BuildSourceCaptureRequest>,
     pub build_directories: DirectoryMappings,
     pub optimization_rollback: OptimizationRollback,
@@ -95,6 +97,8 @@ impl ProjectBuildRequest {
             test_selection: None,
             programs: BuildProgramInvocation::default(),
             network: BuildNetworkInvocation::Offline,
+            profile_name: None,
+            build_arguments: Vec::new(),
             build_inputs: None,
             build_directories: DirectoryMappings::default(),
             optimization_rollback: OptimizationRollback::default(),
@@ -384,12 +388,27 @@ pub fn build_snapshot(
     capture: Option<BuildSourceCaptureRequest>,
     directories: DirectoryMappings,
 ) -> Option<BuildSnapshotRequest> {
+    build_snapshot_with_invocation(capture, directories, None, Vec::new())
+}
+
+pub fn build_snapshot_with_invocation(
+    capture: Option<BuildSourceCaptureRequest>,
+    directories: DirectoryMappings,
+    profile_name: Option<String>,
+    arguments: Vec<String>,
+) -> Option<BuildSnapshotRequest> {
     let snapshot = match capture {
         Some(selection) => BuildSnapshotRequest::scoped(Vec::new(), selection),
-        None if directories.is_empty() => return None,
+        None if directories.is_empty() && arguments.is_empty() && profile_name.is_none() => {
+            return None;
+        }
         None => BuildSnapshotRequest::for_activation(false),
     };
-    Some(snapshot.with_directories(directories))
+    Some(
+        snapshot
+            .with_directories(directories)
+            .with_invocation(profile_name, arguments),
+    )
 }
 
 /// Run a project build for a release caller.
@@ -569,9 +588,11 @@ fn execute_targets(
         .zip(&leases)
         .filter_map(|(profile, lease)| lease.is_ok().then_some(*profile))
         .collect();
-    let snapshot = build_snapshot(
+    let snapshot = build_snapshot_with_invocation(
         request.build_inputs.clone(),
         request.build_directories.clone(),
+        request.profile_name.clone(),
+        request.build_arguments.clone(),
     );
     let root = request.root_path.clone();
     let mut programs = request.programs.clone();

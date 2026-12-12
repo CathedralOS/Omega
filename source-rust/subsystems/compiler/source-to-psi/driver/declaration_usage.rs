@@ -234,6 +234,25 @@ impl DeclarationUsageAdvisories {
             let Some(span) = program.symbols.symbol_provenance_source_span(symbol) else {
                 continue;
             };
+            // Other selectable entries and the helpers they call are live for
+            // advisory purposes only. Never add them to the execution roots.
+            if purpose == DependencyScope::Build
+                && symbol_node.kind == SymbolKind::Machine
+                && program
+                    .build_invocation_entry
+                    .is_some_and(|entry| entry.source_id == span.source_id)
+                && program.machine_by_symbol(symbol).is_some_and(|machine| {
+                    machine.attached_data.is_none()
+                        && (machine.name.as_str() == "build"
+                            || machine
+                                .name
+                                .as_str()
+                                .starts_with(crate::BuildStageSource::PROFILE_PREFIX))
+                })
+            {
+                all_roots.push(symbol);
+                continue;
+            }
             let Some(file) = program.symbols.source_file(span) else {
                 continue;
             };

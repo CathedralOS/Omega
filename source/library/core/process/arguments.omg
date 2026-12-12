@@ -1,0 +1,188 @@
+// Named options over caller-supplied arguments. Pass only the tokens intended
+// for this parser. No process service, allocation or command-line splitting.
+public data OptionValue<'input> {
+    case Missing;
+    case Flag;
+    case Value(bytes: @'input[u8]);
+    case Duplicate;
+}
+
+public data BoolArgument {
+    case Missing;
+    case Parsed(value: bool);
+    case Invalid;
+    case Duplicate;
+}
+
+public data U64Argument {
+    case Missing;
+    case Parsed(value: u64);
+    case Invalid;
+    case Overflow;
+    case Duplicate;
+}
+
+machine same_bytes(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        true -> compare(left, right, left.length),
+        false -> false
+    }
+    machine compare(
+        left: @[u8],
+        right: @[u8],
+        remaining: u64
+    ) -> bool
+        requires remaining <= left.length && remaining <= right.length
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            true ->
+                match left[remaining - 1] == right[remaining - 1] {
+                    true -> compare(left, right, remaining - 1),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+machine option_prefix(
+    token: @[u8]
+) -> bool {
+    transition token.length >= 2 {
+        true -> (token[0] == 45 && token[1] == 45),
+        false -> false
+    }
+}
+
+// Match an entire key. An equals sign starts an inline value, including
+// an empty one. A following option never becomes a separate value.
+machine named(
+    token: @[u8],
+    name: @[u8]
+) -> bool {
+    transition option_prefix(token) && token.length >= 2 && name.length <= token.length - 2 {
+        true ->
+            match name.length + 2 == token.length || token[name.length + 2] == 61 {
+                true -> same_bytes(token[2..name.length + 2], name),
+                false -> false
+            },
+        false -> false
+    }
+}
+
+public machine lookup<'input>(
+    arguments: @[@'input[u8]],
+    name: @[u8]
+) -> OptionValue<'input> {
+    search(arguments, name, 0, arguments.length)
+    machine search(
+        arguments: @[@'input[u8]],
+        name: @[u8],
+        index: u64,
+        found: u64
+    ) -> OptionValue<'input>
+        requires index <= arguments.length
+        terminates by arguments.length - index
+    {
+        transition index < arguments.length {
+            true ->
+                match named(arguments[index], name) {
+                    true ->
+                        match found < arguments.length {
+                            true -> OptionValue::Duplicate,
+                            false -> search(arguments, name, index + 1, index)
+                        },
+                    false -> search(arguments, name, index + 1, found)
+                },
+            false ->
+                match found < arguments.length {
+                    true -> value_at(arguments, name.length, found),
+                    false -> OptionValue::Missing
+                }
+        }
+    }
+    machine value_at(
+        arguments: @[@'input[u8]],
+        name_length: u64,
+        found: u64
+    ) -> OptionValue<'input>
+        requires found < arguments.length
+    {
+        let token: @'input[u8] = arguments[found];
+        transition token.length >= 3 && name_length <= token.length - 3 {
+            true -> OptionValue::Value { bytes: token[name_length + 3..] },
+            false ->
+                match found + 1 < arguments.length {
+                    true ->
+                        match option_prefix(arguments[found + 1]) {
+                            true -> OptionValue::Flag,
+                            false -> OptionValue::Value { bytes: arguments[found + 1] }
+                        },
+                    false -> OptionValue::Flag
+                }
+        }
+    }
+}
+
+public machine parse_bool(
+    arguments: @[@[u8]],
+    name: @[u8]
+) -> BoolArgument {
+    transition lookup(arguments, name) {
+        OptionValue::Missing -> BoolArgument::Missing,
+        OptionValue::Duplicate -> BoolArgument::Duplicate,
+        OptionValue::Flag -> BoolArgument::Parsed { value: true },
+        OptionValue::Value { bytes } ->
+            match same_bytes(bytes, "true") {
+                true -> BoolArgument::Parsed { value: true },
+                false ->
+                    match same_bytes(bytes, "false") {
+                        true -> BoolArgument::Parsed { value: false },
+                        false -> BoolArgument::Invalid
+                    }
+            }
+    }
+}
+
+public machine parse_u64(
+    arguments: @[@[u8]],
+    name: @[u8]
+) -> U64Argument {
+    transition lookup(arguments, name) {
+        OptionValue::Missing -> U64Argument::Missing,
+        OptionValue::Duplicate -> U64Argument::Duplicate,
+        OptionValue::Flag -> U64Argument::Invalid,
+        OptionValue::Value { bytes } ->
+            match bytes.length > 0 {
+                true -> decimal(bytes, 0, 0),
+                false -> U64Argument::Invalid
+            }
+    }
+    machine decimal(
+        bytes: @[u8],
+        index: u64,
+        value: u64
+    ) -> U64Argument
+        requires index <= bytes.length
+        terminates by bytes.length - index
+    {
+        transition index < bytes.length {
+            true -> {
+                let digit: u64 = bytes[index] as u64;
+                transition digit >= 48 && digit <= 57 {
+                    true ->
+                        match value > 1844674407370955161u64 || (value == 1844674407370955161u64 && digit > 53) {
+                            true -> U64Argument::Overflow,
+                            false -> decimal(bytes, index + 1, value *% 10u64 +% (digit - 48))
+                        },
+                    false -> U64Argument::Invalid
+                }
+            },
+            false -> U64Argument::Parsed { value: value }
+        }
+    }
+}

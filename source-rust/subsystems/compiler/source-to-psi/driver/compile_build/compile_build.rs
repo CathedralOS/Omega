@@ -187,6 +187,9 @@ impl ProductDeclarationSource {
 }
 
 impl BuildStageSource {
+    /// Only free machines in the initial entry file declare profiles.
+    pub const PROFILE_PREFIX: &'static str = "build_profile_";
+
     pub fn prepare(
         self,
         preparation: &SourcePreparation,

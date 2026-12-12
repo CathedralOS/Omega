@@ -395,6 +395,19 @@ impl<'a> DescriptorAnalysis<'a> {
                         query.steps.extend_from_slice(steps);
                         if let Some(exact) = query.exact_location() {
                             exact
+                        } else if !spatial
+                            && let Some(origins) =
+                                self.dataflow.read_contents(machine, before, &query)
+                            && let [Origin::IncomingContents(original, projection)] =
+                                origins.as_slice()
+                            && original == &query
+                            && *projection == crate::borrowed_storage::Projection::new(&[])
+                        {
+                            // This debt still names exactly the caller's original
+                            // contents. Retain its carrier through the result.
+                            // Marking the entire step as escaping would also keep
+                            // unrelated, temporary arguments alive after the call.
+                            query.observation()
                         } else if let Some(targets) =
                             self.dataflow.contents_targets(machine, before, &query)
                             && !targets.is_empty()

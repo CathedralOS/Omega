@@ -24,6 +24,7 @@ pub mod assembly;
 pub(crate) mod canonical_fs;
 pub(crate) mod diagnostic_locations;
 mod entry;
+pub(crate) use entry::matches_build_entry;
 #[path = "source/source_consumption/source_consumption.rs"]
 pub(crate) mod source_consumption;
 #[path = "source/source_imports/source_imports.rs"]

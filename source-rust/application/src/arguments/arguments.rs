@@ -46,6 +46,8 @@ mod build_grants;
 pub(crate) mod compile;
 pub(crate) mod inspect;
 pub(crate) mod packages;
+#[cfg(test)]
+mod profile_tests;
 pub(crate) mod run;
 pub(crate) mod source;
 mod test_selection;
@@ -73,6 +75,7 @@ pub(crate) struct RewriteSourceArguments {
 }
 
 pub(crate) enum Invocation {
+    ListProfiles(std::path::PathBuf),
     Compile(CompileArguments),
     Run(RunArguments),
     ParseSource(std::path::PathBuf),
@@ -135,6 +138,31 @@ impl Arguments {
         None
     }
 
+    // Once inside a forwarded section even global flags are literal data.
+    fn take_section(
+        &mut self,
+        recipient: &str,
+        separator: &str,
+        stop_at_guest: bool,
+    ) -> Result<Vec<String>, String> {
+        let mut result = Vec::new();
+        while let Some(raw) = self.next_value() {
+            if stop_at_guest && raw == "--" {
+                self.remaining.push_front(raw);
+                break;
+            }
+            let index = result.len();
+            let invalid =
+                |reason| format!("{recipient} argument {index} after `{separator}` {reason}");
+            let text = raw.into_string().map_err(|_| invalid("must be UTF-8"))?;
+            if text.contains('\0') {
+                return Err(invalid("cannot contain NUL"));
+            }
+            result.push(text);
+        }
+        Ok(result)
+    }
+
     fn next_value(&mut self) -> Option<OsString> {
         self.remaining.pop_front()
     }
@@ -159,9 +187,17 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         Some("packages") => parse_packages_subsystem(arguments),
         Some("psi") => parse_psi_subsystem(arguments),
         Some("source") => return source::parse(arguments),
+        Some("build") if arguments.remaining.front().is_some_and(|flag| flag == "--list-profiles") => {
+            arguments.next_value();
+            let path = take_value(arguments, "--list-profiles")?;
+            if arguments.next_argument().is_some() {
+                return Err("usage: omega build --list-profiles <root.omg>".to_owned().into());
+            }
+            Ok(Invocation::ListProfiles(path.into()))
+        }
         Some("build") => finish_subcommand(
-            compile::parse_arguments(arguments).and_then(|mut request| {
-                if let Some(arguments) = request.as_mut() {
+            compile::parse_source(arguments, true).and_then(|request| {
+                if let Some(arguments) = request.as_ref() {
                     if arguments.check_only {
                         return Err(
                             "use omega --check to check source without building an artifact".into(),
@@ -176,7 +212,6 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                             "omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>".into(),
                         );
                     }
-                    arguments.staged_build = true;
                 }
                 Ok(request)
             }),
@@ -455,11 +490,21 @@ fn parse_directory(
         .map_err(|error| format!("{flag} {}::{guest}: {error}", host.display()))
 }
 
+fn take_profile(arguments: &mut Arguments, profile: &mut Option<String>) -> Result<(), String> {
+    if profile.is_some() {
+        return Err("duplicate --profile".to_owned());
+    }
+    *profile = Some(take_text(arguments, "--profile")?);
+    Ok(())
+}
+
 pub(crate) fn build_snapshot(
+    profile: Option<String>,
+    arguments: Vec<String>,
     capture: Option<package_compilation::BuildSourceCaptureRequest>,
     directories: platform_custody::directory_mappings::DirectoryMappings,
 ) -> Option<package_compilation::BuildSnapshotRequest> {
-    omega::build::build_snapshot(capture, directories)
+    omega::build::build_snapshot_with_invocation(capture, directories, profile, arguments)
 }
 
 fn parse_build_input(

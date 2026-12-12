@@ -136,6 +136,53 @@ pub(crate) fn provider_lifetime_debts(
     provider_lifetime_debts_indexed(&type_index, parameters, dependencies)
 }
 
+/// A borrowed slice has no fixed list of slots to enumerate. Keep the
+/// complete typed contents path so the caller must retain every possible
+/// element, including loans inside nested slices. Fixed arrays still use
+/// the exact slot inventory below.
+fn slice_lifetime_origin(
+    types: &StructuralTypeIndex<'_>,
+    formal: &StructuralParameterDeclaration,
+    position: usize,
+    path: &[StructuralPathSegment],
+) -> Option<DescriptorStoredOrigin> {
+    use crate::descriptor_lifetimes::DescriptorContentsStep;
+
+    let mut root = formal.structural_type;
+    let mut remaining = path;
+    let mut steps = Vec::new();
+    while let Some(index) = remaining
+        .iter()
+        .position(|segment| *segment == StructuralPathSegment::AllElements)
+    {
+        let prefix = &remaining[..index];
+        let carrier = crate::runtime_structural_path_tip(types, root, prefix)?;
+        let StructuralTypeShape::ElementView { element, .. } = carrier.shape else {
+            return None;
+        };
+        let location = types.descriptor_location(formal.place, root, prefix, None)?;
+        steps.extend(
+            location
+                .path
+                .into_iter()
+                .map(DescriptorContentsStep::Address),
+        );
+        steps.push(DescriptorContentsStep::any_element(element));
+        root = element;
+        remaining = &remaining[index + 1..];
+    }
+    if steps.is_empty() {
+        return None;
+    }
+    let leaf = types.descriptor_location(formal.place, root, remaining, None)?;
+    steps.extend(leaf.path.into_iter().map(DescriptorContentsStep::Address));
+    Some(DescriptorStoredOrigin::IncomingContents {
+        position,
+        steps,
+        projection: crate::borrowed_storage::Projection::new(&[]),
+    })
+}
+
 fn provider_lifetime_debts_indexed(
     type_index: &StructuralTypeIndex<'_>,
     parameters: &[StructuralParameterDeclaration],
@@ -169,6 +216,13 @@ fn provider_lifetime_debts_indexed(
                     .get(position)
                     .filter(|formal| formal.position == *argument_index)
                     .ok_or("provider lifetime input names no structural formal")?;
+                if let Some(origin) = slice_lifetime_origin(type_index, formal, position, path) {
+                    debts.push(DescriptorLifetimeDebt {
+                        origin,
+                        access: *access,
+                    });
+                    continue;
+                }
                 for slot in boundary_lifetime_slots_indexed(type_index, formal, path)? {
                     debts.push(DescriptorLifetimeDebt {
                         origin: DescriptorStoredOrigin::IncomingSlot {

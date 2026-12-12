@@ -34,6 +34,52 @@ alias (override with `--as`). In `use {geometry}/math/vector.omg as geometry_vec
 ([Chapter 15](chapter_15_modules_imports_visibility.md#build-helpers),
 [build declarations](../spec/build/declarations.md)).
 
+## Choosing a build profile and passing arguments
+
+Keep the supported configurations in the initial Build file. For example,
+a project can reuse its default configuration in a shipping build and turn
+on one more optimization.
+
+```omega
+machine build_profile_shipping(builder: @mutable BuildPlan) {
+    build(builder);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+}
+```
+
+```text
+omega build --list-profiles build.omg
+omega build --profile shipping build.omg -- --version 1.2.3
+omega run --profile shipping build.omg --build-args --version 1.2.3 -- --fullscreen
+```
+
+The first command lists `default` and `shipping` without executing the file.
+The next two choose the same profile. Both give the Build two byte slices,
+`--version` and `1.2.3`. Only the program sees `--fullscreen`. Without
+`--profile`, Omega calls `build` as usual. A profile can call other profiles
+or helpers directly. A call shares the plan. A successor or dependency
+gets its own plan with an empty argument list.
+
+Use the slices directly, or import the same parser in a Build or a program.
+
+```omega
+use {omega}/language/core/process/arguments.omg as options;
+
+machine version(builder: @BuildPlan) {
+    transition |options|::lookup(builder.arguments, "version") {
+        |options|::OptionValue::Value { bytes } -> record_version(bytes),
+        |options|::OptionValue::Missing -> use_default_version(),
+        _ -> report_bad_version()
+    }
+}
+```
+
+Here the three handlers are project code. The library also provides
+`parse_bool` and `parse_u64`. Each query distinguishes a missing option
+from a duplicate or invalid one. A numeric query can report overflow.
+The CLI leaves that policy to the project. See the
+[full command rules](../spec/build/command_line.md#build-arguments).
+
 ## Using the same console in a Build and an application
 
 A staged Build can prepare a second interpreted Build before producing the

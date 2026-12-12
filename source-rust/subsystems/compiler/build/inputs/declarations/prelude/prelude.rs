@@ -60,30 +60,6 @@ pub fn build_prelude() -> BuildPrelude {
     }
 }
 
-#[cfg(test)]
-mod shared_tests {
-    use super::*;
-
-    #[test]
-    fn shared_build_prelude_reuses_arc_buffers_and_matches_owned_copy() {
-        let first = shared_build_prelude();
-        let second = shared_build_prelude();
-        assert!(Arc::ptr_eq(&first.declarations, &second.declarations));
-        assert_eq!(first.modules.len(), second.modules.len());
-        for ((ln, ls), (rn, rs)) in first.modules.iter().zip(&second.modules) {
-            assert_eq!(ln, rn);
-            assert!(Arc::ptr_eq(ls, rs));
-        }
-        let owned = build_prelude();
-        assert_eq!(owned.declarations.as_str(), first.declarations.as_ref());
-        assert_eq!(owned.modules.len(), first.modules.len());
-        for ((on, os), (sn, ss)) in owned.modules.iter().zip(&first.modules) {
-            assert_eq!(on, sn);
-            assert_eq!(os.as_str(), ss.as_ref());
-        }
-    }
-}
-
 const MODULES: &[(&str, &str)] = &[
     (
         crate::build_declarations::BUILD_MODULE_NAME,
@@ -111,3 +87,27 @@ const MODULES: &[(&str, &str)] = &[
         include_str!("modules/build_declarations.omg"),
     ),
 ];
+
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+
+    #[test]
+    fn shared_build_prelude_reuses_arc_buffers_and_matches_owned_copy() {
+        let first = shared_build_prelude();
+        let second = shared_build_prelude();
+        assert!(Arc::ptr_eq(&first.declarations, &second.declarations));
+        assert_eq!(first.modules.len(), second.modules.len());
+        for ((ln, ls), (rn, rs)) in first.modules.iter().zip(&second.modules) {
+            assert_eq!(ln, rn);
+            assert!(Arc::ptr_eq(ls, rs));
+        }
+        let owned = build_prelude();
+        assert_eq!(owned.declarations.as_str(), first.declarations.as_ref());
+        assert_eq!(owned.modules.len(), first.modules.len());
+        for ((on, os), (sn, ss)) in owned.modules.iter().zip(&first.modules) {
+            assert_eq!(on, sn);
+            assert_eq!(os.as_str(), ss.as_ref());
+        }
+    }
+}

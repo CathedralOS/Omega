@@ -500,8 +500,15 @@ pub fn prepare_build_evaluation(
                 ))
             })
             .transpose()?;
-        let execution =
-            PreparedBuildExecution::prepare(admitted, execution_purpose, original_sources)?;
+        let arguments = snapshot
+            .map(|request| request.arguments())
+            .unwrap_or_default();
+        let execution = PreparedBuildExecution::prepare(
+            admitted,
+            execution_purpose,
+            original_sources,
+            arguments,
+        )?;
         Ok(PreparedBuildEvaluation {
             execution,
             restricted_build_requests,

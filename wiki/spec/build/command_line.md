@@ -11,10 +11,11 @@ omega [--verify] [--validator <ExactName>]... [--every-validator] <root.omg>
 omega --emit-psi <file.psi> [--max-psi-output-bytes <bytes>] <root.omg>
 omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] <program.psi>
 omega --check [--floor-only] [--verify] [--validator <ExactName>]... [--every-validator] [<root.omg>]
-omega build [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <milliseconds>]]... <root.omg>
+omega build --list-profiles <root.omg>
+omega build [--profile <name>] [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <milliseconds>]]... <root.omg>
 omega build [--tests | --compare-tests] [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg>
 omega run --tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg>
-omega run [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <root.omg> [-- <guest-argument>...]
+omega run [--profile <name>] [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <root.omg> [-- <guest-argument>...]
 omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-argument>...]
 omega source parse [--] <file>
 omega source format [--check] [--] <path>...
@@ -28,7 +29,7 @@ omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <roo
 omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]
 ```
 
-These forms show command routing rather than an exhaustive list of options. `omega build` and `omega run` share [initial entry selection](#build-first-entry-selection). `--allow Network` lets the root Build use an admitted live network provider; without it, the root stays offline. For the fixed UDP provider, `--network-peer <ip:port>` sets the numeric destination and `--network-max-datagram <bytes>` caps each datagram. Each dependency Build needs explicit [delegation at registration](scoped_execution.md#live-networking-in-a-build). `--allow ProgramLaunch` lets the root Build invoke the [specific program bindings](program_launch.md#grant-and-delegation) supplied by the caller. `omega build --compare-tests` runs [native/Psi comparison of registered tests](testing.md#comparing-native-and-psi-tests).
+These forms show command routing rather than an exhaustive list of options. See [Build profiles](#build-profiles) and [argument forwarding](#build-arguments) for project-defined input. `omega build` and `omega run` share [initial entry selection](#build-first-entry-selection). `--allow Network` lets the root Build use an admitted live network provider; without it, the root stays offline. For the fixed UDP provider, `--network-peer <ip:port>` sets the numeric destination and `--network-max-datagram <bytes>` caps each datagram. Each dependency Build needs explicit [delegation at registration](scoped_execution.md#live-networking-in-a-build). `--allow ProgramLaunch` lets the root Build invoke the [specific program bindings](program_launch.md#grant-and-delegation) supplied by the caller. `omega build --compare-tests` runs [native/Psi comparison of registered tests](testing.md#comparing-native-and-psi-tests).
 
 `--emit-psi` writes the compiled Psi artifact within the destination's capacity. Pass `--max-psi-output-bytes` to set an inclusive output byte limit, and pass `--max-psi-input-bytes` on the receiving host to set an inclusive input byte limit when it [loads the artifact](embedding.md#loading-and-preparation). Both flags take a nonnegative decimal byte count; omitting a flag leaves that limit uncapped.
 
@@ -55,6 +56,93 @@ With no explicit root, `omega --check` searches the current directory and its an
 Locator audit inspects a package source rather than editable program text. `--kind` selects locator inspection and is required with a locator; `--rev` applies only to locator mode. The CLI rejects combinations that mix locator flags with project-audit-only flags. Without a locator, audit inspects the named project or defaults to the current directory. Inspection never accepts package changes.
 
 Each operation has exactly one public spelling, with no compatibility aliases.
+
+## Build profiles
+
+A project can expose a finite set of named ways to build. Each profile is
+an ordinary free machine in the initial Build file. The existing `build`
+machine is `default`. A machine named `build_profile_shipping` declares
+the profile `shipping`. Use ordinary calls to share settings between them.
+
+```omega
+machine build(builder: @mutable BuildPlan) {
+    configure_application(builder)
+}
+
+machine build_profile_shipping(builder: @mutable BuildPlan) {
+    build(builder);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+}
+```
+
+```text
+omega build --list-profiles build.omg
+omega build --profile shipping build.omg
+omega run --profile shipping build.omg --build-args --version 1.2.3 -- --fullscreen
+```
+
+- `--list-profiles` takes just the initial source path. It parses that file
+  and prints one name per line, default first and then declaration order.
+  It does not evaluate a Build, resolve dependencies or certify that the
+  machines type-check.
+- On a source build or run, `--profile <name>` selects exactly one entry
+  before evaluation. Match the full suffix exactly, including case. Reject
+  empty, unknown, repeated or ambiguous selections. Saved Psi has no Build
+  to select. Program arguments after `--` remain literal.
+- Named entries require a free `build` in that file. A file using the
+  implicit Build offers just `default`. An empty suffix and
+  `build_profile_default` are invalid in an authored Build. Imported,
+  attached and nested machines never introduce profiles.
+- The selected machine has the same signature, checking, grants and
+  publication obligations as `build`. Selection changes the initial
+  declaration identity. It uses the same plan parameter and grants. Omitting
+  `--profile` selects `default`. There are no built-in optimization presets.
+- A profile can call another like any other machine. Only explicit calls
+  compose settings, in program order. A profile can choose an interpreted
+  successor entry. That stage follows the ordinary handoff, and dependency
+  Builds select their own defaults. Profile names never propagate by
+  ambient lookup. Target selection remains independent.
+
+## Build arguments
+
+```text
+omega build [options] [--profile <name>] <root.omg> [--build-args <argument>...]
+omega build [options] [--profile <name>] <root.omg> [-- <argument>...]
+omega run [options] [--profile <name>] <root.omg> [--build-args <argument>...] [-- <guest-argument>...]
+```
+
+After the source path, `--build-args` ends compiler option processing. On
+`omega build` the remaining tokens belong to Build. A single `--` can start
+the same section. On `omega run` the first `--` starts the interpreted
+program's arguments, even when the Build section is absent. Saved Psi has
+no Build activation and rejects a Build section.
+
+```text
+omega run build.omg --build-args --renderer vulkan -- --fullscreen
+```
+
+Here the root Build receives two arguments, `--renderer` and `vulkan`.
+Only the program receives `--fullscreen`. Each Build argument is one
+NUL-free UTF-8 byte slice. Preserve order, duplicates, spaces, empty strings
+and option-looking tokens verbatim. There is no program name in this list.
+An absent or empty section supplies an empty list.
+
+The root Build receives `builder.arguments` as an immutable slice of
+immutable byte slices backed for the activation. These inputs participate
+in Build evaluation identity, including argument boundaries. They grant no
+authority. No Build option grants a service, selects a target or forwards
+itself to the program. Dependency Builds and successor entries start with an empty list.
+The caller may pass slices to ordinary helpers. The list itself is absent
+from the published plan.
+
+The optional shared [argument library](../../../source/library/core/process/arguments.omg)
+accepts the same slice shape from any caller. Named queries take the name
+without dashes and recognize exact, case-sensitive `--name value` and
+`--name=value` options. A bare boolean flag means true. Explicit boolean
+values are `true` or `false`. Unsigned numbers use nonempty decimal digits.
+Queries distinguish absence, duplicate names and invalid values, and report
+numeric overflow separately. No automatic coercion, fallback or trap
+occurs. Authored code chooses its own defaults and handles failures.
 
 ## Local Build inputs
 
@@ -121,7 +209,7 @@ from the forwarded list. See [hosted argument boundaries and encoding](program_l
 
 `omega build <file>` and `omega run <file>` start from the file the caller names using the same first-stage rule in the core package. `omega build` checks the product and publishes its declared outputs. `omega run` lowers the selected Product to Psi and [interprets its entry](embedding.md#standalone-interpretation). Only an executable Product requires a program entry. Registered test groups are opt-in with `--tests` or, for native/Psi comparison, `--compare-tests`. These modes accept the same [exact group and tag selectors](testing.md#selecting-registered-groups).
 
-1. Look for a free `machine build` in the named file. If one exists, bind it as the [build entry](declarations.md#project-role) (even if the file also declares `machine main`) and run it after stage checks. An invalid or ambiguous build entry fails the command.
+1. For a [named profile](#build-profiles), select its declared Build entry. Otherwise look for a free `machine build` in the named file. If one exists, bind it as the [build entry](declarations.md#project-role) (even if the file also declares `machine main`) and run it after stage checks. An invalid or ambiguous build entry fails the command.
 2. Otherwise, use core's default Build configuration and bind `machine main` in that file as the product entry, checked under the [target entry contract](entry_roots.md). A missing or invalid `main` fails the command.
 
 Neighboring files do not affect selection, though after a failure the CLI may suggest naming a neighboring `build.omg`. Any build filename follows the same rules.
