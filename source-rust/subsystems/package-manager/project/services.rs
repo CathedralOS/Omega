@@ -69,15 +69,13 @@ impl SourceServices<'_, '_, '_> {
         ordinal: usize,
     ) -> Result<usize, CompileFailure> {
         let key = (purpose, ordinal);
-        let request_insertion_index = match self
-            .requests
-            .binary_search_by_key(&key, |(entry, _)| *entry)
-        {
-            Ok(prepared_request_index) => {
-                return Ok(self.requests[prepared_request_index].1.settled);
-            }
-            Err(insertion_index) => insertion_index,
-        };
+        let request_insertion_index =
+            match super::search_sorted_by(self.requests, |(entry, _)| entry.cmp(&key)) {
+                Ok(prepared_request_index) => {
+                    return Ok(self.requests[prepared_request_index].1.settled);
+                }
+                Err(insertion_index) => insertion_index,
+            };
         let (backing, alias) = issued
             .iter()
             .filter_map(|issued| match issued.request() {
@@ -799,10 +797,11 @@ impl DependencyProducts {
         deployment: target::TargetProfile,
     ) -> Option<&CompletedDependency> {
         let key = (package, purpose, deployment.target_name());
-        self.completed_index
-            .binary_search_by(|(existing_key, _)| existing_key.cmp(&key))
-            .ok()
-            .map(|entry_index| &self.completed[self.completed_index[entry_index].1])
+        super::search_sorted_by(&self.completed_index, |(existing_key, _)| {
+            existing_key.cmp(&key)
+        })
+        .ok()
+        .map(|entry_index| &self.completed[self.completed_index[entry_index].1])
     }
 
     fn record_completed(
@@ -825,10 +824,9 @@ impl DependencyProducts {
         {
             self.completed_index.push((key, completed_dependency_index));
         } else {
-            match self
-                .completed_index
-                .binary_search_by(|(existing_key, _)| existing_key.cmp(&key))
-            {
+            match super::search_sorted_by(&self.completed_index, |(existing_key, _)| {
+                existing_key.cmp(&key)
+            }) {
                 Ok(existing_index) => {
                     self.completed_index[existing_index].1 = completed_dependency_index;
                 }
@@ -930,8 +928,9 @@ impl HandoffSources<'_> {
             let occurrences = root.inputs().required_dependency_source_instances();
             !occurrences.is_empty()
                 && self.settled.iter().any(|source| {
-                    occurrences
-                        .binary_search(&(source.declaration.identity(), DependencyPurpose::Product))
+                    let target_occurrence =
+                        (source.declaration.identity(), DependencyPurpose::Product);
+                    super::search_sorted_by(&occurrences, |entry| entry.cmp(&target_occurrence))
                         .is_ok()
                         && requests_independent(&source.build)
                 })
@@ -1189,7 +1188,7 @@ fn validate_unique_supplied_aliases<T>(
     for (item_index, item) in items.iter().enumerate() {
         let alias = alias_of(item);
         if let Some(seen) = &mut seen_aliases {
-            match seen.binary_search(&alias) {
+            match super::search_sorted_by(seen, |existing| existing.cmp(&alias)) {
                 Ok(_) => {
                     return Err(format!("duplicate supplied Build library alias `{alias}`").into());
                 }
@@ -1205,7 +1204,7 @@ fn validate_unique_supplied_aliases<T>(
                     // `items[..item_index]` is already strictly ascending.
                     let mut seen: Vec<&str> = Vec::with_capacity(items.len());
                     seen.extend(items[..item_index].iter().map(&alias_of));
-                    match seen.binary_search(&alias) {
+                    match super::search_sorted_by(&seen, |existing| existing.cmp(&alias)) {
                         Ok(_) => {
                             return Err(format!(
                                 "duplicate supplied Build library alias `{alias}`"

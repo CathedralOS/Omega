@@ -240,6 +240,45 @@ machine u64_bsearch(
     }
 }
 
+machine u64_lookup_sorted(
+    sorted: @[u64],
+    len: u64,
+    target: u64
+) -> LookupResult
+    requires len <= sorted.length
+{
+    match len == 0 {
+        true -> LookupResult { found: false, index: 0 },
+        false -> {
+            let first: u64 = sorted[0];
+            match first == target {
+                true -> LookupResult { found: true, index: 0 },
+                false ->
+                    match first > target {
+                        true -> LookupResult { found: false, index: 0 },
+                        false -> {
+                            let last_index: u64 = len - 1;
+                            match last_index == 0 {
+                                true -> LookupResult { found: false, index: 0 },
+                                false -> {
+                                    let last: u64 = sorted[last_index];
+                                    match last == target {
+                                        true -> LookupResult { found: true, index: last_index },
+                                        false ->
+                                            match last < target || last_index <= 1 {
+                                                true -> LookupResult { found: false, index: 0 },
+                                                false -> u64_bsearch(sorted, len, target, 1, last_index - 1)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine canonicalize_targets_loop(
     profiles: @[u64],
     idx: u64,
@@ -253,7 +292,7 @@ machine canonicalize_targets_loop(
     transition idx < profiles.length {
         true -> {
             let p: u64 = profiles[idx];
-            let lk: LookupResult = u64_bsearch(out, out_len, p, 0, out_len);
+            let lk: LookupResult = u64_lookup_sorted(out, out_len, p);
             match lk.found {
                 true -> canonicalize_targets_loop(profiles, idx + 1, out, out_len),
                 false -> {
@@ -540,5 +579,34 @@ public machine find_lock_target(
     targets: @[LockTargetSummary],
     target_id: u64
 ) -> LookupResult {
-    find_lock_target_bsearch(targets, target_id, 0, targets.length)
+    match targets.length == 0 {
+        true -> LookupResult { found: false, index: 0 },
+        false -> {
+            let first: u64 = targets[0].target_id;
+            match first == target_id {
+                true -> LookupResult { found: true, index: 0 },
+                false ->
+                    match first > target_id {
+                        true -> LookupResult { found: false, index: 0 },
+                        false -> {
+                            let last_index: u64 = targets.length - 1;
+                            match last_index == 0 {
+                                true -> LookupResult { found: false, index: 0 },
+                                false -> {
+                                    let last: u64 = targets[last_index].target_id;
+                                    match last == target_id {
+                                        true -> LookupResult { found: true, index: last_index },
+                                        false ->
+                                            match last < target_id || last_index <= 1 {
+                                                true -> LookupResult { found: false, index: 0 },
+                                                false -> find_lock_target_bsearch(targets, target_id, 1, last_index - 1)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }

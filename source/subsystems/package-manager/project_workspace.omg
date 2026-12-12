@@ -117,6 +117,43 @@ machine find_prepared_request_loop(
     }
 }
 
+machine find_prepared_request_sorted(
+    prepared: @[PreparedRequestRow],
+    purpose: u8,
+    ordinal: u64
+) -> u64 {
+    match prepared.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first: PreparedRequestRow = prepared[0u64];
+            match first.purpose == purpose && first.ordinal == ordinal {
+                true -> 0u64,
+                false ->
+                    match prepared_key_less(purpose, ordinal, first.purpose, first.ordinal) {
+                        true -> prepared.length,
+                        false -> {
+                            let last_index: u64 = prepared.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> prepared.length,
+                                false -> {
+                                    let last: PreparedRequestRow = prepared[last_index];
+                                    match last.purpose == purpose && last.ordinal == ordinal {
+                                        true -> last_index,
+                                        false ->
+                                            match prepared_key_less(last.purpose, last.ordinal, purpose, ordinal) || last_index <= 1u64 {
+                                                true -> prepared.length,
+                                                false -> find_prepared_request_loop(prepared, purpose, ordinal, 1u64, last_index - 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine validate_successor_demands_loop(
     prepared: @[PreparedRequestRow],
     demands: @[DemandedSourceRow],
@@ -129,7 +166,7 @@ machine validate_successor_demands_loop(
         false -> PW_OK,
         true -> {
             let demand: DemandedSourceRow = demands[idx];
-            let pos: u64 = find_prepared_request_loop(prepared, demand.purpose, demand.request_ordinal, 0u64, prepared.length);
+            let pos: u64 = find_prepared_request_sorted(prepared, demand.purpose, demand.request_ordinal);
             match pos < prepared.length {
                 false -> PW_ERR_UNPREPARED_DEMAND,
                 true ->
@@ -193,6 +230,33 @@ machine lower_bound_issued_alias_loop(
     }
 }
 
+machine lower_bound_issued_alias_sorted(
+    items: @[IssuedAliasRow],
+    count: u64,
+    key: IssuedAliasRow
+) -> u64
+    requires count <= items.length
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false ->
+            match !issued_alias_less(items[0u64], key) {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    match issued_alias_less(items[last_index], key) {
+                        true -> count,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> lower_bound_issued_alias_loop(items, count, key, 1u64, last_index - 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine shift_right_issued_alias_loop(
     items: @mutable [IssuedAliasRow],
     insert_pos: u64,
@@ -230,7 +294,7 @@ machine validate_successor_aliases_loop(
             },
         true -> {
             let row: IssuedAliasRow = issued[idx];
-            let pos: u64 = lower_bound_issued_alias_loop(@seen[..], seen_count, row, 0u64, seen_count);
+            let pos: u64 = lower_bound_issued_alias_sorted(@seen[..], seen_count, row);
             let is_dup: bool = match pos < seen_count && pos < seen.length {
                 true -> seen[pos].purpose == row.purpose && seen[pos].alias_hash == row.alias_hash,
                 false -> false
@@ -297,6 +361,33 @@ machine lower_bound_u64_loop(
     }
 }
 
+machine lower_bound_u64_sorted(
+    items: @[u64],
+    count: u64,
+    key: u64
+) -> u64
+    requires count <= items.length
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false ->
+            match items[0u64] >= key {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    match items[last_index] < key {
+                        true -> count,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> lower_bound_u64_loop(items, count, key, 1u64, last_index - 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine shift_right_u64_loop(
     items: @mutable [u64],
     insert_pos: u64,
@@ -328,7 +419,7 @@ machine validate_workspace_roster_loop(
         false -> PW_OK,
         true -> {
             let m: WorkspaceMemberRow = members[idx];
-            let p_pos: u64 = lower_bound_u64_loop(@seen_paths[..], count, m.path_hash, 0u64, count);
+            let p_pos: u64 = lower_bound_u64_sorted(@seen_paths[..], count, m.path_hash);
             let dup_path: bool = match p_pos < count && p_pos < seen_paths.length {
                 true -> seen_paths[p_pos] == m.path_hash,
                 false -> false
@@ -336,7 +427,7 @@ machine validate_workspace_roster_loop(
             match dup_path {
                 true -> PW_ERR_DUPLICATE_MEMBER_PATH,
                 false -> {
-                    let n_pos: u64 = lower_bound_u64_loop(@seen_names[..], count, m.declared_name_hash, 0u64, count);
+                    let n_pos: u64 = lower_bound_u64_sorted(@seen_names[..], count, m.declared_name_hash);
                     let dup_name: bool = match n_pos < count && n_pos < seen_names.length {
                         true -> seen_names[n_pos] == m.declared_name_hash,
                         false -> false
@@ -399,6 +490,33 @@ machine lower_bound_bundled_loop(
     }
 }
 
+machine lower_bound_bundled_sorted(
+    rows: @[BundledCatalogRow],
+    count: u64,
+    name_hash: u64
+) -> u64
+    requires count <= rows.length
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false ->
+            match rows[0u64].name_hash >= name_hash {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    match rows[last_index].name_hash < name_hash {
+                        true -> count,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> lower_bound_bundled_loop(rows, count, name_hash, 1u64, last_index - 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine shift_right_bundled_loop(
     rows: @mutable [BundledCatalogRow],
     insert_pos: u64,
@@ -425,7 +543,7 @@ public machine insert_bundled_catalog_row(
 ) -> BundledInsertOutcome
     requires count <= catalog.length && count <= seen_paths.length
 {
-    let p_pos: u64 = lower_bound_u64_loop(@seen_paths[..], count, row.directory_hash, 0u64, count);
+    let p_pos: u64 = lower_bound_u64_sorted(@seen_paths[..], count, row.directory_hash);
     let dup_path: bool = match p_pos < count && p_pos < seen_paths.length {
         true -> seen_paths[p_pos] == row.directory_hash,
         false -> false
@@ -433,7 +551,7 @@ public machine insert_bundled_catalog_row(
     match dup_path {
         true -> BundledInsertOutcome { status: PW_ERR_DUPLICATE_BUNDLED_PATH, count: count },
         false -> {
-            let n_pos: u64 = lower_bound_bundled_loop(@catalog[..], count, row.name_hash, 0u64, count);
+            let n_pos: u64 = lower_bound_bundled_sorted(@catalog[..], count, row.name_hash);
             let dup_name: bool = match n_pos < count && n_pos < catalog.length {
                 true -> catalog[n_pos].name_hash == row.name_hash,
                 false -> false
@@ -464,7 +582,7 @@ public machine lookup_bundled_directory(
 ) -> u64
     requires count <= catalog.length
 {
-    let pos: u64 = lower_bound_bundled_loop(catalog, count, name_hash, 0u64, count);
+    let pos: u64 = lower_bound_bundled_sorted(catalog, count, name_hash);
     match pos < count && pos < catalog.length {
         true ->
             match catalog[pos].name_hash == name_hash {
@@ -504,6 +622,33 @@ machine lower_bound_alias_entry_loop(
     }
 }
 
+machine lower_bound_alias_entry_sorted(
+    entries: @[AliasEntryRow],
+    count: u64,
+    alias_hash: u64
+) -> u64
+    requires count <= entries.length
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false ->
+            match entries[0u64].alias_hash >= alias_hash {
+                true -> 0u64,
+                false -> {
+                    let last_index: u64 = count - 1u64;
+                    match entries[last_index].alias_hash < alias_hash {
+                        true -> count,
+                        false ->
+                            match last_index <= 1u64 {
+                                true -> 1u64,
+                                false -> lower_bound_alias_entry_loop(entries, count, alias_hash, 1u64, last_index - 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine shift_right_alias_entry_loop(
     entries: @mutable [AliasEntryRow],
     insert_pos: u64,
@@ -538,7 +683,7 @@ machine validate_occurrence_aliases_loop(
             },
         true -> {
             let alias: u64 = resolved_aliases[idx];
-            let pos: u64 = lower_bound_alias_entry_loop(@seen[..], count, alias, 0u64, count);
+            let pos: u64 = lower_bound_alias_entry_sorted(@seen[..], count, alias);
             let is_dup: bool = match pos < count && pos < seen.length {
                 true -> seen[pos].alias_hash == alias,
                 false -> false
@@ -597,7 +742,7 @@ machine validate_host_roles_loop(
         false -> PW_OK,
         true -> {
             let b: HostRoleBindingRow = bindings[idx];
-            let pkg_pos: u64 = lower_bound_u64_loop(allowed_packages, allowed_packages.length, b.package_identity, 0u64, allowed_packages.length);
+            let pkg_pos: u64 = lower_bound_u64_sorted(allowed_packages, allowed_packages.length, b.package_identity);
             let pkg_allowed: bool = match pkg_pos < allowed_packages.length {
                 true -> allowed_packages[pkg_pos] == b.package_identity,
                 false -> false
@@ -605,7 +750,7 @@ machine validate_host_roles_loop(
             match pkg_allowed {
                 false -> PW_ERR_ROLE_OUT_OF_SCOPE,
                 true -> {
-                    let r_pos: u64 = lower_bound_u64_loop(@seen_roles[..], role_count, b.role_id, 0u64, role_count);
+                    let r_pos: u64 = lower_bound_u64_sorted(@seen_roles[..], role_count, b.role_id);
                     let dup_role: bool = match r_pos < role_count && r_pos < seen_roles.length {
                         true -> seen_roles[r_pos] == b.role_id,
                         false -> false
