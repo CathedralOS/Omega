@@ -89,3 +89,48 @@ public machine test_truncation_empty_fast_path_and_candidate_selection()
     assert_true(|baw|::validate_candidate_selection(9u32, false, 0u32) == |baw|::OK);
     assert_true(|baw|::validate_candidate_selection(9u32, true, 14u32) == |baw|::OK);
 }
+
+public machine boundary_requirement_text_and_package()
+    satisfies BoundaryApplicationWireTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 64];
+    mutable digest: [u8; 32];
+    let overload: [u8; 2] = [195u8, 169u8];
+    let invalid: [u8; 2] = [195u8, 32u8];
+    assert_true(|baw|::encode_requirement(@mutable buffer[..], 0, 3, @invalid[..], false, @digest[..]).code == |baw|::ERR_INVALID_UTF8);
+    assert_true(|baw|::encode_requirement(@mutable buffer[..], 0, 3, @overload[..], true, @digest[..]).code == |baw|::ERR_ZERO_IDENTITY);
+    digest[31] = 1;
+    let written: |baw|::WireCursor = |baw|::encode_requirement(@mutable buffer[..], 0, 3, @overload[..], true, @digest[..]);
+    assert_true(written.code == |baw|::OK && written.offset == 43);
+    let decoded: |baw|::DecodeRequirementHeader = |baw|::decode_requirement(@buffer[..], 0);
+    assert_true(decoded.code == |baw|::OK && decoded.offset == written.offset && decoded.value.has_package_digest);
+    assert_true(|baw|::decode_requirement(@buffer[0..42], 0).code == |baw|::ERR_UNEXPECTED_END);
+    buffer[42] = 0;
+    assert_true(|baw|::decode_requirement(@buffer[..], 0).code == |baw|::ERR_ZERO_IDENTITY);
+    buffer[42] = 1;
+    buffer[9] = 32;
+    assert_true(|baw|::decode_requirement(@buffer[..], 0).code == |baw|::ERR_INVALID_UTF8);
+    assert_true(|baw|::decode_requirement(@buffer[0..9], 0).code == |baw|::ERR_UNEXPECTED_END);
+}
+
+public machine boundary_constant_text_fields()
+    satisfies BoundaryApplicationWireTests::run
+    crashes? Trap
+{
+    mutable buffer: [u8; 32];
+    mutable arguments: [|baw|::BoundaryArgRec; 1];
+    let invalid: [u8; 1] = [255u8];
+    assert_true(|baw|::encode_const_argument(@mutable buffer[..], 4, 0, 1, @invalid[..], "0").code == |baw|::ERR_INVALID_UTF8);
+    assert_true(|baw|::encode_const_argument(@mutable buffer[..], 4, 0, 1, "u8", @invalid[..]).code == |baw|::ERR_INVALID_UTF8);
+    assert_true(|baw|::write_u32_le(@mutable buffer[..], 0, 1).code == |baw|::OK);
+    let written: |baw|::WireCursor = |baw|::encode_const_argument(@mutable buffer[..], 4, 0, 1, "u8", "0");
+    assert_true(written.code == |baw|::OK && written.offset == 24);
+    assert_true(|baw|::decode_application_stream(@buffer[..], 0, @mutable arguments[..]).code == |baw|::OK);
+    // Count, tag, binder, carrier, and length precede the type. The value follows its own length.
+    buffer[17] = 255;
+    assert_true(|baw|::decode_application_stream(@buffer[..], 0, @mutable arguments[..]).code == |baw|::ERR_INVALID_UTF8);
+    buffer[17] = 117;
+    buffer[23] = 255;
+    assert_true(|baw|::decode_application_stream(@buffer[..], 0, @mutable arguments[..]).code == |baw|::ERR_INVALID_UTF8);
+}

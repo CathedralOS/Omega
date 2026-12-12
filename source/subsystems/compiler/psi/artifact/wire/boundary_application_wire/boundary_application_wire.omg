@@ -5,6 +5,8 @@
 // application argument lists, demand prefixes, and candidate header validation
 // with zero heap allocation.
 
+use {omega}/language/core/collections/byte_observation.omg as observation;
+
 public const OK: u32 = 0u32;
 public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
 public const ERR_UNEXPECTED_END: u32 = 2u32;
@@ -17,6 +19,7 @@ public const ERR_EMPTY_CONST_FIELD: u32 = 8u32;
 public const ERR_EMPTY_CANDIDATE_IDENTITY: u32 = 9u32;
 public const ERR_STRING_TOO_LONG: u32 = 10u32;
 public const ERR_COLLECTION_TOO_LONG: u32 = 11u32;
+public const ERR_INVALID_UTF8: u32 = 12u32;
 
 public const MAX_WIRE_STRING_BYTES: u64 = 1048576u64;
 public const MIN_ARGUMENT_WIRE_BYTES: u64 = 9u64;
@@ -214,9 +217,10 @@ public machine write_wire_string(
     offset: u64,
     bytes: @[u8]
 ) -> WireCursor {
-    match bytes.length > MAX_WIRE_STRING_BYTES {
-        true -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
-        false -> {
+    transition {
+        bytes.length > MAX_WIRE_STRING_BYTES -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
+        !|observation|::valid_utf8(bytes) -> WireCursor { code: ERR_INVALID_UTF8, offset: offset },
+        _ -> {
             let len_u32: u32 = bytes.length as u32;
             let r0: WireCursor = write_u32_le(buf, offset, len_u32);
             match r0.code == OK {
@@ -238,50 +242,39 @@ public machine skip_wire_string(
     buf: @[u8],
     offset: u64
 ) -> SkipStringResult {
-    let r_len: ReadU32 = read_u32_le(buf, offset);
-    match r_len.code == OK {
-        false -> SkipStringResult {
-                code: r_len.code,
-                offset: offset,
-                body_start: offset,
-                len: 0u32
-            },
-        true -> {
-            let str_len: u64 = r_len.value as u64;
-            let body_start: u64 = r_len.offset;
-            match str_len > MAX_WIRE_STRING_BYTES {
-                true -> SkipStringResult {
-                        code: ERR_STRING_TOO_LONG,
-                        offset: offset,
-                        body_start: body_start,
-                        len: 0u32
-                    },
-                false ->
-                    match body_start > buf.length {
-                        true -> SkipStringResult {
-                                code: ERR_UNEXPECTED_END,
-                                offset: offset,
-                                body_start: body_start,
-                                len: 0u32
-                            },
-                        false ->
-                            match str_len > buf.length - body_start {
-                                true -> SkipStringResult {
-                                        code: ERR_UNEXPECTED_END,
-                                        offset: offset,
-                                        body_start: body_start,
-                                        len: 0u32
-                                    },
-                                false -> SkipStringResult {
-                                        code: OK,
-                                        offset: body_start +% str_len,
-                                        body_start: body_start,
-                                        len: r_len.value
-                                    }
-                            }
-                    }
-            }
-        }
+    let length: ReadU32 = read_u32_le(buf, offset);
+    let size: u64 = length.value as u64;
+    let start: u64 = length.offset;
+    let end: u64 = start +% size;
+    transition {
+        length.code != OK -> rejected_string(length.code, offset, offset),
+        size > MAX_WIRE_STRING_BYTES -> rejected_string(ERR_STRING_TOO_LONG, offset, start),
+        end < start || end > buf.length -> rejected_string(ERR_UNEXPECTED_END, offset, start),
+        !|observation|::valid_utf8(@buf[start..end]) -> rejected_string(ERR_INVALID_UTF8, offset, start),
+        _ -> SkipStringResult { code: OK, offset: end, body_start: start, len: length.value }
+    }
+
+    machine rejected_string(
+        code: u32,
+        offset: u64,
+        start: u64
+    ) -> SkipStringResult {
+        SkipStringResult { code: code, offset: offset, body_start: start, len: 0 }
+    }
+}
+
+// An absent package has no digest. A present package reserves the all-zero key.
+machine has_package_identity(
+    digest: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= digest.length
+    terminates by digest.length - byte_index
+{
+    transition {
+        byte_index == digest.length -> false,
+        digest[byte_index] != 0 -> true,
+        _ -> has_package_identity(digest, byte_index + 1)
     }
 }
 
@@ -293,31 +286,26 @@ public machine encode_requirement(
     has_package: bool,
     package_digest: @[u8]
 ) -> WireCursor {
-    match overload.length == 0u64 {
-        true -> WireCursor { code: ERR_EMPTY_OVERLOAD, offset: offset },
-        false -> {
-            let r0: WireCursor = write_u32_le(buf, offset, declaration_index);
-            match r0.code == OK {
-                false -> r0,
-                true -> {
-                    let r1: WireCursor = write_wire_string(buf, r0.offset, overload);
-                    match r1.code == OK {
-                        false -> r1,
-                        true ->
-                            match has_package {
-                                false -> write_u8(buf, r1.offset, 0u8),
-                                true ->
-                                    match package_digest.length != 32u64 {
-                                        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-                                        false -> {
-                                            let r2: WireCursor = write_u8(buf, r1.offset, 1u8);
-                                            match r2.code == OK {
-                                                false -> r2,
-                                                true -> copy_bytes_loop(buf, r2.offset, package_digest, 0u64)
-                                            }
-                                        }
-                                    }
+    transition {
+        overload.length == 0 -> WireCursor { code: ERR_EMPTY_OVERLOAD, offset: offset },
+        has_package && package_digest.length != 32 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        has_package && !has_package_identity(package_digest, 0) -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        _ -> {
+            let declaration: WireCursor = write_u32_le(buf, offset, declaration_index);
+            transition {
+                declaration.code != OK -> declaration,
+                _ -> {
+                    let name: WireCursor = write_wire_string(buf, declaration.offset, overload);
+                    transition {
+                        name.code != OK -> name,
+                        !has_package -> write_u8(buf, name.offset, 0),
+                        _ -> {
+                            let flag: WireCursor = write_u8(buf, name.offset, 1);
+                            match flag.code == OK {
+                                false -> flag,
+                                true -> copy_bytes_loop(buf, flag.offset, package_digest, 0)
                             }
+                        }
                     }
                 }
             }
@@ -336,64 +324,49 @@ public machine decode_requirement(
         has_package_digest: false,
         package_digest_start: 0u64
     };
-    let r_decl: ReadU32 = read_u32_le(buf, offset);
-    match r_decl.code == OK {
-        false -> DecodeRequirementHeader { code: r_decl.code, offset: offset, value: fallback },
-        true -> {
-            let r_ov: SkipStringResult = skip_wire_string(buf, r_decl.offset);
-            match r_ov.code == OK {
-                false -> DecodeRequirementHeader { code: r_ov.code, offset: offset, value: fallback },
-                true ->
-                    match r_ov.len == 0u32 {
-                        true -> DecodeRequirementHeader { code: ERR_EMPTY_OVERLOAD, offset: offset, value: fallback },
-                        false -> {
-                            let r_pkg: ReadU8 = read_u8(buf, r_ov.offset);
-                            match r_pkg.code == OK {
-                                false -> DecodeRequirementHeader { code: r_pkg.code, offset: offset, value: fallback },
-                                true ->
-                                    match r_pkg.value == 0u8 {
-                                        true ->
-                                            DecodeRequirementHeader {
-                                                code: OK,
-                                                offset: r_pkg.offset,
-                                                value: RequirementHeader {
-                                                    declaration_index: r_decl.value,
-                                                    overload_start: r_ov.body_start,
-                                                    overload_len: r_ov.len,
-                                                    has_package_digest: false,
-                                                    package_digest_start: 0u64
-                                                }
-                                            },
-                                        false ->
-                                            match r_pkg.value == 1u8 {
-                                                false -> DecodeRequirementHeader { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
-                                                true -> {
-                                                    let dig_start: u64 = r_pkg.offset;
-                                                    match buf.length < 32u64 {
-                                                        true -> DecodeRequirementHeader { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
-                                                        false ->
-                                                            match dig_start > buf.length - 32u64 {
-                                                                true -> DecodeRequirementHeader { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
-                                                                false ->
-                                                                    DecodeRequirementHeader {
-                                                                        code: OK,
-                                                                        offset: dig_start + 32u64,
-                                                                        value: RequirementHeader {
-                                                                            declaration_index: r_decl.value,
-                                                                            overload_start: r_ov.body_start,
-                                                                            overload_len: r_ov.len,
-                                                                            has_package_digest: true,
-                                                                            package_digest_start: dig_start
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
+    let declaration: ReadU32 = read_u32_le(buf, offset);
+    transition {
+        declaration.code != OK -> DecodeRequirementHeader { code: declaration.code, offset: offset, value: fallback },
+        _ -> {
+            let overload: SkipStringResult = skip_wire_string(buf, declaration.offset);
+            transition {
+                overload.code != OK -> DecodeRequirementHeader { code: overload.code, offset: offset, value: fallback },
+                overload.len == 0 -> DecodeRequirementHeader { code: ERR_EMPTY_OVERLOAD, offset: offset, value: fallback },
+                _ -> {
+                    let package: ReadU8 = read_u8(buf, overload.offset);
+                    let start: u64 = package.offset;
+                    transition {
+                        package.code != OK -> DecodeRequirementHeader { code: package.code, offset: offset, value: fallback },
+                        package.value > 1 -> DecodeRequirementHeader { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
+                        package.value == 0 ->
+                            DecodeRequirementHeader {
+                                code: OK,
+                                offset: start,
+                                value: RequirementHeader {
+                                    declaration_index: declaration.value,
+                                    overload_start: overload.body_start,
+                                    overload_len: overload.len,
+                                    has_package_digest: false,
+                                    package_digest_start: 0
+                                }
+                            },
+                        buf.length < 32 || start > buf.length - 32 -> DecodeRequirementHeader { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
+                        !has_package_identity(@buf[start..start + 32], 0) ->
+                            DecodeRequirementHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                        _ ->
+                            DecodeRequirementHeader {
+                                code: OK,
+                                offset: start + 32,
+                                value: RequirementHeader {
+                                    declaration_index: declaration.value,
+                                    overload_start: overload.body_start,
+                                    overload_len: overload.len,
+                                    has_package_digest: true,
+                                    package_digest_start: start
+                                }
                             }
-                        }
                     }
+                }
             }
         }
     }

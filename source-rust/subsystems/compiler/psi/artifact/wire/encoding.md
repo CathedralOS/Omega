@@ -2102,15 +2102,17 @@ within an argument. They contain no implementation-local claim id. The optional
 scalar result follows (presence `u8`, then scalar type). Every available table
 row must realize the slot's signature and complete claim-path roster.
 
-A boundary-application row carries its nonzero operation id, counted UTF-8
-exact-owner declaration identity, counted overload identity, optional package
-identity (presence Boolean then 32 nonzero digest bytes), and counted static
-arguments. No arguments is the canonical empty application. Each argument has a
-`u8` category and `u32` binder ordinal: tag `1` carries one exact-owner type
-identity; tag `2` carries the declared carrier identity, value type identity and
-canonical value encoding as counted UTF-8 strings. Identities and constant
-encodings are nonempty. Rows are strictly ordered by operation id, each naming
-one existing operation; arguments have contiguous zero-based binder ordinals.
+A boundary-application row carries its nonzero operation id, a `u32` declaration
+identity index, a counted UTF-8 overload identity, an optional package identity,
+and counted static arguments. A Boolean marks package presence. Only a present
+package carries a 32-byte digest, which must contain at least one nonzero byte.
+No arguments is the canonical empty application. Each argument starts with a
+`u8` category and a `u32` binder ordinal. Tag `1` carries a `u32` type identity
+index. Tag `2` carries a `u32` declared carrier identity index followed by the
+value type identity and canonical value encoding as counted UTF-8 strings.
+All three text fields must be nonempty. Rows are strictly ordered by operation
+id, each naming one existing operation. Arguments have contiguous zero-based
+binder ordinals.
 The roster is semantic input, not a provider-selection or realization receipt.
 
 A callback application carries a `u32` checked occurrence number, nonzero
