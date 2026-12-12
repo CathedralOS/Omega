@@ -210,36 +210,62 @@ pub(super) fn hidden_reference_field_indexed<'path>(
     if module.execution.packages.schemas.is_empty() || path.is_empty() {
         return None;
     }
-    let reference = crate::inline_descriptor_type(type_index, root, path)?;
+    if !crate::projection_stays_in_inline_storage(type_index, root, path) {
+        return None;
+    }
+    // The first protected field owns the loan. Keep validating its suffix
+    // before granting the release exemption.
+    let mut owner = None;
+    let mut tail_start = 0;
+    let tip = crate::structural::primitive_place::projection_tip_with_policy(
+        type_index,
+        root,
+        path,
+        |current, segment| {
+            if owner.is_some() {
+                return true;
+            }
+            tail_start += 1;
+            let StructuralPathSegment::Field(identity) = segment else {
+                // A case selector alone cannot name a package record.
+                return !matches!(segment, StructuralPathSegment::Case(_));
+            };
+            let Some(record) = current else {
+                return false;
+            };
+            let Ok(package) = schema(module, record) else {
+                return true;
+            };
+            let Ok(fields) = fields_indexed(type_index, record) else {
+                return false;
+            };
+            let Some(field) = fields.iter().find(|field| field.identity == *identity) else {
+                return false;
+            };
+            if field_needs_opening(module, type_index, record, field) {
+                owner = Some((package, field.id));
+            }
+            true
+        },
+    )?;
+    let (package, field) = owner?;
+    let reference = match tip {
+        Some(id) => type_index.unique(id)?,
+        None => crate::runtime_structural_path_tip(type_index, root, path)?,
+    };
     let StructuralTypeShape::Reference { referent, access } = reference.shape else {
         return None;
     };
-    for (position, segment) in path.iter().enumerate() {
-        let StructuralPathSegment::Field(identity) = segment else {
-            continue;
-        };
-        let record = crate::runtime_structural_path_tip(type_index, root, &path[..position])?.id;
-        let Ok(package) = schema(module, record) else {
-            continue;
-        };
-        let field = fields_indexed(type_index, record)
-            .ok()?
-            .iter()
-            .find(|field| field.identity == *identity && !field.relevance.is_erased())?;
-        if field_needs_opening(module, type_index, record, field) {
-            return package
-                .witnesses
-                .contains(&referent)
-                .then_some(HiddenReferenceField {
-                    record,
-                    field: field.id,
-                    path: &path[position + 1..],
-                    access,
-                    referent,
-                });
-        }
-    }
-    None
+    package
+        .witnesses
+        .contains(&referent)
+        .then_some(HiddenReferenceField {
+            record: package.record,
+            field,
+            path: &path[tail_start..],
+            access,
+            referent,
+        })
 }
 
 pub(super) fn enters_package(

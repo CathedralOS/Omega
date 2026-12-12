@@ -535,6 +535,18 @@ public machine test_hidden_reference_field_and_check_field_accesses()
     assert_true(hidden.tail_start == 1u64);
     assert_true(hidden.access == |pfg|::ACCESS_MUTABLE);
     assert_true(hidden.referent == 0u64);
+    // A protected prefix cannot justify releasing a loan through an
+    // erased or ambiguous field later in the path.
+    mutable changed_fields: [|pfg|::FieldDecl; 32] = fields;
+    changed_fields[0u64].erased = true;
+    assert_true(!|pfg|::hidden_reference_field(@types, @changed_fields, @contracts, 3u64, @paths, 0u64, 2u64).found);
+    changed_fields[0u64] = fields[0u64];
+    changed_fields[2u64].identity = 300u64;
+    assert_true(!|pfg|::hidden_reference_field(@types, @changed_fields, @contracts, 3u64, @paths, 0u64, 2u64).found);
+    changed_fields[2u64] = fields[2u64];
+    changed_fields[2u64].field_id = 30u64;
+    assert_true(!|pfg|::hidden_reference_field(@types, @changed_fields, @contracts, 3u64, @paths, 0u64, 2u64).found);
+    assert_true(!|pfg|::hidden_reference_field(@types, @fields, @contracts, 3u64, @paths, 0u64, 3u64).found);
 
     // The runtime path selects by identity. A separate trailing field uses its ID.
     assert_true(|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 0u64, 2u64, false, 0u64));
@@ -551,6 +563,17 @@ public machine test_hidden_reference_field_and_check_field_accesses()
     nested[4u64].referent_or_element = 3u64;
     nested[5u64] = nested[4u64];
     nested[5u64].referent_or_element = 4u64;
+    mutable indexed_path: [|pfg|::PathStep; 16] = paths;
+    indexed_path[6u64] = paths[1u64];
+    let indexed: |pfg|::HiddenRefMatch = |pfg|::hidden_reference_field(@nested, @fields, @contracts, 5u64, @indexed_path, 3u64, 4u64);
+    assert_true(indexed.found && indexed.record == 3u64 && indexed.field_id == 30u64);
+    assert_true(indexed.tail_start == 6u64 && indexed.referent == 0u64);
+    // A later package cannot replace the first owner when its witness differs.
+    mutable nested_packages: [|pfg|::TypeRow; 32] = types;
+    nested_packages[2u64].is_package_schema = true;
+    nested_packages[2u64].schema_witness_mask = |pfg|::bit_of(0u64);
+    nested_packages[3u64].schema_witness_mask = |pfg|::bit_of(1u64);
+    assert_true(!|pfg|::hidden_reference_field(@nested_packages, @fields, @contracts, 3u64, @paths, 0u64, 2u64).found);
     assert_true(|pfg|::enters_package(@nested, @fields, @contracts, 5u64, @paths, 3u64, 3u64, false, 0u64));
     assert_true(|pfg|::enters_package(@nested, @fields, @contracts, 5u64, @paths, 3u64, 2u64, true, 30u64));
     assert_true(!|pfg|::enters_package(@nested, @fields, @contracts, 5u64, @paths, 3u64, 2u64, false, 0u64));
@@ -589,6 +612,9 @@ public machine test_hidden_reference_field_and_check_field_accesses()
     assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_INVOKE, false) == |pfg|::CHECK_OK);
     // ReleaseReference on hidden reference field is exempt even with EVENT_NONE
     assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, true, 3u64, 0u64, 2u64, |pfg|::EVENT_NONE, false) == |pfg|::CHECK_OK);
+    changed_fields[2u64] = fields[2u64];
+    changed_fields[0u64].erased = true;
+    assert_true(|pfg|::check_field_accesses(@types, @changed_fields, @contracts, @paths, @proj_uses, 1u64, true, 3u64, 0u64, 2u64, |pfg|::EVENT_NONE, false) == |pfg|::CHECK_ERR_UNOPENED_PROJECTION);
 
     // Element use & Canonical use entering package field are rejected
     let elem_uses: [|pfg|::StorageUseRow; 16] = [

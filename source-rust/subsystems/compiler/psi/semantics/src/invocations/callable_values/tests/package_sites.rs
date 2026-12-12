@@ -155,6 +155,60 @@ fn readers() -> TerminalModule {
 }
 
 #[test]
+fn hidden_reference_requires_a_live_unambiguous_tail() {
+    use crate::packages::hidden_reference_referent;
+    use terminal_psi::StructuralPathSegment::{Field, FixedIndex, Referent};
+
+    fn record_fields(
+        program: &mut TerminalModule,
+        record: StructuralTypeId,
+    ) -> &mut Vec<StructuralFieldDeclaration> {
+        let row = program
+            .types
+            .structural_types
+            .iter_mut()
+            .find(|row| row.id == record)
+            .unwrap();
+        let StructuralTypeShape::Record { fields, .. } = &mut row.shape else {
+            unreachable!()
+        };
+        fields
+    }
+
+    let mut program = readers();
+    record_fields(&mut program, ty(7))[0].field_type = StructuralFieldType::Structural(ty(8));
+    let mut payload = byte_view_descriptor(8, None);
+    payload.shape = StructuralTypeShape::Record {
+        fields: vec![declaration(3, StructuralFieldType::Structural(ty(6)))],
+        storage: StructuralRecordStorage::Packed,
+    };
+    let mut array = byte_view_descriptor(9, None);
+    array.shape = StructuralTypeShape::FixedArray {
+        element: ty(7),
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    program.types.structural_types.extend([payload, array]);
+    let path = [
+        FixedIndex(1),
+        Field(TerminalIdentityIndex(1)),
+        Field(TerminalIdentityIndex(3)),
+        Referent,
+    ];
+    let selected = |module: &TerminalModule| hidden_reference_referent(module, ty(9), &path[..3]);
+    assert_eq!(selected(&program), Some(ty(1)));
+    assert_eq!(hidden_reference_referent(&program, ty(9), &path), None);
+    for (identity, field_id) in [(3, 4), (4, 3)] {
+        let mut duplicate = declaration(field_id, StructuralFieldType::Structural(ty(6)));
+        duplicate.identity = TerminalIdentityIndex(identity);
+        record_fields(&mut program, ty(8)).push(duplicate);
+        assert_eq!(selected(&program), None);
+        record_fields(&mut program, ty(8)).pop();
+    }
+    record_fields(&mut program, ty(8))[0].relevance = language_core::BindingRelevance::Erased;
+    assert_eq!(selected(&program), None);
+}
+
+#[test]
 fn a_closed_callback_preserves_an_unpassed_exclusive_input() {
     let mut module = readers();
     let machine = &mut module.machines[0];
