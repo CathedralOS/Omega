@@ -182,23 +182,33 @@ machine binary_search_handler_step(
     rows: @[HandlerRow],
     guard: HandlerRow,
     lo: u64,
-    hi: u64,
-    remaining_steps: u64
+    hi: u64
 ) -> u64
+    requires lo <= hi
     requires hi <= rows.length
-    terminates by remaining_steps
+    terminates by hi - lo
 {
-    match lo < hi && remaining_steps > 0u64 {
-        false -> rows.length,
-        true -> {
+    match lo == hi {
+        true -> rows.length,
+        false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let cur: HandlerRow = rows[mid];
             match handler_key_eq(cur, guard) {
                 true -> mid,
                 false ->
                     match handler_key_lt(cur, guard) {
-                        true -> binary_search_handler_step(rows, guard, mid + 1u64, hi, remaining_steps - 1u64),
-                        false -> binary_search_handler_step(rows, guard, lo, mid, remaining_steps - 1u64)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            match hi - next_lo < hi - lo {
+                                true -> binary_search_handler_step(rows, guard, next_lo, hi),
+                                false -> rows.length
+                            }
+                        },
+                        false ->
+                            match mid - lo < hi - lo {
+                                true -> binary_search_handler_step(rows, guard, lo, mid),
+                                false -> rows.length
+                            }
                     }
             }
         }
@@ -233,7 +243,7 @@ public machine measure_guard(
 ) -> GuardMatchResult
     requires catalog_count <= catalog.length
 {
-    let matched_index: u64 = binary_search_handler_step(catalog, guard, 0u64, catalog_count, catalog_count);
+    let matched_index: u64 = binary_search_handler_step(catalog, guard, 0u64, catalog_count);
     match matched_index < catalog_count {
         false -> GuardMatchResult {
                 status: ERR_MISSING_HANDLER,

@@ -151,23 +151,33 @@ machine binary_search_u64_step(
     sorted: @[u64],
     target: u64,
     lo: u64,
-    hi: u64,
-    remaining_steps: u64
+    hi: u64
 ) -> bool
+    requires lo <= hi
     requires hi <= sorted.length
-    terminates by remaining_steps
+    terminates by hi - lo
 {
-    match lo < hi && remaining_steps > 0u64 {
-        false -> false,
-        true -> {
+    match lo == hi {
+        true -> false,
+        false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let cur: u64 = sorted[mid];
             match cur == target {
                 true -> true,
                 false ->
                     match cur < target {
-                        true -> binary_search_u64_step(sorted, target, mid + 1u64, hi, remaining_steps - 1u64),
-                        false -> binary_search_u64_step(sorted, target, lo, mid, remaining_steps - 1u64)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            match hi - next_lo < hi - lo {
+                                true -> binary_search_u64_step(sorted, target, next_lo, hi),
+                                false -> false
+                            }
+                        },
+                        false ->
+                            match mid - lo < hi - lo {
+                                true -> binary_search_u64_step(sorted, target, lo, mid),
+                                false -> false
+                            }
                     }
             }
         }
@@ -207,7 +217,7 @@ machine check_instructions_step(
                 false -> {
                     let call_ok: bool = match row.call_kind {
                         0u64 -> true,
-                        1u64 -> binary_search_u64_step(sorted_machines, row.call_target_machine, 0u64, machine_count, machine_count),
+                        1u64 -> binary_search_u64_step(sorted_machines, row.call_target_machine, 0u64, machine_count),
                         _ -> false
                     };
                     match !call_ok {

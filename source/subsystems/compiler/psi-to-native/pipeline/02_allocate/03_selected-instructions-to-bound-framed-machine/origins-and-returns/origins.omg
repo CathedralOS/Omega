@@ -372,8 +372,7 @@ machine lower_bound_roster(
     max_bound: u64,
     lo: u64,
     hi: u64,
-    target_id: u64,
-    remaining_steps: u64
+    target_id: u64
 ) -> u64
     requires min_bound <= lo
     requires lo <= hi
@@ -381,23 +380,28 @@ machine lower_bound_roster(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by remaining_steps
+    terminates by hi - lo
 {
-    match lo < hi && remaining_steps > 0u64 {
-        true -> {
+    match lo == hi {
+        true -> lo,
+        false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let row: RosterRow = rows[mid];
+            match row.instruction_id < target_id {
                 true -> {
-                    let row: RosterRow = rows[mid];
-                    match row.instruction_id < target_id {
-                        true -> lower_bound_roster(rows, min_bound, max_bound, mid + 1u64, hi, target_id, remaining_steps - 1u64),
-                        false -> lower_bound_roster(rows, min_bound, max_bound, lo, mid, target_id, remaining_steps - 1u64)
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> lower_bound_roster(rows, min_bound, max_bound, next_lo, hi, target_id),
+                        false -> lo
                     }
                 },
-                false -> lo
+                false ->
+                    match mid - lo < hi - lo {
+                        true -> lower_bound_roster(rows, min_bound, max_bound, lo, mid, target_id),
+                        false -> lo
+                    }
             }
-        },
-        false -> lo
+        }
     }
 }
 
@@ -407,8 +411,7 @@ machine upper_bound_roster(
     max_bound: u64,
     lo: u64,
     hi: u64,
-    target_id: u64,
-    remaining_steps: u64
+    target_id: u64
 ) -> u64
     requires min_bound <= lo
     requires lo <= hi
@@ -416,23 +419,28 @@ machine upper_bound_roster(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by remaining_steps
+    terminates by hi - lo
 {
-    match lo < hi && remaining_steps > 0u64 {
-        true -> {
+    match lo == hi {
+        true -> lo,
+        false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            match lo <= mid && mid < hi {
+            let row: RosterRow = rows[mid];
+            match row.instruction_id <= target_id {
                 true -> {
-                    let row: RosterRow = rows[mid];
-                    match row.instruction_id <= target_id {
-                        true -> upper_bound_roster(rows, min_bound, max_bound, mid + 1u64, hi, target_id, remaining_steps - 1u64),
-                        false -> upper_bound_roster(rows, min_bound, max_bound, lo, mid, target_id, remaining_steps - 1u64)
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> upper_bound_roster(rows, min_bound, max_bound, next_lo, hi, target_id),
+                        false -> lo
                     }
                 },
-                false -> lo
+                false ->
+                    match mid - lo < hi - lo {
+                        true -> upper_bound_roster(rows, min_bound, max_bound, lo, mid, target_id),
+                        false -> lo
+                    }
             }
-        },
-        false -> lo
+        }
     }
 }
 
@@ -467,7 +475,7 @@ public machine roster_instruction_or_terminator(
             match fast_slot < meta.row_count && fast_slot < rows.length {
                 true -> row_to_lookup(rows[fast_slot]),
                 false -> {
-                    let start: u64 = lower_bound_roster(rows, 0u64, meta.row_count, 0u64, meta.row_count, target_id, meta.row_count);
+                    let start: u64 = lower_bound_roster(rows, 0u64, meta.row_count, 0u64, meta.row_count, target_id);
                     match start < meta.row_count && start < rows.length {
                         true -> {
                             let row: RosterRow = rows[start];
@@ -501,8 +509,8 @@ public machine roster_unique(
             }
         },
         false -> {
-            let start: u64 = lower_bound_roster(rows, 0u64, meta.row_count, 0u64, meta.row_count, target_id, meta.row_count);
-            let end: u64 = upper_bound_roster(rows, start, meta.row_count, start, meta.row_count, target_id, meta.row_count - start);
+            let start: u64 = lower_bound_roster(rows, 0u64, meta.row_count, 0u64, meta.row_count, target_id);
+            let end: u64 = upper_bound_roster(rows, start, meta.row_count, start, meta.row_count, target_id);
             match start < meta.row_count && start < rows.length && end > start && end - start == 1u64 {
                 true -> row_to_lookup(rows[start]),
                 false -> absent_roster_lookup()
@@ -557,8 +565,8 @@ public machine roster_body_instruction(
                     }
                 },
                 false -> {
-                    let start: u64 = lower_bound_roster(rows, 0u64, meta.row_count, 0u64, meta.row_count, target_id, meta.row_count);
-                    let end: u64 = upper_bound_roster(rows, start, meta.row_count, start, meta.row_count, target_id, meta.row_count - start);
+                    let start: u64 = lower_bound_roster(rows, 0u64, meta.row_count, 0u64, meta.row_count, target_id);
+                    let end: u64 = upper_bound_roster(rows, start, meta.row_count, start, meta.row_count, target_id);
                     scan_first_body_row(rows, start, end)
                 }
             }
@@ -622,8 +630,8 @@ public machine roster_unique_body_instruction(
                     }
                 },
                 false -> {
-                    let start: u64 = lower_bound_roster(rows, 0u64, meta.row_count, 0u64, meta.row_count, target_id, meta.row_count);
-                    let end: u64 = upper_bound_roster(rows, start, meta.row_count, start, meta.row_count, target_id, meta.row_count - start);
+                    let start: u64 = lower_bound_roster(rows, 0u64, meta.row_count, 0u64, meta.row_count, target_id);
+                    let end: u64 = upper_bound_roster(rows, start, meta.row_count, start, meta.row_count, target_id);
                     scan_unique_body_row(rows, start, end, 0u64, 0u64)
                 }
             }
