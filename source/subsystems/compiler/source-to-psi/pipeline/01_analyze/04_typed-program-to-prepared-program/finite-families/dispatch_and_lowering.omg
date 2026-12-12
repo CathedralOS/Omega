@@ -602,3 +602,119 @@ public machine plan_dispatch_machine_layout(
         }
     }
 }
+
+public data IdentityPoolSummary [copy] {
+    unique_records: u64;
+    reused_hits: u64;
+}
+
+public data DispatchLifetimeMergePlan [copy] {
+    reuses_declared_directly: bool;
+    needs_dedup_scan: bool;
+}
+
+machine find_existing_identity(
+    unique_keys: @[u64],
+    unique_count: u64,
+    key: u64,
+    cursor: u64
+) -> u64
+    requires unique_count <= unique_keys.length
+    requires cursor <= unique_count
+    ensures result <= unique_count
+    terminates by unique_count - cursor
+{
+    transition cursor == unique_count {
+        true -> unique_count,
+        false -> {
+            transition unique_keys[cursor] == key {
+                true -> cursor,
+                false -> find_existing_identity(unique_keys, unique_count, key, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine dedup_identity_loop(
+    identities: @[u64],
+    cursor: u64,
+    unique_keys: @mutable [u64],
+    unique_count: u64,
+    reused_hits: u64,
+    out_record_indices: @mutable [u32]
+) -> IdentityPoolSummary
+    requires identities.length <= 4096u64
+    requires unique_keys.length <= 1048576u64
+    requires out_record_indices.length <= 1048576u64
+    requires identities.length <= unique_keys.length
+    requires identities.length <= out_record_indices.length
+    requires cursor <= identities.length
+    requires unique_count <= cursor
+    requires reused_hits <= cursor
+    terminates by identities.length - cursor
+{
+    transition cursor == identities.length {
+        true -> IdentityPoolSummary { unique_records: unique_count, reused_hits: reused_hits },
+        false -> {
+            let key: u64 = identities[cursor];
+            let found: u64 = find_existing_identity(@unique_keys[..], unique_count, key, 0u64);
+            transition found < unique_count {
+                true -> {
+                    out_record_indices[cursor] = found as u32;
+                    dedup_identity_loop(identities, cursor + 1u64, unique_keys, unique_count, reused_hits + 1u64, out_record_indices)
+                },
+                false -> {
+                    transition unique_count < unique_keys.length {
+                        true -> {
+                            unique_keys[unique_count] = key;
+                            out_record_indices[cursor] = unique_count as u32;
+                            dedup_identity_loop(identities, cursor + 1u64, unique_keys, unique_count + 1u64, reused_hits, out_record_indices)
+                        },
+                        false -> IdentityPoolSummary { unique_records: unique_count, reused_hits: reused_hits }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Phase 1 `LoweredRecord` pool deduplication: assigns each canonical
+// identity a shared record index so duplicate contracts reference the existing
+// record by index without cloning field/contract vectors.
+public machine dedup_identity_record_pool(
+    identities: @[u64],
+    scratch_unique_keys: @mutable [u64],
+    out_record_indices: @mutable [u32]
+) -> IdentityPoolSummary
+    requires identities.length <= 4096u64
+    requires scratch_unique_keys.length <= 1048576u64
+    requires out_record_indices.length <= 1048576u64
+    requires identities.length <= scratch_unique_keys.length
+    requires identities.length <= out_record_indices.length
+{
+    dedup_identity_loop(identities, 0u64, scratch_unique_keys, 0u64, 0u64, out_record_indices)
+}
+
+// Mirrors `ensure_dispatch_machine` lifetime-parameter fast path: when a family
+// has no free outer lifetimes, reuse `declared_lifetimes` directly without
+// allocating or scanning for duplicates.
+public machine plan_dispatch_lifetime_merge(
+    free_lifetime_count: u64,
+    declared_lifetime_count: u64
+) -> DispatchLifetimeMergePlan {
+    let reuse: bool = free_lifetime_count == 0u64;
+    DispatchLifetimeMergePlan {
+        reuses_declared_directly: reuse,
+        needs_dedup_scan: !reuse && (declared_lifetime_count > 0u64)
+    }
+}
+
+// Mirrors Phase 2 zero-clone `MachineValue` eligibility check before copying
+// requirement bindings out of an expression node.
+public machine can_rewrite_machine_value_entry(
+    is_machine_value: bool,
+    has_callable_contract: bool,
+    is_lowered_family: bool
+) -> bool {
+    is_machine_value && has_callable_contract && is_lowered_family
+}
