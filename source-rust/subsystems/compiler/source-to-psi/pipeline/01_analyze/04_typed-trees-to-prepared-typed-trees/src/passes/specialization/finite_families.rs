@@ -71,23 +71,13 @@ pub(super) fn specialize_machine_value(
     else {
         return Ok(false);
     };
-    let (mut carrier, target, value_application) = (
+    let (carrier, target, value_application) = (
         value.type_reference,
         value.selected.symbol,
         value.application,
     );
-    let contract = loop {
-        if !program
-            .type_reference_table
-            .contains_type_reference(carrier)
-        {
-            return Ok(false);
-        }
-        match program.type_reference_table.type_reference(carrier) {
-            TypeReferenceNode::Constrained { base_type, .. } => carrier = *base_type,
-            TypeReferenceNode::Callable { contract } => break *contract,
-            _ => return Ok(false),
-        }
+    let Some(contract) = callable_contract_of(&program.type_reference_table, carrier) else {
+        return Ok(false);
     };
     let Ok(Some(family)) = program.finite_callable_family(contract) else {
         return Ok(false);
@@ -124,16 +114,18 @@ pub(super) fn specialize_machine_value(
     } else {
         (Vec::new(), declaration)
     };
-    let target_name = program.symbols.name(declaration).to_owned();
+    let target_name = Identifier::from(program.symbols.name(declaration));
+    let mut row_args = Vec::with_capacity(outer_args.len() + family.parameters.len());
     let mut specialized_rows = Vec::with_capacity(family.rows.len());
     for (row_contract, row) in row_contracts.into_iter().zip(&family.rows) {
-        let mut row_args = outer_args.clone();
+        row_args.clear();
+        row_args.extend_from_slice(&outer_args);
         for (fparam, val) in family.parameters.iter().zip(&row.values) {
             row_args.push(val.to_static_argument(program, fparam.carrier));
         }
         let row_app = program.expression_table.retain_static_machine_application(
             declaration,
-            Identifier::from(target_name.as_str()),
+            target_name.clone(),
             &row_args,
         );
         let app_row = program
@@ -534,36 +526,42 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     // arguments for `const` family parameters).
     let mut dispatch_machines: ContractTable<(SymbolHandle, Identifier)> = ContractTable::default();
     let machine_count = program.machines().len();
-    let mut expr_calls: Vec<(ExpressionHandle, RuntimeCallBinding, Vec<SymbolHandle>)> = Vec::new();
+    let mut enclosing_static_params_pool: Vec<Vec<SymbolHandle>> = Vec::new();
+    let mut expr_calls: Vec<(ExpressionHandle, RuntimeCallBinding, Option<usize>)> = Vec::new();
     let mut stmt_calls: Vec<(
         crate::source_state::statement::StatementHandle,
         RuntimeCallBinding,
-        Vec<SymbolHandle>,
+        Option<usize>,
     )> = Vec::new();
     for position in 0..machine_count {
         let machine = &program.machines()[position];
         if machine.body_status == MachineBodyStatus::Deferred {
             continue;
         }
-        let mut enclosing_static_params: Option<Vec<SymbolHandle>> = None;
-        let get_enclosing_static_params =
-            |slot: &mut Option<Vec<SymbolHandle>>| -> Vec<SymbolHandle> {
-                slot.get_or_insert_with(|| {
-                    program
-                        .machine_callable_parameters(machine)
-                        .iter()
-                        .filter(|param| {
-                            matches!(
-                                param.kind,
-                                crate::source_state::data::TypeParameterKind::Const { .. }
-                                    | crate::source_state::data::TypeParameterKind::Value { .. }
-                            )
-                        })
-                        .map(|param| param.symbol)
-                        .collect()
-                })
-                .clone()
-            };
+        let mut enclosing_slot: Option<Option<usize>> = None;
+        let mut get_enclosing_slot = || -> Option<usize> {
+            *enclosing_slot.get_or_insert_with(|| {
+                let params: Vec<SymbolHandle> = program
+                    .machine_callable_parameters(machine)
+                    .iter()
+                    .filter(|param| {
+                        matches!(
+                            param.kind,
+                            crate::source_state::data::TypeParameterKind::Const { .. }
+                                | crate::source_state::data::TypeParameterKind::Value { .. }
+                        )
+                    })
+                    .map(|param| param.symbol)
+                    .collect();
+                if params.is_empty() {
+                    None
+                } else {
+                    let index = enclosing_static_params_pool.len();
+                    enclosing_static_params_pool.push(params);
+                    Some(index)
+                }
+            })
+        };
         for state in program.machine_states(machine) {
             for stmt_handle in state.statement_nodes.handles() {
                 let statement = program.statement_table.statement(stmt_handle);
@@ -571,11 +569,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     && let Some(binding) = call.runtime_call
                     && lowered.contains(binding.contract)
                 {
-                    stmt_calls.push((
-                        stmt_handle,
-                        binding,
-                        get_enclosing_static_params(&mut enclosing_static_params),
-                    ));
+                    stmt_calls.push((stmt_handle, binding, get_enclosing_slot()));
                 }
                 for (_, root) in program.tables.expression_roots(statement) {
                     if !root.is_valid() {
@@ -586,11 +580,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                             && let Some(binding) = call.runtime_call
                             && lowered.contains(binding.contract)
                         {
-                            expr_calls.push((
-                                expr_handle,
-                                binding,
-                                get_enclosing_static_params(&mut enclosing_static_params),
-                            ));
+                            expr_calls.push((expr_handle, binding, get_enclosing_slot()));
                         }
                     });
                 }
@@ -598,28 +588,25 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         }
     }
 
-    for (expr_handle, binding, enclosing_static_params) in expr_calls {
+    for (expr_handle, binding, enclosing_slot) in expr_calls {
         let Some(info) = lowered.get(binding.contract) else {
             continue;
         };
-        let (machine_arguments, orig_arguments) = {
+        let (machine_arguments, orig_args_span) = {
             let ExpressionNode::Call(call) = program.expression_table.expression(expr_handle)
             else {
                 continue;
             };
-            (
-                call.machine_arguments.to_vec(),
-                program
-                    .expression_table
-                    .expression_handles(call.arguments)
-                    .to_vec(),
-            )
+            (call.machine_arguments.to_vec(), call.arguments)
         };
+        let enclosing_static_params: &[SymbolHandle] = enclosing_slot
+            .map(|index| enclosing_static_params_pool[index].as_slice())
+            .unwrap_or(&[]);
         match classify_call_arguments(
             program,
             &info.family,
             &machine_arguments,
-            &enclosing_static_params,
+            enclosing_static_params,
         )? {
             CallDispatchKind::StaticRow(row_index) => {
                 let member_expr = program.expression_table.insert(ExpressionNode::Member(
@@ -649,10 +636,11 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     info,
                     &mut dispatch_machines,
                 )?;
+                let orig_arguments = program.expression_table.expression_handles(orig_args_span);
                 let mut new_args = Vec::with_capacity(1 + index_exprs.len() + orig_arguments.len());
                 new_args.push(binding.callee);
                 new_args.extend(index_exprs);
-                new_args.extend(orig_arguments);
+                new_args.extend_from_slice(orig_arguments);
                 let args_span = program.expression_table.insert_expression_handles(new_args);
                 let selection = {
                     let ExpressionNode::Call(call) =
@@ -680,27 +668,24 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         }
     }
 
-    for (stmt_handle, binding, enclosing_static_params) in stmt_calls {
+    for (stmt_handle, binding, enclosing_slot) in stmt_calls {
         let Some(info) = lowered.get(binding.contract) else {
             continue;
         };
-        let (machine_arguments, orig_arguments) = {
+        let (machine_arguments, orig_args_span) = {
             let StatementNode::Call(call) = program.statement_table.statement(stmt_handle) else {
                 continue;
             };
-            (
-                call.machine_arguments.to_vec(),
-                program
-                    .expression_table
-                    .expression_handles(call.arguments)
-                    .to_vec(),
-            )
+            (call.machine_arguments.to_vec(), call.arguments)
         };
+        let enclosing_static_params: &[SymbolHandle] = enclosing_slot
+            .map(|index| enclosing_static_params_pool[index].as_slice())
+            .unwrap_or(&[]);
         match classify_call_arguments(
             program,
             &info.family,
             &machine_arguments,
-            &enclosing_static_params,
+            enclosing_static_params,
         )? {
             CallDispatchKind::StaticRow(row_index) => {
                 let member_expr = program.expression_table.insert(ExpressionNode::Member(
@@ -728,10 +713,11 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     info,
                     &mut dispatch_machines,
                 )?;
+                let orig_arguments = program.expression_table.expression_handles(orig_args_span);
                 let mut new_args = Vec::with_capacity(1 + index_exprs.len() + orig_arguments.len());
                 new_args.push(binding.callee);
                 new_args.extend(index_exprs);
-                new_args.extend(orig_arguments);
+                new_args.extend_from_slice(orig_arguments);
                 let args_span = program.expression_table.insert_expression_handles(new_args);
                 let selection = {
                     let Some(call) = program.statement_table.call_mut(stmt_handle) else {
@@ -868,8 +854,16 @@ fn ensure_dispatch_machine(
     if let Some(existing) = cache.get(contract) {
         return Ok(existing.clone());
     }
-    let declared = program.runtime_callable_contracts.get(contract).clone();
-    let origin = declared.signature.symbol;
+    let (origin, orig_params, declared_lifetimes) = {
+        let declared = program.runtime_callable_contracts.get(contract);
+        (
+            declared.signature.symbol,
+            program
+                .state_signature_parameters(&declared.signature)
+                .to_vec(),
+            declared.signature.lifetime_parameters.clone(),
+        )
+    };
     let spelling = format!("$finite_dispatch_{}", cache.len());
     let machine_symbol =
         program
@@ -881,9 +875,6 @@ fn ensure_dispatch_machine(
         .insert_generated_children_from(machine_symbol, [(origin, SymbolKind::State, "entry")])
         .handle_at(0);
 
-    let orig_params = program
-        .state_signature_parameters(&declared.signature)
-        .to_vec();
     let callee_type = program
         .type_reference_table
         .insert(TypeReferenceNode::Named {
@@ -891,8 +882,8 @@ fn ensure_dispatch_machine(
             name: info.record_name.clone(),
         });
 
-    let mut param_names: Vec<String> =
-        Vec::with_capacity(1 + info.family.parameters.len() + orig_params.len());
+    let total_params = 1 + info.family.parameters.len() + orig_params.len();
+    let mut param_names: Vec<String> = Vec::with_capacity(total_params);
     param_names.push("$callee".to_owned());
     for idx in 0..info.family.parameters.len() {
         param_names.push(format!("$idx_{idx}"));
@@ -919,7 +910,7 @@ fn ensure_dispatch_machine(
     // Substitute the contract's signature (contracts, return_type, reaches,
     // invokes, crashes) replacing family parameters with `$idx_k` and ordinary
     // parameters with the dispatch machine's parameters.
-    let mut symbol_pairs: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
+    let mut symbol_pairs: Vec<(SymbolHandle, SymbolHandle)> = Vec::with_capacity(total_params);
     symbol_pairs.push((origin, entry_symbol));
     for (fparam, &idx_sym) in info.family.parameters.iter().zip(idx_syms) {
         symbol_pairs.push((fparam.symbol, idx_sym));
@@ -937,17 +928,13 @@ fn ensure_dispatch_machine(
         )
         .map_err(unserved)?;
 
-    let substituted_orig_params = program.state_signature_parameters(&substituted).to_vec();
-    let mut param_specs: Vec<(String, TypeReferenceHandle)> = Vec::with_capacity(param_names.len());
-    param_specs.push(("$callee".to_owned(), callee_type));
-    for (idx, fparam) in info.family.parameters.iter().enumerate() {
-        param_specs.push((format!("$idx_{idx}"), fparam.type_reference));
+    let mut param_types: Vec<TypeReferenceHandle> = Vec::with_capacity(total_params);
+    param_types.push(callee_type);
+    for fparam in &info.family.parameters {
+        param_types.push(fparam.type_reference);
     }
-    for (orig_param, sub_param) in orig_params.iter().zip(&substituted_orig_params) {
-        param_specs.push((
-            orig_param.name.as_str().to_owned(),
-            sub_param.type_reference,
-        ));
+    for sub_param in program.state_signature_parameters(&substituted) {
+        param_types.push(sub_param.type_reference);
     }
 
     // Build the body expression: match over `($idx_0, ...)` dispatching to
@@ -1014,7 +1001,7 @@ fn ensure_dispatch_machine(
         let mut captures = Vec::with_capacity(idx_syms.len());
         for (i, &idx_sym) in idx_syms.iter().enumerate() {
             let idx_path = NamePath::resolved(
-                vec![Identifier::generated(format!("$idx_{i}"))],
+                vec![Identifier::generated(&param_names[1 + i])],
                 idx_sym,
                 idx_sym,
             );
@@ -1067,7 +1054,7 @@ fn ensure_dispatch_machine(
         statement_nodes,
         ..Default::default()
     };
-    for ((name, ty), sym) in param_specs.into_iter().zip(param_symbols) {
+    for ((name, ty), sym) in param_names.into_iter().zip(param_types).zip(param_symbols) {
         program.push_state_parameter(
             &mut entry,
             StateParameter {
@@ -1084,9 +1071,9 @@ fn ensure_dispatch_machine(
         .iter()
         .map(|(lt, _)| lt.clone())
         .collect();
-    for lt in &declared.signature.lifetime_parameters {
-        if !machine_lifetime_parameters.contains(lt) {
-            machine_lifetime_parameters.push(lt.clone());
+    for lt in declared_lifetimes {
+        if !machine_lifetime_parameters.contains(&lt) {
+            machine_lifetime_parameters.push(lt);
         }
     }
     program.push_machine(Machine {

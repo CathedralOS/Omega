@@ -1,4 +1,5 @@
 use finite_families.omg as ff;
+use dispatch_and_lowering.omg as dl;
 
 public trait Stage04FiniteFamiliesTests {
     machine run()
@@ -214,4 +215,196 @@ public machine test_classify_call_arguments_static_runtime_and_refusals()
         @mutable plans[..]
     );
     assert_true(r_arity.kind == |ff|::DISPATCH_ERR_ARITY);
+}
+
+public machine test_static_param_pool_and_call_rewrite_planning()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    // 1. Static-parameter pool skips empty slices and appends non-empty spans once per machine.
+    mutable entries: [|dl|::StaticParamPoolEntry; 4];
+    mutable sym_buf: [u32; 8];
+    let empty_params: [u32; 0] = [];
+    let r0: |dl|::PoolAppendResult = |dl|::pool_append_static_params(@mutable entries[..], 0u64, @mutable sym_buf[..], 0u64, @empty_params[..]);
+    assert_true(r0.ok && r0.entry_index == 4294967295u32 && r0.new_entry_count == 0u64);
+
+    let m1_params: [u32; 2] = [900u32, 901u32];
+    let r1: |dl|::PoolAppendResult = |dl|::pool_append_static_params(
+        @mutable entries[..],
+        r0.new_entry_count,
+        @mutable sym_buf[..],
+        r0.new_symbol_count,
+        @m1_params[..]
+    );
+    assert_true(r1.ok && r1.entry_index == 0u32 && r1.new_entry_count == 1u64 && r1.new_symbol_count == 2u64);
+    assert_true(entries[0].offset == 0u32 && entries[0].len == 2u32);
+    assert_true(sym_buf[0] == 900u32 && sym_buf[1] == 901u32);
+
+    // 2. Call rewrite planning: StaticRow projects row field & contract without writing new_args_out.
+    let type_refs: [|ff|::TypeRefEntry; 1] = [|ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 }];
+    let params: [|ff|::FamilyParamSpec; 2] = [
+        |ff|::FamilyParamSpec { is_const: true, carrier_kind: 0u8 },
+        |ff|::FamilyParamSpec { is_const: false, carrier_kind: 0u8 }
+    ];
+    let roster: [u64; 4] = [16u64, 1u64, 32u64, 2u64];
+    let field_syms: [u32; 2] = [501u32, 502u32];
+    let row_contracts: [u32; 2] = [601u32, 602u32];
+    let enclosing: [u32; 1] = [900u32];
+    let orig_args: [u32; 2] = [40u32, 41u32];
+    mutable rt_plans: [|ff|::RuntimeArgPlan; 4];
+    mutable new_args: [u64; 8];
+
+    let static_args: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg {
+            has_static_value: true,
+            static_value: 32u64,
+            symbol_valid: false,
+            symbol_id: 0u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        },
+        |ff|::FamilyCallArg {
+            has_static_value: true,
+            static_value: 2u64,
+            symbol_valid: false,
+            symbol_id: 0u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        }
+    ];
+    let p_static: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_refs[..],
+        @params[..],
+        @roster[..],
+        2u64,
+        @field_syms[..],
+        @row_contracts[..],
+        @static_args[..],
+        @enclosing[..],
+        10u32,
+        @orig_args[..],
+        @mutable rt_plans[..],
+        @mutable new_args[..]
+    );
+    assert_true(p_static.kind == |dl|::REWRITE_STATIC_ROW && p_static.row_index == 1u64);
+    assert_true(p_static.field_symbol == 502u32 && p_static.row_contract == 602u32);
+    assert_true(p_static.new_arg_count == 0u64);
+
+    // 3. RuntimeValues builds `[callee, index_exprs..., orig_args...]` in order.
+    let runtime_args: [|ff|::FamilyCallArg; 2] = [
+        |ff|::FamilyCallArg {
+            has_static_value: false,
+            static_value: 0u64,
+            symbol_valid: true,
+            symbol_id: 900u32,
+            type_ref_valid: false,
+            type_ref_id: 0u32
+        },
+        |ff|::FamilyCallArg {
+            has_static_value: false,
+            static_value: 0u64,
+            symbol_valid: false,
+            symbol_id: 0u32,
+            type_ref_valid: true,
+            type_ref_id: 0u32
+        }
+    ];
+    let p_rt: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_refs[..],
+        @params[..],
+        @roster[..],
+        2u64,
+        @field_syms[..],
+        @row_contracts[..],
+        @runtime_args[..],
+        @enclosing[..],
+        10u32,
+        @orig_args[..],
+        @mutable rt_plans[..],
+        @mutable new_args[..]
+    );
+    assert_true(p_rt.kind == |dl|::REWRITE_RUNTIME_DISPATCH && p_rt.new_arg_count == 5u64);
+    assert_true(new_args[0] == 10u64 && new_args[1] == 900u64 && new_args[2] == 77u64);
+    assert_true(new_args[3] == 40u64 && new_args[4] == 41u64);
+}
+
+public machine test_dispatch_machine_layout_single_and_multi_row()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    let fam_syms: [u32; 2] = [100u32, 101u32];
+    let fam_types: [u32; 2] = [200u32, 201u32];
+    let idx_syms: [u32; 2] = [301u32, 302u32];
+    let orig_syms: [u32; 1] = [110u32];
+    let sub_orig_types: [u32; 1] = [210u32];
+    let new_orig_syms: [u32; 1] = [310u32];
+    let free_lts: [u32; 2] = [7u32, 9u32];
+    let decl_lts: [u32; 2] = [9u32, 12u32];
+    let multi_contracts: [u32; 3] = [600u32, 601u32, 602u32];
+    let multi_fields: [u32; 3] = [500u32, 501u32, 502u32];
+
+    mutable params_out: [|dl|::DispatchParamSlot; 6];
+    mutable remaps_out: [|dl|::SymbolRemapPair; 6];
+    mutable lifetimes_out: [u32; 6];
+    mutable arms_out: [|dl|::DispatchArmPlan; 4];
+
+    // 1. Multi-row family produces `$callee` + 2 idx + 1 orig param, 3 deduped lifetimes,
+    //    and 3 match arms with the last arm as wildcard fallback.
+    let multi: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
+        10u32,
+        20u32,
+        300u32,
+        400u32,
+        @fam_syms[..],
+        @fam_types[..],
+        @idx_syms[..],
+        @orig_syms[..],
+        @sub_orig_types[..],
+        @new_orig_syms[..],
+        @free_lts[..],
+        @decl_lts[..],
+        @multi_contracts[..],
+        @multi_fields[..],
+        @mutable params_out[..],
+        @mutable remaps_out[..],
+        @mutable lifetimes_out[..],
+        @mutable arms_out[..]
+    );
+    assert_true(multi.ok && multi.param_count == 4u64 && multi.remap_count == 4u64);
+    assert_true(multi.lifetime_count == 3u64 && lifetimes_out[0] == 7u32 && lifetimes_out[1] == 9u32 && lifetimes_out[2] == 12u32);
+    assert_true(params_out[0].kind == |dl|::PARAM_KIND_CALLEE && params_out[0].param_symbol == 300u32 && params_out[0].type_ref == 400u32);
+    assert_true(params_out[1].kind == |dl|::PARAM_KIND_INDEX && params_out[1].param_symbol == 301u32 && params_out[1].type_ref == 200u32);
+    assert_true(params_out[3].kind == |dl|::PARAM_KIND_ORIG && params_out[3].param_symbol == 310u32 && params_out[3].type_ref == 210u32);
+    assert_true(remaps_out[0].from_symbol == 10u32 && remaps_out[0].to_symbol == 20u32);
+    assert_true(remaps_out[2].from_symbol == 101u32 && remaps_out[2].to_symbol == 302u32);
+    assert_true(remaps_out[3].from_symbol == 110u32 && remaps_out[3].to_symbol == 310u32);
+    assert_true(multi.body_kind == |dl|::DISPATCH_BODY_MATCH_ARMS && multi.arm_count == 3u64);
+    assert_true(arms_out[0].pattern_kind == |dl|::MATCH_ARM_EXACT_VALUES && arms_out[1].pattern_kind == |dl|::MATCH_ARM_EXACT_VALUES);
+    assert_true(arms_out[2].pattern_kind == |dl|::MATCH_ARM_WILDCARD_FALLBACK && arms_out[2].row_contract == 602u32);
+
+    // 2. Single-row family lowers directly without match expression.
+    let single_contracts: [u32; 1] = [600u32];
+    let single_fields: [u32; 1] = [500u32];
+    let single: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
+        10u32,
+        20u32,
+        300u32,
+        400u32,
+        @fam_syms[..],
+        @fam_types[..],
+        @idx_syms[..],
+        @orig_syms[..],
+        @sub_orig_types[..],
+        @new_orig_syms[..],
+        @free_lts[..],
+        @decl_lts[..],
+        @single_contracts[..],
+        @single_fields[..],
+        @mutable params_out[..],
+        @mutable remaps_out[..],
+        @mutable lifetimes_out[..],
+        @mutable arms_out[..]
+    );
+    assert_true(single.ok && single.body_kind == |dl|::DISPATCH_BODY_DIRECT_ROW && single.arm_count == 1u64);
+    assert_true(arms_out[0].field_symbol == 500u32 && arms_out[0].row_contract == 600u32);
 }
