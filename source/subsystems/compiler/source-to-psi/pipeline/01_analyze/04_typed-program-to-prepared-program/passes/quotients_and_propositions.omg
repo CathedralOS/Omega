@@ -112,7 +112,7 @@ machine find_template(
 ) -> u64
     requires i <= templates.length
     ensures result <= templates.length
-    terminates?
+    terminates by templates.length - i
 {
     transition i < templates.length {
         true ->
@@ -135,7 +135,7 @@ machine find_existing_spec(
 ) -> u64
     requires table_len <= table.length && i <= table_len
     ensures result <= table_len
-    terminates?
+    terminates by table_len - i
 {
     transition i < table_len {
         true -> {
@@ -169,7 +169,6 @@ public machine select_specialization_instance(
 ) -> SelectSpecResult
     requires table_len <= table.length
     ensures result.next_table_len <= table.length
-    terminates?
 {
     match arg_len == 0u32 {
         true ->
@@ -389,7 +388,6 @@ public machine close_quotients(
 ) -> CloseQuotientsResult
     requires row_len <= rows.length && prop_len <= prop_table.length && conf_len <= conf_table.length
     ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length
-    terminates?
 {
     walk(prop_templates, conf_templates, type_refs, arg_pool, rows, row_len, 0u64, prop_table, prop_len, conf_table, conf_len, next_gen_sym, 0u32, 0u32)
 
@@ -411,7 +409,7 @@ public machine close_quotients(
     ) -> CloseQuotientsResult
         requires row_len <= rows.length && pos <= row_len && prop_len <= prop_table.length && conf_len <= conf_table.length
         ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length
-        terminates?
+        terminates by row_len - pos
     {
         transition pos < row_len {
             true -> {
@@ -651,9 +649,7 @@ public machine resolve_default_owner(
     declaring_trait: u32,
     demanded_mask: u64,
     has_demand_filter: bool
-) -> DefaultOwnerResult
-    terminates?
-{
+) -> DefaultOwnerResult {
     scan_owners(parents, candidate_owners, declaring_trait, demanded_mask, has_demand_filter, 0u64, false, 0u32, 0u32)
 
     machine find_enclosing(
@@ -662,7 +658,7 @@ public machine resolve_default_owner(
         declaring_trait: u32,
         fuel: u32
     ) -> DefaultOwnerResult
-        terminates?
+        terminates by fuel
     {
         transition fuel == 0u32 || cur == 0u32 {
             true -> DefaultOwnerResult {
@@ -718,7 +714,7 @@ public machine resolve_default_owner(
         sel_req: u32
     ) -> DefaultOwnerResult
         requires i <= owners.length
-        terminates?
+        terminates by owners.length - i
     {
         transition i < owners.length {
             true -> {
@@ -772,9 +768,7 @@ public machine resolve_default_owner(
 public machine resolve_callable_contract(
     type_refs: @[|ifam|::TypeRefNode],
     carrier: u32
-) -> CallableContractResult
-    terminates?
-{
+) -> CallableContractResult {
     peel(type_refs, carrier, 32u32)
 
     machine peel(
@@ -782,7 +776,7 @@ public machine resolve_callable_contract(
         cur: u32,
         fuel: u32
     ) -> CallableContractResult
-        terminates?
+        terminates by fuel
     {
         transition fuel == 0u32 {
             true -> CallableContractResult { found: false, contract_handle: 0u32 },

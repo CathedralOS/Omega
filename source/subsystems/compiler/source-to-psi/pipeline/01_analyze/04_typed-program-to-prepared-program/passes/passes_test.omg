@@ -6,8 +6,7 @@ use headers_sites_and_reflected_fields.omg as hsrf;
 
 public trait Stage04PreparationPassesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -28,7 +27,6 @@ machine require_true(
 public machine test_integer_family_settlement_and_refusals()
     satisfies Stage04PreparationPassesTests::run
     crashes? Trap
-    terminates?
 {
     // Symbols: 1 = signed `i<W>`, 2 = unsigned `u<W>`, 3 = open param `N`.
     let sym_families: [u8; 4] = [
@@ -174,7 +172,6 @@ public machine test_integer_family_settlement_and_refusals()
 public machine test_domain_applications_isolation_and_idempotence()
     satisfies Stage04PreparationPassesTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors Rust test `a_refused_domain_coordinate_does_not_block_a_later_application_or_change_on_retry`:
     // TypeRefs: 0 = Unit, 1 = Named(param 10), 2 = Named(param 11).
@@ -329,7 +326,6 @@ public machine test_domain_applications_isolation_and_idempotence()
 public machine test_quotient_closing_prop_dedup_defaults_and_callable_peel()
     satisfies Stage04PreparationPassesTests::run
     crashes? Trap
-    terminates?
 {
     // TypeRefs: 0 = Named(u8 = 10), 1 = Unit (non-named!), 2 = Callable(contract 77), 3 = Constrained(ref 2).
     let type_refs: [|ifam|::TypeRefNode; 4] = [
@@ -537,7 +533,6 @@ public machine test_quotient_closing_prop_dedup_defaults_and_callable_peel()
 public machine test_callback_binder_conformance_closure_requirements_and_providers()
     satisfies Stage04PreparationPassesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Structural callback binder judgment (generics.md).
     let base_binder: |cb|::CallbackBinderSpec = |cb|::CallbackBinderSpec {
@@ -729,7 +724,6 @@ public machine test_callback_binder_conformance_closure_requirements_and_provide
 public machine test_headers_call_sites_application_classification_and_reflected_fields()
     satisfies Stage04PreparationPassesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Conformance header & refined-root planning (fused single-pass order preservation).
     let conf_rows: [|hsrf|::ConformanceRowDecl; 3] = [

@@ -113,9 +113,7 @@ public machine arguments_match_own_binders(
     arg_pool: @[u32],
     arg_start: u32,
     count: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     check(type_refs, param_symbols, param_start as u64, arg_pool, arg_start as u64, count as u64, 0u64)
 
     machine check(
@@ -128,7 +126,7 @@ public machine arguments_match_own_binders(
         i: u64
     ) -> bool
         requires p_base <= 4294967295u64 && a_base <= 4294967295u64 && count <= 4294967295u64 && i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true ->
@@ -164,9 +162,7 @@ machine substitute_target_type(
     arg_pool: @[u32],
     arg_start: u32,
     count: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let ti: u64 = target_type as u64;
     match ti < type_refs.length && type_refs[ti].tag == |ifam|::TY_NAMED {
         false -> target_type,
@@ -184,7 +180,7 @@ machine substitute_target_type(
         i: u64
     ) -> u32
         requires p_base <= 4294967295u64 && a_base <= 4294967295u64 && count <= 4294967295u64 && i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true ->
@@ -208,7 +204,7 @@ machine find_domain_decl(
 ) -> u64
     requires i <= decls.length
     ensures result <= decls.length
-    terminates?
+    terminates by decls.length - i
 {
     transition i < decls.length {
         true ->
@@ -235,7 +231,6 @@ public machine prepare_pending_domains(
     next_gen_sym: u32
 ) -> DomainPrepResult
     requires row_len <= rows.length
-    terminates?
 {
     walk(decls, type_refs, param_symbols, arg_pool, rows, row_len, 0u64, next_gen_sym, 0u32, 0u32)
 
@@ -252,7 +247,7 @@ public machine prepare_pending_domains(
         refused: u32
     ) -> DomainPrepResult
         requires row_len <= rows.length && pos <= row_len
-        terminates?
+        terminates by row_len - pos
     {
         transition pos < row_len {
             true -> {
