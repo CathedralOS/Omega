@@ -2306,6 +2306,28 @@ machine lower_dereferenced_borrow_result_contract(
     require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
 }
 
+machine lower_imported_index_constant(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    // Only the imported mask proves this index in bounds. A missing alias must
+    // not fall back to the constant in the calling file.
+    let files: [u8; 276] = "dep.omgmain.omgpublic const MASK: u64 = 3u64;use dep.omg as key; const MASK: u64 = 31u64; data Table { entries: [u32; 4]; } machine read(t: @Table, n: u64) -> u64 { let x: u64 = t.entries[n & |key|::MASK] as u64; x } machine bad(t: @Table) -> u32 { t.entries[|absent|::MASK] }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_append(@files[..], 0, 7, 15, 30, ts, prog));
+    require_true(|index|::scan_file_append(@files[..], 7, 8, 45, 231, ts, prog));
+    require_true(|index|::resolve_layouts(@files[..], prog));
+    mutable checker: |cst|::CheckState;
+    require_true(lower_plain(@files[..], prog, mono, 4, ts, ir) && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(!lower_plain(@files[..], prog, mono, 5, ts, ir) && !ir.ok);
+}
+
 machine lower_selected_const_index_leaf(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,

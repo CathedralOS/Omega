@@ -1366,13 +1366,40 @@ public machine lower_scoped_index_leaf(
 {
     let pos: u64 = |lcor|::stok_abs_start(toks, count, cur, base);
     let len: u64 = |lcor|::stok_len(toks, count, cur);
-    let name: bool = cur < |lex|::TOK_LAST && |lcor|::stok_kind(toks, count, cur) == |lex|::TOK_IDENT;
+    let kind: u16 = |lcor|::stok_kind(toks, count, cur);
+    let name: bool = cur < |lex|::TOK_LAST && kind == |lex|::TOK_IDENT;
     let place: u64 = match name && allow_place {
         true -> |lcor|::lookup_place(src, ir, pos, len),
         _ -> 0
     };
+    let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
+        true -> prog.decls[owner].file_id,
+        _ -> prog.mods.active_fid
+    };
     transition {
-        name && place == 0 && cur < |lex|::TOK_LAST -> bind_name(src, prog, cur + 1, pos, len, owner, sub, expected, ir),
+        kind == |lex|::TOK_PIPE && cur <= |lex|::TOK_LAST - 5 -> {
+            let alias: bool = |lcor|::stok_kind(toks, count, cur + 1) == |lex|::TOK_IDENT && |lcor|::stok_kind(toks, count, cur + 2) == |lex|::TOK_PIPE;
+            let member: bool = |lcor|::stok_kind(toks, count, cur + 3) == |lex|::TOK_COLON2 && |lcor|::stok_kind(toks, count, cur + 4) == |lex|::TOK_IDENT;
+            let cid: u64 = match alias && member {
+                true ->
+                    |lcor|::lookup_qualified_decl(
+                        src,
+                        prog,
+                        file,
+                        |lcor|::stok_abs_start(toks, count, cur + 1, base),
+                        |lcor|::stok_len(toks, count, cur + 1),
+                        |lcor|::stok_abs_start(toks, count, cur + 4, base),
+                        |lcor|::stok_len(toks, count, cur + 4),
+                        |arena|::DECL_CONST
+                    ),
+                _ -> 0
+            };
+            transition cid > 0 && cid < |arena|::MAX_DECLS {
+                true -> emit_decl_index(src, prog, cur + 5, pos, cid, expected, ir),
+                _ -> |lcor|::err_expr_d(ir, 214, pos)
+            }
+        },
+        name && place == 0 && cur < |lex|::TOK_LAST -> bind_name(src, prog, cur + 1, pos, len, owner, file, sub, expected, ir),
         !name || allow_place -> lower_leaf_slice(src, toks, count, cur, base, expected, ir),
         _ -> |lcor|::err_expr_d(ir, 112, pos)
     }
@@ -1383,6 +1410,7 @@ public machine lower_scoped_index_leaf(
         pos: u64,
         len: u64,
         owner: u64,
+        file: u64,
         sub: @|mcor|::TypeSubst,
         expected: u16,
         ir: @mutable |psi|::TerminalMachine
@@ -1410,10 +1438,6 @@ public machine lower_scoped_index_leaf(
             _ -> 0
         };
         let own: bool = seeded > 0 && seeded < |arena|::MAX_DECLS && prog.decls[seeded].parent_decl == owner;
-        let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
-            true -> prog.decls[owner].file_id,
-            _ -> prog.mods.active_fid
-        };
         transition {
             slot > 0 && slot <= 16 && template == sub.template_decl && template < |arena|::MAX_DECLS ->
                 emit_selected(prog, next, pos, template, slot - 1, sub, expected, ir),
@@ -1523,7 +1547,8 @@ public machine lower_contract_index_sub(
 {
     let name: u64 = |lcor|::ctok_abs_start(ts, cur, base);
     let len: u64 = |lcor|::ctok_len(ts, cur);
-    let is_name: bool = |lcor|::ctok_kind(ts, cur) == |lex|::TOK_IDENT;
+    let kind: u16 = |lcor|::ctok_kind(ts, cur);
+    let is_name: bool = kind == |lex|::TOK_IDENT;
     let machine_owner: bool = owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].kind != |arena|::DECL_DATA && prog.decls[owner].kind != |arena|::DECL_DOMAIN;
     let value: u64 = match is_name && machine_owner && actuals > 0 {
         true -> |lcor|::lookup_callee_param_arg(src, prog, ir, owner, actuals, name, len),
@@ -1545,7 +1570,7 @@ public machine lower_contract_index_sub(
                 type_id: ir.vals[value].type_id,
                 next_tok: cur + 1
             },
-        shadowed || (!is_name && |lcor|::ctok_kind(ts, cur) != |lex|::TOK_INT) -> |lcor|::err_expr_d(ir, 112, pos),
+        shadowed || (!is_name && kind != |lex|::TOK_INT && kind != |lex|::TOK_PIPE) -> |lcor|::err_expr_d(ir, 112, pos),
         _ -> lower_scoped_index_leaf(src, prog, @ts.tokens[..], ts.count, cur, base, lexical_owner, sub, |psi|::TY_NONE, allow_place, ir)
     }
     machine index_param_shadows(
