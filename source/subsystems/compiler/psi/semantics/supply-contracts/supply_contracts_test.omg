@@ -111,6 +111,45 @@ machine service_masks_respect_active_slots_test()
     expect(|bs|::validate_service_hierarchy(@services[..], 1u64) == |bs|::BS_ERR_INHERITANCE_CYCLE);
 }
 
+machine sparse_machine_reach_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    // Only three machines participate. The other slots need no visits.
+    mutable rows: [u64; 1025];
+    rows[1024u64] = 8u64;
+    let edges: [|bs|::CallEdgeRow; 2] = [
+        |bs|::CallEdgeRow { caller_idx: 0u64, callee_idx: 512u64 },
+        |bs|::CallEdgeRow { caller_idx: 512u64, callee_idx: 1024u64 }
+    ];
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 2u64, @mutable rows[..], 1025u64) == |bs|::BS_OK);
+    expect(rows[0u64] == 8u64 && rows[512u64] == 8u64 && rows[1024u64] == 8u64);
+    expect(rows[1u64] == 0u64 && rows[1023u64] == 0u64);
+}
+
+machine recursive_machine_reach_test()
+    satisfies PsiSemanticsSupplyContractsTests::run
+    crashes? Trap
+{
+    mutable rows: [u64; 4] = [1u64, 2u64, 4u64, 8u64];
+    let edges: [|bs|::CallEdgeRow; 6] = [
+        |bs|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 },
+        |bs|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 },
+        |bs|::CallEdgeRow { caller_idx: 1u64, callee_idx: 1u64 },
+        |bs|::CallEdgeRow { caller_idx: 1u64, callee_idx: 2u64 },
+        |bs|::CallEdgeRow { caller_idx: 2u64, callee_idx: 0u64 },
+        |bs|::CallEdgeRow { caller_idx: 3u64, callee_idx: 2u64 }
+    ];
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 0u64, @mutable rows[..], 4u64) == |bs|::BS_OK);
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 6u64, @mutable rows[..], 0u64) == |bs|::BS_OK);
+    expect(rows[0] == 1u64 && rows[1] == 2u64 && rows[2] == 4u64 && rows[3] == 8u64);
+    // Restrict the edge prefix, then the machine prefix. Both exclude slot 3.
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 5u64, @mutable rows[..], 4u64) == |bs|::BS_OK);
+    expect(rows[0] == 7u64 && rows[1] == 7u64 && rows[2] == 7u64 && rows[3] == 8u64);
+    expect(|bs|::propagate_body_service_reaches(@edges[..], 6u64, @mutable rows[..], 3u64) == |bs|::BS_OK);
+    expect(rows[3] == 8u64);
+}
+
 machine body_services_inheritance_cycle_and_worklist_test()
     satisfies PsiSemanticsSupplyContractsTests::run
     crashes? Trap
