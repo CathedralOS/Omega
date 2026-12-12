@@ -597,9 +597,15 @@ impl Backing {
         owners: impl Clone + Iterator<Item = &'a Self>,
     ) -> bool {
         let projects = |owner: &Self, child: &CapturedRegion| {
+            // A whole-array view can arrive as individual fixed cells.
+            // Use the same expansion as for a single lender, but never
+            // let it bypass the comparison of retained capture events.
             owner.regions.iter().any(|parent| {
                 Self::region_contains(parent, child, CaptureComparison::CheckedReborrow)
-            })
+            }) || (child.place_is_exact
+                && child.origin.is_none()
+                && matches!(owner.regions.as_slice(), [parent] if parent.origin.is_none())
+                && owner.contains_expanded_indexed_reborrow(std::slice::from_ref(child)))
         };
         self.regions
             .iter()
@@ -611,7 +617,7 @@ impl Backing {
 
     pub(in crate::storage::places) fn contains_reborrow(&self, child: &Self) -> bool {
         self.contains_regions(child, CaptureComparison::CheckedReborrow)
-            || self.contains_expanded_indexed_reborrow(child)
+            || self.contains_expanded_indexed_reborrow(&child.regions)
             || (self.regions.len() > 1 && child.projections_from(std::iter::once(self)))
     }
 
@@ -706,12 +712,12 @@ impl Backing {
     /// that `child` reborrows `self`, accept each cell that matches `self`
     /// everywhere except refining `RuntimeIndex` to `FixedIndex` or
     /// `AnyElement` to `RuntimeIndex`/`FixedIndex`.
-    fn contains_expanded_indexed_reborrow(&self, child: &Self) -> bool {
+    fn contains_expanded_indexed_reborrow(&self, children: &[CapturedRegion]) -> bool {
         let [parent] = self.regions.as_slice() else {
             return false;
         };
         if !parent.place_is_exact
-            || child.regions.is_empty()
+            || children.is_empty()
             || !parent
                 .place
                 .segments
@@ -720,7 +726,7 @@ impl Backing {
         {
             return false;
         }
-        child.regions.iter().all(|region| {
+        children.iter().all(|region| {
             region.native_storage == parent.native_storage
                 && region.place.root == parent.place.root
                 && region.place.segments.len() >= parent.place.segments.len()
@@ -2279,6 +2285,28 @@ mod address_comparison_tests {
         ))]);
         assert!(runtime_elem.contains_reborrow(&expanded));
         assert!(!runtime_elem.contains_reborrow(&wrong_field));
+
+        // After a join the reborrow must still correspond in both directions.
+        // A runtime-indexed owner can account for the expanded family but
+        // cannot cover a different field or an additional incoming lender.
+        assert!(expanded.projections_from([&runtime_elem].into_iter()));
+        assert!(!expanded.projections_from([&runtime_elem, &other_root].into_iter()));
+        assert!(!wrong_field.projections_from([&runtime_elem].into_iter()));
+        assert!(!other_root.projections_from([&runtime_elem].into_iter()));
+        let joined = family(vec![
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(0), field(9)],
+            )),
+            exact(place(
+                root(2),
+                vec![field(3), Segment::FixedIndex(1), field(9)],
+            )),
+        ]);
+        assert!(joined.projections_from([&runtime_elem, &other_root].into_iter()));
+        assert!(!joined.projections_from([&runtime_elem].into_iter()));
+        let different_selector = Backing::direct(place(root(1), vec![field(3), runtime(2)]));
+        assert!(!different_selector.projections_from([&runtime_elem].into_iter()));
 
         // `covers_complete_fixed_array_reborrow` accepts an enclosing fixed array only when
         // every index 0..N is covered as an exact element region of the parent.
