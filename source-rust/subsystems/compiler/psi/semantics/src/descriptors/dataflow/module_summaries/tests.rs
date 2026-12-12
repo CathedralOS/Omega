@@ -393,7 +393,7 @@ fn an_adoption_that_could_reach_the_depth_bound_recomputes_instead() {
 
     // The middle machine computes states one call below itself. From 126 a
     // standalone analysis stays within the bound; from 127 its leaf reaches it.
-    for (depth, adopts) in [(126, true), (127, false)] {
+    for (depth, adopts) in [(126, true), (127, false), (usize::MAX, false)] {
         let mut late = dataflow(&types, &graph, Some(&shared));
         let answer = late.summary(id(MIDDLE), depth).as_deref().map(shape);
         let expected = unshared(&types, &graph, MIDDLE, depth);
@@ -401,6 +401,48 @@ fn an_adoption_that_could_reach_the_depth_bound_recomputes_instead() {
         assert_eq!((answer, left(&late)), expected);
         assert_eq!(late.snapshots.contains_key(&id(MIDDLE)), !adopts);
     }
+}
+
+#[test]
+fn adoption_checks_both_branches_before_caching_a_shared_leaf() {
+    let types = types();
+    let mut graph = graph();
+    // Both children of TOP request LEAF. The walk visits OTHER_TOP first.
+    graph[3] = returning(OTHER_TOP, Some(LEAF));
+    graph[0]
+        .insert_call(
+            point(1),
+            DescriptorInvocation {
+                native_address_arguments: Vec::new(),
+                scalar_arguments: Vec::new(),
+                owner: DescriptorInvocationOwner::Operation(OperationId::new(2).unwrap()),
+                target: DescriptorInvocationTarget::Machine(id(OTHER_TOP)),
+                arguments: Vec::new(),
+                argument_contents: Vec::new(),
+                result: None,
+            },
+        )
+        .unwrap();
+    let shared = table(&types, Vec::new());
+    let mut producer = dataflow(&types, &graph, Some(&shared));
+    producer.summary(id(TOP), 0).unwrap();
+    assert_eq!(
+        &*shared.get(id(TOP)).unwrap().callees,
+        &[id(MIDDLE), id(OTHER_TOP)]
+    );
+
+    let mut consumer = dataflow(&types, &graph, Some(&shared));
+    let answer = consumer.summary(id(TOP), 0).as_deref().map(shape);
+    assert_eq!((answer, left(&consumer)), unshared(&types, &graph, TOP, 0));
+    assert!(consumer.snapshots.is_empty());
+
+    // The first call fails during fresh analysis. Neither the other branch
+    // nor the leaf should have been installed by the abandoned walk.
+    let mut blocked = dataflow(&types, &graph, Some(&shared));
+    blocked.summaries.insert(id(MIDDLE), None);
+    assert!(blocked.summary(id(TOP), 0).is_none());
+    assert!(!blocked.summaries.contains_key(&id(OTHER_TOP)));
+    assert!(!blocked.summaries.contains_key(&id(LEAF)));
 }
 
 #[test]

@@ -522,45 +522,49 @@ impl<'a> DescriptorDataflow<'a> {
         Some(summary)
     }
 
-    /// Take a summary another analysis of this module completed, together
-    /// with the summaries of every callee it reached. A fresh
-    /// analysis would compute these too. Recompute if the result here
-    /// could differ: a callee whose summary or states failed or are in
-    /// progress in this analysis, or a call chain deep enough to reach the
-    /// depth bound from this depth. That analysis then runs here instead.
-    pub(super) fn adopted_summary(
-        &mut self,
-        identity: MachineId,
-        depth: usize,
-    ) -> Option<Arc<Summary>> {
+    /// Follow the same requests as a fresh analysis. A ready snapshot needs
+    /// no further callees. An unfinished or failed snapshot blocks adoption.
+    fn adoption_callees<'published>(
+        &self,
+        machine: MachineId,
+        callees: &'published [MachineId],
+    ) -> Option<&'published [MachineId]> {
+        match self.snapshots.get(&machine) {
+            None => Some(callees),
+            Some(PreparedStateCache::Ready(_)) => Some(&[]),
+            Some(PreparedStateCache::Preparing | PreparedStateCache::Failed(_)) => None,
+        }
+    }
+
+    /// After a local cache miss, adopt a published summary only if the entire
+    /// call chain is available and fits within the remaining depth budget.
+    fn adopted_summary(&mut self, identity: MachineId, depth: usize) -> Option<Arc<Summary>> {
         let shared = self.shared?;
         let entry = shared.get(identity)?;
         if entry
             .height
-            .is_some_and(|height| depth + height >= DATAFLOW_CALL_DEPTH_LIMIT)
+            .is_some_and(|height| height >= DATAFLOW_CALL_DEPTH_LIMIT.saturating_sub(depth))
         {
             return None;
         }
-        if entry.callees.is_empty()
-            || matches!(
-                self.snapshots.get(&identity),
-                Some(PreparedStateCache::Ready(_))
-            )
-        {
-            if matches!(
-                self.snapshots.get(&identity),
-                Some(PreparedStateCache::Preparing | PreparedStateCache::Failed(_))
-            ) {
-                return None;
-            }
-            let summary = entry.summary.clone();
-            self.summaries.insert(identity, Some(summary.clone()));
-            return Some(summary);
+        let mut pending = self.adoption_callees(identity, &entry.callees)?;
+        if pending.is_empty() {
+            self.summaries
+                .insert(identity, Some(Arc::clone(&entry.summary)));
+            return Some(Arc::clone(&entry.summary));
         }
-        let mut pending = vec![identity];
-        let mut adopted: Vec<(MachineId, Arc<Summary>)> = Vec::new();
-        while let Some(machine) = pending.pop() {
-            let Err(slot) = adopted.binary_search_by_key(&machine, |(id, _)| *id) else {
+
+        // Walk published slices directly. Only branches with unvisited siblings
+        // need to save a slice. Straight chains leave the deferred stack empty.
+        let mut deferred: Vec<&[MachineId]> = Vec::new();
+        let mut staged = Vec::with_capacity(pending.len() + 1);
+        staged.push((identity, &entry.summary));
+        while let Some((&machine, siblings)) = pending
+            .split_last()
+            .or_else(|| deferred.pop()?.split_last())
+        {
+            pending = siblings;
+            let Err(slot) = staged.binary_search_by_key(&machine, |(key, _)| *key) else {
                 continue;
             };
             match self.summaries.get(&machine) {
@@ -569,21 +573,20 @@ impl<'a> DescriptorDataflow<'a> {
                 None => {}
             }
             let published = shared.get(machine)?;
-            match self.snapshots.get(&machine) {
-                // An analysis here would compute its states and ask for these.
-                None => pending.extend(published.callees.iter().copied()),
-                // An analysis here would read these states and ask for nothing.
-                Some(PreparedStateCache::Ready(_)) => {}
-                Some(PreparedStateCache::Preparing | PreparedStateCache::Failed(_)) => {
-                    return None;
+            let callees = self.adoption_callees(machine, &published.callees)?;
+            if !callees.is_empty() {
+                if !pending.is_empty() {
+                    deferred.push(pending);
                 }
+                pending = callees;
             }
-            adopted.insert(slot, (machine, published.summary.clone()));
+            staged.insert(slot, (machine, &published.summary));
         }
-        for (machine, summary) in adopted {
-            self.summaries.insert(machine, Some(summary));
+        // A later refusal must leave the local cache untouched.
+        for (machine, summary) in staged {
+            self.summaries.insert(machine, Some(Arc::clone(summary)));
         }
-        Some(entry.summary.clone())
+        Some(Arc::clone(&entry.summary))
     }
 
     pub(super) fn publish_summary(
