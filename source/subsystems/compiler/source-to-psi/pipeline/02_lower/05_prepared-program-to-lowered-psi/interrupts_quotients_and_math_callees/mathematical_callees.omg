@@ -1,0 +1,232 @@
+// Port of Stage 05 `read/clauses/clause_terms/mathematical_callees.rs`:
+// Mathematical function recognition, open mathematical callee gating (checking
+// suspend/block violations before constructing static invocation metadata),
+// clause receiver resolution, and executable domain test fast paths.
+//
+// SymbolKind: 0 = Other, 1 = Machine, 2 = State
+// OpenCallee status: 0 = NotOpenTemplate (Ok(None)), 1 = Ok(Some(machine_id)),
+//                    2 = Violation (suspend/block or visibility/selection),
+//                    3 = ForeignIdentity (unsupported dispatch/extra selection)
+// Receiver expr kind: 0 = Other, 1 = SimpleName, 2 = Call
+
+public data MathFunctionCall [copy] {
+    has_receiver: bool;
+    evidence_arg_count: u64;
+    symbol_valid: bool;
+    symbol_kind: u64;
+    symbol_id: u64;
+    parent_symbol: u64;
+    machine_found: bool;
+    machine_args_empty: bool;
+    is_math_template: bool;
+    is_open_type_template: bool;
+    is_proof_machine: bool;
+    entry_has_return_type: bool;
+}
+
+public data OpenCalleeCall [copy] {
+    is_open_type_template: bool;
+    acknowledges_suspend: bool;
+    acknowledges_block: bool;
+    invocation_unsupported: bool;
+    direct_selection_ok: bool;
+    visible_ok: bool;
+    applied_machine_id: u64;
+}
+
+public data OpenCalleeOutcome [copy] {
+    status: u64;
+    machine_id: u64;
+    built_static_invocation: bool;
+}
+
+public data ClauseReceiverInput [copy] {
+    expr_kind: u64;
+    is_simple_single_name: bool;
+    has_prop_arg: bool;
+    prop_arg_type: u64;
+    has_universal_binder: bool;
+    universal_binder_type: u64;
+    slot_found: bool;
+    slot_type: u64;
+    in_mathematical_mode: bool;
+    math_call_matched: bool;
+    math_call_result_type: u64;
+}
+
+public data DomainTestItem [copy] {
+    has_application: bool;
+    has_plain_definition: bool;
+    carrier_ok: bool;
+}
+
+public data DomainTestSummary [copy] {
+    status: u64;
+    checked_count: u64;
+    formed_count: u64;
+}
+
+public machine mathematical_function(
+    call: MathFunctionCall
+) -> u64
+    terminates?
+{
+    match call.has_receiver || (call.evidence_arg_count > 0u64) || !call.symbol_valid || !call.machine_found {
+        true -> 0u64,
+        false -> {
+            let machine_sym: u64 = match call.symbol_kind == 1u64 {
+                true -> call.symbol_id,
+                false ->
+                    match call.symbol_kind == 2u64 {
+                        true -> call.parent_symbol,
+                        false -> 0u64
+                    }
+            };
+            match machine_sym == 0u64 {
+                true -> 0u64,
+                false -> {
+                    let arg_shape_ok: bool = (call.machine_args_empty != call.is_math_template) || call.is_open_type_template;
+                    match arg_shape_ok && call.is_proof_machine && call.entry_has_return_type {
+                        true -> machine_sym,
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine open_mathematical_callee(
+    call: OpenCalleeCall
+) -> OpenCalleeOutcome
+    terminates?
+{
+    match call.is_open_type_template {
+        false -> OpenCalleeOutcome {
+                status: 0u64,
+                machine_id: 0u64,
+                built_static_invocation: false
+            },
+        true ->
+            match call.acknowledges_suspend || call.acknowledges_block {
+                // Checked BEFORE building StaticInvocation so illegal suspend/block fails fast.
+                true -> OpenCalleeOutcome {
+                        status: 2u64,
+                        machine_id: 0u64,
+                        built_static_invocation: false
+                    },
+                false ->
+                    match call.invocation_unsupported {
+                        true -> OpenCalleeOutcome {
+                                status: 3u64,
+                                machine_id: 0u64,
+                                built_static_invocation: true
+                            },
+                        false ->
+                            match !call.direct_selection_ok || !call.visible_ok {
+                                true -> OpenCalleeOutcome {
+                                        status: 2u64,
+                                        machine_id: 0u64,
+                                        built_static_invocation: true
+                                    },
+                                false -> OpenCalleeOutcome {
+                                        status: 1u64,
+                                        machine_id: call.applied_machine_id,
+                                        built_static_invocation: true
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine clause_receiver_type(
+    input: ClauseReceiverInput
+) -> u64
+    terminates?
+{
+    match (input.expr_kind == 1u64) && input.is_simple_single_name {
+        true ->
+            match input.has_prop_arg {
+                true -> input.prop_arg_type,
+                false ->
+                    match input.has_universal_binder {
+                        true -> input.universal_binder_type,
+                        false ->
+                            match input.slot_found {
+                                true -> input.slot_type,
+                                false -> 0u64
+                            }
+                    }
+            },
+        false ->
+            match (input.expr_kind == 2u64) && input.in_mathematical_mode && input.math_call_matched {
+                true -> input.math_call_result_type,
+                false -> 0u64
+            }
+    }
+}
+
+machine domain_tests_loop(
+    tests: @[DomainTestItem; 4],
+    count: u64,
+    idx: u64,
+    summary: @mutable DomainTestSummary
+) -> u64
+    terminates?
+{
+    match (idx < count) && (idx < 4u64) {
+        false -> 0u64,
+        true -> {
+            let t: DomainTestItem = tests[idx];
+            let has_def: bool = t.has_application || t.has_plain_definition;
+            match has_def {
+                false ->
+                    match idx < 3u64 {
+                        true -> domain_tests_loop(tests, count, idx + 1u64, summary),
+                        false -> 0u64
+                    },
+                true ->
+                    match t.carrier_ok {
+                        false -> 2u64,
+                        true -> {
+                            match summary.checked_count < 10u64 {
+                                true -> {
+                                    summary.checked_count = summary.checked_count + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            match t.has_application && (summary.formed_count < 10u64) {
+                                true -> {
+                                    summary.formed_count = summary.formed_count + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            match idx < 3u64 {
+                                true -> domain_tests_loop(tests, count, idx + 1u64, summary),
+                                false -> 0u64
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_executable_domain_tests(
+    tests: @[DomainTestItem; 4],
+    count: u64
+) -> DomainTestSummary
+    terminates?
+{
+    mutable summary: DomainTestSummary = DomainTestSummary { status: 0u64, checked_count: 0u64, formed_count: 0u64 };
+    match count == 0u64 {
+        true -> summary,
+        false -> {
+            summary.status = domain_tests_loop(tests, count, 0u64, @mutable summary);
+            summary
+        }
+    }
+}
