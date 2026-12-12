@@ -615,9 +615,9 @@ pub fn read_compilation_inputs<Context>(
             {
                 dependency_build_handoffs.push((key, handoff));
             } else {
-                match dependency_build_handoffs
-                    .binary_search_by_key(&key, |(existing, _)| *existing)
-                {
+                match super::search_sorted_by(&dependency_build_handoffs, |(existing, _)| {
+                    existing.cmp(&key)
+                }) {
                     Ok(index) => dependency_build_handoffs[index].1 = handoff,
                     Err(index) => dependency_build_handoffs.insert(index, (key, handoff)),
                 }
@@ -638,9 +638,9 @@ pub fn read_compilation_inputs<Context>(
             {
                 accepted_semantic_bindings.push((role, binding));
             } else {
-                match accepted_semantic_bindings
-                    .binary_search_by_key(&role, |(existing, _)| *existing)
-                {
+                match super::search_sorted_by(&accepted_semantic_bindings, |(existing, _)| {
+                    existing.cmp(&role)
+                }) {
                     Ok(_) => return Err(input.error("duplicate map key")),
                     Err(index) => accepted_semantic_bindings.insert(index, (role, binding)),
                 }
@@ -658,9 +658,10 @@ pub fn read_compilation_inputs<Context>(
             {
                 independent_component_descriptions.push((package, description));
             } else {
-                match independent_component_descriptions
-                    .binary_search_by_key(&package, |(existing, _)| *existing)
-                {
+                match super::search_sorted_by(
+                    &independent_component_descriptions,
+                    |(existing, _)| existing.cmp(&package),
+                ) {
                     Ok(_) => return Err(input.error("duplicate map key")),
                     Err(index) => {
                         independent_component_descriptions.insert(index, (package, description));

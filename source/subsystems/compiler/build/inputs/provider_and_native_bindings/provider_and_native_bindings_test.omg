@@ -165,7 +165,7 @@ public machine test_provider_source_seed_reachability_and_verified_cache()
             has_dep_alias: true
         }
     ];
-    let selected: [u32; 1] = [10u32];
+    let selected: [u32; 4] = [10u32, 15u32, 25u32, 60u32];
     mutable seeds: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let count: u64 = |ps|::collect_reached_source_seeds(@entries[..], true, @selected[..], @mutable seeds[..]);
     require_true(count == 3u64);
