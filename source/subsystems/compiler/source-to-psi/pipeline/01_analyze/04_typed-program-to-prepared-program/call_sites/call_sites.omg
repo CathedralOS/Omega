@@ -536,3 +536,44 @@ public machine build_runtime_entered_arguments(
         }
     }
 }
+
+public data RuntimeCallableContractSummary [copy] {
+    is_valid: bool;
+    type_parameter_count: u64;
+}
+
+machine has_generic_runtime_callable_contract_loop(
+    contracts: @[RuntimeCallableContractSummary],
+    contract_index: u64
+) -> bool
+    requires contract_index <= contracts.length
+    terminates by contracts.length - contract_index
+{
+    transition contract_index < contracts.length {
+        false -> false,
+        true -> {
+            let entry: RuntimeCallableContractSummary = contracts[contract_index];
+            match entry.is_valid && entry.type_parameter_count > 0u64 {
+                true -> true,
+                false -> has_generic_runtime_callable_contract_loop(contracts, contract_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors the early-exit gate in `sites::const_finite_family_sites` and
+// `finite_families::lower_all` that skips scanning constant initializers and
+// ordinary runtime contracts when no contract carries generic type parameters.
+public machine has_generic_runtime_callable_contract(
+    contracts: @[RuntimeCallableContractSummary]
+) -> bool {
+    has_generic_runtime_callable_contract_loop(contracts, 0u64)
+}
+
+// Mirrors the inline pre-filter before `TypedTrees::finite_callable_family`
+// in `sites::is_finite_family_machine_value` and `finite_families::specialize_machine_value`.
+public machine can_contract_be_finite_family(
+    contract: RuntimeCallableContractSummary
+) -> bool {
+    contract.is_valid && contract.type_parameter_count > 0u64
+}

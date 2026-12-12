@@ -184,7 +184,7 @@ pub(super) fn binder_shape(
     if !machine.conformance_bounds.is_empty() {
         return Err(refuse("its static parameters do not match the binder's"));
     }
-    let supplied_parameters = program.machine_callable_parameters(machine);
+    let supplied_parameters = program.machine_type_parameters(machine);
     if supplied_parameters.len() != required_parameters.len() {
         return Err(refuse("its static parameters do not match the binder's"));
     }
@@ -207,7 +207,7 @@ pub(super) fn binder_shape(
         .collect::<Vec<_>>();
     let corresponding_parameters = required_parameters
         .iter()
-        .zip(&supplied_parameters)
+        .zip(supplied_parameters)
         .map(|(required_parameter, supplied_parameter)| {
             (required_parameter.symbol, supplied_parameter.symbol)
         })

@@ -288,10 +288,14 @@ fn select_parts(
                 "a proposition applied at a binder other than a type",
             ));
         }
+        if !argument.symbol.is_valid() {
+            return Err(unserved(
+                "a generic proposition applied at a type that is not a closed named type",
+            ));
+        }
         let actual = program
             .type_reference_table
             .find_named_type_reference(argument.symbol)
-            .filter(|_| argument.symbol.is_valid())
             .ok_or(unserved(
                 "a generic proposition applied at a type that is not a closed named type",
             ))?;
@@ -442,9 +446,11 @@ pub(super) fn relation(
     if arguments.is_empty() {
         return Ok(relation);
     }
-    if program
-        .mathematical_definition_by_symbol(relation)
-        .is_none()
+    if !relation.is_valid()
+        || program.symbols.get(relation).kind != SymbolKind::MathematicalDefinition
+        || program
+            .mathematical_definition_by_symbol(relation)
+            .is_none()
     {
         return Err(unserved(
             "a generic quotient's relation is no declared proposition",
