@@ -333,18 +333,18 @@ impl TypedReferences for Capture<'_> {
             .typed
             .domain_definition(self.owner)
             .is_some_and(|domain| {
-                (self
-                    .template_requirements
-                    .binary_search_by_key(&owner, |symbol| {
-                        (symbol.arena_index(), symbol.generation())
-                    })
-                    .is_ok()
-                    || (!self.typed.domain_type_parameters(domain).is_empty()
-                        && self.typed.applied_domain_applications.iter().any(|row| {
-                            row.declaration == self.owner
-                                && row.theory.as_ref().is_some_and(Result::is_ok)
-                        })))
-                    && domain.facts.handles().any(|source| source == fact)
+                domain.facts.handles().any(|source| source == fact)
+                    && (self
+                        .template_requirements
+                        .binary_search_by_key(&owner, |symbol| {
+                            (symbol.arena_index(), symbol.generation())
+                        })
+                        .is_ok()
+                        || (!self.typed.domain_type_parameters(domain).is_empty()
+                            && self.typed.applied_domain_applications.iter().any(|row| {
+                                row.declaration == self.owner
+                                    && row.theory.as_ref().is_some_and(Result::is_ok)
+                            })))
             })
         {
             return false;
@@ -653,13 +653,7 @@ impl Capture<'_> {
         &self,
         signature: &crate::source_state::signature::StateSignature,
     ) -> bool {
-        let refines = self.typed.traits().into_iter().any(|declaration| {
-            declaration
-                .refinement_clauses
-                .iter()
-                .any(|clause| clause.signature.symbol == signature.symbol)
-        });
-        if !refines {
+        if self.signature_views.is_empty() {
             return false;
         }
         let contracts = self.typed.state_signature_contracts(signature);
@@ -670,7 +664,7 @@ impl Capture<'_> {
         {
             return false;
         }
-        self.signature_views.iter().any(|view| {
+        let carried_by_view = self.signature_views.iter().any(|view| {
             view.symbol != signature.symbol && {
                 let carried = self.typed.state_signature_contracts(view);
                 contracts.iter().all(|expected| {
@@ -680,6 +674,15 @@ impl Capture<'_> {
                     })
                 })
             }
+        });
+        if !carried_by_view {
+            return false;
+        }
+        self.typed.traits().into_iter().any(|declaration| {
+            declaration
+                .refinement_clauses
+                .iter()
+                .any(|clause| clause.signature.symbol == signature.symbol)
         })
     }
 }

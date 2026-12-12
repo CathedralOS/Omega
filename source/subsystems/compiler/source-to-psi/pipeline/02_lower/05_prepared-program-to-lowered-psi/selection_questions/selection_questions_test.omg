@@ -248,3 +248,55 @@ public machine test_designated_inputs_and_refinement_view_matching()
     expect_true(!|cap|::refinement_carried_by_view(true, @ref_contracts[..], 2u64, @carried_ok[..], 3u64));
     expect_true(!|cap|::refinement_carried_by_view(false, @ref_contracts[..], 2u64, @carried_ok[..], 2u64));
 }
+
+public machine test_single_designated_input_and_template_proof_fact_fast_paths()
+    satisfies Stage05SelectionQuestionsTests::run
+    crashes? Trap
+{
+    // Single-input fast path succeeds even with a zero-length seen buffer.
+    let attached: [u64; 2] = [100u64, 200u64];
+    let single_ok: [|cap|::DesignatedInputRow; 1] = [|cap|::DesignatedInputRow { occurrence: 200u64, target_id: 9u64, ledger_target_id: 9u64, has_static_pos: true, static_pos: 1u64, argument_ordinal: 1u64 }];
+    let single_bad_ord: [|cap|::DesignatedInputRow; 1] = [|cap|::DesignatedInputRow { occurrence: 200u64, target_id: 9u64, ledger_target_id: 9u64, has_static_pos: true, static_pos: 0u64, argument_ordinal: 1u64 }];
+    let single_unattached: [|cap|::DesignatedInputRow; 1] = [|cap|::DesignatedInputRow { occurrence: 999u64, target_id: 9u64, ledger_target_id: 9u64, has_static_pos: false, static_pos: 0u64, argument_ordinal: 0u64 }];
+    mutable empty_seen: [u64; 0] = [];
+    expect_true(|cap|::validate_designated_inputs(true, true, true, |cap|::PHASE_COMMIT, @single_ok[..], 1u64, @attached[..], 2u64, @mutable empty_seen[..]) == |cap|::DESIG_OK);
+    expect_true(|cap|::validate_designated_inputs(
+        true,
+        true,
+        true,
+        |cap|::PHASE_COMMIT,
+        @single_bad_ord[..],
+        1u64,
+        @attached[..],
+        2u64,
+        @mutable empty_seen[..]
+    ) == |cap|::DESIG_BAD_ORDINAL);
+    expect_true(|cap|::validate_designated_inputs(
+        true,
+        true,
+        true,
+        |cap|::PHASE_COMMIT,
+        @single_unattached[..],
+        1u64,
+        @attached[..],
+        2u64,
+        @mutable empty_seen[..]
+    ) == |cap|::DESIG_UNATTACHED_OR_MISMATCH);
+
+    // proof_fact_owned_by_template_domain short-circuits on domain_facts before binary-searching templates / scanning applied domains.
+    let domain_facts: [u64; 2] = [11u64, 22u64];
+    let template_reqs: [u64; 3] = [10u64, 30u64, 50u64];
+    let applied: [|cap|::AppliedDomainRow; 2] = [
+        |cap|::AppliedDomainRow { declaration_id: 40u64, theory_ok: false },
+        |cap|::AppliedDomainRow { declaration_id: 60u64, theory_ok: true }
+    ];
+    // Fact not in domain_facts -> false immediately.
+    expect_true(!|cap|::proof_fact_owned_by_template_domain(30u64, 99u64, @domain_facts[..], 2u64, @template_reqs[..], 3u64, true, @applied[..], 2u64));
+    // Fact in domain_facts and owner in sorted template_reqs -> true via binary search.
+    expect_true(|cap|::proof_fact_owned_by_template_domain(30u64, 22u64, @domain_facts[..], 2u64, @template_reqs[..], 3u64, false, @applied[..], 2u64));
+    // Fact in domain_facts, owner not in templates, has type params + ok applied theory -> true.
+    expect_true(|cap|::proof_fact_owned_by_template_domain(60u64, 11u64, @domain_facts[..], 2u64, @template_reqs[..], 3u64, true, @applied[..], 2u64));
+    // Owner with non-ok applied theory or no type params -> false.
+    expect_true(!|cap|::proof_fact_owned_by_template_domain(40u64, 11u64, @domain_facts[..], 2u64, @template_reqs[..], 3u64, true, @applied[..], 2u64));
+    expect_true(!|cap|::proof_fact_owned_by_template_domain(60u64, 11u64, @domain_facts[..], 2u64, @template_reqs[..], 3u64, false, @applied[..], 2u64));
+}
