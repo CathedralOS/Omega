@@ -1984,7 +1984,7 @@ fn optimize_pure_region(
     // Only search for a new order if the current one needs a temporary.
     // Materialize each class in its first output and fan out from there.
     // Defer cyclic writes. Oversized regions keep the plan above.
-    let direct = if !preserved.is_empty()
+    let mut direct = if !preserved.is_empty()
         || internal_outputs
             .iter()
             .any(|&(class, _, _)| primary_root_for_class[class.0 as usize].is_none())
@@ -1995,14 +1995,25 @@ fn optimize_pure_region(
             &schedule,
             &scratch.live_out_vregs,
             &scratch.root_classes,
-            &scratch.orig_last_ext_use,
+            model.arch,
             |source| {
-                let value = (*known_consts.get(source.0 as usize)?)?;
-                let node = ENode::Const(value);
-                (u16::try_from(value).is_ok()
-                    && model.node_latency(node) == 1
-                    && emit_rows.can_emit_node(node, &scratch.region_live_units))
-                .then_some(value)
+                let index = source.0 as usize;
+                let last_use = (*scratch.orig_last_ext_use.get(index)?)?;
+                let literal = known_consts.get(index).copied().flatten().filter(|&value| {
+                    let node = ENode::Const(value);
+                    // A larger encoding costs at least as much as saving
+                    // the input. Use the encoder for shifted and inverted
+                    // immediates too, independent of the source width.
+                    let bytes = match model.arch {
+                        Architecture::X86_64 => 5,
+                        Architecture::Aarch64 => 4,
+                        Architecture::Wasm32 | Architecture::Wasm64 => return false,
+                    };
+                    model.node_latency(node) == 1
+                        && emit_rows.can_emit_node(node, &scratch.region_live_units)
+                        && byte_cost::node_bytes(&eg, emit_rows, node) == Some(bytes)
+                });
+                Some((last_use, literal))
             },
         )
     } else {
@@ -2014,20 +2025,23 @@ fn optimize_pure_region(
         internal_outputs.clear();
         preserved.clear();
         primary_root_for_class.fill(None);
+        // Each saved external, including one shared by internal users
+        // alone, emits one copy before the writes that could clobber it.
+        for &class in &placement.order {
+            if placement.deferred[eg.find_const(class).0 as usize]
+                && matches!(
+                    eg.node(dp.class_cost(&eg, class)?.best_node),
+                    ENode::External(_) | ENode::ExternalVec(_)
+                )
+            {
+                direct_copies += 1;
+            }
+        }
         for (&class, &(destination, position)) in
             scratch.root_classes.iter().zip(&scratch.live_out_vregs)
         {
             let primary = &mut primary_root_for_class[class.0 as usize];
-            if placement.deferred[class.0 as usize] {
-                if matches!(
-                    eg.node(dp.class_cost(&eg, class)?.best_node),
-                    ENode::External(_) | ENode::ExternalVec(_)
-                ) && !internal_outputs.iter().any(|&(prior, _, _)| prior == class)
-                {
-                    direct_copies += 1;
-                }
-                internal_outputs.push((class, destination, position));
-            } else if primary.is_some() {
+            if placement.deferred[class.0 as usize] || primary.is_some() {
                 internal_outputs.push((class, destination, position));
             } else {
                 *primary = Some((destination, position));
@@ -2060,19 +2074,15 @@ fn optimize_pure_region(
     }
 
     // Emit instructions in Sethi-Ullman schedule order!
-    let mut class_vreg: Vec<Option<VirtualRegisterId>> = vec![None; eg.class_count()];
+    // The same selected home serves early users and the first output
+    // copy. Once materialized, later users read that destination.
+    let mut class_vreg = direct.as_mut().map_or_else(
+        || vec![None; eg.class_count()],
+        |placement| std::mem::take(&mut placement.inputs),
+    );
     let mut emitted: Vec<SelectedInstruction> = Vec::with_capacity(total_new_insts);
     let mut attached_merged_prov = false;
 
-    if direct.is_some() {
-        for &class in &schedule {
-            if let ENode::External(source) | ENode::ExternalVec(source) =
-                eg.node(dp.class_cost(&eg, class)?.best_node)
-            {
-                class_vreg[class.0 as usize] = Some(source);
-            }
-        }
-    }
     for &c in direct
         .as_ref()
         .map_or(&schedule, |placement| &placement.order)
@@ -2085,7 +2095,8 @@ fn optimize_pure_region(
             .as_ref()
             .and_then(|placement| placement.literals[root.0 as usize])
             .map_or_else(|| eg.node(cost.best_node), ENode::Const);
-        if let ENode::External(v) | ENode::ExternalVec(v) = node {
+        if let ENode::External(source) | ENode::ExternalVec(source) = node {
+            let v = class_vreg[root.0 as usize].unwrap_or(source);
             class_vreg[root.0 as usize] = Some(v);
             if direct
                 .as_ref()
