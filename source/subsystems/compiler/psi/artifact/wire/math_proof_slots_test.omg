@@ -172,13 +172,52 @@ public machine test_identity_table_and_term_row_interner(
     bufs.row_c[1] = 2u8;
     bufs.row_c[2] = 3u8;
 
-    let idx0: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]);
-    let idx1: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_b[..]);
-    let idx0_dup: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]);
-    let idx2: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_c[..]);
-    let idx2_dup: u32 = |mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_c[..]);
-    assert_ok(idx0 == 0u32 && idx1 == 1u32 && idx0_dup == 0u32 && idx2 == 2u32 && idx2_dup == 2u32);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]) == 0u32);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_b[..]) == 1u32);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]) == 0u32);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_c[..]) == 2u32);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_c[..]) == 2u32);
     assert_ok(bufs.interner.count == 3u64 && bufs.interner.row_bytes_len == 11u64);
+}
+
+machine fill_term_rows(
+    interner: @mutable |mp|::MpTermRowInterner,
+    row_index: u64
+) -> bool
+    requires row_index <= 31u64
+    terminates by 31u64 - row_index
+{
+    transition row_index < 31u64 {
+        true -> {
+            let row: [u8; 8] = [1u8, row_index as u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+            let inserted: u32 = |mp|::mp_intern_term_row(interner, @row[..]);
+            transition inserted == row_index as u32 {
+                true -> fill_term_rows(interner, row_index + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine test_term_row_collision_at_capacity_and_reset(
+    bufs: @mutable MathProofSlotsTestBufs
+)
+    satisfies MathProofSlotsTests::run
+    crashes? Trap
+{
+    // The high bit of the second byte leaves the six bucket bits unchanged.
+    let first: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let last: [u8; 8] = [1u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    assert_ok(fill_term_rows(@mutable bufs.interner, 0u64));
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @last[..]) == 31u32);
+    assert_ok(bufs.interner.row_bytes_len == 256u64 && bufs.interner.row_offsets[32] == 256u16);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @bufs.row_a[..]) == |mp|::MP_NONE);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @first[..]) == 0u32);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @last[..]) == 31u32);
+    |mp|::mp_interner_reset(@mutable bufs.interner);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @last[..]) == 0u32);
+    assert_ok(|mp|::mp_intern_term_row(@mutable bufs.interner, @first[..]) == 1u32);
 }
 
 public machine test_math_proof_slot_collection_and_binding(

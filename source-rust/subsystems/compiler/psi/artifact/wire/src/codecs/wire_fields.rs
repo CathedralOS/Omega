@@ -733,13 +733,13 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 writer.u8(71);
                 writer.u8(*count);
             }
-            LoadLeI32x8 => writer.u8(75),
             BitcastI32x8ToU8x32 => writer.u8(72),
             ShiftLeftI16x16 { count } => {
                 writer.u8(73);
                 writer.u8(*count);
             }
             BitcastI16x16ToU8x32 => writer.u8(74),
+            LoadLeI32x8 => writer.u8(75),
             CastU64x2ToU8x16 => writer.u8(76),
             CastU8x16ToU64x2 => writer.u8(77),
             LowHalfI16x16 => writer.u8(78),
@@ -972,7 +972,6 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 }
                 ShiftRightLogicalI32x8 { count }
             }
-            75 => LoadLeI32x8,
             72 => BitcastI32x8ToU8x32,
             73 => {
                 let count = reader.u8()?;
@@ -984,6 +983,7 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 ShiftLeftI16x16 { count }
             }
             74 => BitcastI16x16ToU8x32,
+            75 => LoadLeI32x8,
             76 => CastU64x2ToU8x16,
             77 => CastU8x16ToU64x2,
             78 => LowHalfI16x16,
@@ -1351,6 +1351,86 @@ wire_enum! {
         3 => Stack,
         4 => Fs,
         5 => Gs,
+    }
+}
+
+#[cfg(test)]
+mod packed_operation_tests {
+    use super::{
+        Field, PackedFloatBinary, PackedFloatTernary, PackedIntegerBinary, PackedIntegerTernary,
+        PackedIntegerUnary, Reader, Writer,
+    };
+    use semantic_vocabulary::{
+        PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedIntegerBinaryOperation,
+        PackedIntegerTernaryOperation, PackedIntegerUnaryOperation,
+    };
+
+    fn check_selectors<Codec: Field<Operation>, Operation: std::fmt::Debug + PartialEq>(
+        selectors: &[(u8, Operation)],
+        invalid: &[u8],
+    ) {
+        for (selector, operation) in selectors {
+            let mut writer = Writer::default();
+            Codec::write(&mut writer, operation).unwrap();
+            let bytes = writer.finish();
+            assert_eq!(bytes, [*selector]);
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(&Codec::read(&mut reader).unwrap(), operation);
+            assert_eq!(reader.remaining(), 0);
+        }
+        for &selector in invalid {
+            assert!(matches!(
+                Codec::read(&mut Reader::new(&[selector])),
+                Err(super::CodecError::InvalidTag(_, tag)) if tag == selector
+            ));
+        }
+    }
+
+    #[test]
+    fn packed_selectors_without_immediates_use_one_byte() {
+        use PackedIntegerBinaryOperation::*;
+        use PackedIntegerUnaryOperation::*;
+
+        check_selectors::<PackedIntegerBinary, _>(
+            &[
+                (150, UnpackLowBytesU8x16),
+                (151, UnpackHighBytesU8x16),
+                (152, UnpackLowWordsU8x16),
+                (153, UnpackHighWordsU8x16),
+                (154, UnpackLowDoublewordsU8x16),
+                (155, UnpackHighDoublewordsU8x16),
+                (156, UnpackLowQuadwordsU8x16),
+                (157, UnpackHighQuadwordsU8x16),
+            ],
+            &[158],
+        );
+        check_selectors::<PackedIntegerUnary, _>(
+            &[
+                (75, LoadLeI32x8),
+                (76, CastU64x2ToU8x16),
+                (77, CastU8x16ToU64x2),
+                (78, LowHalfI16x16),
+                (79, HighHalfI16x16),
+                (80, LowHalfI32x8),
+                (81, HighHalfI32x8),
+            ],
+            &[82],
+        );
+        check_selectors::<PackedIntegerTernary, _>(
+            &[(9, PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16)],
+            &[10],
+        );
+        check_selectors::<PackedFloatBinary, _>(
+            &[
+                (25, PackedFloatBinaryOperation::AddF32x16),
+                (26, PackedFloatBinaryOperation::MulF32x16),
+            ],
+            &[3, 7, 27],
+        );
+        check_selectors::<PackedFloatTernary, _>(
+            &[(7, PackedFloatTernaryOperation::FmaF32x16)],
+            &[1, 2, 4, 8],
+        );
     }
 }
 

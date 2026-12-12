@@ -1694,7 +1694,12 @@ machine check_packed_int_binary_ops(
     let d_perm: |po|::PackedIntegerBinaryDecodeResult = |po|::decode_packed_int_binary(@bufs.buf[0..2], 0u64);
     require_true(d_perm.status == |po|::PACKED_OP_OK);
     require_true(d_perm.operation.immediate == 255u8);
-    require_true(|po|::validate_packed_int_binary(|po|::packed_int_binary_plain(150u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
+    let unpack: |po|::PackedIntegerBinaryOp = |po|::packed_int_binary_plain(|po|::PACKED_INT_BIN_UNPACK_HIGH_QUADWORDS_U8X16);
+    let encoded: |cb|::WriteResult = |po|::encode_packed_int_binary(unpack, @mutable bufs.buf[..], 0u64);
+    require_true(encoded.ok && encoded.next_pos == 1u64 && bufs.buf[0] == 157u8);
+    let decoded: |po|::PackedIntegerBinaryDecodeResult = |po|::decode_packed_int_binary(@bufs.buf[0..1], 0u64);
+    require_true(decoded.status == |po|::PACKED_OP_OK && decoded.operation.tag == unpack.tag);
+    require_true(|po|::validate_packed_int_binary(|po|::packed_int_binary_plain(158u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
 }
 
 machine check_packed_int_unary_ops(
@@ -1717,7 +1722,13 @@ machine check_packed_int_unary_ops(
         9u8
     )) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHUFFLE_U32X4, 255u8)) == |po|::PACKED_OP_OK);
-    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_plain(75u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
+    let load: |po|::PackedIntegerUnaryOp = |po|::packed_int_unary_plain(|po|::PACKED_INT_UNARY_LOAD_LE_I32X8);
+    let encoded: |cb|::WriteResult = |po|::encode_packed_int_unary(load, @mutable bufs.buf[..], 0u64);
+    require_true(encoded.ok && encoded.next_pos == 1u64 && bufs.buf[0] == 75u8);
+    let decoded: |po|::PackedIntegerUnaryDecodeResult = |po|::decode_packed_int_unary(@bufs.buf[0..1], 0u64);
+    require_true(decoded.status == |po|::PACKED_OP_OK && decoded.operation.tag == load.tag);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_plain(|po|::PACKED_INT_UNARY_HIGH_HALF_I32X8)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_plain(82u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
 
     let unary_shift: |po|::PackedIntegerUnaryOp = |po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8, 19u8);
     let w_unary: |cb|::WriteResult = |po|::encode_packed_int_unary(unary_shift, @mutable bufs.buf[..], 0u64);
@@ -1748,7 +1759,9 @@ machine check_packed_float_and_bit_ops(
     require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_MAX_F32X8));
     require_true(!|po|::packed_float_binary_tag_is_valid(3u8));
     require_true(!|po|::packed_float_binary_tag_is_valid(7u8));
-    require_true(!|po|::packed_float_binary_tag_is_valid(25u8));
+    require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_ADD_F32X16));
+    require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_MUL_F32X16));
+    require_true(!|po|::packed_float_binary_tag_is_valid(27u8));
 
     require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_FMA_F32X4));
     require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_FMA_F32X8));
@@ -1757,7 +1770,8 @@ machine check_packed_float_and_bit_ops(
     require_true(!|po|::packed_float_ternary_tag_is_valid(1u8));
     require_true(!|po|::packed_float_ternary_tag_is_valid(2u8));
     require_true(!|po|::packed_float_ternary_tag_is_valid(4u8));
-    require_true(!|po|::packed_float_ternary_tag_is_valid(7u8));
+    require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_FMA_F32X16));
+    require_true(!|po|::packed_float_ternary_tag_is_valid(8u8));
 
     let w_bit: |cb|::WriteResult = |po|::encode_scalar_bit_op(|po|::SCALAR_BIT_SWAP_BYTES, @mutable bufs.buf[..], 0u64);
     require_true(w_bit.ok);
@@ -1767,7 +1781,8 @@ machine check_packed_float_and_bit_ops(
     require_true(d_bit.tag == |po|::SCALAR_BIT_SWAP_BYTES);
     require_true(!|po|::scalar_bit_op_tag_is_valid(3u8));
     require_true(|po|::packed_int_ternary_tag_is_valid(|po|::PACKED_INT_TERNARY_USDOT_ADD_U8_I8X32_TO_I32X8));
-    require_true(!|po|::packed_int_ternary_tag_is_valid(9u8));
+    require_true(|po|::packed_int_ternary_tag_is_valid(|po|::PACKED_INT_TERNARY_USDOT_ADD_U8_I8X64_TO_I32X16));
+    require_true(!|po|::packed_int_ternary_tag_is_valid(10u8));
 }
 
 machine check_scalar_address_models()
@@ -1817,6 +1832,32 @@ machine check_scalar_address_models()
     require_true(qualified.scalar_type.kind == |sc|::SCALAR_TYPE_BOOLEAN);
     require_true(qualified.qualifications == 0u64);
     require_true(|sc|::SCALAR_CONDITION_PREREQUISITE != |sc|::SCALAR_CONDITION_RESULT);
+}
+
+machine test_packed_selector_assignments(
+    buffers: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+{
+    require_true(|po|::PACKED_INT_BIN_UNPACK_LOW_BYTES_U8X16 == 150u8);
+    require_true(|po|::PACKED_INT_BIN_UNPACK_HIGH_BYTES_U8X16 == 151u8);
+    require_true(|po|::PACKED_INT_BIN_UNPACK_LOW_WORDS_U8X16 == 152u8);
+    require_true(|po|::PACKED_INT_BIN_UNPACK_HIGH_WORDS_U8X16 == 153u8);
+    require_true(|po|::PACKED_INT_BIN_UNPACK_LOW_DOUBLEWORDS_U8X16 == 154u8);
+    require_true(|po|::PACKED_INT_BIN_UNPACK_HIGH_DOUBLEWORDS_U8X16 == 155u8);
+    require_true(|po|::PACKED_INT_BIN_UNPACK_LOW_QUADWORDS_U8X16 == 156u8);
+    require_true(|po|::PACKED_INT_BIN_UNPACK_HIGH_QUADWORDS_U8X16 == 157u8);
+    require_true(|po|::PACKED_INT_UNARY_CAST_U64X2_TO_U8X16 == 76u8);
+    require_true(|po|::PACKED_INT_UNARY_CAST_U8X16_TO_U64X2 == 77u8);
+    require_true(|po|::PACKED_INT_UNARY_LOW_HALF_I16X16 == 78u8);
+    require_true(|po|::PACKED_INT_UNARY_HIGH_HALF_I16X16 == 79u8);
+    require_true(|po|::PACKED_INT_UNARY_LOW_HALF_I32X8 == 80u8);
+    require_true(|po|::PACKED_INT_UNARY_HIGH_HALF_I32X8 == 81u8);
+    require_true(|po|::PACKED_INT_TERNARY_USDOT_ADD_U8_I8X64_TO_I32X16 == 9u8);
+    require_true(|po|::PACKED_FLOAT_BINARY_ADD_F32X16 == 25u8);
+    require_true(|po|::PACKED_FLOAT_BINARY_MUL_F32X16 == 26u8);
+    require_true(|po|::PACKED_FLOAT_TERNARY_FMA_F32X16 == 7u8);
 }
 
 public machine test_packed_operations_and_scalar_address_models(

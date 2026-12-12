@@ -179,7 +179,11 @@ pub(crate) mod mathematical_proof_evidence_wire {
         proof_evidence: &MathematicalProofEvidence,
     ) -> Result<Vec<u8>, CodecError> {
         let mut writer = Writer::default();
-        let mut term_writer = MathematicalTermWriter::new(arena, writer.nested());
+        writer.bytes(MAGIC);
+        writer.u16(FORMAT_MARKER);
+        writer.u32(proof_evidence.level_arity);
+        let count_offset = writer.reserve_u32();
+        let mut term_writer = MathematicalTermWriter::new(arena, writer);
         for declaration in &proof_evidence.signature {
             term_writer.encode_term(declaration.ty)?;
             if let Some(body) = declaration.body {
@@ -192,25 +196,9 @@ pub(crate) mod mathematical_proof_evidence_wire {
         term_writer.encode_term(proof_evidence.term)?;
         term_writer.encode_term(proof_evidence.expected)?;
 
-        let MathematicalTermWriter {
-            nodes,
-            by_handle,
-            count,
-            ..
-        } = term_writer;
-        let row = |handle: TermHandle| {
-            by_handle
-                .get(handle.arena_index() as usize)
-                .copied()
-                .flatten()
-                .expect("encoded term row must be recorded")
-        };
-
-        writer.bytes(MAGIC);
-        writer.u16(FORMAT_MARKER);
-        writer.u32(proof_evidence.level_arity);
-        writer.u32(count);
-        writer.bytes(&nodes.finish());
+        let (mut writer, by_handle) = term_writer.finish(count_offset);
+        let row =
+            |handle| encoded_row(&by_handle, handle).expect("encoded term row must be recorded");
         writer.len(
             "mathematical proof evidence signature",
             proof_evidence.signature.len(),
@@ -294,99 +282,101 @@ pub(crate) mod mathematical_proof_evidence_wire {
     }
 
     fn fnv1a64(bytes: &[u8]) -> u64 {
-        let mut acc = 14695981039346656037u64;
+        let mut hash = 14695981039346656037u64;
         for &byte in bytes {
-            acc = (acc ^ u64::from(byte)).wrapping_mul(1099511628211u64);
+            hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211u64);
         }
-        acc
+        hash
+    }
+
+    enum TermStep {
+        Visit(TermHandle),
+        Emit(TermHandle),
+    }
+
+    // Handle slots and bucket links store row index + 1. Zero means absent,
+    // including for arena slots skipped by this proof.
+    fn encoded_row(by_handle: &[u32], handle: TermHandle) -> Option<u32> {
+        by_handle.get(handle.arena_index() as usize)?.checked_sub(1)
+    }
+
+    #[derive(Default)]
+    struct TermRow {
+        hash: u64,
+        end: u32,
+        previous: u32,
     }
 
     struct MathematicalTermWriter<'arena> {
         arena: &'arena TermArena,
-        nodes: Writer,
-        by_handle: Vec<Option<u32>>,
-        row_bytes: Vec<u8>,
-        row_offsets: Vec<u32>,
-        row_hashes: Vec<u64>,
-        previous: Vec<u32>,
+        writer: Writer,
+        table_start: usize,
+        row_scratch: Writer,
+        pending: Vec<TermStep>,
+        by_handle: Vec<u32>,
+        // Slot zero supplies the start offset of the first encoded row.
+        rows: Vec<TermRow>,
         buckets: Vec<u32>,
-        count: u32,
     }
 
     impl<'arena> MathematicalTermWriter<'arena> {
-        fn new(arena: &'arena TermArena, nodes: Writer) -> Self {
+        fn new(arena: &'arena TermArena, writer: Writer) -> Self {
             Self {
                 arena,
-                nodes,
+                table_start: writer.as_bytes().len(),
+                row_scratch: writer.nested(),
+                writer,
+                pending: Vec::new(),
                 by_handle: Vec::new(),
-                row_bytes: Vec::new(),
-                row_offsets: vec![0],
-                row_hashes: Vec::new(),
-                previous: Vec::new(),
+                rows: vec![TermRow::default()],
                 buckets: Vec::new(),
-                count: 0,
             }
         }
 
-        fn row(&self, handle: TermHandle) -> Option<u32> {
-            self.by_handle
-                .get(handle.arena_index() as usize)
-                .copied()
-                .flatten()
-        }
-
-        fn set_row(&mut self, handle: TermHandle, encoded_row_index: u32) {
-            let arena_slot_index = handle.arena_index() as usize;
-            if self.by_handle.len() <= arena_slot_index {
-                self.by_handle.resize(arena_slot_index + 1, None);
-            }
-            self.by_handle[arena_slot_index] = Some(encoded_row_index);
+        fn finish(mut self, count_offset: usize) -> (Writer, Vec<u32>) {
+            self.writer
+                .patch_u32(count_offset, (self.rows.len() - 1) as u32);
+            (self.writer, self.by_handle)
         }
 
         fn grow_buckets(&mut self) {
             let new_bucket_count = (self.buckets.len() * 2).max(64);
             let mask = new_bucket_count - 1;
             self.buckets.clear();
-            self.buckets.resize(new_bucket_count, u32::MAX);
-            for (encoded_row_index, &hash) in self.row_hashes.iter().enumerate() {
-                let bucket_index = (hash as usize) & mask;
-                self.previous[encoded_row_index] = self.buckets[bucket_index];
-                self.buckets[bucket_index] = encoded_row_index as u32;
+            self.buckets.resize(new_bucket_count, 0);
+            for (link, row) in self.rows.iter_mut().enumerate().skip(1) {
+                let bucket = (row.hash as usize) & mask;
+                row.previous = self.buckets[bucket];
+                self.buckets[bucket] = link as u32;
             }
         }
 
-        fn find_row(&self, candidate_hash: u64, encoded_term_bytes: &[u8]) -> Option<u32> {
+        fn find_row(&self, hash: u64, bytes: &[u8]) -> Option<u32> {
             if self.buckets.is_empty() {
                 return None;
             }
-            let mask = self.buckets.len() - 1;
-            let mut candidate_row = self.buckets[(candidate_hash as usize) & mask];
-            while candidate_row != u32::MAX {
-                let candidate_row_index = candidate_row as usize;
-                if self.row_hashes[candidate_row_index] == candidate_hash {
-                    let row_start_offset = self.row_offsets[candidate_row_index] as usize;
-                    let row_end_offset = self.row_offsets[candidate_row_index + 1] as usize;
-                    if &self.row_bytes[row_start_offset..row_end_offset] == encoded_term_bytes {
-                        return Some(candidate_row);
+            let table = &self.writer.as_bytes()[self.table_start..];
+            let mut link = self.buckets[(hash as usize) & (self.buckets.len() - 1)];
+            while link != 0 {
+                let row = &self.rows[link as usize];
+                if row.hash == hash {
+                    let start = self.rows[link as usize - 1].end as usize;
+                    if &table[start..row.end as usize] == bytes {
+                        return Some(link);
                     }
                 }
-                candidate_row = self.previous[candidate_row_index];
+                link = row.previous;
             }
             None
         }
 
-        /// Appends `handle` and every term it reaches, children before parents,
-        /// with an explicit stack; returns `handle`'s row index.
-        fn encode_term(&mut self, handle: TermHandle) -> Result<u32, CodecError> {
-            enum Step {
-                Visit(TermHandle),
-                Emit(TermHandle),
-            }
-            let mut pending = vec![Step::Visit(handle)];
-            while let Some(step) = pending.pop() {
+        /// Appends each reachable term once, children before parents.
+        fn encode_term(&mut self, handle: TermHandle) -> Result<(), CodecError> {
+            self.pending.push(TermStep::Visit(handle));
+            while let Some(step) = self.pending.pop() {
                 match step {
-                    Step::Visit(handle) => {
-                        if self.row(handle).is_some() {
+                    TermStep::Visit(handle) => {
+                        if encoded_row(&self.by_handle, handle).is_some() {
                             continue;
                         }
                         let term = self.arena.get(handle);
@@ -395,55 +385,126 @@ pub(crate) mod mathematical_proof_evidence_wire {
                                 "dummy term cannot be certified",
                             ));
                         }
-                        pending.push(Step::Emit(handle));
-                        visit_simple_children_rev(&term, |child| pending.push(Step::Visit(child)));
+                        self.pending.push(TermStep::Emit(handle));
+                        visit_simple_children_rev(&term, |child| {
+                            self.pending.push(TermStep::Visit(child))
+                        });
                     }
-                    Step::Emit(handle) => {
-                        if self.row(handle).is_none() {
+                    TermStep::Emit(handle) => {
+                        if encoded_row(&self.by_handle, handle).is_none() {
                             self.emit(handle)?;
                         }
                     }
                 }
             }
-            Ok(self.row(handle).expect("encoded term row must be recorded"))
+            Ok(())
         }
 
         /// Writes one row whose children already have rows.
         fn emit(&mut self, handle: TermHandle) -> Result<(), CodecError> {
-            let mut node = self.nodes.nested();
+            self.row_scratch.clear();
             encode_term_row(
                 self.arena.get(handle),
-                |child| self.row(child).expect("child term must be emitted first"),
-                &mut node,
+                |child| {
+                    encoded_row(&self.by_handle, child).expect("child term must be emitted first")
+                },
+                &mut self.row_scratch,
             )?;
-            let bytes = node.finish();
-            let hash = fnv1a64(&bytes);
-            if let Some(index) = self.find_row(hash, &bytes) {
-                self.set_row(handle, index);
-                return Ok(());
+            let bytes = self.row_scratch.as_bytes();
+            let hash = fnv1a64(bytes);
+            let link = match self.find_row(hash, bytes) {
+                Some(link) => link,
+                None => self.append_row(hash)?,
+            };
+            let slot = handle.arena_index() as usize;
+            if self.by_handle.len() <= slot {
+                self.by_handle.resize(slot + 1, 0);
             }
-            let index = self.count;
-            self.nodes.bytes(&bytes);
-            self.row_bytes.extend_from_slice(&bytes);
-            let offset = u32::try_from(self.row_bytes.len()).map_err(|_| {
-                CodecError::MalformedMathematicalProofEvidence(
-                    "mathematical term table exceeds wire limits",
-                )
-            })?;
-            self.row_offsets.push(offset);
-            self.row_hashes.push(hash);
-            self.previous.push(u32::MAX);
-            if (self.count as usize + 1) * 2 >= self.buckets.len() {
-                self.grow_buckets();
-            } else {
-                let bucket = (hash as usize) & (self.buckets.len() - 1);
-                self.previous[index as usize] = self.buckets[bucket];
-                self.buckets[bucket] = index;
-            }
-            self.set_row(handle, index);
-            self.count += 1;
+            self.by_handle[slot] = link;
             Ok(())
         }
+
+        fn append_row(&mut self, hash: u64) -> Result<u32, CodecError> {
+            // Offsets exclude the proof header. Every row starts with a tag,
+            // so the checked byte length also bounds the one-based row link.
+            let bytes = self.row_scratch.as_bytes();
+            let table_len = self.writer.as_bytes().len() - self.table_start;
+            let end = table_len
+                .checked_add(bytes.len())
+                .and_then(|end| u32::try_from(end).ok())
+                .ok_or(CodecError::MalformedMathematicalProofEvidence(
+                    "mathematical term table exceeds wire limits",
+                ))?;
+            self.writer.bytes(bytes);
+            let link = self.rows.len() as u32;
+            if self.rows.len() >= self.buckets.len() / 2 {
+                self.grow_buckets();
+            }
+            let bucket = (hash as usize) & (self.buckets.len() - 1);
+            self.rows.push(TermRow {
+                hash,
+                end,
+                previous: self.buckets[bucket],
+            });
+            self.buckets[bucket] = link;
+            Ok(link)
+        }
+    }
+
+    #[test]
+    fn proof_table_count_and_shared_roots_match_the_wire_format() {
+        let mut arena = TermArena::new();
+        let expected = arena.insert(Term::Two);
+        let term = arena.insert(Term::TwoZero);
+        let proof = MathematicalProofEvidence {
+            signature: Vec::new(),
+            level_arity: 3,
+            context: vec![expected],
+            term,
+            expected,
+        };
+        let bytes = encode_mathematical_proof_evidence(&arena, &proof).unwrap();
+        assert_eq!(&bytes[..8], MAGIC);
+        assert_eq!(
+            &bytes[8..],
+            &[
+                5, 0, 3, 0, 0, 0, // format marker and level arity
+                2, 0, 0, 0, 10, 11, // two nodes, Two then TwoZero
+                0, 0, 0, 0, // empty signature
+                1, 0, 0, 0, 0, 0, 0, 0, // context contains row zero
+                1, 0, 0, 0, 0, 0, 0, 0, // term and expected type
+            ]
+        );
+    }
+
+    #[test]
+    fn term_rows_survive_collisions_and_bucket_growth_after_a_header() {
+        let mut arena = TermArena::new();
+        let unused = arena.insert(Term::Empty);
+        // These variable rows share their low seven hash bits.
+        let first = arena.insert(Term::Variable(0));
+        let second = arena.insert(Term::Variable(128));
+        let remaining: Vec<_> = (1..=30)
+            .map(|index| arena.insert(Term::Variable(index)))
+            .collect();
+        let mut writer = Writer::default();
+        writer.bytes(MAGIC);
+        let mut terms = MathematicalTermWriter::new(&arena, writer);
+        terms.encode_term(first).unwrap();
+        terms.encode_term(second).unwrap();
+        for handle in remaining {
+            terms.encode_term(handle).unwrap();
+        }
+        // Bypass the arena-handle cache to exercise byte equality after rehashing.
+        terms.emit(first).unwrap();
+        terms.emit(second).unwrap();
+        assert_eq!(terms.rows.len() - 1, 32);
+        assert_eq!(encoded_row(&terms.by_handle, unused), None);
+        assert_eq!(encoded_row(&terms.by_handle, first), Some(0));
+        assert_eq!(encoded_row(&terms.by_handle, second), Some(1));
+        let rows = &terms.writer.as_bytes()[MAGIC.len()..];
+        assert_eq!(rows.len(), 32 * 5);
+        assert_eq!(&rows[..10], &[1, 0, 0, 0, 0, 1, 128, 0, 0, 0]);
     }
 
     fn encode_sort(writer: &mut Writer, sort: Sort) -> Result<(), CodecError> {
