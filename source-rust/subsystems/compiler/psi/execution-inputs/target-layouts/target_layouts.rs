@@ -88,9 +88,7 @@ impl<'a> TargetLayoutGeometry<'a> {
     }
     fn resolved_record(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         let records = &self.layouts?.records;
-        if records.is_empty() {
-            return None;
-        }
+        let first = records.first()?;
         if let Some(slot) = id
             .get()
             .checked_sub(1)
@@ -100,8 +98,21 @@ impl<'a> TargetLayoutGeometry<'a> {
         {
             return Some(row);
         }
-        let position = records.binary_search_by_key(&id, |row| row.id).ok()?;
-        Some(&records[position])
+        if id <= first.id {
+            return (first.id == id).then_some(first);
+        }
+        let last_index = records.len() - 1;
+        let last = &records[last_index];
+        if id >= last.id {
+            return (last.id == id).then_some(last);
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        let position = records[1..last_index]
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()?;
+        Some(&records[1 + position])
     }
     pub fn declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         self.resolved_record(id)
@@ -186,12 +197,9 @@ pub fn admit_target_layouts<'artifact>(
     let mut overlay_fields = OverlayFields::default();
     for application in &module.layouts.target_layout_applications {
         let stale = || TargetLayoutSelectionError::StaleApplication(application.id);
-        let Some(realization) = application
-            .realizations
-            .binary_search_by(|row| row.target.as_str().cmp(selections.target()))
-            .ok()
-            .map(|position| &application.realizations[position])
-        else {
+        let Some(realization) = find_sorted_by(&application.realizations, |row| {
+            row.target.as_str().cmp(selections.target())
+        }) else {
             continue;
         };
         if realization.pointer_size != target.pointer_size
@@ -231,21 +239,8 @@ pub fn admit_target_layouts<'artifact>(
             .fields_mut()
             .filter(|field| !field.relevance.is_erased())
         {
-            let row = field
-                .id
-                .get()
-                .checked_sub(1)
-                .and_then(|slot| usize::try_from(slot).ok())
-                .and_then(|slot| realization.fields.get(slot))
-                .filter(|row| row.field == field.id)
-                .or_else(|| {
-                    realization
-                        .fields
-                        .binary_search_by_key(&field.id, |row| row.field)
-                        .ok()
-                        .map(|position| &realization.fields[position])
-                })
-                .ok_or_else(stale)?;
+            let row =
+                find_dense_or_sorted_field(&realization.fields, field.id).ok_or_else(stale)?;
             field.storage = Some(
                 row.storage
                     .for_target_byte_order(realization.little_endian)
@@ -301,6 +296,61 @@ pub fn admit_target_layouts<'artifact>(
         records,
         lifecycles,
     })
+}
+
+fn find_sorted_by<T>(items: &[T], mut compare: impl FnMut(&T) -> std::cmp::Ordering) -> Option<&T> {
+    let first = items.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(first),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = items.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = &items[last_index];
+    match compare(last) {
+        std::cmp::Ordering::Equal => return Some(last),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    let position = items[1..last_index].binary_search_by(compare).ok()?;
+    Some(&items[1 + position])
+}
+
+fn find_dense_or_sorted_field(
+    fields: &[terminal_psi::TargetLayoutFieldStorage],
+    id: semantic_vocabulary::StructuralFieldId,
+) -> Option<&terminal_psi::TargetLayoutFieldStorage> {
+    let first = fields.first()?;
+    if let Some(slot) = id
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(row) = fields.get(slot)
+        && row.field == id
+    {
+        return Some(row);
+    }
+    if id <= first.field {
+        return (first.field == id).then_some(first);
+    }
+    let last_index = fields.len() - 1;
+    let last = &fields[last_index];
+    if id >= last.field {
+        return (last.field == id).then_some(last);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    let position = fields[1..last_index]
+        .binary_search_by_key(&id, |row| row.field)
+        .ok()?;
+    Some(&fields[1 + position])
 }
 
 fn lifecycle_target_matches(

@@ -203,17 +203,23 @@ pub fn admit_private_entry_ram(
     let changing: Vec<_> = if changed_slots.is_empty() {
         Vec::new()
     } else {
-        if changed_slots.len() > 1 && !changed_slots.is_sorted() {
-            changed_slots.sort_unstable();
+        if changed_slots.len() > 1 {
+            if !changed_slots.is_sorted() {
+                changed_slots.sort_unstable();
+            }
+            changed_slots.dedup();
         }
         let mut changing: Vec<_> = correspondence
             .fields
             .iter()
-            .filter(|field| changed_slots.binary_search(&field.access_slot).is_ok())
+            .filter(|field| sorted_slice_contains(&changed_slots, &field.access_slot))
             .map(|field| field.source_field)
             .collect();
-        if changing.len() > 1 && !changing.is_sorted() {
-            changing.sort_unstable();
+        if changing.len() > 1 {
+            if !changing.is_sorted() {
+                changing.sort_unstable();
+            }
+            changing.dedup();
         }
         changing
     };
@@ -238,13 +244,31 @@ pub fn admit_private_entry_ram(
     })
 }
 
+fn sorted_slice_contains<T: Ord>(items: &[T], needle: &T) -> bool {
+    let Some(first) = items.first() else {
+        return false;
+    };
+    if needle <= first {
+        return needle == first;
+    }
+    let last_index = items.len() - 1;
+    let last = &items[last_index];
+    if needle >= last {
+        return needle == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    items[1..last_index].binary_search(needle).is_ok()
+}
+
 fn field_is_changing(
     changing: &[semantic_vocabulary::StructuralFieldId],
     id: semantic_vocabulary::StructuralFieldId,
 ) -> bool {
-    if changing.is_empty() {
+    let Some(first) = changing.first() else {
         return false;
-    }
+    };
     if let Some(slot) = id
         .get()
         .checked_sub(1)
@@ -253,7 +277,18 @@ fn field_is_changing(
     {
         return true;
     }
-    changing.binary_search(&id).is_ok()
+    if id <= *first {
+        return id == *first;
+    }
+    let last_index = changing.len() - 1;
+    let last = changing[last_index];
+    if id >= last {
+        return id == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    changing[1..last_index].binary_search(&id).is_ok()
 }
 
 /// Decode the supplied bytes against the selected declaration before its

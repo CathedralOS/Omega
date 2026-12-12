@@ -403,9 +403,106 @@ machine test_record_fields_and_obligations()
         @mutable decoded[..]
     );
 
+    mutable changing_sparse: [u64; 4];
+    changing_sparse[0] = 10u64;
+    changing_sparse[1] = 20u64;
+    changing_sparse[2] = 30u64;
+    changing_sparse[3] = 40u64;
+    mutable req_head: [u64; 1];
+    req_head[0] = 10u64;
+    mutable req_mid: [u64; 1];
+    req_mid[0] = 30u64;
+    mutable req_tail: [u64; 1];
+    req_tail[0] = 40u64;
+    mutable req_low: [u64; 1];
+    req_low[0] = 5u64;
+    mutable req_high: [u64; 1];
+    req_high[0] = 50u64;
+    mutable req_gap: [u64; 1];
+    req_gap[0] = 25u64;
+    let sparse_head: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_sparse[..],
+        @req_head[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let sparse_mid: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_sparse[..],
+        @req_mid[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let sparse_tail: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_sparse[..],
+        @req_tail[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let sparse_low: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_sparse[..],
+        @req_low[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let sparse_high: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_sparse[..],
+        @req_high[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let sparse_gap: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_sparse[..],
+        @req_gap[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    mutable changing_unsorted: [u64; 3];
+    changing_unsorted[0] = 30u64;
+    changing_unsorted[1] = 10u64;
+    changing_unsorted[2] = 20u64;
+    let unsorted_hit: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_unsorted[..],
+        @req_mid[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+    let unsorted_miss: |em|::DecodeRecordResult = |em|::validate_record_fields(
+        custody,
+        @bfields[..],
+        @changing_unsorted[..],
+        @req_gap[..],
+        @good_bool[..],
+        @mutable occupied[..],
+        @mutable decoded[..]
+    );
+
     require_true(ok_lo.status == |em|::STATUS_OK && ok_lo.decoded_count == 2u64 && val0_ok && val1_ok && oob_res.status == |em|::STATUS_INITIALIZER_VIOLATES_DECLARATION
         && ch_res.status == |em|::STATUS_CHANGING_FIELD_NEEDS_PROOF && bad_bool_res.status == |em|::STATUS_NON_CANONICAL_BOOLEAN && ok_req.status == |em|::STATUS_OK
-        && bad_req.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD && ok_req_empty_changing.status == |em|::STATUS_OK && bad_req_dense.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD);
+        && bad_req.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD && ok_req_empty_changing.status == |em|::STATUS_OK && bad_req_dense.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD
+        && sparse_head.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD && sparse_mid.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD && sparse_tail.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD
+        && sparse_low.status == |em|::STATUS_OK && sparse_high.status == |em|::STATUS_OK && sparse_gap.status == |em|::STATUS_OK && unsorted_hit.status == |em|::STATUS_CHANGING_REQUIREMENT_FIELD
+        && unsorted_miss.status == |em|::STATUS_OK);
 }
 
 machine test_padding_and_overlap_across_bitset_words()
