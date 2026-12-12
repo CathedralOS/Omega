@@ -160,7 +160,11 @@ impl<'owner> PsiProviderRecord<'owner> {
                 member: first,
             });
         }
-        let last = members.last()?;
+        let last_index = members.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        let last = &members[last_index];
         if requirement > last.receiving {
             return None;
         }
@@ -170,16 +174,20 @@ impl<'owner> PsiProviderRecord<'owner> {
                 member: last,
             });
         }
-        if let Ok(delta) = usize::try_from(requirement.get() - first.receiving.get())
-            && let Some(candidate) = members.get(delta)
-            && candidate.receiving == requirement
+        if last_index <= 1 {
+            return None;
+        }
+        let first_raw = first.receiving.get();
+        let delta = (requirement.get() - first_raw) as usize;
+        if last.receiving.get() - first_raw == last_index as u64
+            || (delta < last_index && members[delta].receiving == requirement)
         {
             return Some(PsiProviderMember {
                 owner: self.owner,
-                member: candidate,
+                member: &members[delta],
             });
         }
-        let i = members
+        let i = 1 + members[1..last_index]
             .binary_search_by_key(&requirement, |m| m.receiving)
             .ok()?;
         Some(PsiProviderMember {

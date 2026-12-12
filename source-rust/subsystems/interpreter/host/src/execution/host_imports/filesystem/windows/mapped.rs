@@ -404,15 +404,39 @@ fn prepare_open_relative(
                     }
                     std::cmp::Ordering::Greater => None,
                     std::cmp::Ordering::Less => {
-                        let skip_count = remaining_values
-                            .partition_point(|entry| entry.path() < target.as_slice());
-                        remaining_values = &remaining_values[skip_count..];
-                        if let Some((entry, after)) = remaining_values.split_first()
-                            && entry.path() == target.as_slice()
-                        {
-                            remaining_values = after;
-                            Some(entry)
+                        if let Some(last_index) = tail.len().checked_sub(1) {
+                            match tail[last_index].path().cmp(target.as_slice()) {
+                                std::cmp::Ordering::Equal => {
+                                    remaining_values = &[];
+                                    Some(&tail[last_index])
+                                }
+                                std::cmp::Ordering::Less => {
+                                    remaining_values = &[];
+                                    None
+                                }
+                                std::cmp::Ordering::Greater => {
+                                    if last_index == 0 {
+                                        remaining_values = tail;
+                                        None
+                                    } else {
+                                        let skip_count =
+                                            tail[..last_index].partition_point(|entry| {
+                                                entry.path() < target.as_slice()
+                                            });
+                                        remaining_values = &tail[skip_count..];
+                                        if let Some((entry, after)) = remaining_values.split_first()
+                                            && entry.path() == target.as_slice()
+                                        {
+                                            remaining_values = after;
+                                            Some(entry)
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                }
+                            }
                         } else {
+                            remaining_values = &[];
                             None
                         }
                     }
@@ -428,14 +452,39 @@ fn prepare_open_relative(
             .iter()
             .map(|entry| (entry.path(), entry.value()))
             .collect();
-        by_path.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        if !by_path.is_sorted_by(|left, right| left.0 <= right.0) {
+            by_path.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        }
         for index in 0..unit_count {
             let target = buffer_loan
                 .scalar_path(&[Path::FixedIndex(index as u64)])
                 .ok_or_else(invalid)?;
-            let slot = by_path
-                .binary_search_by(|(path, _)| (*path).cmp(target.as_slice()))
-                .map_err(|_| invalid())?;
+            let target_slice = target.as_slice();
+            let slot = (|| {
+                let &(first_path, _) = by_path.first()?;
+                match first_path.cmp(target_slice) {
+                    std::cmp::Ordering::Equal => return Some(0),
+                    std::cmp::Ordering::Greater => return None,
+                    std::cmp::Ordering::Less => {}
+                }
+                let last_index = by_path.len() - 1;
+                if last_index == 0 {
+                    return None;
+                }
+                match by_path[last_index].0.cmp(target_slice) {
+                    std::cmp::Ordering::Equal => return Some(last_index),
+                    std::cmp::Ordering::Less => return None,
+                    std::cmp::Ordering::Greater => {}
+                }
+                if last_index <= 1 {
+                    return None;
+                }
+                by_path[1..last_index]
+                    .binary_search_by(|(path, _)| (*path).cmp(target_slice))
+                    .ok()
+                    .map(|offset| offset + 1)
+            })()
+            .ok_or_else(invalid)?;
             child_utf16.push(scalar_u16(&by_path[slot].1)?);
         }
     }
