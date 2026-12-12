@@ -634,114 +634,98 @@ machine contents_shift_right(
     }
 }
 
-// Mirrors `FlatSortedMap::insert` with O(1) tail-push fast path.
+data ContentsWrite [copy] {
+    case Replace;
+    case Merge;
+}
+
 public machine contents_upsert(
     entries: @mutable [ContentsEntry],
-    len: u64,
+    count: u64,
     entry: ContentsEntry
 ) -> ContentsUpsertResult
-    requires len <= entries.length
+    requires count <= entries.length
     ensures result.new_len <= entries.length
 {
-    match len == 0u64 {
-        true ->
-            match len < entries.length {
-                false -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
-                true -> {
-                    entries[0u64] = entry;
-                    ContentsUpsertResult { new_len: 1u64, changed: true, inserted: true }
-                }
-            },
-        false -> {
-            let last: ContentsEntry = entries[len - 1u64];
-            match contents_key_before(last.root, last.path_tag, entry.root, entry.path_tag) {
-                true ->
-                    match len < entries.length {
-                        false -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
-                        true -> {
-                            entries[len] = entry;
-                            ContentsUpsertResult { new_len: len + 1u64, changed: true, inserted: true }
-                        }
+    write_contents(entries, count, entry, ContentsWrite::Replace)
+}
+
+public machine contents_insert_or_merge(
+    entries: @mutable [ContentsEntry],
+    count: u64,
+    entry: ContentsEntry
+) -> ContentsUpsertResult
+    requires count <= entries.length
+    ensures result.new_len <= entries.length
+{
+    write_contents(entries, count, entry, ContentsWrite::Merge)
+}
+
+machine write_contents(
+    entries: @mutable [ContentsEntry],
+    count: u64,
+    entry: ContentsEntry,
+    operation: ContentsWrite
+) -> ContentsUpsertResult
+    requires count <= entries.length
+    ensures result.new_len <= entries.length
+{
+    let position: u64 = write_position(@entries[..count], entry.root, entry.path_tag);
+    let unchanged: ContentsUpsertResult = ContentsUpsertResult { new_len: count, changed: false, inserted: false };
+    transition {
+        position < count && entries[position].root == entry.root && entries[position].path_tag == entry.path_tag -> {
+            let previous: ContentsEntry = entries[position];
+            let updated: ContentsEntry = match {
+                operation == ContentsWrite::Replace -> entry,
+                !previous.known -> previous,
+                !entry.known -> ContentsEntry {
+                        root: entry.root,
+                        path_tag: entry.path_tag,
+                        known: false,
+                        origin_mask: 0u64
                     },
-                false -> {
-                    let position: u64 = contents_bound(@entries[..len], entry.root, ContentsBound::BeforeTag { path_tag: entry.path_tag }, 0u64, len);
-                    match position < len && entries[position].root == entry.root && entries[position].path_tag == entry.path_tag {
-                        true -> {
-                            let previous: ContentsEntry = entries[position];
-                            let changed: bool = previous.known != entry.known || previous.origin_mask != entry.origin_mask;
-                            entries[position] = entry;
-                            ContentsUpsertResult { new_len: len, changed: changed, inserted: false }
-                        },
-                        false ->
-                            match len < entries.length && position <= len {
-                                false -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
-                                true -> {
-                                    contents_shift_right(entries, position, len);
-                                    entries[position] = entry;
-                                    ContentsUpsertResult { new_len: len + 1u64, changed: true, inserted: true }
-                                }
-                            }
+                _ -> ContentsEntry {
+                        root: entry.root,
+                        path_tag: entry.path_tag,
+                        known: true,
+                        origin_mask: previous.origin_mask | entry.origin_mask
                     }
+            };
+            transition previous.known == updated.known && previous.origin_mask == updated.origin_mask {
+                true -> unchanged,
+                false -> {
+                    entries[position] = updated;
+                    ContentsUpsertResult { new_len: count, changed: true, inserted: false }
+                }
+            }
+        },
+        count < entries.length && position <= count -> {
+            contents_shift_right(entries, position, count);
+            entries[position] = entry;
+            ContentsUpsertResult { new_len: count + 1u64, changed: true, inserted: true }
+        },
+        _ -> unchanged
+    }
+
+    // Appends and repeated writes to the last key need no binary search.
+    machine write_position(
+        entries: @[ContentsEntry],
+        root: u64,
+        path_tag: u64
+    ) -> u64
+        ensures result <= entries.length
+    {
+        transition entries.length == 0u64 {
+            true -> 0u64,
+            false -> {
+                let last: u64 = entries.length - 1u64;
+                transition {
+                    contents_key_before(entries[last].root, entries[last].path_tag, root, path_tag) -> entries.length,
+                    entries[last].root == root && entries[last].path_tag == path_tag -> last,
+                    _ -> contents_bound(@entries[..last], root, ContentsBound::BeforeTag { path_tag: path_tag }, 0u64, last)
                 }
             }
         }
-    }
-}
-
-// Mirrors `FlatSortedMap::insert_or_merge`: single binary search merging known
-// origin masks (or absorbing unknown) when the key already exists.
-public machine contents_insert_or_merge(
-    entries: @mutable [ContentsEntry],
-    len: u64,
-    entry: ContentsEntry
-) -> ContentsUpsertResult
-    requires len <= entries.length
-    ensures result.new_len <= entries.length
-{
-    let position: u64 = contents_bound(@entries[..len], entry.root, ContentsBound::BeforeTag { path_tag: entry.path_tag }, 0u64, len);
-    match position < len && entries[position].root == entry.root && entries[position].path_tag == entry.path_tag {
-        true -> {
-            let previous: ContentsEntry = entries[position];
-            match !previous.known {
-                true -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
-                false ->
-                    match !entry.known {
-                        true -> {
-                            entries[position] = ContentsEntry {
-                                root: previous.root,
-                                path_tag: previous.path_tag,
-                                known: false,
-                                origin_mask: 0u64
-                            };
-                            ContentsUpsertResult { new_len: len, changed: true, inserted: false }
-                        },
-                        false -> {
-                            let merged: u64 = previous.origin_mask | entry.origin_mask;
-                            match merged == previous.origin_mask {
-                                true -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
-                                false -> {
-                                    entries[position] = ContentsEntry {
-                                        root: previous.root,
-                                        path_tag: previous.path_tag,
-                                        known: true,
-                                        origin_mask: merged
-                                    };
-                                    ContentsUpsertResult { new_len: len, changed: true, inserted: false }
-                                }
-                            }
-                        }
-                    }
-            }
-        },
-        false ->
-            match len < entries.length && position <= len {
-                false -> ContentsUpsertResult { new_len: len, changed: false, inserted: false },
-                true -> {
-                    contents_shift_right(entries, position, len);
-                    entries[position] = entry;
-                    ContentsUpsertResult { new_len: len + 1u64, changed: true, inserted: true }
-                }
-            }
     }
 }
 

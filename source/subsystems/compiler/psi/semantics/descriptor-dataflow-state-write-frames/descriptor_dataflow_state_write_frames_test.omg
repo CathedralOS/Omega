@@ -589,6 +589,36 @@ public machine test_rejected_strong_destination_leaves_no_conflict()
     }
 }
 
+public machine test_sorted_contents_writes_at_capacity()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    let first: |al|::ContentsEntry = |al|::ContentsEntry { root: 1u64, path_tag: 1u64, known: true, origin_mask: 1u64 };
+    let last: |al|::ContentsEntry = |al|::ContentsEntry { root: 1u64, path_tag: 5u64, known: true, origin_mask: 2u64 };
+    let middle: |al|::ContentsEntry = |al|::ContentsEntry { root: 1u64, path_tag: 3u64, known: true, origin_mask: 4u64 };
+    mutable entries: [|al|::ContentsEntry; 3];
+    let initial: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(@mutable entries[..], 0u64, first);
+    let appended: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(@mutable entries[..], initial.new_len, last);
+    let inserted: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(@mutable entries[..], appended.new_len, middle);
+    assert_true(initial.inserted && appended.inserted && inserted.inserted && inserted.new_len == 3u64);
+    assert_true(entries[0u64].path_tag == 1u64 && entries[1u64].path_tag == 3u64 && entries[2u64].path_tag == 5u64);
+
+    let extra: |al|::ContentsEntry = |al|::ContentsEntry { root: 2u64, path_tag: 0u64, known: true, origin_mask: 8u64 };
+    let full: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(@mutable entries[..], inserted.new_len, extra);
+    assert_true(!full.changed && !full.inserted && full.new_len == 3u64);
+    let same: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(@mutable entries[..], full.new_len, last);
+    assert_true(!same.changed && !same.inserted);
+    let unknown: |al|::ContentsEntry = |al|::ContentsEntry { root: 1u64, path_tag: 5u64, known: false, origin_mask: 16u64 };
+    let merged: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(@mutable entries[..], same.new_len, unknown);
+    assert_true(merged.changed && !merged.inserted && !entries[2u64].known && entries[2u64].origin_mask == 0u64);
+    let replaced: |al|::ContentsUpsertResult = |al|::contents_upsert(@mutable entries[..], merged.new_len, unknown);
+    assert_true(replaced.changed && !replaced.inserted && entries[2u64].origin_mask == 16u64);
+    let absorbed: |al|::ContentsUpsertResult = |al|::contents_insert_or_merge(@mutable entries[..], replaced.new_len, last);
+    assert_true(!absorbed.changed && !entries[2u64].known && entries[2u64].origin_mask == 16u64);
+    let restored: |al|::ContentsUpsertResult = |al|::contents_upsert(@mutable entries[..], absorbed.new_len, last);
+    assert_true(restored.changed && !restored.inserted && entries[2u64].known && entries[2u64].origin_mask == 2u64);
+}
+
 public machine test_flat_sorted_contents_map_and_root_range()
     satisfies DescriptorDataflowStateWriteFramesTests::run
     crashes? Trap

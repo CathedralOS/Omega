@@ -709,45 +709,44 @@ impl<K: Ord, V> FlatSortedMap<K, V> {
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if self.entries.last().is_none_or(|(last, _)| *last < key) {
-            self.entries.push((key, value));
-            return None;
-        }
-        match self
-            .entries
-            .binary_search_by(|(existing, _)| existing.cmp(&key))
-        {
-            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, value)),
-            Err(index) => {
-                self.entries.insert(index, (key, value));
-                None
-            }
-        }
+        self.insert_with(key, value, std::mem::replace)
     }
 
-    /// Inserts `value` when `key` is absent, or runs `merge` on the existing
-    /// entry in a single binary search. Returns `true` when inserted or when
-    /// `merge` reports a change.
+    /// Report a change for a new key or when merging changes its value.
     pub(crate) fn insert_or_merge(
         &mut self,
         key: K,
         value: V,
         merge: impl FnOnce(&mut V, &V) -> bool,
     ) -> bool {
-        if self.entries.last().is_none_or(|(last, _)| *last < key) {
-            self.entries.push((key, value));
-            return true;
-        }
-        match self
-            .entries
-            .binary_search_by(|(existing, _)| existing.cmp(&key))
-        {
-            Ok(index) => merge(&mut self.entries[index].1, &value),
-            Err(index) => {
-                self.entries.insert(index, (key, value));
-                true
+        self.insert_with(key, value, |existing, incoming| merge(existing, &incoming))
+            .unwrap_or(true)
+    }
+
+    /// Return the update result only for an existing key. Ordered writes
+    /// append or revisit the last entry without searching the prefix.
+    fn insert_with<Output>(
+        &mut self,
+        key: K,
+        value: V,
+        update: impl FnOnce(&mut V, V) -> Output,
+    ) -> Option<Output> {
+        use std::cmp::Ordering;
+        if let Some(((last_key, last_value), prefix)) = self.entries.split_last_mut() {
+            match key.cmp(last_key) {
+                Ordering::Equal => return Some(update(last_value, value)),
+                Ordering::Less => {
+                    match prefix.binary_search_by(|(existing, _)| existing.cmp(&key)) {
+                        Ok(index) => return Some(update(&mut prefix[index].1, value)),
+                        Err(index) => self.entries.insert(index, (key, value)),
+                    }
+                    return None;
+                }
+                Ordering::Greater => {}
             }
         }
+        self.entries.push((key, value));
+        None
     }
 
     #[cfg(test)]
@@ -1805,6 +1804,28 @@ mod tests {
                 assert_eq!(Arc::as_ptr(&owned.contents), original);
             }
         }
+    }
+
+    #[test]
+    fn sorted_writes_merge_only_existing_keys_and_preserve_the_previous_value() {
+        let mut map = FlatSortedMap::new();
+        let mut merges = 0;
+        let mut combine = |existing: &mut u32, incoming: &u32| {
+            merges += 1;
+            let previous = *existing;
+            *existing |= incoming;
+            *existing != previous
+        };
+
+        assert!(map.insert_or_merge(1, 1, &mut combine));
+        assert!(map.insert_or_merge(5, 2, &mut combine));
+        assert!(!map.insert_or_merge(5, 2, &mut combine));
+        assert!(map.insert_or_merge(5, 4, &mut combine));
+        assert_eq!(map.insert(5, 8), Some(6));
+        assert!(map.insert_or_merge(3, 16, &mut combine));
+        assert!(map.insert_or_merge(3, 32, &mut combine));
+        assert_eq!(merges, 3);
+        assert_eq!(map.as_slice(), &[(1, 1), (3, 48), (5, 8)]);
     }
 
     #[test]
