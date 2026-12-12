@@ -94,7 +94,30 @@ machine contains_u64_sorted(
 ) -> bool
     requires len <= sorted.length
 {
-    bsearch(sorted, len, needle, 0u64, len, 64u64)
+    match len == 0u64 {
+        true -> false,
+        false -> {
+            let first: u64 = sorted[0u64];
+            match needle < first {
+                true -> false,
+                false ->
+                    match needle == first {
+                        true -> true,
+                        false -> {
+                            let last: u64 = sorted[len - 1u64];
+                            match needle > last {
+                                true -> false,
+                                false ->
+                                    match needle == last {
+                                        true -> true,
+                                        false -> bsearch(sorted, len, needle, 0u64, len, 64u64)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
     machine bsearch(
         sorted: @[u64],
@@ -541,7 +564,31 @@ public machine validate_operator_association(
     ) -> u64
         ensures result <= demands.length
     {
-        bsearch(demands, op_id, 0u64, demands.length, 64u64)
+        match demands.length == 0u64 {
+            true -> 0u64,
+            false -> {
+                let first: u64 = demands[0u64].op_id;
+                match op_id < first {
+                    true -> demands.length,
+                    false ->
+                        match op_id == first {
+                            true -> 0u64,
+                            false -> {
+                                let last_idx: u64 = demands.length - 1u64;
+                                let last: u64 = demands[last_idx].op_id;
+                                match op_id > last {
+                                    true -> demands.length,
+                                    false ->
+                                        match op_id == last {
+                                            true -> last_idx,
+                                            false -> bsearch(demands, op_id, 0u64, demands.length, 64u64)
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
 
         machine bsearch(
             demands: @[BoundaryDemandSpec],

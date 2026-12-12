@@ -157,11 +157,7 @@ pub(crate) fn validate_lifecycle(
                                 | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
                         )
                 )
-                && module
-                    .types
-                    .opaque_representations
-                    .binary_search_by_key(&declaration.id, |row| row.opaque)
-                    .is_err()
+                && !has_opaque_representation(&module.types.opaque_representations, declaration.id)
         };
         let mut valid = true;
         graph
@@ -185,6 +181,31 @@ pub(crate) fn validate_lifecycle(
         }
     }
     Ok(())
+}
+
+fn has_opaque_representation(
+    representations: &[terminal_psi::TerminalOpaqueRepresentation],
+    target: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    let Some(first) = representations.first() else {
+        return false;
+    };
+    if target < first.opaque {
+        return false;
+    }
+    if target == first.opaque {
+        return true;
+    }
+    let last = &representations[representations.len() - 1];
+    if target > last.opaque {
+        return false;
+    }
+    if target == last.opaque {
+        return true;
+    }
+    representations
+        .binary_search_by_key(&target, |row| row.opaque)
+        .is_ok()
 }
 
 fn same_fields(left: &[StructuralFieldDeclaration], right: &[StructuralFieldDeclaration]) -> bool {

@@ -153,8 +153,12 @@ public machine test_claims_completions_producers_and_discards()
             is_structural_call: true
         }
     ];
+    let op_slots_below: [|mf|::StructuralSlotSpec; 1] = [|mf|::StructuralSlotSpec { id: 5u64, kind: |mf|::SLOT_OPERATION_RESULT, owner_id: 1u64, position: 0u32, structural_type: 99u64 }];
+    let op_slots_above: [|mf|::StructuralSlotSpec; 1] = [|mf|::StructuralSlotSpec { id: 5u64, kind: |mf|::SLOT_OPERATION_RESULT, owner_id: 99u64, position: 0u32, structural_type: 99u64 }];
     require_true(|mf|::validate_operation_result_slots(@op_slots[..], @ops_ok[..]) == |mf|::ERR_OK);
     require_true(|mf|::validate_operation_result_slots(@op_slots[..], @ops_dup[..]) == |mf|::ERR_OP_RESULT_DUP_PRODUCER);
+    require_true(|mf|::validate_operation_result_slots(@op_slots_below[..], @ops_ok[..]) == |mf|::ERR_OP_RESULT_NO_PRODUCER);
+    require_true(|mf|::validate_operation_result_slots(@op_slots_above[..], @ops_ok[..]) == |mf|::ERR_OP_RESULT_NO_PRODUCER);
 
     // Zero-alloc partial affine discard actions
     let empty_sig: [|mf|::StructuralParamSpec; 0] = [];

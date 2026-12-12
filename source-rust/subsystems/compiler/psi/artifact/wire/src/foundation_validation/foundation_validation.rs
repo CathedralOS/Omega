@@ -274,10 +274,16 @@ pub(crate) fn validate_storage_foundation(module: &TerminalModule) -> Result<(),
                 _ => None,
             })
             .collect::<Vec<_>>();
-        referenced_targets.sort_unstable();
-        referenced_targets.dedup();
+        if referenced_targets.len() > 1
+            && !referenced_targets.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            if !referenced_targets.is_sorted() {
+                referenced_targets.sort_unstable();
+            }
+            referenced_targets.dedup();
+        }
         for referent in &module.types.structural_referents {
-            if referenced_targets.binary_search(&referent.id).is_err() {
+            if !contains_sorted_value(&referenced_targets, referent.id) {
                 return malformed("identity-only structural type is not a reference target");
             }
         }
@@ -553,16 +559,50 @@ pub(crate) fn validate_structural_foundation(
     Ok(())
 }
 
+fn contains_sorted_value<T: Copy + Ord>(values: &[T], target: T) -> bool {
+    let Some(&first) = values.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let last = values[values.len() - 1];
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
+    values.binary_search(&target).is_ok()
+}
+
 fn validate_boundary_application_operations(module: &TerminalModule) -> Result<(), CodecError> {
     let demands = &module.interfaces.boundary_application_demands;
-    if demands.is_empty() {
+    let Some(first_demand) = demands.first() else {
         return Ok(());
-    }
+    };
+    let first_op = first_demand.terminal_operation();
+    let last_index = demands.len() - 1;
+    let last_op = demands[last_index].terminal_operation();
     let mut found = vec![false; demands.len()];
     for operation in module.operations() {
-        if let Ok(ordinal) =
-            demands.binary_search_by_key(&operation.id, |demand| demand.terminal_operation())
-        {
+        let op_id = operation.id;
+        if op_id < first_op || op_id > last_op {
+            continue;
+        }
+        let ordinal = if op_id == first_op {
+            Some(0)
+        } else if op_id == last_op {
+            Some(last_index)
+        } else {
+            demands
+                .binary_search_by_key(&op_id, |demand| demand.terminal_operation())
+                .ok()
+        };
+        if let Some(ordinal) = ordinal {
             if found[ordinal] {
                 return malformed("boundary application names a repeated operation");
             }
@@ -600,18 +640,37 @@ fn validate_callback_registrars(module: &TerminalModule) -> Result<(), CodecErro
     if registrars.is_empty() {
         return Ok(());
     }
-    if registrars.len() > 1 {
+    if registrars.len() > 1 && !registrars.windows(2).all(|pair| pair[0] < pair[1]) {
         if !registrars.is_sorted() {
             registrars.sort_unstable();
         }
         registrars.dedup();
     }
+    let first_registrar = registrars[0];
+    let last_index = registrars.len() - 1;
+    let last_registrar = registrars[last_index];
     let mut matched = vec![false; registrars.len()];
     let mut remaining = registrars.len();
     'machines: for machine in &module.machines {
+        if machine.id < first_registrar.0 || machine.id > last_registrar.0 {
+            continue;
+        }
         for operation in machine.operations() {
-            if matches!(operation.kind, OperationKind::BoundaryCall { .. })
-                && let Ok(index) = registrars.binary_search(&(machine.id, operation.id))
+            if !matches!(operation.kind, OperationKind::BoundaryCall { .. }) {
+                continue;
+            }
+            let key = (machine.id, operation.id);
+            if key < first_registrar || key > last_registrar {
+                continue;
+            }
+            let index = if key == first_registrar {
+                Some(0)
+            } else if key == last_registrar {
+                Some(last_index)
+            } else {
+                registrars.binary_search(&key).ok()
+            };
+            if let Some(index) = index
                 && !matched[index]
             {
                 matched[index] = true;
@@ -711,6 +770,27 @@ fn shared_storage_graph_preserves_codec_cycle_rejection() {
     );
 }
 
+fn find_service_slot(service_ids: &[ServiceId], id: ServiceId) -> usize {
+    if let Some(slot) = id
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && service_ids.get(slot) == Some(&id)
+    {
+        return slot;
+    }
+    if service_ids.first() == Some(&id) {
+        return 0;
+    }
+    let last_index = service_ids.len() - 1;
+    if service_ids[last_index] == id {
+        return last_index;
+    }
+    service_ids
+        .binary_search(&id)
+        .expect("service parent targets were validated before graph traversal")
+}
+
 fn validate_service_parent_graph(module: &TerminalModule) -> Result<(), CodecError> {
     fn visit(
         module: &TerminalModule,
@@ -718,9 +798,7 @@ fn validate_service_parent_graph(module: &TerminalModule) -> Result<(), CodecErr
         id: ServiceId,
         states: &mut [u8],
     ) -> Result<(), CodecError> {
-        let slot = service_ids
-            .binary_search(&id)
-            .expect("service parent targets were validated before graph traversal");
+        let slot = find_service_slot(service_ids, id);
         if states[slot] == 2 {
             return Ok(());
         }
@@ -775,7 +853,7 @@ fn validate_service_parent_graph(module: &TerminalModule) -> Result<(), CodecErr
                 parent
                     .parents
                     .iter()
-                    .any(|ancestor| declaration.parents.binary_search(ancestor).is_err())
+                    .any(|&ancestor| !contains_sorted_value(&declaration.parents, ancestor))
             } else {
                 parent
                     .parents
