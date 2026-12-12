@@ -1,10 +1,12 @@
 // 1:1 Omega port of `invocations/callable_values/solver.rs` and
 // `validation::callable_storage_contract`:
-// - `resolve_callable_value`: discovery-order query table with sorted `lookup`
-//   roster, storage-path prefix widening, fixed-point evaluation, and bottom-to-ceiling
-//   escalation
+// - `resolve_callable_value`: discovery-order query table with flat open-addressed
+//   `lookup` ordinal index, storage-path prefix widening, fixed-point evaluation,
+//   and bottom-to-ceiling escalation
 // - `resolve_reached_value`: fixed-point evaluation against supplied reached formal inputs
 // - `callable_storage_contract`: path-driven storage type walk to exact callable contract
+
+public const EMPTY_ORDINAL: u64 = 18446744073709551615u64;
 
 public const QUERY_SCALAR: u8 = 0u8;
 public const QUERY_STORAGE: u8 = 1u8;
@@ -111,7 +113,7 @@ public data ContractLookup [copy] {
     contract: u64;
 }
 
-data LookupPos [copy] {
+public data LookupPos [copy] {
     found: bool;
     pos: u64;
 }
@@ -252,68 +254,97 @@ machine has_strict_storage_prefix_loop(
     }
 }
 
-// Binary search in sorted `lookup` roster keyed by `def_idx`.
-machine bsearch_lookup(
+// SplitMix64 finalizer matching Rust `QueryHasher::finish`.
+public machine mix_def_idx(
+    def_idx: u64
+) -> u64 {
+    let z0: u64 = def_idx ^ (def_idx >> 30u64);
+    let z1: u64 = z0 *% 13787848793156543929u64;
+    let z2: u64 = z1 ^ (z1 >> 27u64);
+    let z3: u64 = z2 *% 10723151780598845931u64;
+    z3 ^ (z3 >> 31u64)
+}
+
+machine ordinal_table_clear_loop(
+    lookup: @mutable [u64],
+    idx: u64
+)
+    requires idx <= lookup.length
+    terminates by lookup.length - idx
+{
+    match idx < lookup.length {
+        false -> {
+        },
+        true -> {
+            lookup[idx] = EMPTY_ORDINAL;
+            ordinal_table_clear_loop(lookup, idx + 1u64)
+        }
+    }
+}
+
+public machine ordinal_table_clear(
+    lookup: @mutable [u64]
+) {
+    ordinal_table_clear_loop(lookup, 0u64);
+}
+
+// Flat open-addressed linear-probing lookup returning:
+// - `found = true, pos = slot_idx` when `target_def_idx` is already indexed,
+// - `found = false, pos = bucket` (< lookup.length) when an empty bucket was hit,
+// - `found = false, pos = lookup.length` when the table is full.
+machine ordinal_table_probe_loop(
     slots: @[QuerySlot],
     lookup: @[u64],
     target_def_idx: u64,
-    lo: u64,
-    hi: u64,
-    fuel: u64
+    start: u64,
+    step: u64
 ) -> LookupPos
-    terminates by fuel
+    requires start < lookup.length
+    requires step <= lookup.length
+    terminates by lookup.length - step
 {
-    match fuel == 0u64 || lo >= hi {
-        true -> LookupPos { found: false, pos: lo },
-        false -> {
-            let mid: u64 = lo +% ((hi -% lo) / 2u64);
-            match mid < lookup.length {
-                false -> LookupPos { found: false, pos: lo },
-                true -> {
-                    let slot_idx: u64 = lookup[mid];
-                    match slot_idx < slots.length {
-                        false -> LookupPos { found: false, pos: lo },
-                        true -> {
-                            let cur_def: u64 = slots[slot_idx].def_idx;
-                            match cur_def == target_def_idx {
-                                true -> LookupPos { found: true, pos: slot_idx },
-                                false ->
-                                    match cur_def < target_def_idx {
-                                        true -> bsearch_lookup(slots, lookup, target_def_idx, mid +% 1u64, hi, fuel - 1u64),
-                                        false -> bsearch_lookup(slots, lookup, target_def_idx, lo, mid, fuel - 1u64)
-                                    }
-                            }
-                        }
+    match step < lookup.length {
+        false -> LookupPos { found: false, pos: lookup.length },
+        true -> {
+            let tail: u64 = lookup.length - start;
+            let bucket: u64 = match step < tail {
+                true -> start + step,
+                false -> step - tail
+            };
+            let ord: u64 = lookup[bucket];
+            match ord == EMPTY_ORDINAL {
+                true -> LookupPos { found: false, pos: bucket },
+                false ->
+                    match ord < slots.length && slots[ord].def_idx == target_def_idx {
+                        true -> LookupPos { found: true, pos: ord },
+                        false -> ordinal_table_probe_loop(slots, lookup, target_def_idx, start, step + 1u64)
                     }
-                }
             }
         }
     }
 }
 
-machine shift_lookup_right(
-    lookup: @mutable [u64],
-    insert_at: u64,
-    cur: u64
-)
-    requires cur >= insert_at
-    terminates by cur - insert_at
-{
-    match cur == insert_at {
-        true -> {
-        },
+public machine ordinal_table_probe_with_hash(
+    slots: @[QuerySlot],
+    lookup: @[u64],
+    target_def_idx: u64,
+    hash: u64
+) -> LookupPos {
+    match lookup.length == 0u64 {
+        true -> LookupPos { found: false, pos: 0u64 },
         false -> {
-            let prev: u64 = cur - 1u64;
-            match cur < lookup.length && prev < lookup.length {
-                true -> {
-                    lookup[cur] = lookup[prev];
-                    shift_lookup_right(lookup, insert_at, prev)
-                },
-                false -> {
-                }
-            }
+            let start: u64 = hash % lookup.length;
+            ordinal_table_probe_loop(slots, lookup, target_def_idx, start, 0u64)
         }
     }
+}
+
+public machine ordinal_table_probe(
+    slots: @[QuerySlot],
+    lookup: @[u64],
+    target_def_idx: u64
+) -> LookupPos {
+    ordinal_table_probe_with_hash(slots, lookup, target_def_idx, mix_def_idx(target_def_idx))
 }
 
 machine read_query(
@@ -331,7 +362,7 @@ machine read_query(
                 queries_len: queries_len
             },
         true -> {
-            let hit: LookupPos = bsearch_lookup(slots, lookup, target_def_idx, 0u64, queries_len, 64u64);
+            let hit: LookupPos = ordinal_table_probe(slots, lookup, target_def_idx);
             match hit.found && hit.pos < slots.length {
                 true -> ReadResult {
                         status: SOLVE_OK,
@@ -348,7 +379,7 @@ machine read_query(
                                 queries_len: queries_len
                             },
                         false ->
-                            match queries_len < slots.length && queries_len < lookup.length && hit.pos <= queries_len {
+                            match queries_len < slots.length && hit.pos < lookup.length {
                                 false -> ReadResult {
                                         status: SOLVE_CAPACITY_OR_INVALID,
                                         value: empty_possibilities(),
@@ -356,7 +387,6 @@ machine read_query(
                                     },
                                 true -> {
                                     slots[queries_len] = QuerySlot { def_idx: target_def_idx, value: empty_possibilities() };
-                                    shift_lookup_right(lookup, hit.pos, queries_len);
                                     lookup[hit.pos] = queries_len;
                                     ReadResult {
                                         status: SOLVE_OK,
@@ -781,6 +811,7 @@ public machine resolve_callable_value(
     lookup: @mutable [u64]
 ) -> SolveResult {
     let empty_inputs: [Possibilities; 1] = [empty_possibilities()];
+    ordinal_table_clear(lookup);
     let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
     match init.status == SOLVE_OK {
         false -> SolveResult {
@@ -801,6 +832,7 @@ public machine resolve_reached_value(
     slots: @mutable [QuerySlot],
     lookup: @mutable [u64]
 ) -> SolveResult {
+    ordinal_table_clear(lookup);
     let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
     match init.status == SOLVE_OK {
         false -> SolveResult {
