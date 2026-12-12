@@ -257,6 +257,9 @@ impl<'homes> PreparedHomes<'homes> {
                 if let Some(home) = assignments
                     .get(dense)
                     .filter(|home| home.virtual_register == register)
+                    && dense
+                        .checked_sub(1)
+                        .is_none_or(|prev| assignments[prev].virtual_register < register)
                 {
                     return Some(home);
                 }
@@ -264,6 +267,9 @@ impl<'homes> PreparedHomes<'homes> {
                     && let Some(home) = assignments
                         .get(prev)
                         .filter(|home| home.virtual_register == register)
+                    && prev
+                        .checked_sub(1)
+                        .is_none_or(|earlier| assignments[earlier].virtual_register < register)
                 {
                     return Some(home);
                 }
@@ -276,6 +282,19 @@ impl<'homes> PreparedHomes<'homes> {
                 if let Some(&home) = assignments
                     .get(dense)
                     .filter(|home| home.virtual_register == register)
+                    && dense
+                        .checked_sub(1)
+                        .is_none_or(|prev| assignments[prev].virtual_register < register)
+                {
+                    return Some(home);
+                }
+                if let Some(prev) = dense.checked_sub(1)
+                    && let Some(&home) = assignments
+                        .get(prev)
+                        .filter(|home| home.virtual_register == register)
+                    && prev
+                        .checked_sub(1)
+                        .is_none_or(|earlier| assignments[earlier].virtual_register < register)
                 {
                     return Some(home);
                 }
@@ -318,21 +337,17 @@ fn build_functions(
                 });
             }
             let prepared_homes = PreparedHomes::new(home_function);
-            let blocks = function
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(block_index, block)| {
-                    build_block(
-                        function_index,
-                        block_index,
-                        block,
-                        &effect_function.blocks[block_index],
-                        &prepared_homes,
-                        physical,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut blocks = Vec::with_capacity(function.blocks.len());
+            for (block_index, block) in function.blocks.iter().enumerate() {
+                blocks.push(build_block(
+                    function_index,
+                    block_index,
+                    block,
+                    &effect_function.blocks[block_index],
+                    &prepared_homes,
+                    physical,
+                )?);
+            }
             Ok(PostAllocationMachineFunction {
                 machine: function.machine,
                 outgoing_arguments: function.outgoing_arguments.clone(),
@@ -347,12 +362,11 @@ fn build_functions(
             .map(|index| build_one((index, &selected.functions[index])))
             .collect()
     } else {
-        selected
-            .functions
-            .iter()
-            .enumerate()
-            .map(build_one)
-            .collect()
+        let mut built = Vec::with_capacity(selected.functions.len());
+        for (index, function) in selected.functions.iter().enumerate() {
+            built.push(build_one((index, function))?);
+        }
+        Ok(built)
     }
 }
 
@@ -376,12 +390,16 @@ fn build_block(
             block: block_index,
         });
     }
-    let instructions = selected_instructions(selected)
-        .zip(&effects.instructions)
-        .map(|(selected, effects)| {
-            build_instruction(function_index, selected, effects, homes, physical)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut instructions = Vec::with_capacity(effects.instructions.len());
+    for (selected, effects) in selected_instructions(selected).zip(&effects.instructions) {
+        instructions.push(build_instruction(
+            function_index,
+            selected,
+            effects,
+            homes,
+            physical,
+        )?);
+    }
     Ok(PostAllocationMachineBlock {
         block: selected.id,
         instructions,
@@ -406,58 +424,58 @@ fn build_instruction(
             instruction: selected.id.0,
         });
     }
-    let operands = selected
-        .operands
-        .iter()
-        .map(|operand| {
-            let home = homes.get(operand.virtual_register).ok_or(
-                PostAllocationMachineError::MissingHome {
+    let mut operands = Vec::with_capacity(selected.operands.len());
+    for operand in &selected.operands {
+        let home =
+            homes
+                .get(operand.virtual_register)
+                .ok_or(PostAllocationMachineError::MissingHome {
                     function: function_index,
                     register: operand.virtual_register.0,
-                },
-            )?;
-            let view = physical.model().view(home.view).ok_or(
-                PostAllocationMachineError::UnknownView {
+                })?;
+        let view =
+            physical
+                .model()
+                .view(home.view)
+                .ok_or(PostAllocationMachineError::UnknownView {
                     function: function_index,
                     register: operand.virtual_register.0,
                     view: home.view.0,
-                },
-            )?;
-            if home.class != operand.class || view.class != operand.class {
-                return Err(PostAllocationMachineError::HomeClassMismatch {
-                    function: function_index,
-                    register: operand.virtual_register.0,
-                });
-            }
-            if operand.fixed_view.is_some_and(|fixed| fixed != home.view) {
-                return Err(PostAllocationMachineError::HomeClassMismatch {
-                    function: function_index,
-                    register: operand.virtual_register.0,
-                });
-            }
-            let reads = reads(operand.access);
-            let writes = writes(operand.access);
-            Ok(PhysicalOperandFootprint {
-                operand: operand.operand,
-                virtual_register: operand.virtual_register,
-                class: operand.class,
-                view: home.view,
-                access: operand.access,
-                storage_units: RegisterUnitList::from_slice(&view.units),
-                read_units: if reads {
-                    RegisterUnitList::from_slice(&view.units)
-                } else {
-                    RegisterUnitList::new()
-                },
-                write_units: if writes {
-                    RegisterUnitList::from_slice(&view.write_units)
-                } else {
-                    RegisterUnitList::new()
-                },
-                write_semantics: writes.then_some(view.write_semantics),
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+                })?;
+        if home.class != operand.class || view.class != operand.class {
+            return Err(PostAllocationMachineError::HomeClassMismatch {
+                function: function_index,
+                register: operand.virtual_register.0,
+            });
+        }
+        if operand.fixed_view.is_some_and(|fixed| fixed != home.view) {
+            return Err(PostAllocationMachineError::HomeClassMismatch {
+                function: function_index,
+                register: operand.virtual_register.0,
+            });
+        }
+        let reads = reads(operand.access);
+        let writes = writes(operand.access);
+        operands.push(PhysicalOperandFootprint {
+            operand: operand.operand,
+            virtual_register: operand.virtual_register,
+            class: operand.class,
+            view: home.view,
+            access: operand.access,
+            storage_units: RegisterUnitList::from_slice(&view.units),
+            read_units: if reads {
+                RegisterUnitList::from_slice(&view.units)
+            } else {
+                RegisterUnitList::new()
+            },
+            write_units: if writes {
+                RegisterUnitList::from_slice(&view.write_units)
+            } else {
+                RegisterUnitList::new()
+            },
+            write_semantics: writes.then_some(view.write_semantics),
+        });
+    }
     let alternative =
         choose_alternative(selected.id.0, &operands, &effects.alternatives, physical)?;
     let unit_uses = RegisterUnitList::from_sorted_dedup(
@@ -710,8 +728,13 @@ fn is_applicable(
 ) -> Result<bool, PostAllocationMachineError> {
     let view = |operand| {
         operands
-            .iter()
-            .find(|candidate| candidate.operand == operand)
+            .get(usize::from(operand))
+            .filter(|candidate| candidate.operand == operand)
+            .or_else(|| {
+                operands
+                    .iter()
+                    .find(|candidate| candidate.operand == operand)
+            })
             .map(|operand| operand.view)
             .ok_or(PostAllocationMachineError::MissingApplicabilityOperand {
                 instruction,

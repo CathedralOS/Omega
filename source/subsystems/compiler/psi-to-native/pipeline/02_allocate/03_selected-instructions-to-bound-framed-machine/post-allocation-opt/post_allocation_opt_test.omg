@@ -1,4 +1,5 @@
 use unit_liveness.omg as ul;
+use plan.omg as pl;
 
 public trait PostAllocationOptTests {
     machine run()
@@ -113,4 +114,323 @@ public machine test_worklist_liveness_dead_loop_back_edge_stays_dead()
         @edges[..],
         @live_in[..]
     ));
+}
+
+machine make_valid_roots(
+) -> |pl|::PlanRootFacts {
+    |pl|::PlanRootFacts {
+        selected_target: 1u32,
+        selected_arch: 1u8,
+        selected_opt_unit: 10u64,
+        selected_work_schedule: 20u64,
+        effects_selected_matches: true,
+        ranges_selected_matches: true,
+        legality_selected_matches: true,
+        homes_selected_matches: true,
+        effects_opt_unit: 10u64,
+        ranges_opt_unit: 10u64,
+        effects_work_schedule: 20u64,
+        ranges_work_schedule: 20u64,
+        register_environment: 30u64,
+        effects_register_environment: 30u64,
+        legality_register_environment: 30u64,
+        homes_register_environment: 30u64,
+        manifest_target: 1u32,
+        manifest_selected_matches: true,
+        manifest_homes_matches: true,
+        manifest_register_environment: 30u64,
+        preservation_selected_matches: true,
+        preservation_homes_matches: true,
+        preservation_manifest_matches: true,
+        preservation_register_environment: 30u64,
+        preservation_physical_model: 40u64,
+        preservation_target: 1u32,
+        preservation_budget: 50u64,
+        publication_budget: 50u64,
+        effects_target: 1u32,
+        physical_model_id: 40u64,
+        physical_model_arch: 1u8,
+        constraints_physical_id: 40u64,
+        constraints_id: 60u64,
+        effects_constraints_id: 60u64
+    }
+}
+
+public machine test_validate_roots_checks_all_upstream_digests()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    let ok: |pl|::PlanRootFacts = make_valid_roots();
+    require_ok(|pl|::validate_roots(ok) == |pl|::PLAN_OK);
+    mutable bad_sel: |pl|::PlanRootFacts = ok;
+    bad_sel.effects_selected_matches = false;
+    require_ok(|pl|::validate_roots(bad_sel) == |pl|::ERR_SELECTED_ROOT_MISMATCH);
+    mutable bad_opt: |pl|::PlanRootFacts = ok;
+    bad_opt.ranges_opt_unit = 99u64;
+    require_ok(|pl|::validate_roots(bad_opt) == |pl|::ERR_OPTIMIZATION_UNIT_MISMATCH);
+    mutable bad_pres: |pl|::PlanRootFacts = ok;
+    bad_pres.preservation_budget = 51u64;
+    require_ok(|pl|::validate_roots(bad_pres) == |pl|::ERR_PRESERVATION_ROOT_MISMATCH);
+    mutable bad_arch: |pl|::PlanRootFacts = ok;
+    bad_arch.physical_model_arch = 2u8;
+    require_ok(|pl|::validate_roots(bad_arch) == |pl|::ERR_PHYSICAL_REGISTER_MODEL_MISMATCH);
+    mutable bad_cons: |pl|::PlanRootFacts = ok;
+    bad_cons.constraints_id = 61u64;
+    require_ok(|pl|::validate_roots(bad_cons) == |pl|::ERR_REGISTER_CONSTRAINT_CATALOG_MISMATCH);
+}
+
+public machine test_prepared_homes_stable_sort_and_first_match_lookup()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    // Unsorted with duplicate vreg 2 (first has view 10, second has view 11) and sparse vreg 42.
+    mutable homes: [|pl|::VirtualRegisterHome; 5] = [
+        |pl|::VirtualRegisterHome { virtual_register: 42u32, class_id: 0u16, view_id: 3u16 },
+        |pl|::VirtualRegisterHome { virtual_register: 2u32, class_id: 0u16, view_id: 10u16 },
+        |pl|::VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view_id: 1u16 },
+        |pl|::VirtualRegisterHome { virtual_register: 2u32, class_id: 0u16, view_id: 11u16 },
+        |pl|::VirtualRegisterHome { virtual_register: 1u32, class_id: 0u16, view_id: 2u16 }
+    ];
+    require_ok(!|pl|::is_homes_sorted(@homes[..]));
+    |pl|::prepare_homes_stable_sort(@mutable homes[..]);
+    require_ok(|pl|::is_homes_sorted(@homes[..]));
+    let h0: |pl|::HomeLookupResult = |pl|::lookup_home_sorted(@homes[..], 0u32);
+    let h1: |pl|::HomeLookupResult = |pl|::lookup_home_sorted(@homes[..], 1u32);
+    let h2: |pl|::HomeLookupResult = |pl|::lookup_home_sorted(@homes[..], 2u32);
+    let h42: |pl|::HomeLookupResult = |pl|::lookup_home_sorted(@homes[..], 42u32);
+    let h99: |pl|::HomeLookupResult = |pl|::lookup_home_sorted(@homes[..], 99u32);
+    require_ok(h0.found && h0.home.view_id == 1u16 && h1.found && h1.home.view_id == 2u16 && h2.found && h2.home.view_id == 10u16 && h42.found
+        && h42.home.view_id == 3u16 && !h99.found);
+}
+
+machine make_test_views(
+) -> [|pl|::PhysicalViewDesc; 4] {
+    [
+        // 0: rax (unit bit 0)
+        |pl|::PhysicalViewDesc {
+            view_id: 0u16,
+            class_id: 0u16,
+            storage_units_mask: 1u64,
+            write_units_mask: 1u64,
+            write_semantics: 1u8
+        },
+        // 1: rbx (unit bit 1)
+        |pl|::PhysicalViewDesc {
+            view_id: 1u16,
+            class_id: 0u16,
+            storage_units_mask: 2u64,
+            write_units_mask: 2u64,
+            write_semantics: 1u8
+        },
+        // 2: rcx (unit bit 2)
+        |pl|::PhysicalViewDesc {
+            view_id: 2u16,
+            class_id: 0u16,
+            storage_units_mask: 4u64,
+            write_units_mask: 4u64,
+            write_semantics: 1u8
+        },
+        // 3: eax (aliases rax via unit bit 0)
+        |pl|::PhysicalViewDesc {
+            view_id: 3u16,
+            class_id: 0u16,
+            storage_units_mask: 1u64,
+            write_units_mask: 1u64,
+            write_semantics: 2u8
+        }
+    ]
+}
+
+machine make_fp(
+    op_num: u16,
+    view_id: u16
+) -> |pl|::PhysicalOperandFootprint {
+    |pl|::PhysicalOperandFootprint {
+        operand: op_num,
+        virtual_register: op_num as u32,
+        class_id: 0u16,
+        view_id: view_id,
+        access: |pl|::ACCESS_USE,
+        storage_units_mask: 0u64,
+        read_units_mask: 0u64,
+        write_units_mask: 0u64,
+        has_write_semantics: false,
+        write_semantics: 0u8
+    }
+}
+
+public machine test_subtract_home_partition_and_opt_selected_exclusion()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    let views: [|pl|::PhysicalViewDesc; 4] = make_test_views();
+    let alts: [|pl|::AlternativeDesc; 4] = [
+        |pl|::AlternativeDesc {
+            family: 1u16,
+            variant: 0u32,
+            applicability: |pl|::AlternativeApplicability {
+                kind: |pl|::APPL_RESULT_ALIASES_OPERANDS,
+                arg0: 2u16,
+                arg1: 0u16,
+                arg2: 1u16
+            }
+        },
+        |pl|::AlternativeDesc {
+            family: 1u16,
+            variant: 1u32,
+            applicability: |pl|::AlternativeApplicability {
+                kind: |pl|::APPL_RESULT_ALIASES_AND_DISTINCT,
+                arg0: 2u16,
+                arg1: 0u16,
+                arg2: 1u16
+            }
+        },
+        |pl|::AlternativeDesc {
+            family: 1u16,
+            variant: 2u32,
+            applicability: |pl|::AlternativeApplicability {
+                kind: |pl|::APPL_RESULT_ALIASES_AND_DISTINCT,
+                arg0: 2u16,
+                arg1: 1u16,
+                arg2: 0u16
+            }
+        },
+        |pl|::AlternativeDesc {
+            family: 1u16,
+            variant: 3u32,
+            applicability: |pl|::AlternativeApplicability {
+                kind: |pl|::APPL_RESULT_DISTINCT_FROM_OPERANDS,
+                arg0: 2u16,
+                arg1: 0u16,
+                arg2: 1u16
+            }
+        }
+    ];
+    // [rax, eax, rax] => variant 0 (eax aliases rax!)
+    let ops0: [|pl|::PhysicalOperandFootprint; 3] = [make_fp(0u16, 0u16), make_fp(1u16, 3u16), make_fp(2u16, 0u16)];
+    let c0: |pl|::AlternativeChoiceResult = |pl|::choose_alternative(7u32, @ops0[..], @alts[..], @views[..]);
+    // [rax, rbx, rax] => variant 1
+    let ops1: [|pl|::PhysicalOperandFootprint; 3] = [make_fp(0u16, 0u16), make_fp(1u16, 1u16), make_fp(2u16, 0u16)];
+    let c1: |pl|::AlternativeChoiceResult = |pl|::choose_alternative(7u32, @ops1[..], @alts[..], @views[..]);
+    // [rbx, rax, rax] => variant 2
+    let ops2: [|pl|::PhysicalOperandFootprint; 3] = [make_fp(0u16, 1u16), make_fp(1u16, 0u16), make_fp(2u16, 0u16)];
+    let c2: |pl|::AlternativeChoiceResult = |pl|::choose_alternative(7u32, @ops2[..], @alts[..], @views[..]);
+    // [rax, rbx, rcx] => variant 3
+    let ops3: [|pl|::PhysicalOperandFootprint; 3] = [make_fp(0u16, 0u16), make_fp(1u16, 1u16), make_fp(2u16, 2u16)];
+    let c3: |pl|::AlternativeChoiceResult = |pl|::choose_alternative(7u32, @ops3[..], @alts[..], @views[..]);
+    require_ok(c0.status.error_code == |pl|::PLAN_OK && c0.chosen_variant == 0u32 && c1.status.error_code == |pl|::PLAN_OK && c1.chosen_variant == 1u32
+        && c2.status.error_code == |pl|::PLAN_OK && c2.chosen_variant == 2u32 && c3.status.error_code == |pl|::PLAN_OK && c3.chosen_variant == 3u32);
+    // OptimizationSelected is never chosen during baseline construction.
+    let opt_only: [|pl|::AlternativeDesc; 1] = [|pl|::AlternativeDesc { family: 2u16, variant: 1u32, applicability: |pl|::AlternativeApplicability { kind: |pl|::APPL_OPTIMIZATION_SELECTED, arg0: 0u16, arg1: 0u16, arg2: 0u16 } }];
+    let c_opt: |pl|::AlternativeChoiceResult = |pl|::choose_alternative(9u32, @ops0[..], @opt_only[..], @views[..]);
+    require_ok(c_opt.status.error_code == |pl|::ERR_NO_APPLICABLE_ALTERNATIVE && c_opt.status.detail_a == 9u32);
+    // Later MissingApplicabilityOperand error wins over earlier ambiguity.
+    let ambig_then_err: [|pl|::AlternativeDesc; 3] = [
+        |pl|::AlternativeDesc {
+            family: 2u16,
+            variant: 0u32,
+            applicability: |pl|::AlternativeApplicability { kind: |pl|::APPL_ALWAYS, arg0: 0u16, arg1: 0u16, arg2: 0u16 }
+        },
+        |pl|::AlternativeDesc {
+            family: 2u16,
+            variant: 1u32,
+            applicability: |pl|::AlternativeApplicability { kind: |pl|::APPL_ALWAYS, arg0: 0u16, arg1: 0u16, arg2: 0u16 }
+        },
+        |pl|::AlternativeDesc {
+            family: 2u16,
+            variant: 2u32,
+            applicability: |pl|::AlternativeApplicability {
+                kind: |pl|::APPL_RESULT_ALIASES_OPERAND,
+                arg0: 9u16,
+                arg1: 0u16,
+                arg2: 0u16
+            }
+        }
+    ];
+    let c_err: |pl|::AlternativeChoiceResult = |pl|::choose_alternative(12u32, @ops0[..], @ambig_then_err[..], @views[..]);
+    require_ok(c_err.status.error_code == |pl|::ERR_MISSING_APPLICABILITY_OPERAND && c_err.status.detail_b == 9u32);
+}
+
+public machine test_build_instruction_plan_and_address_classification()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    let views: [|pl|::PhysicalViewDesc; 4] = make_test_views();
+    let homes: [|pl|::VirtualRegisterHome; 3] = [
+        |pl|::VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
+        |pl|::VirtualRegisterHome { virtual_register: 1u32, class_id: 0u16, view_id: 1u16 },
+        |pl|::VirtualRegisterHome { virtual_register: 2u32, class_id: 0u16, view_id: 2u16 }
+    ];
+    let sel_ops: [|pl|::SelectedOperandDesc; 2] = [
+        |pl|::SelectedOperandDesc {
+            operand: 0u16,
+            virtual_register: 0u32,
+            class_id: 0u16,
+            access: |pl|::ACCESS_USE,
+            has_fixed_view: false,
+            fixed_view: 0u16
+        },
+        |pl|::SelectedOperandDesc {
+            operand: 1u16,
+            virtual_register: 1u32,
+            class_id: 0u16,
+            access: |pl|::ACCESS_USE_DEF,
+            has_fixed_view: true,
+            fixed_view: 1u16
+        }
+    ];
+    let alts: [|pl|::AlternativeDesc; 1] = [|pl|::AlternativeDesc { family: 5u16, variant: 0u32, applicability: |pl|::AlternativeApplicability { kind: |pl|::APPL_AT_LEAST_ONE_NOT_ALIAS_VIEW, arg0: 0u16, arg1: 1u16, arg2: 0u16 } }];
+    let hdr: |pl|::InstructionEffectHeader = |pl|::InstructionEffectHeader {
+        instruction_id: 77u32,
+        kind_tag: |pl|::KIND_COMPARE_MEM_I64,
+        implicit_unit_uses_mask: 8u64,
+        implicit_unit_defs_mask: 16u64,
+        implicit_unit_clobbers_mask: 32u64
+    };
+    let addr_in: |pl|::SelectedAddressInput = |pl|::SelectedAddressInput {
+        kind_tag: |pl|::KIND_COMPARE_MEM_I64,
+        slot: 0u32,
+        byte_offset: 24i64,
+        byte_size: 8u8,
+        scale: 0u8,
+        flag: true
+    };
+    mutable fps: [|pl|::PhysicalOperandFootprint; 2] = [|pl|::empty_footprint(), |pl|::empty_footprint()];
+    let built: |pl|::BuiltInstructionPlan = |pl|::build_instruction_plan(77u32, addr_in, @sel_ops[..], hdr, @alts[..], @homes[..], @views[..], @mutable fps[..]);
+    // Uses = implicit(8) | op0(1) | op1(2) = 11; Defs = implicit(16) | op1(2) = 18; Clobbers = 32.
+    require_ok(built.status.error_code == |pl|::PLAN_OK && built.chosen_family == 5u16 && built.unit_uses_mask == 11u64 && built.unit_defs_mask == 18u64
+        && built.unit_clobbers_mask == 32u64 && built.address.kind == |pl|::ADDR_COMPARE_MEM_I64 && built.address.base_operand == 1u16 && built.address.byte_offset == 24i64
+        && built.address.flag && fps[1u64].has_write_semantics && fps[1u64].write_semantics == 1u8);
+    // Check fixed-view mismatch error.
+    let bad_ops: [|pl|::SelectedOperandDesc; 1] = [|pl|::SelectedOperandDesc { operand: 0u16, virtual_register: 0u32, class_id: 0u16, access: |pl|::ACCESS_USE, has_fixed_view: true, fixed_view: 2u16 }];
+    let bad_built: |pl|::BuiltInstructionPlan = |pl|::build_instruction_plan(
+        77u32,
+        addr_in,
+        @bad_ops[..],
+        hdr,
+        @alts[..],
+        @homes[..],
+        @views[..],
+        @mutable fps[..]
+    );
+    require_ok(bad_built.status.error_code == |pl|::ERR_HOME_CLASS_MISMATCH);
+    // Check scaled indexed load and 32-byte paired frame store classifications.
+    let scaled: |pl|::PhysicalAddressOp = |pl|::physical_address_operation(|pl|::SelectedAddressInput {
+        kind_tag: |pl|::KIND_LOAD64_INDEXED,
+        slot: 0u32,
+        byte_offset: 0i64,
+        byte_size: 0u8,
+        scale: 0u8,
+        flag: false
+    });
+    let pair_store: |pl|::PhysicalAddressOp = |pl|::physical_address_operation(|pl|::SelectedAddressInput {
+        kind_tag: |pl|::KIND_PACKED_STORE128_FRAME_PAIR,
+        slot: 3u32,
+        byte_offset: -64i64,
+        byte_size: 0u8,
+        scale: 0u8,
+        flag: false
+    });
+    require_ok(scaled.kind == |pl|::ADDR_LOAD_SCALED_INDEX && scaled.base_operand == 0u16 && scaled.index_operand == 1u16 && scaled.byte_size == 8u8
+        && pair_store.kind == |pl|::ADDR_STORE_FRAME && pair_store.slot == 3u32 && pair_store.byte_offset == -64i64 && pair_store.byte_size == 32u8);
 }

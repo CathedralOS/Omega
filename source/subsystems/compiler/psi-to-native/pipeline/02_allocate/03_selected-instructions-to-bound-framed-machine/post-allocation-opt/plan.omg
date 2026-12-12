@@ -1,0 +1,1085 @@
+// Baseline `PostAllocationMachinePlan` construction: root-digest validation,
+// sorted virtual-register home indexing (`PreparedHomes`), physical operand
+// footprint resolution, unique baseline alternative choice (`choose_alternative`),
+// and physical address operation classification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/post_allocation/plan.rs` 1:1.
+// =========================================================================
+// Status / error codes
+// =========================================================================
+
+public const PLAN_OK: u8 = 0u8;
+public const ERR_TARGET_MISMATCH: u8 = 1u8;
+public const ERR_SELECTED_ROOT_MISMATCH: u8 = 2u8;
+public const ERR_EFFECT_ROOT_MISMATCH: u8 = 3u8;
+public const ERR_RANGE_ROOT_MISMATCH: u8 = 4u8;
+public const ERR_LEGALITY_ROOT_MISMATCH: u8 = 5u8;
+public const ERR_HOME_ROOT_MISMATCH: u8 = 6u8;
+public const ERR_REGISTER_ENVIRONMENT_MISMATCH: u8 = 7u8;
+public const ERR_PHYSICAL_REGISTER_MODEL_MISMATCH: u8 = 8u8;
+public const ERR_REGISTER_CONSTRAINT_CATALOG_MISMATCH: u8 = 9u8;
+public const ERR_POST_ALLOCATION_MANIFEST_MISMATCH: u8 = 10u8;
+public const ERR_PRESERVATION_ROOT_MISMATCH: u8 = 11u8;
+public const ERR_OPTIMIZATION_UNIT_MISMATCH: u8 = 12u8;
+public const ERR_WORK_SCHEDULE_MISMATCH: u8 = 13u8;
+public const ERR_FUNCTION_MISMATCH: u8 = 14u8;
+public const ERR_BLOCK_MISMATCH: u8 = 15u8;
+public const ERR_INSTRUCTION_MISMATCH: u8 = 16u8;
+public const ERR_MISSING_HOME: u8 = 17u8;
+public const ERR_UNKNOWN_VIEW: u8 = 18u8;
+public const ERR_HOME_CLASS_MISMATCH: u8 = 19u8;
+public const ERR_MISSING_APPLICABILITY_OPERAND: u8 = 20u8;
+public const ERR_NO_APPLICABLE_ALTERNATIVE: u8 = 21u8;
+public const ERR_AMBIGUOUS_APPLICABLE_ALTERNATIVES: u8 = 22u8;
+
+public data PlanStatus [copy] {
+    error_code: u8;
+    detail_a: u32;
+    detail_b: u32;
+}
+
+public machine plan_ok(
+) -> PlanStatus {
+    PlanStatus { error_code: PLAN_OK, detail_a: 0u32, detail_b: 0u32 }
+}
+
+public machine plan_err(
+    code: u8,
+    detail_a: u32,
+    detail_b: u32
+) -> PlanStatus {
+    PlanStatus { error_code: code, detail_a: detail_a, detail_b: detail_b }
+}
+
+// =========================================================================
+// Upstream root validation (`validate_roots`)
+// =========================================================================
+
+public data PlanRootFacts [copy] {
+    selected_target: u32;
+    selected_arch: u8;
+    selected_opt_unit: u64;
+    selected_work_schedule: u64;
+    effects_selected_matches: bool;
+    ranges_selected_matches: bool;
+    legality_selected_matches: bool;
+    homes_selected_matches: bool;
+    effects_opt_unit: u64;
+    ranges_opt_unit: u64;
+    effects_work_schedule: u64;
+    ranges_work_schedule: u64;
+    register_environment: u64;
+    effects_register_environment: u64;
+    legality_register_environment: u64;
+    homes_register_environment: u64;
+    manifest_target: u32;
+    manifest_selected_matches: bool;
+    manifest_homes_matches: bool;
+    manifest_register_environment: u64;
+    preservation_selected_matches: bool;
+    preservation_homes_matches: bool;
+    preservation_manifest_matches: bool;
+    preservation_register_environment: u64;
+    preservation_physical_model: u64;
+    preservation_target: u32;
+    preservation_budget: u64;
+    publication_budget: u64;
+    effects_target: u32;
+    physical_model_id: u64;
+    physical_model_arch: u8;
+    constraints_physical_id: u64;
+    constraints_id: u64;
+    effects_constraints_id: u64;
+}
+
+public machine validate_roots(
+    f: PlanRootFacts
+) -> u8 {
+    match !f.effects_selected_matches || !f.ranges_selected_matches {
+        true -> ERR_SELECTED_ROOT_MISMATCH,
+        _ ->
+            match f.effects_opt_unit != f.selected_opt_unit || f.ranges_opt_unit != f.selected_opt_unit {
+                true -> ERR_OPTIMIZATION_UNIT_MISMATCH,
+                _ ->
+                    match f.effects_work_schedule != f.selected_work_schedule || f.ranges_work_schedule != f.selected_work_schedule {
+                        true -> ERR_WORK_SCHEDULE_MISMATCH,
+                        _ ->
+                            match !f.legality_selected_matches {
+                                true -> ERR_RANGE_ROOT_MISMATCH,
+                                _ ->
+                                    match !f.homes_selected_matches {
+                                        true -> ERR_HOME_ROOT_MISMATCH,
+                                        _ ->
+                                            match f.effects_register_environment != f.register_environment || f.legality_register_environment != f.register_environment
+                                                    || f.homes_register_environment != f.register_environment {
+                                                true -> ERR_REGISTER_ENVIRONMENT_MISMATCH,
+                                                _ ->
+                                                    match f.manifest_target != f.selected_target || !f.manifest_selected_matches || !f.manifest_homes_matches
+                                                            || f.manifest_register_environment != f.register_environment {
+                                                        true -> ERR_POST_ALLOCATION_MANIFEST_MISMATCH,
+                                                        _ -> validate_roots_tail(f)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_roots_tail(
+    f: PlanRootFacts
+) -> u8 {
+    let pres_mismatch: bool = !f.preservation_selected_matches || !f.preservation_homes_matches || !f.preservation_manifest_matches || f.preservation_register_environment != f.register_environment
+        || f.preservation_physical_model != f.physical_model_id || f.preservation_target != f.selected_target || f.preservation_budget != f.publication_budget;
+    match pres_mismatch {
+        true -> ERR_PRESERVATION_ROOT_MISMATCH,
+        _ ->
+            match f.effects_target != f.selected_target {
+                true -> ERR_TARGET_MISMATCH,
+                _ ->
+                    match f.physical_model_arch != f.selected_arch {
+                        true -> ERR_PHYSICAL_REGISTER_MODEL_MISMATCH,
+                        _ ->
+                            match f.constraints_physical_id != f.physical_model_id || f.constraints_id != f.effects_constraints_id {
+                                true -> ERR_REGISTER_CONSTRAINT_CATALOG_MISMATCH,
+                                _ -> PLAN_OK
+                            }
+                    }
+            }
+    }
+}
+
+// =========================================================================
+// Sorted virtual-register home index (`PreparedHomes`)
+// =========================================================================
+
+public data VirtualRegisterHome [copy] {
+    virtual_register: u32;
+    class_id: u16;
+    view_id: u16;
+}
+
+public data HomeLookupResult [copy] {
+    found: bool;
+    home: VirtualRegisterHome;
+}
+
+public machine empty_home(
+) -> VirtualRegisterHome {
+    VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 }
+}
+
+machine is_homes_sorted_loop(
+    homes: @[VirtualRegisterHome],
+    idx: u64
+) -> bool
+    requires idx <= homes.length
+    terminates by homes.length - idx
+{
+    transition homes.length > 0u64 && idx < homes.length - 1u64 {
+        true -> {
+            match homes[idx].virtual_register <= homes[idx + 1u64].virtual_register {
+                true -> is_homes_sorted_loop(homes, idx + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine is_homes_sorted(
+    homes: @[VirtualRegisterHome]
+) -> bool {
+    is_homes_sorted_loop(homes, 0u64)
+}
+
+// Stable insertion step: shifts elements strictly greater than `key.virtual_register`
+// right by one, preserving relative order of duplicate virtual registers.
+machine insert_home_step(
+    homes: @mutable [VirtualRegisterHome],
+    pos: u64,
+    key: VirtualRegisterHome
+)
+    requires pos < homes.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev: VirtualRegisterHome = homes[pos - 1u64];
+            match prev.virtual_register > key.virtual_register {
+                true -> {
+                    homes[pos] = prev;
+                    insert_home_step(homes, pos - 1u64, key)
+                },
+                _ -> {
+                    homes[pos] = key;
+                }
+            }
+        },
+        _ -> {
+            homes[0u64] = key;
+        }
+    }
+}
+
+machine sort_homes_loop(
+    homes: @mutable [VirtualRegisterHome],
+    idx: u64
+)
+    requires idx <= homes.length
+    terminates by homes.length - idx
+{
+    transition idx < homes.length {
+        true -> {
+            let key: VirtualRegisterHome = homes[idx];
+            insert_home_step(homes, idx, key);
+            sort_homes_loop(homes, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine prepare_homes_stable_sort(
+    homes: @mutable [VirtualRegisterHome]
+) {
+    match is_homes_sorted(homes) {
+        true -> {
+        },
+        _ -> {
+            transition homes.length > 1u64 {
+                true -> {
+                    sort_homes_loop(homes, 1u64);
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+}
+
+machine homes_partition_point(
+    homes: @[VirtualRegisterHome],
+    target: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= homes.length && span <= homes.length - lo
+    ensures result <= homes.length
+    terminates by span
+{
+    transition span > 0u64 {
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span && half <= homes.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    transition rem >= 1u64 {
+                        true -> {
+                            let right_span: u64 = rem - 1u64;
+                            match homes[mid].virtual_register < target {
+                                true -> homes_partition_point(homes, target, mid + 1u64, right_span),
+                                _ -> homes_partition_point(homes, target, lo, half)
+                            }
+                        },
+                        _ -> lo
+                    }
+                },
+                _ -> lo
+            }
+        },
+        _ -> lo
+    }
+}
+
+// First-match lookup in a sorted `VirtualRegisterHome` slice, with O(1) dense
+// fast paths at `vreg` and `vreg - 1` followed by binary search `partition_point`.
+public machine lookup_home_sorted(
+    homes: @[VirtualRegisterHome],
+    vreg: u32
+) -> HomeLookupResult {
+    let dense: u64 = vreg as u64;
+    let dense_first: bool = dense < homes.length && homes[dense].virtual_register == vreg && (dense == 0u64 || homes[dense - 1u64].virtual_register < vreg);
+    match dense_first {
+        true -> HomeLookupResult { found: true, home: homes[dense] },
+        _ -> {
+            let prev_first: bool = dense > 0u64 && dense - 1u64 < homes.length && homes[dense - 1u64].virtual_register == vreg && (dense == 1u64
+                || homes[dense - 2u64].virtual_register < vreg);
+            match prev_first {
+                true -> HomeLookupResult { found: true, home: homes[dense - 1u64] },
+                _ -> {
+                    let idx: u64 = homes_partition_point(homes, vreg, 0u64, homes.length);
+                    match idx < homes.length && homes[idx].virtual_register == vreg {
+                        true -> HomeLookupResult { found: true, home: homes[idx] },
+                        _ -> HomeLookupResult { found: false, home: empty_home() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Physical register views and operand footprint construction
+// =========================================================================
+
+public const ACCESS_USE: u8 = 0u8;
+public const ACCESS_DEF: u8 = 1u8;
+public const ACCESS_USE_DEF: u8 = 2u8;
+
+public data PhysicalViewDesc [copy] {
+    view_id: u16;
+    class_id: u16;
+    storage_units_mask: u64;
+    write_units_mask: u64;
+    write_semantics: u8;
+}
+
+public data ViewLookupResult [copy] {
+    found: bool;
+    view: PhysicalViewDesc;
+}
+
+public machine empty_view(
+) -> PhysicalViewDesc {
+    PhysicalViewDesc {
+        view_id: 0u16,
+        class_id: 0u16,
+        storage_units_mask: 0u64,
+        write_units_mask: 0u64,
+        write_semantics: 0u8
+    }
+}
+
+machine find_view_loop(
+    views: @[PhysicalViewDesc],
+    view_id: u16,
+    idx: u64
+) -> ViewLookupResult
+    requires idx <= views.length
+    terminates by views.length - idx
+{
+    transition idx < views.length {
+        true -> {
+            match views[idx].view_id == view_id {
+                true -> ViewLookupResult { found: true, view: views[idx] },
+                _ -> find_view_loop(views, view_id, idx + 1u64)
+            }
+        },
+        _ -> ViewLookupResult { found: false, view: empty_view() }
+    }
+}
+
+public machine find_view(
+    views: @[PhysicalViewDesc],
+    view_id: u16
+) -> ViewLookupResult {
+    let dense: u64 = view_id as u64;
+    match dense < views.length && views[dense].view_id == view_id {
+        true -> ViewLookupResult { found: true, view: views[dense] },
+        _ -> find_view_loop(views, view_id, 0u64)
+    }
+}
+
+public machine views_alias(
+    views: @[PhysicalViewDesc],
+    left_id: u16,
+    right_id: u16
+) -> bool {
+    let lv: ViewLookupResult = find_view(views, left_id);
+    let rv: ViewLookupResult = find_view(views, right_id);
+    lv.found && rv.found && (lv.view.storage_units_mask & rv.view.storage_units_mask) != 0u64
+}
+
+public machine operand_reads(
+    access: u8
+) -> bool {
+    access == ACCESS_USE || access == ACCESS_USE_DEF
+}
+
+public machine operand_writes(
+    access: u8
+) -> bool {
+    access == ACCESS_DEF || access == ACCESS_USE_DEF
+}
+
+public data SelectedOperandDesc [copy] {
+    operand: u16;
+    virtual_register: u32;
+    class_id: u16;
+    access: u8;
+    has_fixed_view: bool;
+    fixed_view: u16;
+}
+
+public data PhysicalOperandFootprint [copy] {
+    operand: u16;
+    virtual_register: u32;
+    class_id: u16;
+    view_id: u16;
+    access: u8;
+    storage_units_mask: u64;
+    read_units_mask: u64;
+    write_units_mask: u64;
+    has_write_semantics: bool;
+    write_semantics: u8;
+}
+
+public data OperandResolutionResult [copy] {
+    status: PlanStatus;
+    footprint: PhysicalOperandFootprint;
+}
+
+public machine empty_footprint(
+) -> PhysicalOperandFootprint {
+    PhysicalOperandFootprint {
+        operand: 0u16,
+        virtual_register: 0u32,
+        class_id: 0u16,
+        view_id: 0u16,
+        access: 0u8,
+        storage_units_mask: 0u64,
+        read_units_mask: 0u64,
+        write_units_mask: 0u64,
+        has_write_semantics: false,
+        write_semantics: 0u8
+    }
+}
+
+public machine resolve_operand_footprint(
+    op: SelectedOperandDesc,
+    sorted_homes: @[VirtualRegisterHome],
+    views: @[PhysicalViewDesc]
+) -> OperandResolutionResult {
+    let hres: HomeLookupResult = lookup_home_sorted(sorted_homes, op.virtual_register);
+    match hres.found {
+        false -> OperandResolutionResult {
+                status: plan_err(ERR_MISSING_HOME, op.virtual_register, 0u32),
+                footprint: empty_footprint()
+            },
+        _ -> {
+            let home: VirtualRegisterHome = hres.home;
+            let vres: ViewLookupResult = find_view(views, home.view_id);
+            match vres.found {
+                false -> OperandResolutionResult {
+                        status: plan_err(ERR_UNKNOWN_VIEW, op.virtual_register, home.view_id as u32),
+                        footprint: empty_footprint()
+                    },
+                _ -> {
+                    let view: PhysicalViewDesc = vres.view;
+                    let class_mismatch: bool = home.class_id != op.class_id || view.class_id != op.class_id || (op.has_fixed_view && op.fixed_view != home.view_id);
+                    match class_mismatch {
+                        true -> OperandResolutionResult {
+                                status: plan_err(ERR_HOME_CLASS_MISMATCH, op.virtual_register, 0u32),
+                                footprint: empty_footprint()
+                            },
+                        _ -> {
+                            let does_read: bool = operand_reads(op.access);
+                            let does_write: bool = operand_writes(op.access);
+                            let read_mask: u64 = match does_read {
+                                true -> view.storage_units_mask,
+                                _ -> 0u64
+                            };
+                            let write_mask: u64 = match does_write {
+                                true -> view.write_units_mask,
+                                _ -> 0u64
+                            };
+                            let write_sem: u8 = match does_write {
+                                true -> view.write_semantics,
+                                _ -> 0u8
+                            };
+                            OperandResolutionResult {
+                                status: plan_ok(),
+                                footprint: PhysicalOperandFootprint {
+                                    operand: op.operand,
+                                    virtual_register: op.virtual_register,
+                                    class_id: op.class_id,
+                                    view_id: home.view_id,
+                                    access: op.access,
+                                    storage_units_mask: view.storage_units_mask,
+                                    read_units_mask: read_mask,
+                                    write_units_mask: write_mask,
+                                    has_write_semantics: does_write,
+                                    write_semantics: write_sem
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Unique baseline alternative selection (`is_applicable`, `choose_alternative`)
+// =========================================================================
+
+public const APPL_ALWAYS: u8 = 0u8;
+public const APPL_RESULT_ALIASES_OPERAND: u8 = 1u8;
+public const APPL_RESULT_ALIASES_AND_DISTINCT: u8 = 2u8;
+public const APPL_RESULT_ALIASES_OPERANDS: u8 = 3u8;
+public const APPL_RESULT_DISTINCT_FROM_OPERANDS: u8 = 4u8;
+public const APPL_AT_LEAST_ONE_NOT_ALIAS_VIEW: u8 = 5u8;
+public const APPL_OPTIMIZATION_SELECTED: u8 = 6u8;
+
+public data AlternativeApplicability [copy] {
+    kind: u8;
+    arg0: u16;
+    arg1: u16;
+    arg2: u16;
+}
+
+public data AlternativeDesc [copy] {
+    family: u16;
+    variant: u32;
+    applicability: AlternativeApplicability;
+}
+
+data OperandViewLookup [copy] {
+    found: bool;
+    view_id: u16;
+}
+
+machine find_operand_view_loop(
+    operands: @[PhysicalOperandFootprint],
+    operand_num: u16,
+    idx: u64
+) -> OperandViewLookup
+    requires idx <= operands.length
+    terminates by operands.length - idx
+{
+    transition idx < operands.length {
+        true -> {
+            match operands[idx].operand == operand_num {
+                true -> OperandViewLookup { found: true, view_id: operands[idx].view_id },
+                _ -> find_operand_view_loop(operands, operand_num, idx + 1u64)
+            }
+        },
+        _ -> OperandViewLookup { found: false, view_id: 0u16 }
+    }
+}
+
+machine find_operand_view(
+    operands: @[PhysicalOperandFootprint],
+    operand_num: u16
+) -> OperandViewLookup {
+    let dense: u64 = operand_num as u64;
+    match dense < operands.length && operands[dense].operand == operand_num {
+        true -> OperandViewLookup { found: true, view_id: operands[dense].view_id },
+        _ -> find_operand_view_loop(operands, operand_num, 0u64)
+    }
+}
+
+public data ApplicabilityResult [copy] {
+    status: PlanStatus;
+    applicable: bool;
+}
+
+public machine is_applicable(
+    instruction_id: u32,
+    operands: @[PhysicalOperandFootprint],
+    appl: AlternativeApplicability,
+    views: @[PhysicalViewDesc]
+) -> ApplicabilityResult {
+    match appl.kind {
+        0u8 -> ApplicabilityResult { status: plan_ok(), applicable: true },
+        6u8 -> ApplicabilityResult { status: plan_ok(), applicable: false },
+        1u8 -> {
+            let rv: OperandViewLookup = find_operand_view(operands, appl.arg0);
+            match rv.found {
+                false -> ApplicabilityResult {
+                        status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg0 as u32),
+                        applicable: false
+                    },
+                _ -> {
+                    let ov: OperandViewLookup = find_operand_view(operands, appl.arg1);
+                    match ov.found {
+                        false ->
+                            ApplicabilityResult {
+                                status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg1 as u32),
+                                applicable: false
+                            },
+                        _ -> ApplicabilityResult {
+                                status: plan_ok(),
+                                applicable: views_alias(views, rv.view_id, ov.view_id)
+                            }
+                    }
+                }
+            }
+        },
+        5u8 -> {
+            let lv: OperandViewLookup = find_operand_view(operands, appl.arg0);
+            match lv.found {
+                false -> ApplicabilityResult {
+                        status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg0 as u32),
+                        applicable: false
+                    },
+                _ -> {
+                    let left_not_excluded: bool = !views_alias(views, lv.view_id, appl.arg2);
+                    match left_not_excluded {
+                        true -> ApplicabilityResult { status: plan_ok(), applicable: true },
+                        _ -> {
+                            let rv: OperandViewLookup = find_operand_view(operands, appl.arg1);
+                            match rv.found {
+                                false ->
+                                    ApplicabilityResult {
+                                        status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg1 as u32),
+                                        applicable: false
+                                    },
+                                _ -> ApplicabilityResult {
+                                        status: plan_ok(),
+                                        applicable: !views_alias(views, rv.view_id, appl.arg2)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> is_applicable_three_operand(instruction_id, operands, appl, views)
+    }
+}
+
+machine is_applicable_three_operand(
+    instruction_id: u32,
+    operands: @[PhysicalOperandFootprint],
+    appl: AlternativeApplicability,
+    views: @[PhysicalViewDesc]
+) -> ApplicabilityResult {
+    let rv: OperandViewLookup = find_operand_view(operands, appl.arg0);
+    match rv.found {
+        false -> ApplicabilityResult {
+                status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg0 as u32),
+                applicable: false
+            },
+        _ -> {
+            let av: OperandViewLookup = find_operand_view(operands, appl.arg1);
+            match av.found {
+                false -> ApplicabilityResult {
+                        status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg1 as u32),
+                        applicable: false
+                    },
+                _ -> {
+                    let alias_first: bool = views_alias(views, rv.view_id, av.view_id);
+                    // Short-circuit mirrors Rust `&&` so second operand is only queried
+                    // when the first predicate half holds.
+                    let need_second: bool = match appl.kind {
+                        2u8 -> alias_first,
+                        3u8 -> alias_first,
+                        4u8 -> !alias_first,
+                        _ -> false
+                    };
+                    match need_second {
+                        false -> ApplicabilityResult { status: plan_ok(), applicable: false },
+                        _ -> {
+                            let bv: OperandViewLookup = find_operand_view(operands, appl.arg2);
+                            match bv.found {
+                                false ->
+                                    ApplicabilityResult {
+                                        status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg2 as u32),
+                                        applicable: false
+                                    },
+                                _ -> {
+                                    let alias_second: bool = views_alias(views, rv.view_id, bv.view_id);
+                                    let ok: bool = match appl.kind == 3u8 {
+                                        true -> alias_second,
+                                        _ -> !alias_second
+                                    };
+                                    ApplicabilityResult { status: plan_ok(), applicable: ok }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data AlternativeChoiceResult [copy] {
+    status: PlanStatus;
+    chosen_index: u64;
+    chosen_family: u16;
+    chosen_variant: u32;
+}
+
+machine choose_alternative_loop(
+    instruction_id: u32,
+    operands: @[PhysicalOperandFootprint],
+    alternatives: @[AlternativeDesc],
+    views: @[PhysicalViewDesc],
+    idx: u64,
+    has_chosen: bool,
+    chosen_index: u64,
+    chosen_family: u16,
+    chosen_variant: u32,
+    ambiguous: bool
+) -> AlternativeChoiceResult
+    requires idx <= alternatives.length
+    terminates by alternatives.length - idx
+{
+    transition idx < alternatives.length {
+        true -> {
+            let alt: AlternativeDesc = alternatives[idx];
+            let res: ApplicabilityResult = is_applicable(instruction_id, operands, alt.applicability, views);
+            match res.status.error_code != PLAN_OK {
+                true -> AlternativeChoiceResult {
+                        status: res.status,
+                        chosen_index: 0u64,
+                        chosen_family: 0u16,
+                        chosen_variant: 0u32
+                    },
+                _ ->
+                    match res.applicable {
+                        true ->
+                            choose_alternative_loop(
+                                instruction_id,
+                                operands,
+                                alternatives,
+                                views,
+                                idx + 1u64,
+                                true,
+                                idx,
+                                alt.family,
+                                alt.variant,
+                                ambiguous || has_chosen
+                            ),
+                        _ ->
+                            choose_alternative_loop(
+                                instruction_id,
+                                operands,
+                                alternatives,
+                                views,
+                                idx + 1u64,
+                                has_chosen,
+                                chosen_index,
+                                chosen_family,
+                                chosen_variant,
+                                ambiguous
+                            )
+                    }
+            }
+        },
+        _ ->
+            match ambiguous {
+                true ->
+                    AlternativeChoiceResult {
+                        status: plan_err(ERR_AMBIGUOUS_APPLICABLE_ALTERNATIVES, instruction_id, 0u32),
+                        chosen_index: 0u64,
+                        chosen_family: 0u16,
+                        chosen_variant: 0u32
+                    },
+                _ ->
+                    match has_chosen {
+                        true ->
+                            AlternativeChoiceResult {
+                                status: plan_ok(),
+                                chosen_index: chosen_index,
+                                chosen_family: chosen_family,
+                                chosen_variant: chosen_variant
+                            },
+                        _ ->
+                            AlternativeChoiceResult {
+                                status: plan_err(ERR_NO_APPLICABLE_ALTERNATIVE, instruction_id, 0u32),
+                                chosen_index: 0u64,
+                                chosen_family: 0u16,
+                                chosen_variant: 0u32
+                            }
+                    }
+            }
+    }
+}
+
+public machine choose_alternative(
+    instruction_id: u32,
+    operands: @[PhysicalOperandFootprint],
+    alternatives: @[AlternativeDesc],
+    views: @[PhysicalViewDesc]
+) -> AlternativeChoiceResult {
+    choose_alternative_loop(instruction_id, operands, alternatives, views, 0u64, false, 0u64, 0u16, 0u32, false)
+}
+
+// =========================================================================
+// Physical address operation classification (`build_instruction` address map)
+// =========================================================================
+
+// Selected instruction kind tags for address-bearing operations.
+public const KIND_OTHER: u8 = 0u8;
+public const KIND_LOAD64: u8 = 1u8;
+public const KIND_LOAD8: u8 = 2u8;
+public const KIND_LOAD16: u8 = 3u8;
+public const KIND_LOAD32: u8 = 4u8;
+public const KIND_LOAD_PACKED: u8 = 5u8;
+public const KIND_STORE_PACKED: u8 = 6u8;
+public const KIND_STORE: u8 = 7u8;
+public const KIND_ADDRESS_OFFSET: u8 = 8u8;
+public const KIND_STORE64: u8 = 9u8;
+public const KIND_LOAD8_FRAME: u8 = 10u8;
+public const KIND_LOAD16_FRAME: u8 = 11u8;
+public const KIND_LOAD32_FRAME: u8 = 12u8;
+public const KIND_LOAD64_FRAME: u8 = 13u8;
+public const KIND_LOAD_FLOAT64_FRAME: u8 = 14u8;
+public const KIND_PACKED_LOAD128_FRAME: u8 = 15u8;
+public const KIND_PACKED_LOAD128_FRAME_PAIR: u8 = 16u8;
+public const KIND_STORE8_FRAME: u8 = 17u8;
+public const KIND_STORE16_FRAME: u8 = 18u8;
+public const KIND_STORE32_FRAME: u8 = 19u8;
+public const KIND_STORE_FLOAT64_FRAME: u8 = 20u8;
+public const KIND_PACKED_STORE128_FRAME: u8 = 21u8;
+public const KIND_PACKED_STORE128_FRAME_PAIR: u8 = 22u8;
+public const KIND_FRAME_ADDRESS: u8 = 23u8;
+public const KIND_LOAD8_INDEXED: u8 = 24u8;
+public const KIND_LOAD16_INDEXED: u8 = 25u8;
+public const KIND_LOAD32_INDEXED: u8 = 26u8;
+public const KIND_LOAD64_INDEXED: u8 = 27u8;
+public const KIND_LOAD_INDEXED: u8 = 28u8;
+public const KIND_STORE_INDEXED: u8 = 29u8;
+public const KIND_COMPARE_MEM_I64: u8 = 30u8;
+public const KIND_COMPARE_MEM_I64_IMM: u8 = 31u8;
+public const KIND_ADD_MEM_I64: u8 = 32u8;
+public const KIND_ACCESSOR_SCALAR_ACCESS: u8 = 33u8;
+public const KIND_HOSTED_READ_BYTE: u8 = 34u8;
+public const KIND_HOSTED_WRITE_BYTE_I32: u8 = 35u8;
+public const KIND_SAVE_FLOATING_CONTROL: u8 = 36u8;
+public const KIND_RESTORE_FLOATING_CONTROL: u8 = 37u8;
+
+// Physical address operation output tags.
+public const ADDR_NONE: u8 = 0u8;
+public const ADDR_LOAD64: u8 = 1u8;
+public const ADDR_LOAD8: u8 = 2u8;
+public const ADDR_LOAD16: u8 = 3u8;
+public const ADDR_LOAD32: u8 = 4u8;
+public const ADDR_LOAD_PACKED: u8 = 5u8;
+public const ADDR_STORE_PACKED: u8 = 6u8;
+public const ADDR_STORE: u8 = 7u8;
+public const ADDR_ADDRESS_OFFSET: u8 = 8u8;
+public const ADDR_STORE64: u8 = 9u8;
+public const ADDR_LOAD_FRAME: u8 = 10u8;
+public const ADDR_STORE_FRAME: u8 = 11u8;
+public const ADDR_FRAME_ADDRESS: u8 = 12u8;
+public const ADDR_LOAD_SCALED_INDEX: u8 = 13u8;
+public const ADDR_LOAD8_INDEXED: u8 = 14u8;
+public const ADDR_LOAD_INDEXED: u8 = 15u8;
+public const ADDR_STORE_INDEXED: u8 = 16u8;
+public const ADDR_COMPARE_MEM_I64: u8 = 17u8;
+public const ADDR_COMPARE_MEM_I64_IMM: u8 = 18u8;
+public const ADDR_ADD_MEM_I64: u8 = 19u8;
+public const ADDR_ACCESSOR_SCALAR_ACCESS: u8 = 20u8;
+public const ADDR_HOSTED_READ_BYTE: u8 = 21u8;
+public const ADDR_HOSTED_WRITE_BYTE_I32: u8 = 22u8;
+public const ADDR_SAVE_FLOATING_CONTROL: u8 = 23u8;
+public const ADDR_RESTORE_FLOATING_CONTROL: u8 = 24u8;
+
+public data SelectedAddressInput [copy] {
+    kind_tag: u8;
+    slot: u32;
+    byte_offset: i64;
+    byte_size: u8;
+    scale: u8;
+    flag: bool;
+}
+
+public data PhysicalAddressOp [copy] {
+    kind: u8;
+    base_operand: u16;
+    index_operand: u16;
+    slot: u32;
+    byte_offset: i64;
+    byte_size: u8;
+    scale: u8;
+    flag: bool;
+}
+
+machine addr_op(
+    kind: u8,
+    base_operand: u16,
+    index_operand: u16,
+    slot: u32,
+    byte_offset: i64,
+    byte_size: u8,
+    scale: u8,
+    flag: bool
+) -> PhysicalAddressOp {
+    PhysicalAddressOp {
+        kind: kind,
+        base_operand: base_operand,
+        index_operand: index_operand,
+        slot: slot,
+        byte_offset: byte_offset,
+        byte_size: byte_size,
+        scale: scale,
+        flag: flag
+    }
+}
+
+public machine physical_address_operation(
+    inp: SelectedAddressInput
+) -> PhysicalAddressOp {
+    match inp.kind_tag {
+        1u8 -> addr_op(ADDR_LOAD64, 0u16, 0u16, 0u32, inp.byte_offset, 8u8, 0u8, false),
+        2u8 -> addr_op(ADDR_LOAD8, 0u16, 0u16, 0u32, inp.byte_offset, 1u8, 0u8, false),
+        3u8 -> addr_op(ADDR_LOAD16, 0u16, 0u16, 0u32, inp.byte_offset, 2u8, 0u8, false),
+        4u8 -> addr_op(ADDR_LOAD32, 0u16, 0u16, 0u32, inp.byte_offset, 4u8, 0u8, false),
+        5u8 -> addr_op(ADDR_LOAD_PACKED, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, 0u8, false),
+        6u8 -> addr_op(ADDR_STORE_PACKED, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, 0u8, false),
+        7u8 -> addr_op(ADDR_STORE, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, 0u8, false),
+        8u8 -> addr_op(ADDR_ADDRESS_OFFSET, 0u16, 0u16, 0u32, inp.byte_offset, 0u8, 0u8, false),
+        9u8 -> addr_op(ADDR_STORE64, 0u16, 0u16, inp.slot, inp.byte_offset, 8u8, 0u8, false),
+        10u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 1u8, 0u8, false),
+        11u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 2u8, 0u8, false),
+        12u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 4u8, 0u8, false),
+        13u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 8u8, 0u8, false),
+        14u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 8u8, 0u8, false),
+        15u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 16u8, 0u8, false),
+        16u8 -> addr_op(ADDR_LOAD_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 32u8, 0u8, false),
+        17u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 1u8, 0u8, false),
+        18u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 2u8, 0u8, false),
+        19u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 4u8, 0u8, false),
+        20u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 8u8, 0u8, false),
+        21u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 16u8, 0u8, false),
+        22u8 -> addr_op(ADDR_STORE_FRAME, 0u16, 0u16, inp.slot, inp.byte_offset, 32u8, 0u8, false),
+        23u8 -> addr_op(ADDR_FRAME_ADDRESS, 0u16, 0u16, inp.slot, inp.byte_offset, 0u8, 0u8, false),
+        24u8 -> addr_op(ADDR_LOAD8_INDEXED, 0u16, 1u16, 0u32, 0i64, 1u8, 1u8, false),
+        25u8 -> addr_op(ADDR_LOAD_SCALED_INDEX, 0u16, 1u16, 0u32, 0i64, 2u8, 2u8, false),
+        26u8 -> addr_op(ADDR_LOAD_SCALED_INDEX, 0u16, 1u16, 0u32, 0i64, 4u8, 4u8, false),
+        27u8 -> addr_op(ADDR_LOAD_SCALED_INDEX, 0u16, 1u16, 0u32, 0i64, 8u8, 8u8, false),
+        28u8 -> addr_op(ADDR_LOAD_INDEXED, 0u16, 1u16, 0u32, inp.byte_offset, inp.byte_size, inp.scale, false),
+        29u8 -> addr_op(ADDR_STORE_INDEXED, 0u16, 1u16, 0u32, inp.byte_offset, inp.byte_size, inp.scale, false),
+        30u8 -> addr_op(ADDR_COMPARE_MEM_I64, 1u16, 0u16, 0u32, inp.byte_offset, 8u8, 0u8, inp.flag),
+        31u8 -> addr_op(ADDR_COMPARE_MEM_I64_IMM, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, 0u8, false),
+        32u8 -> addr_op(ADDR_ADD_MEM_I64, 1u16, 0u16, 0u32, inp.byte_offset, 8u8, 0u8, false),
+        33u8 -> addr_op(ADDR_ACCESSOR_SCALAR_ACCESS, 0u16, 0u16, 0u32, inp.byte_offset, inp.byte_size, inp.scale, inp.flag),
+        34u8 -> addr_op(ADDR_HOSTED_READ_BYTE, 0u16, 0u16, inp.slot, 0i64, 1u8, 0u8, false),
+        35u8 -> addr_op(ADDR_HOSTED_WRITE_BYTE_I32, 0u16, 0u16, inp.slot, 0i64, 4u8, 0u8, false),
+        36u8 -> addr_op(ADDR_SAVE_FLOATING_CONTROL, 0u16, 0u16, inp.slot, 0i64, 0u8, 0u8, false),
+        37u8 -> addr_op(ADDR_RESTORE_FLOATING_CONTROL, 0u16, 0u16, inp.slot, 0i64, 0u8, 0u8, false),
+        _ -> addr_op(ADDR_NONE, 0u16, 0u16, 0u32, 0i64, 0u8, 0u8, false)
+    }
+}
+
+// =========================================================================
+// Complete instruction plan builder (`build_instruction`)
+// =========================================================================
+
+public data InstructionEffectHeader [copy] {
+    instruction_id: u32;
+    kind_tag: u8;
+    implicit_unit_uses_mask: u64;
+    implicit_unit_defs_mask: u64;
+    implicit_unit_clobbers_mask: u64;
+}
+
+public data BuiltInstructionPlan [copy] {
+    status: PlanStatus;
+    chosen_index: u64;
+    chosen_family: u16;
+    chosen_variant: u32;
+    unit_uses_mask: u64;
+    unit_defs_mask: u64;
+    unit_clobbers_mask: u64;
+    address: PhysicalAddressOp;
+}
+
+data ResolveOperandsAcc [copy] {
+    status: PlanStatus;
+    read_mask: u64;
+    write_mask: u64;
+}
+
+machine resolve_operands_loop(
+    selected_ops: @[SelectedOperandDesc],
+    sorted_homes: @[VirtualRegisterHome],
+    views: @[PhysicalViewDesc],
+    idx: u64,
+    read_acc: u64,
+    write_acc: u64,
+    out_footprints: @mutable [PhysicalOperandFootprint]
+) -> ResolveOperandsAcc
+    requires idx <= selected_ops.length && selected_ops.length <= out_footprints.length
+    terminates by selected_ops.length - idx
+{
+    transition idx < selected_ops.length {
+        true -> {
+            let res: OperandResolutionResult = resolve_operand_footprint(selected_ops[idx], sorted_homes, views);
+            match res.status.error_code != PLAN_OK {
+                true -> ResolveOperandsAcc { status: res.status, read_mask: 0u64, write_mask: 0u64 },
+                _ -> {
+                    let fp: PhysicalOperandFootprint = res.footprint;
+                    out_footprints[idx] = fp;
+                    resolve_operands_loop(
+                        selected_ops,
+                        sorted_homes,
+                        views,
+                        idx + 1u64,
+                        read_acc | fp.read_units_mask,
+                        write_acc | fp.write_units_mask,
+                        out_footprints
+                    )
+                }
+            }
+        },
+        _ -> ResolveOperandsAcc {
+                status: plan_ok(),
+                read_mask: read_acc,
+                write_mask: write_acc
+            }
+    }
+}
+
+machine empty_built_plan(
+    status: PlanStatus
+) -> BuiltInstructionPlan {
+    BuiltInstructionPlan {
+        status: status,
+        chosen_index: 0u64,
+        chosen_family: 0u16,
+        chosen_variant: 0u32,
+        unit_uses_mask: 0u64,
+        unit_defs_mask: 0u64,
+        unit_clobbers_mask: 0u64,
+        address: addr_op(ADDR_NONE, 0u16, 0u16, 0u32, 0i64, 0u8, 0u8, false)
+    }
+}
+
+public machine build_instruction_plan(
+    instruction_id: u32,
+    addr_input: SelectedAddressInput,
+    selected_ops: @[SelectedOperandDesc],
+    effect_hdr: InstructionEffectHeader,
+    alternatives: @[AlternativeDesc],
+    sorted_homes: @[VirtualRegisterHome],
+    views: @[PhysicalViewDesc],
+    out_footprints: @mutable [PhysicalOperandFootprint]
+) -> BuiltInstructionPlan
+    requires selected_ops.length <= out_footprints.length
+{
+    match effect_hdr.instruction_id != instruction_id || effect_hdr.kind_tag != addr_input.kind_tag {
+        true -> empty_built_plan(plan_err(ERR_INSTRUCTION_MISMATCH, instruction_id, 0u32)),
+        _ -> {
+            let ops_acc: ResolveOperandsAcc = resolve_operands_loop(selected_ops, sorted_homes, views, 0u64, 0u64, 0u64, out_footprints);
+            match ops_acc.status.error_code != PLAN_OK {
+                true -> empty_built_plan(ops_acc.status),
+                _ -> {
+                    let fp_slice: @[PhysicalOperandFootprint] = @out_footprints[0u64..selected_ops.length];
+                    let choice: AlternativeChoiceResult = choose_alternative(instruction_id, fp_slice, alternatives, views);
+                    match choice.status.error_code != PLAN_OK {
+                        true -> empty_built_plan(choice.status),
+                        _ ->
+                            BuiltInstructionPlan {
+                                status: plan_ok(),
+                                chosen_index: choice.chosen_index,
+                                chosen_family: choice.chosen_family,
+                                chosen_variant: choice.chosen_variant,
+                                unit_uses_mask: effect_hdr.implicit_unit_uses_mask | ops_acc.read_mask,
+                                unit_defs_mask: effect_hdr.implicit_unit_defs_mask | ops_acc.write_mask,
+                                unit_clobbers_mask: effect_hdr.implicit_unit_clobbers_mask,
+                                address: physical_address_operation(addr_input)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
