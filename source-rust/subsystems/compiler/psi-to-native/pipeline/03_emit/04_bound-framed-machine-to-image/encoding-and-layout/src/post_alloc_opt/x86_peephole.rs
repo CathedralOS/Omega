@@ -33,9 +33,10 @@ pub(super) fn optimize_x86_64_region(
     let len = region.len();
     let mut flags_cursor = FlagsLivenessCursor::default();
 
-    // Pass 1: Collapse `sete; movzbl; test; sete; movzbl` -> `setne; movzbl`,
-    // elide redundant `test r64, r64` after `and`/`or`/`xor` into `r64`, and
-    // rewrite `mov r32, 0` -> `xor r32, r32` when flags are dead.
+    // Pass 1a: Collapse `sete; movzbl; test; sete; movzbl` -> `setne; movzbl`,
+    // elide redundant `cmp`/`test` across flag-preserving instructions (including
+    // `test r64, r64` after `and`/`or`/`xor` into `r64`), and elide dead `mov %r32, %r32`.
+    let mut known_flags: Option<KnownFlagOp> = None;
     let mut i = 0;
     while i < len {
         if region[i].bytes.is_empty() {
@@ -56,19 +57,60 @@ pub(super) fn optimize_x86_64_region(
             region[i + 3].bytes.clear();
             region[i + 4].bytes.clear();
             changed = true;
+            flags_cursor.valid = false;
+            known_flags = None;
             i += 5;
             continue;
         }
-        // Redundant `test r64, r64` after `and`/`or`/`xor` into `r64`.
-        if i + 1 < len
-            && !region[i + 1].bytes.is_empty()
-            && let Some(dst) = match_logic64_reg_dst(&region[i].bytes)
-            && match_test_r64_self(&region[i + 1].bytes) == Some(dst)
-        {
-            region[i + 1].bytes.clear();
-            changed = true;
-            i += 2;
+        // Redundant `cmp`/`test` elision across flag-preserving instructions.
+        if let Some(dep_gprs) = match_pure_reg_cmp_or_test(&region[i].bytes) {
+            let is_redundant = match known_flags {
+                Some(KnownFlagOp::ExactRegCmpOrTest {
+                    len: klen,
+                    ref bytes,
+                    ..
+                }) => region[i].bytes.as_slice() == &bytes[..usize::from(klen)],
+                Some(KnownFlagOp::Logic64ZeroTest { dst }) => {
+                    match_test_r64_self(&region[i].bytes) == Some(dst)
+                }
+                None => false,
+            };
+            if is_redundant {
+                region[i].bytes.clear();
+                changed = true;
+                flags_cursor.valid = false;
+                i += 1;
+                continue;
+            }
+            if region[i].bytes.len() <= 15 {
+                let mut buf = [0u8; 15];
+                buf[..region[i].bytes.len()].copy_from_slice(&region[i].bytes);
+                known_flags = Some(KnownFlagOp::ExactRegCmpOrTest {
+                    len: region[i].bytes.len() as u8,
+                    bytes: buf,
+                    dep_gprs,
+                });
+            } else {
+                known_flags = None;
+            }
+            i += 1;
             continue;
+        }
+        // Update `known_flags` for non-cmp/test instructions.
+        if let Some(dst) = match_logic64_reg_dst(&region[i].bytes) {
+            known_flags = Some(KnownFlagOp::Logic64ZeroTest { dst });
+        } else if let Some(kf) = known_flags {
+            let preserves_flags = region[i].bytes.as_slice() == [0xc5, 0xf8, 0x77]
+                || decode_vex_simd_gpr_reads(&region[i].bytes).is_some();
+            if !preserves_flags {
+                let d = decode_x86_64(&region[i].bytes);
+                if d.is_barrier
+                    || (d.writes & REG_FLAGS) != 0
+                    || ((d.writes as u16) & kf.dep_gprs()) != 0
+                {
+                    known_flags = None;
+                }
+            }
         }
         // Dead 32-bit self-move `mov %r32, %r32` immediately after a 32-bit
         // zero-extending write to the exact same register.
@@ -81,14 +123,66 @@ pub(super) fn optimize_x86_64_region(
             i = j + 1;
             continue;
         }
-        // `mov r32, 0` -> `xor r32, r32` when flags are dead.
+        i += 1;
+    }
+
+    // Pass 1b: Collapse `mov %rA, %rB; and $imm/%rC, %rB` -> `test $imm/%rC, %rA`
+    // (and dead-dst `and $imm8, %rB` -> `testb $imm8, %rB`) when `%rB` is dead afterward.
+    let mut i = 0;
+    while i < len {
+        if region[i].bytes.is_empty() {
+            i += 1;
+            continue;
+        }
+        if let Some(j) = next_non_empty(region, i + 1)
+            && let Some((src, dst)) = match_mov_r64_r64(&region[i].bytes)
+            && dst != 4
+        {
+            if let Some((and_dst, imm)) = match_and64_imm(&region[j].bytes)
+                && and_dst == dst
+                && is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end)
+            {
+                region[i].bytes.clear();
+                encode_test64_imm(src, imm, &mut region[j].bytes);
+                changed = true;
+                i = j + 1;
+                continue;
+            }
+            if let Some((and_dst, and_src)) = match_and64_reg_reg(&region[j].bytes)
+                && and_dst == dst
+                && is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end)
+            {
+                let rhs = if and_src == dst { src } else { and_src };
+                region[i].bytes.clear();
+                encode_test64_reg(rhs, src, &mut region[j].bytes);
+                changed = true;
+                i = j + 1;
+                continue;
+            }
+        }
+        if let Some((and_dst, imm)) = match_and64_imm(&region[i].bytes)
+            && (0..=0x7f).contains(&imm)
+            && is_gpr_dead_from(region, i + 1, and_dst, live_gpr_at_end)
+        {
+            encode_test64_imm(and_dst, imm, &mut region[i].bytes);
+            changed = true;
+        }
+        i += 1;
+    }
+
+    // Pass 1c: `mov r32, 0` (or `movq $0, r64`) -> `xor r32, r32` when `RFLAGS` is dead.
+    flags_cursor.valid = false;
+    for i in 0..len {
+        if region[i].bytes.is_empty() {
+            continue;
+        }
         if let Some(dst) = match_mov_r32_zero(&region[i].bytes)
             && flags_cursor.is_dead_from(region, i + 1, flags_dead_at_end)
         {
             encode_xor_r32_self(dst, &mut region[i].bytes);
             changed = true;
+            flags_cursor.valid = false;
         }
-        i += 1;
     }
 
     // Pass 2 (Rule A): `lea addr, %tmp; mem_op (%tmp)` -> `mem_op addr`.
@@ -194,7 +288,17 @@ impl FlagsLivenessCursor {
                 continue;
             }
             let d = decode_x86_64(&row.bytes);
-            if d.is_barrier || (d.reads & REG_FLAGS) != 0 {
+            if d.is_barrier {
+                if row.bytes.as_slice() == [0xc5, 0xf8, 0x77]
+                    || decode_vex_simd_gpr_reads(&row.bytes).is_some()
+                {
+                    continue;
+                }
+                self.next_event = start + offset;
+                self.dead_before_event = false;
+                return false;
+            }
+            if (d.reads & REG_FLAGS) != 0 {
                 self.next_event = start + offset;
                 self.dead_before_event = false;
                 return false;
@@ -209,6 +313,177 @@ impl FlagsLivenessCursor {
         self.dead_before_event = flags_dead_at_end;
         flags_dead_at_end
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum KnownFlagOp {
+    /// Exact pure register-only `cmp`/`test` instruction and its GPR dependencies.
+    ExactRegCmpOrTest {
+        len: u8,
+        bytes: [u8; 15],
+        dep_gprs: u16,
+    },
+    /// 64-bit `and`/`or`/`xor` into `dst` (SF/ZF/PF and CF=OF=0 match `test dst, dst`).
+    Logic64ZeroTest { dst: u8 },
+}
+
+impl KnownFlagOp {
+    fn dep_gprs(&self) -> u16 {
+        match *self {
+            Self::ExactRegCmpOrTest { dep_gprs, .. } => dep_gprs,
+            Self::Logic64ZeroTest { dst } => 1u16 << (dst & 15),
+        }
+    }
+}
+
+/// Match a pure register-only `cmp` or `test` instruction (`mod == 3`, no memory
+/// operands) and return the bitmask of GPRs it depends on.
+fn match_pure_reg_cmp_or_test(bytes: &[u8]) -> Option<u16> {
+    if bytes.len() < 2 || bytes[0] == 0x66 {
+        return None;
+    }
+    let mut idx = 0;
+    let mut rex = 0u8;
+    if (bytes[idx] & 0xf0) == 0x40 {
+        rex = bytes[idx];
+        idx += 1;
+        if idx >= bytes.len() {
+            return None;
+        }
+    }
+    let rex_r = ((rex >> 2) & 1) << 3;
+    let rex_x = (rex >> 1) & 1;
+    let rex_b = (rex & 1) << 3;
+    if rex_x != 0 {
+        return None;
+    }
+    let op = bytes[idx];
+    idx += 1;
+    let modrm = *bytes.get(idx)?;
+    idx += 1;
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let reg_low = (modrm >> 3) & 7;
+    let rm = (modrm & 7) | rex_b;
+    match op {
+        // `cmp r, r` (`0x39`, `0x3b`) and `test r, r` (`0x85`)
+        0x39 | 0x3b | 0x85 if idx == bytes.len() => {
+            let reg = reg_low | rex_r;
+            Some((1u16 << reg) | (1u16 << rm))
+        }
+        // `cmp r, imm8` (`0x83 /7`)
+        0x83 if reg_low == 7 && rex_r == 0 && idx + 1 == bytes.len() => Some(1u16 << rm),
+        // `cmp r, imm32` (`0x81 /7`)
+        0x81 if reg_low == 7 && rex_r == 0 && idx + 4 == bytes.len() => Some(1u16 << rm),
+        // `test r8, imm8` (`0xf6 /0`)
+        0xf6 if reg_low == 0 && rex_r == 0 && idx + 1 == bytes.len() && (rex != 0 || rm < 4) => {
+            Some(1u16 << rm)
+        }
+        // `test r32/r64, imm32` (`0xf7 /0`)
+        0xf7 if reg_low == 0 && rex_r == 0 && idx + 4 == bytes.len() => Some(1u16 << rm),
+        _ => None,
+    }
+}
+
+/// Match 64-bit `mov %src, %dst` (`REX.W 0x89|0x8b modrm(mod=3)`), returning `(src, dst)`.
+fn match_mov_r64_r64(bytes: &[u8]) -> Option<(u8, u8)> {
+    if bytes.len() != 3 {
+        return None;
+    }
+    let rex = bytes[0];
+    if (rex & 0xfa) != 0x48 {
+        return None;
+    }
+    let op = bytes[1];
+    let modrm = bytes[2];
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    let rm = (modrm & 7) | ((rex & 1) << 3);
+    match op {
+        0x89 => Some((reg, rm)),
+        0x8b => Some((rm, reg)),
+        _ => None,
+    }
+}
+
+/// Match 64-bit `and $imm, %dst` (`REX.W 0x83 /4 imm8` or `REX.W 0x81 /4 imm32`),
+/// returning `(dst, sign_extended_imm32)`.
+fn match_and64_imm(bytes: &[u8]) -> Option<(u8, i32)> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let rex = bytes[0];
+    if (rex & 0xfe) != 0x48 {
+        return None;
+    }
+    let op = bytes[1];
+    let modrm = bytes[2];
+    if (modrm >> 6) != 3 || ((modrm >> 3) & 7) != 4 {
+        return None;
+    }
+    let dst = (modrm & 7) | ((rex & 1) << 3);
+    match op {
+        0x83 if bytes.len() == 4 => Some((dst, i32::from(bytes[3] as i8))),
+        0x81 if bytes.len() == 7 => {
+            let imm = i32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
+            Some((dst, imm))
+        }
+        _ => None,
+    }
+}
+
+/// Match 64-bit `and %src, %dst` (`REX.W 0x21|0x23 modrm(mod=3)`), returning `(dst, src)`.
+fn match_and64_reg_reg(bytes: &[u8]) -> Option<(u8, u8)> {
+    if bytes.len() != 3 {
+        return None;
+    }
+    let rex = bytes[0];
+    if (rex & 0xfa) != 0x48 {
+        return None;
+    }
+    let op = bytes[1];
+    let modrm = bytes[2];
+    if (modrm >> 6) != 3 {
+        return None;
+    }
+    let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
+    let rm = (modrm & 7) | ((rex & 1) << 3);
+    match op {
+        0x21 => Some((rm, reg)),
+        0x23 => Some((reg, rm)),
+        _ => None,
+    }
+}
+
+/// Encode `test $imm, %reg` with bit-identical SF/ZF/PF/CF/OF to 64-bit `and $imm, %reg`.
+/// Uses 3–4 byte `testb $imm8, %r8` for `0..=0x7f` (bit 7 == 0 so SF == 0 in both 8-bit
+/// and 64-bit widths) and 7-byte `testq $imm32, %r64` otherwise.
+fn encode_test64_imm(reg: u8, imm: i32, out: &mut Vec<u8>) {
+    out.clear();
+    let low = reg & 7;
+    if (0..=0x7f).contains(&imm) {
+        if reg >= 8 {
+            out.push(0x41);
+        } else if reg >= 4 {
+            out.push(0x40);
+        }
+        out.extend_from_slice(&[0xf6, 0xc0 | low, imm as u8]);
+    } else {
+        let rex = 0x48 | ((reg >> 3) & 1);
+        out.extend_from_slice(&[rex, 0xf7, 0xc0 | low]);
+        out.extend_from_slice(&imm.to_le_bytes());
+    }
+}
+
+/// Encode `testq %a, %b` (`REX.W 0x85 /r`).
+fn encode_test64_reg(a: u8, b: u8, out: &mut Vec<u8>) {
+    let rex = 0x48 | (((a >> 3) & 1) << 2) | ((b >> 3) & 1);
+    let modrm = 0xc0 | ((a & 7) << 3) | (b & 7);
+    out.clear();
+    out.extend_from_slice(&[rex, 0x85, modrm]);
 }
 
 /// Match 64-bit `and`/`or`/`xor` whose destination is a GPR `0..15`.
@@ -376,11 +651,17 @@ fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
     }
 }
 
-/// Match `mov r32, 0` (`b8..bf 00 00 00 00` or `41 b8..bf 00 00 00 00`).
+/// Match `mov r32, 0` (`b8..bf 00 00 00 00`, `41 b8..bf 00 00 00 00`) or
+/// `movq $0, r64` (`48|49 c7 c0..c7 00 00 00 00`).
 fn match_mov_r32_zero(bytes: &[u8]) -> Option<u8> {
     match bytes {
         [op @ 0xb8..=0xbf, 0, 0, 0, 0] => Some(op - 0xb8),
         [0x41, op @ 0xb8..=0xbf, 0, 0, 0, 0] => Some(8 + (op - 0xb8)),
+        [rex @ (0x48 | 0x49), 0xc7, modrm, 0, 0, 0, 0]
+            if (*modrm >> 6) == 3 && ((*modrm >> 3) & 7) == 0 =>
+        {
+            Some((modrm & 7) | ((rex & 1) << 3))
+        }
         _ => None,
     }
 }
@@ -1117,7 +1398,11 @@ pub(super) fn is_partial_gpr_write(bytes: &[u8]) -> bool {
         return true;
     }
     let op_idx = usize::from((bytes[0] & 0xf0) == 0x40);
-    matches!(bytes.get(op_idx), Some(0x88 | 0x8a))
+    match bytes.get(op_idx) {
+        Some(0x88 | 0x8a) => true,
+        Some(0x0f) => matches!(bytes.get(op_idx + 1), Some(0x90..=0x9f)),
+        _ => false,
+    }
 }
 
 /// Returns `true` if GPR `reg` (`0..15`, excluding `%rsp`) is provably dead from

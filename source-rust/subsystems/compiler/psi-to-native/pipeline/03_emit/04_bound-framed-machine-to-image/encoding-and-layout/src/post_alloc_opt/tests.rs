@@ -1598,3 +1598,172 @@ fn x86_peephole_elides_dead_mov_r32_self_after_zero_extending_32bit_write() {
     optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f4.bytes, f4_before);
 }
+
+#[test]
+fn x86_peephole_elides_redundant_cmp_across_flag_preserving_insns() {
+    // 1. Positive (CABAC pattern): `cmp $0x16, %r9` repeated across `cmovae`/`lea`
+    //    which neither modify RFLAGS nor write `%r9`.
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9
+        &[0x49, 0x0f, 0x43, 0xf8], // cmovae %r8, %rdi
+        &[0x4d, 0x8d, 0x41, 0x20], // lea 0x20(%r9), %r8
+        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9 (redundant!)
+        &[0x4d, 0x0f, 0x43, 0xc1], // cmovae %r9, %r8
+        &[0x48, 0x8d, 0x6b, 0x04], // lea 0x4(%rbx), %rbp
+        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9 (redundant!)
+        &[0x48, 0x0f, 0x42, 0xdd], // cmovb %rbp, %rbx
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(
+        f1.blocks[0].instructions[0].bytes,
+        vec![0x49, 0x83, 0xf9, 0x16]
+    );
+    assert!(f1.blocks[0].instructions[3].bytes.is_empty());
+    assert!(f1.blocks[0].instructions[6].bytes.is_empty());
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. Negative: `%r9` IS modified by `lea 0x20(%r9), %r9` in between -> second `cmp` MUST stay!
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9
+        &[0x49, 0x0f, 0x43, 0xf8], // cmovae %r8, %rdi
+        &[0x4d, 0x8d, 0x49, 0x20], // lea 0x20(%r9), %r9 (modifies %r9!)
+        &[0x49, 0x83, 0xf9, 0x16], // cmp $0x16, %r9 (NOT redundant!)
+        &[0x4d, 0x0f, 0x43, 0xc1], // cmovae %r9, %r8
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(
+        f2.blocks[0].instructions[3].bytes,
+        vec![0x49, 0x83, 0xf9, 0x16],
+        "expected cmp to remain when operand register was modified"
+    );
+
+    // 3. Positive: `and`/`or`/`xor` followed by a flag-preserving `lea` then `test dst, dst`
+    //    elides `test dst, dst`.
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0x49, 0x83, 0xe1, 0x01], // and $0x1, %r9
+        &[0x48, 0x8d, 0x47, 0x08], // lea 0x8(%rdi), %rax
+        &[0x4d, 0x85, 0xc9],       // test %r9, %r9 (redundant!)
+    ]);
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f3.blocks[0].instructions[2].bytes.is_empty());
+}
+
+#[test]
+fn x86_peephole_folds_mov_and_test_into_single_test() {
+    // 1. Positive (`sig_step` pattern): `mov %r9, %r13; and $0x1, %r13; test %r13, %r13`
+    //    followed by overwriting `%r13` -> single `testb $0x1, %r9b` (`41 f6 c1 01`).
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0x4d, 0x89, 0xcd],       // mov %r9, %r13
+        &[0x49, 0x83, 0xe5, 0x01], // and $0x1, %r13
+        &[0x4d, 0x85, 0xed],       // test %r13, %r13
+        &[0x41, 0x0f, 0x45, 0xc0], // cmovne %r8d, %eax (reads flags, does not read %r13)
+        &[0x45, 0x31, 0xed],       // xor %r13d, %r13d (kills %r13)
+    ]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f1.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f1.blocks[0].instructions[1].bytes,
+        vec![0x41, 0xf6, 0xc1, 0x01]
+    );
+    assert!(f1.blocks[0].instructions[2].bytes.is_empty());
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. Positive (wide imm > 0x7f): `mov %rdi, %rax; and $0x100, %rax` with `%rax` dead
+    //    -> `testq $0x100, %rdi` (`48 f7 c7 00 01 00 00`).
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0x48, 0x89, 0xf8],                         // mov %rdi, %rax
+        &[0x48, 0x81, 0xe0, 0x00, 0x01, 0x00, 0x00], // and $0x100, %rax
+        &[0x48, 0x0f, 0x45, 0xca],                   // cmovne %rdx, %rcx
+        &[0x31, 0xc0],                               // xor %eax, %eax (kills %rax)
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f2.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f2.blocks[0].instructions[1].bytes,
+        vec![0x48, 0xf7, 0xc7, 0x00, 0x01, 0x00, 0x00]
+    );
+
+    // 3. Negative: `%r13` IS read afterward -> `mov` and `and` MUST stay (only `test` elided).
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0x4d, 0x89, 0xcd],       // mov %r9, %r13
+        &[0x49, 0x83, 0xe5, 0x01], // and $0x1, %r13
+        &[0x4d, 0x85, 0xed],       // test %r13, %r13
+        &[0x4c, 0x01, 0xe8],       // add %r13, %rax (reads %r13!)
+    ]);
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f3.blocks[0].instructions[0].bytes, vec![0x4d, 0x89, 0xcd]);
+    assert_eq!(
+        f3.blocks[0].instructions[1].bytes,
+        vec![0x49, 0x83, 0xe5, 0x01]
+    );
+    assert!(f3.blocks[0].instructions[2].bytes.is_empty());
+}
+
+#[test]
+fn x86_peephole_mov_zero_to_xor_sees_through_vex_and_vzeroupper_and_respects_live_flags() {
+    // 1. Positive: `mov $0, %eax` before `vzeroupper` + Return -> `xor %eax, %eax`.
+    let mut f1 = make_x86_single_block_fragment(&[
+        &[0xb8, 0x00, 0x00, 0x00, 0x00], // mov $0, %eax
+        &[0xc5, 0xf8, 0x77],             // vzeroupper
+    ]);
+    // Append a Return row so `RFLAGS` is dead at exit.
+    let ret_off = f1.byte_count;
+    f1.bytes.push(0xc3);
+    f1.byte_count += 1;
+    f1.blocks[0]
+        .instructions
+        .push(FunctionFragmentInstructionSpan {
+            instruction: SelectedInstructionId(99),
+            alternative: MachineAlternativeKey {
+                family: MachineAlternativeFamily::CopyI64,
+                variant: 0,
+            },
+            provenance: Default::default(),
+            control: FunctionFragmentControlProvenance::Return {
+                psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+            },
+            branch: None,
+            internal_machine_fixup: None,
+            normalized_foreign_call_fixup: None,
+            image_address_fixup: None,
+            offset: ret_off,
+            bytes: vec![0xc3],
+        });
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f1.blocks[0].instructions[0].bytes, vec![0x31, 0xc0]);
+
+    // 2. Positive: `mov $0, %edx` before VEX `vpxor %ymm0, %ymm0, %ymm0` + `add $1, %rcx`
+    //    -> `xor %edx, %edx` (`31 d2`).
+    let mut f2 = make_x86_single_block_fragment(&[
+        &[0xba, 0x00, 0x00, 0x00, 0x00], // mov $0, %edx
+        &[0xc5, 0xfd, 0xef, 0xc0],       // vpxor %ymm0, %ymm0, %ymm0
+        &[0x48, 0x83, 0xc1, 0x01],       // add $1, %rcx (kills RFLAGS)
+    ]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(f2.blocks[0].instructions[0].bytes, vec![0x31, 0xd2]);
+
+    // 3. Negative: `mov $0, %eax` between `cmp` and `cmovb` -> MUST stay `mov $0, %eax`!
+    let mut f3 = make_x86_single_block_fragment(&[
+        &[0x49, 0x83, 0xf9, 0x16],       // cmp $0x16, %r9
+        &[0xb8, 0x00, 0x00, 0x00, 0x00], // mov $0, %eax (RFLAGS live!)
+        &[0x48, 0x0f, 0x42, 0xdd],       // cmovb %rbp, %rbx
+    ]);
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(
+        f3.blocks[0].instructions[1].bytes,
+        vec![0xb8, 0x00, 0x00, 0x00, 0x00],
+        "expected mov $0 to stay when RFLAGS is live for cmovb"
+    );
+}
