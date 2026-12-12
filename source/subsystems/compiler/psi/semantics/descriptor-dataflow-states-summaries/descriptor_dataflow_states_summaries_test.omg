@@ -222,13 +222,36 @@ public machine test_result_specialization()
     assert_true(!|ss|::specialization_narrows_result(0u64, @declared[..], @selected[..]));
     selected[5u64] = slot(7u64, 1u64);
     assert_true(!|ss|::specialization_narrows_result(0u64, @declared[..], @selected[..]));
+}
 
-    machine slot(
-        path: u64,
-        origins: u64
-    ) -> |ss|::ResultSlotMask {
-        |ss|::ResultSlotMask { path_id: path, origin_mask: origins }
-    }
+machine slot(
+    path: u64,
+    origins: u64
+) -> |ss|::ResultSlotMask {
+    |ss|::ResultSlotMask { path_id: path, origin_mask: origins }
+}
+
+public machine test_selected_target_origins()
+    satisfies DescriptorDataflowStatesSummariesTests::run
+    crashes? Trap
+{
+    let body: [|ss|::ResultSlotMask; 4] = [
+        slot(1u64, 2u64),
+        slot(3u64, 2u64),
+        slot(5u64, 4u64),
+        slot(7u64, 6u64)
+    ];
+    let invocation: u64 = 1u64;
+    let native_address: u64 = 2u64;
+    let selected: |ss|::ResultSlotMask = |ss|::selected_result_slot(slot(7u64, 9u64), @body[..], invocation, native_address);
+    assert_true(selected.path_id == 7u64 && selected.origin_mask == 6u64);
+    assert_true(|ss|::selected_result_slot(slot(1u64, 1u64), @body[..], invocation, native_address).origin_mask == 2u64);
+    assert_true(|ss|::selected_result_slot(slot(2u64, 1u64), @body[..], invocation, native_address).origin_mask == 1u64);
+    assert_true(|ss|::selected_result_slot(slot(3u64, 4u64), @body[..], invocation, native_address).origin_mask == 4u64);
+    assert_true(|ss|::selected_result_slot(slot(5u64, 1u64), @body[..], invocation, native_address).origin_mask == 1u64);
+    assert_true(|ss|::selected_result_slot(slot(7u64, 1u64), @body[..0u64], invocation, native_address).origin_mask == 1u64);
+    let invalid: [|ss|::ResultSlotMask; 1] = [slot(0u64, 2u64)];
+    assert_true(|ss|::selected_result_slot(slot(0u64, 1u64), @invalid[..], invocation, native_address).origin_mask == 1u64);
 }
 
 public machine test_export_rules()
@@ -238,6 +261,4 @@ public machine test_export_rules()
     assert_true(|ss|::exported_argument_access_allowed(1u64, false));
     assert_true(|ss|::exported_argument_access_allowed(0u64, true));
     assert_true(!|ss|::exported_argument_access_allowed(0u64, false));
-    assert_true(|ss|::selected_target_replaces_slot(true, true, true));
-    assert_true(!|ss|::selected_target_replaces_slot(true, true, false));
 }

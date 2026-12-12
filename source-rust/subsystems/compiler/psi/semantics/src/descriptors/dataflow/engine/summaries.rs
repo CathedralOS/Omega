@@ -18,75 +18,78 @@ pub(super) fn selected_target_summary(
     target: &DescriptorInvocationTarget,
     body: &Summary,
 ) -> Option<Summary> {
-    let mut public = direct_target_summary(target)?;
+    let body_slots = body.result.slots().map_or(&[][..], Vec::as_slice);
+    let mut public = declared_target_summary(target, body_slots)?;
     public.effects = body.effects.clone();
     public.invalidates_contents |= body.invalidates_contents;
-    if let ResultObservations::Observed {
-        slots: Some(declared),
-        ..
-    } = &mut public.result
-        && let Some(actuals) = body.result.slots()
-    {
-        for slot in declared {
-            if !slot
-                .origins
-                .iter()
-                .any(|origin| matches!(origin, DescriptorStoredOrigin::Invocation { .. }))
-            {
-                continue;
-            }
-            let Some(body_slot) = actuals.iter().find(|row| row.path == slot.path) else {
-                continue;
-            };
-            if body_slot
-                .origins
-                .iter()
-                .any(|origin| matches!(origin, DescriptorStoredOrigin::NativeAddress { .. }))
-            {
-                slot.origins.clone_from(&body_slot.origins);
-            }
-        }
-    }
     Some(public)
 }
 
 pub(super) fn direct_target_summary(target: &DescriptorInvocationTarget) -> Option<Summary> {
-    match target {
+    declared_target_summary(target, &[])
+}
+
+fn declared_target_summary(
+    target: &DescriptorInvocationTarget,
+    body_slots: &[DescriptorResultSlot],
+) -> Option<Summary> {
+    let (results, contents, effects, invalidates_contents) = match target {
         DescriptorInvocationTarget::Machine(_)
-        | DescriptorInvocationTarget::PrepareWorker { .. } => None,
+        | DescriptorInvocationTarget::PrepareWorker { .. } => return None,
         DescriptorInvocationTarget::Provider {
             results,
             effects,
             invalidates_contents,
             ..
-        } => Some(Summary {
-            result: ResultObservations::Observed {
-                slots: Some(results.clone()),
-                contents: Vec::new(),
-                unknown: Vec::new(),
-            },
-            result_cases: Default::default(),
-            effects: EffectObservations::Observed(effects.clone()),
-            invalidates_contents: *invalidates_contents,
-            storage_frame: StorageFrame::unknown(),
-        }),
+        } => (results, Vec::new(), effects.clone(), *invalidates_contents),
         DescriptorInvocationTarget::Public {
             results,
             contents,
             invalidates_contents,
             ..
-        } => Some(Summary {
-            result: ResultObservations::Observed {
-                slots: Some(results.clone()),
-                contents: contents.clone(),
-                unknown: Vec::new(),
-            },
-            result_cases: Default::default(),
-            effects: EffectObservations::Observed(Vec::new()),
-            invalidates_contents: *invalidates_contents,
-            storage_frame: StorageFrame::unknown(),
-        }),
+        } => (results, contents.clone(), Vec::new(), *invalidates_contents),
+    };
+    let slots = if body_slots.is_empty() {
+        results.clone()
+    } else {
+        results
+            .iter()
+            .map(|declared| selected_result_slot(declared, body_slots))
+            .cloned()
+            .collect()
+    };
+    Some(Summary {
+        result: ResultObservations::Observed {
+            slots: Some(slots),
+            contents,
+            unknown: Vec::new(),
+        },
+        result_cases: Default::default(),
+        effects: EffectObservations::Observed(effects),
+        invalidates_contents,
+        storage_frame: StorageFrame::unknown(),
+    })
+}
+
+fn selected_result_slot<'slot>(
+    declared: &'slot DescriptorResultSlot,
+    body_slots: &'slot [DescriptorResultSlot],
+) -> &'slot DescriptorResultSlot {
+    // compute_summary canonicalizes body paths. A prefix match would assign
+    // the enclosing slot's backing to a different reference.
+    if declared
+        .origins
+        .iter()
+        .any(|origin| matches!(origin, DescriptorStoredOrigin::Invocation { .. }))
+        && let Ok(index) = body_slots.binary_search_by(|slot| slot.path.cmp(&declared.path))
+        && body_slots[index]
+            .origins
+            .iter()
+            .any(|origin| matches!(origin, DescriptorStoredOrigin::NativeAddress { .. }))
+    {
+        return &body_slots[index];
     }
+    declared
 }
 
 impl<'a> DescriptorDataflow<'a> {
@@ -1261,4 +1264,69 @@ impl<'a> DescriptorDataflow<'a> {
             .map(|origin| self.flatten(machine, origin))
             .collect()
     }
+}
+
+#[test]
+fn selected_target_retains_native_backing_only_at_exact_invocation_paths() {
+    use semantic_vocabulary::{OperationId, PlaceId, ReferenceOriginExtent};
+
+    let machine = MachineId::new(1).unwrap();
+    let carrier = StructuralTypeId::new(1).unwrap();
+    let invocation = DescriptorStoredOrigin::Invocation {
+        carrier_type: carrier,
+        projection: Projection::new(&[]),
+    };
+    let native = DescriptorStoredOrigin::NativeAddress {
+        opaque: false,
+        exact_parameters: true,
+        machine,
+        operation: OperationId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+        carrier,
+        projection: Projection::new(&[]),
+        parameters: Vec::new(),
+    };
+    let slot = |indices: &[u64], origins| DescriptorResultSlot {
+        path: indices
+            .iter()
+            .copied()
+            .map(DescriptorPathSegment::FixedIndex)
+            .collect(),
+        origins,
+    };
+    let declared = vec![
+        slot(&[7], vec![invocation.clone()]),
+        slot(&[1, 2], vec![invocation.clone()]),
+        slot(&[3], vec![DescriptorStoredOrigin::Empty]),
+        slot(&[5], vec![invocation.clone()]),
+        slot(&[1], vec![invocation]),
+    ];
+    let body_slots = vec![
+        slot(&[1], vec![native.clone()]),
+        slot(&[3], vec![native.clone()]),
+        slot(&[5], vec![DescriptorStoredOrigin::Empty]),
+        slot(&[7], vec![DescriptorStoredOrigin::Empty, native]),
+    ];
+    let target = |results| DescriptorInvocationTarget::Public {
+        effects_machine: Some(machine),
+        realizations: Vec::new(),
+        extent: ReferenceOriginExtent::Projected,
+        results,
+        contents: Vec::new(),
+        invalidates_contents: false,
+    };
+    let mut body = direct_target_summary(&target(body_slots.clone())).unwrap();
+    body.invalidates_contents = true;
+    body.effects = EffectObservations::Incomplete {
+        observed: Vec::new(),
+        unobserved: None,
+    };
+    let public = target(declared.clone());
+    let selected = selected_target_summary(&public, &body).unwrap();
+    let slots = selected.result.slots().unwrap();
+    assert!(slots[0] == body_slots[3]);
+    assert!(slots[1..4] == declared[1..4]);
+    assert!(slots[4] == body_slots[0]);
+    assert!(selected.invalidates_contents && selected.effects.observed().is_none());
+    assert!(direct_target_summary(&public).unwrap().result.slots() == Some(&declared));
 }
