@@ -63,6 +63,19 @@ impl ElementDemands {
 }
 
 #[derive(Default)]
+struct ClauseObservations {
+    spans: Vec<(usize, usize)>,
+    items: Vec<Observation>,
+}
+
+impl ClauseObservations {
+    fn get(&self, clause_index: usize) -> &[Observation] {
+        let (start, end) = self.spans[clause_index];
+        &self.items[start..end]
+    }
+}
+
+#[derive(Default)]
 struct ClauseIndex {
     keys: Vec<(StructuralTypeId, Proposition)>,
     slots: Vec<Option<usize>>,
@@ -95,7 +108,7 @@ impl ClauseIndex {
         &mut self,
         carrier: StructuralTypeId,
         clause: Proposition,
-        clauses: &mut Vec<Vec<Observation>>,
+        clauses: &mut ClauseObservations,
     ) -> usize {
         if self.slots.is_empty() || (self.keys.len() + 1) * 10 >= self.slots.len() * 7 {
             self.grow();
@@ -108,8 +121,10 @@ impl ClauseIndex {
                 Some(index) if self.keys[index] == key => return index,
                 Some(_) => slot = (slot + 1) & mask,
                 None => {
-                    let index = clauses.len();
-                    clauses.push(Observation::in_clause(&key.1));
+                    let index = clauses.spans.len();
+                    let start = clauses.items.len();
+                    clauses.items.extend(Observation::in_clause(&key.1));
+                    clauses.spans.push((start, clauses.items.len()));
                     self.keys.push(key);
                     self.slots[slot] = Some(index);
                     return index;
@@ -788,7 +803,7 @@ impl Lowering<'_> {
         let seeds = requirements
             .declared_snapshot_seeds()
             .map_err(|error| self.internal(error.detail))?;
-        let mut clauses: Vec<Vec<Observation>> = Vec::new();
+        let mut clauses = ClauseObservations::default();
         let mut by_clause = ClauseIndex::default();
         let mut seed_clauses = Vec::new();
         for (root, path, carrier) in seeds {
@@ -807,7 +822,7 @@ impl Lowering<'_> {
                     .clause(&item)
                     .map_err(|error| self.internal(error.detail))?;
                 let index = by_clause.intern(item.carrier, clause, &mut clauses);
-                if !clauses[index].is_empty() {
+                if !clauses.get(index).is_empty() {
                     indices.push(index);
                 }
             }
@@ -831,7 +846,7 @@ impl Lowering<'_> {
             }
         }
         for (exact, index) in seed_clauses {
-            self.name_observations(&clauses[index], &[(subject, exact)], None, &[])?;
+            self.name_observations(clauses.get(index), &[(subject, exact)], None, &[])?;
         }
 
         let aliases = collect_alias_edges(machine, types, |place| {
@@ -850,15 +865,14 @@ impl Lowering<'_> {
                 if Some(root) == result_root {
                     continue;
                 }
-                if let Some(edges) = aliases.get((root.get() - 1) as usize)
-                    && !edges.is_empty()
-                {
+                let root_edges = aliases.edges_for(root);
+                if !root_edges.is_empty() {
                     let demanded = self
                         .demanded_contents
                         .get((exact.get() - 1) as usize)
                         .copied()
                         .flatten();
-                    for edge in edges {
+                    for edge in root_edges {
                         let tail = if edge.strip_referent {
                             match segments.first() {
                                 Some(Segment::Referent) => &segments[1..],
@@ -901,7 +915,7 @@ impl Lowering<'_> {
                     indices.push(by_clause.intern(item.carrier, clause, &mut clauses));
                 }
                 for index in indices {
-                    self.name_observations(&clauses[index], &[(subject, exact)], None, &[])?;
+                    self.name_observations(clauses.get(index), &[(subject, exact)], None, &[])?;
                 }
             }
             // A place interned before its scalar leaf was demanded may later gain
@@ -922,10 +936,9 @@ impl Lowering<'_> {
                     let exact = ExactPlaceId::new(slot as u64 + 1)
                         .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
                     let (root, segments) = self.lineage(exact)?;
-                    if let Some(edges) = aliases.get((root.get() - 1) as usize)
-                        && !edges.is_empty()
-                    {
-                        for edge in edges {
+                    let root_edges = aliases.edges_for(root);
+                    if !root_edges.is_empty() {
+                        for edge in root_edges {
                             let tail = if edge.strip_referent {
                                 match segments.first() {
                                     Some(Segment::Referent) => &segments[1..],
@@ -1363,20 +1376,40 @@ pub(crate) fn structural_path_to_segments(
     Some(segments)
 }
 
-fn push_alias_edge(edges: &mut Vec<Vec<AliasEdge>>, place: PlaceId, edge: AliasEdge) {
-    let slot = (place.get() - 1) as usize;
-    if slot >= edges.len() {
-        edges.resize_with(slot + 1, Vec::new);
+#[derive(Default)]
+struct AliasEdgeTable {
+    edge_offsets: Vec<usize>,
+    edges: Vec<AliasEdge>,
+}
+
+impl AliasEdgeTable {
+    fn is_empty(&self) -> bool {
+        self.edges.is_empty()
     }
-    edges[slot].push(edge);
+
+    fn edges_for(&self, root: PlaceId) -> &[AliasEdge] {
+        let slot = (root.get() - 1) as usize;
+        if slot + 1 >= self.edge_offsets.len() {
+            return &[];
+        }
+        &self.edges[self.edge_offsets[slot]..self.edge_offsets[slot + 1]]
+    }
 }
 
 fn collect_alias_edges(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
     root_type_of: impl Fn(PlaceId) -> Option<StructuralTypeId>,
-) -> Vec<Vec<AliasEdge>> {
-    let mut edges: Vec<Vec<AliasEdge>> = Vec::new();
+) -> AliasEdgeTable {
+    let mut raw_edges: Vec<(usize, AliasEdge)> = Vec::new();
+    let mut max_slot = 0usize;
+    let mut push_edge = |place: PlaceId, edge: AliasEdge| {
+        let slot = (place.get() - 1) as usize;
+        if slot > max_slot {
+            max_slot = slot;
+        }
+        raw_edges.push((slot, edge));
+    };
     for operation in machine.operations() {
         let Some(result) = operation.result.structural() else {
             continue;
@@ -1391,8 +1424,7 @@ fn collect_alias_edges(
                     && let Some(target_prefix) =
                         structural_path_to_segments(types, root_ty, &source.path)
                 {
-                    push_alias_edge(
-                        &mut edges,
+                    push_edge(
                         result.place,
                         AliasEdge {
                             strip_referent: true,
@@ -1409,8 +1441,7 @@ fn collect_alias_edges(
                     && let Some(target_prefix) =
                         structural_path_to_segments(types, root_ty, &source.path)
                 {
-                    push_alias_edge(
-                        &mut edges,
+                    push_edge(
                         result.place,
                         AliasEdge {
                             strip_referent: false,
@@ -1427,8 +1458,7 @@ fn collect_alias_edges(
                     && let Some(target_prefix) =
                         structural_path_to_segments(types, root_ty, &source.path)
                 {
-                    push_alias_edge(
-                        &mut edges,
+                    push_edge(
                         result.place,
                         AliasEdge {
                             strip_referent: false,
@@ -1450,8 +1480,7 @@ fn collect_alias_edges(
                     if let Some(field) = *field {
                         target_prefix.push(Segment::Field(field));
                     }
-                    push_alias_edge(
-                        &mut edges,
+                    push_edge(
                         result.place,
                         AliasEdge {
                             strip_referent: false,
@@ -1495,8 +1524,7 @@ fn collect_alias_edges(
                 if argument.place == formal.place && target_prefix.is_empty() {
                     continue;
                 }
-                push_alias_edge(
-                    &mut edges,
+                push_edge(
                     formal.place,
                     AliasEdge {
                         strip_referent: false,
@@ -1507,7 +1535,27 @@ fn collect_alias_edges(
             }
         }
     }
-    edges
+    if raw_edges.is_empty() {
+        return AliasEdgeTable::default();
+    }
+    if raw_edges.len() > 1 && !raw_edges.is_sorted_by_key(|(slot, _)| *slot) {
+        raw_edges.sort_by_key(|(slot, _)| *slot);
+    }
+    let slot_count = max_slot + 1;
+    let mut edge_offsets = vec![0usize; slot_count + 1];
+    for &(slot, _) in &raw_edges {
+        edge_offsets[slot + 1] += 1;
+    }
+    let mut running_total = 0usize;
+    for offset in edge_offsets.iter_mut().skip(1) {
+        running_total += *offset;
+        *offset = running_total;
+    }
+    let edges = raw_edges.into_iter().map(|(_, edge)| edge).collect();
+    AliasEdgeTable {
+        edge_offsets,
+        edges,
+    }
 }
 
 /// Where the storage at `place` has a snapshot a logical name can stand
@@ -1699,7 +1747,7 @@ pub(crate) fn append_resolved_storage_contents(
     };
 
     let mut next_place = tables.places.len() + 1;
-    let mut clauses: Vec<Vec<Observation>> = Vec::new();
+    let mut clauses = ClauseObservations::default();
     let mut by_clause = ClauseIndex::default();
 
     for (root, segments, scalar_type) in extra_demands {
@@ -1722,7 +1770,7 @@ pub(crate) fn append_resolved_storage_contents(
             exact = intern_projection(id, &mut tables.places, exact, segment)?;
         }
         let index = by_clause.intern(*carrier, clause.clone(), &mut clauses);
-        for observation in &clauses[index] {
+        for observation in clauses.get(index) {
             if observation.root != subject {
                 continue;
             }
@@ -1768,7 +1816,7 @@ pub(crate) fn append_resolved_storage_contents(
                         .clause(&item)
                         .map_err(|error| internal(error.detail))?;
                     let index = by_clause.intern(item.carrier, clause, &mut clauses);
-                    for observation in &clauses[index] {
+                    for observation in clauses.get(index) {
                         if observation.root != subject {
                             continue;
                         }
