@@ -13,6 +13,7 @@
      fusion `(x << c1) << c2`, `(x >>u c1) >>u c2`, `(x >>s c1) >>s c2`).
   3. Strength reduction & ISA fusion:
      - `x * 2^k` <-> `ShlImm(x, k)`
+     - `x * (1 - 2^k)` <-> `sub x, x, lsl #k` (AArch64)
      - `x * 3` <-> `AddShiftedLeft(x, x, 1)` (AArch64 `add lsl #1` / x86-64 `lea`)
      - `x * 5` <-> `AddShiftedLeft(x, x, 2)`
      - `x * 9` <-> `AddShiftedLeft(x, x, 3)`
@@ -542,6 +543,21 @@ fn collect_node_rewrites(
                         equivs.push((class, ENode::ShlImm(var, k)));
                     }
                 } else {
+                    // x - (x << shift) = x * (1 - 2^shift) modulo 2^64.
+                    // Both ADD and SUB work at shift 63. Keep both choices.
+                    let scale = 1u64.wrapping_sub(c);
+                    if caps.has_shifted_alu && scale.is_power_of_two() {
+                        equivs.push((
+                            class,
+                            ENode::ShiftedAlu {
+                                op: ShiftedAluOp::Subtract,
+                                dir: ShiftDirection::Left,
+                                lhs: var,
+                                rhs: var,
+                                shift: scale.trailing_zeros() as u8,
+                            },
+                        ));
+                    }
                     // Check `c == (2^k + 1)` -> `AddShiftedLeft(var, var, k)` (3, 5, 9, ...)
                     // and `c == (2^k + 1) * 2^s` -> `ShlImm(AddShiftedLeft(var, var, k), s)`.
                     let s = c.trailing_zeros() as u8;

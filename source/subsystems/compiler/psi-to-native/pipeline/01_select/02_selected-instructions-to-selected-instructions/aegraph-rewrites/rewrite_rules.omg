@@ -490,7 +490,15 @@ machine rewrite_mul_side(
                                     )
                                 },
                                 false -> {
-                                    // `c == 2^k + 1` -> `AddShiftedLeft(var, var, k)` (3, 5, 9, ...)
+                                    // SUB and ADD both work at shift 63.
+                                    let scale: u64 = |cap|::wrap_sub_u64(1u64, c);
+                                    let with_subtract: EmitCounts = push_equiv_if(
+                                        caps.has_shifted_alu && |cap|::is_power_of_two_u64(scale),
+                                        out_equivs,
+                                        counts,
+                                        class_id,
+                                        |cap|::enode_shifted_alu(|cap|::SALU_SUB, |cap|::SHIFT_LEFT, var, var, |cap|::trailing_zeros_u64(scale))
+                                    );
                                     let delta: u64 = c - 1u64;
                                     transition |cap|::is_power_of_two_u64(delta) {
                                         true -> {
@@ -498,12 +506,12 @@ machine rewrite_mul_side(
                                             push_equiv_if(
                                                 k >= 1u8 && k <= caps.max_add_shifted_left,
                                                 out_equivs,
-                                                counts,
+                                                with_subtract,
                                                 class_id,
                                                 |cap|::enode_add_shifted_left(var, var, k)
                                             )
                                         },
-                                        false -> counts
+                                        false -> with_subtract
                                     }
                                 }
                             }

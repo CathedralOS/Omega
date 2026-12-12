@@ -152,6 +152,33 @@ public machine test_flags_mul_strength_and_add_fusion(
     require_true(c1.equiv_len == 1u64);
     require_true(bufs.equivs[0u64].node.kind == |cap|::ENODE_ADD_SHIFTED_LEFT && bufs.equivs[0u64].node.imm == 3u64);
 
+    // x * -7 = x - (x << 3). Keep both reads on the same input.
+    let factor: u64 = |cap|::wrap_sub_u64(1u64, 8u64);
+    bufs.const_val[1u64] = factor;
+    bufs.nodes[1u64] = |cap|::enode_const(factor);
+    let negative: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        3u64,
+        bufs.nodes[3u64],
+        a64,
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        z
+    );
+    require_true(negative.equiv_len == 1u64);
+    let subtract: |cap|::ENode = bufs.equivs[0u64].node;
+    require_true(subtract.kind == |cap|::ENODE_SHIFTED_ALU && subtract.aux == |cap|::SALU_SUB);
+    require_true(subtract.aux2 == |cap|::SHIFT_LEFT && subtract.imm == 3u64);
+    require_true(subtract.a == 0u64 && subtract.b == 0u64);
+    bufs.const_val[1u64] = 9u64;
+    bufs.nodes[1u64] = |cap|::enode_const(9u64);
+
     // Add(c0, c2) fuses to AddShiftedLeft(c0, c0, 3); Add(c0, c3) fuses to Madd(c0, c1, c0).
     let c2: |rw|::EmitCounts = |rw|::collect_node_rewrites(
         4u64,

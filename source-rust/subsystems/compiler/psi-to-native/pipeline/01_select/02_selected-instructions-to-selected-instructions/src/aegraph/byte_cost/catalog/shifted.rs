@@ -1,7 +1,9 @@
 //! Exhaust the shifted-register family from *source* expressions. The expected
 //! words below have no dependency on the selector, its constraints, or encoder.
 use super::*;
-use selected_instructions::MachineEncodedEffects;
+use selected_instructions::{
+    MachineCallEffect, MachineCleanupEffect, MachineEncodedEffects, MachineTrapBehavior,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Witness {
@@ -104,6 +106,9 @@ fn observed(
         assert_eq!(row.constraint, declaration.constraint);
         assert_eq!(declaration.memory, MachineMemoryEffect::NoneV1);
         assert_eq!(declaration.barrier, MachineBarrier::None);
+        assert_eq!(declaration.trap, MachineTrapBehavior::NeverV1);
+        assert_eq!(declaration.call, MachineCallEffect::NoneV1);
+        assert_eq!(declaration.cleanup, MachineCleanupEffect::NoneV1);
         let registers = if target.architecture == Architecture::Aarch64 {
             ["x0", "x1", "x2"]
         } else {

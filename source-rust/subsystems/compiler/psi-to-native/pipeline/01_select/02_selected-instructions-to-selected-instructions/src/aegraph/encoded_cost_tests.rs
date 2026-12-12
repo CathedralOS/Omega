@@ -82,6 +82,41 @@ fn optimize_with_range<const REGISTERS: usize>(
 }
 
 #[test]
+fn arm64_products_by_one_minus_a_power_of_two_emit_one_word() {
+    use selected_instructions::{ShiftDirection, ShiftedAluOp};
+    for shift in 1..63 {
+        let coefficient = 1u64.wrapping_sub(1u64 << shift);
+        for (input, literal) in [(0, 1), (1, 0)] {
+            let (before, after, rows) = optimize(
+                NativeTarget::linux_arm64(),
+                &[
+                    (ENode::Const(coefficient), 1),
+                    (ENode::Mul(EClassId(input), EClassId(literal)), 2),
+                ],
+                [1, 1, 1],
+                [None, Some(coefficient), None],
+            );
+            assert!(before > after);
+            assert_eq!(after, 4);
+            let [row] = &rows[..] else {
+                panic!("expected one subtraction")
+            };
+            assert_eq!(
+                row.kind,
+                SelectedInstructionKind::ShiftedAluI64 {
+                    op: ShiftedAluOp::Subtract,
+                    shift_kind: ShiftDirection::Left,
+                    shift,
+                }
+            );
+            assert_eq!(row.operands[0].virtual_register, VirtualRegisterId(0));
+            assert_eq!(row.operands[1].virtual_register, VirtualRegisterId(0));
+            assert_eq!(row.operands[2].virtual_register, VirtualRegisterId(2));
+        }
+    }
+}
+
+#[test]
 fn all_ones_xor_can_use_a_single_complement() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
         for (left, right) in [(0, 1), (1, 0)] {
