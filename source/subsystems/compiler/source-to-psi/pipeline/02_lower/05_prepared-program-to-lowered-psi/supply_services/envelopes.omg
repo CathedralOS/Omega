@@ -1,16 +1,5 @@
-// Stage 05 operational envelope termination settlement: flat-CSR iterative
-// Tarjan SCC unranked-cycle reachability and callback termination downgrade
-// fixpoint (ported from source-rust/.../05_prepared-typed-trees-to-lowered-program/
-// src/read/supply/services/envelopes.rs).
-//
-// Adopts MARK III data-oriented improvements:
-// - Flat CSR call graph (`adj_offsets`, `adj_targets`) with zero per-machine
-//   heap vectors.
-// - O(N) fast path skipping Tarjan SCC completely when no machine is unranked.
-// - O(N) fast path skipping the callback downgrade fixpoint completely when
-//   no machine has a static callback binder instance.
-
-public const UNSET_INDEX: u64 = 18446744073709551615u64;
+// Stage 05 callback termination. Traverse the flat call graph to find
+// callers of unranked cycles, then propagate callback downgrades.
 
 public data CallbackCallEdge [copy] {
     caller: u64;
@@ -19,18 +8,11 @@ public data CallbackCallEdge [copy] {
     has_forwarded_binders: bool;
 }
 
-data PopSccOut [copy] {
-    new_tarjan_len: u64;
-    reaches: u8;
-}
-
 data DfsState [copy] {
-    next_index: u64;
-    tarjan_len: u64;
+    visited: u64;
+    stack_len: u64;
     dfs_len: u64;
-    scc_count: u64;
-    rem_edges: u64;
-    rem_unvisited: u64;
+    remaining: u64;
 }
 
 machine min_u64(
@@ -100,803 +82,397 @@ machine any_nonzero_u8_loop(
     }
 }
 
-machine mark_scc_member(
-    w: u64,
-    c: u64,
-    n: u64,
-    on_stack: @mutable [u8],
-    scc_id: @mutable [u64]
-)
-    requires w < n
-    requires n <= on_stack.length
-    requires n <= scc_id.length
-{
-    on_stack[w] = 0u8;
-    scc_id[w] = c;
-}
-
-// Find start of popped SCC on `tarjan_stack`, assigning `scc_id` and clearing `on_stack`.
-machine pop_scc_members_loop(
-    u: u64,
-    c: u64,
-    tarjan_stack: @[u64],
-    pos: u64,
-    on_stack: @mutable [u8],
-    scc_id: @mutable [u64],
-    n: u64
+// A component occupies the suffix of the active stack beginning at its root.
+machine component_start(
+    stack: @[u64],
+    end: u64,
+    root: u64
 ) -> u64
-    requires n <= on_stack.length
-    requires n <= scc_id.length
-    requires pos <= tarjan_stack.length
-    ensures result <= pos
-    terminates by pos
+    requires end <= stack.length
+    ensures result <= end
+    terminates by end
 {
-    match pos == 0u64 {
-        true -> 0u64,
-        false -> {
-            let next_pos: u64 = pos - 1u64;
-            let w: u64 = tarjan_stack[next_pos];
-            match w < n {
-                true -> {
-                    mark_scc_member(w, c, n, on_stack, scc_id);
-                },
-                false -> {
-                }
-            };
-            match w == u {
-                true -> next_pos,
-                false -> pop_scc_members_loop(u, c, tarjan_stack, next_pos, on_stack, scc_id, n)
+    transition end > 0u64 {
+        false -> 0u64,
+        true -> {
+            let position: u64 = end - 1u64;
+            transition stack[position] == root {
+                true -> position,
+                false -> component_start(stack, position, root)
             }
         }
     }
 }
 
-machine target_scc_reaches(
-    v: u64,
-    c: u64,
-    n: u64,
-    scc_id: @[u64],
-    scc_reaches: @[u8]
+machine reaches_settled_target(
+    targets: @[u64],
+    edge: u64,
+    end: u64,
+    out_reaches: @[u8]
 ) -> bool
-    requires v < n
-    requires n <= scc_id.length
+    requires edge <= end && end <= targets.length
+    terminates by end - edge
 {
-    let target_scc: u64 = scc_id[v];
-    match target_scc != c {
+    transition edge < end {
         false -> false,
-        true ->
-            match target_scc < scc_reaches.length {
-                true -> scc_reaches[target_scc] != 0u8,
-                false -> false
-            }
-    }
-}
-
-machine member_reaches_outgoing_loop(
-    adj_targets: @[u64],
-    edge_pos: u64,
-    edge_end: u64,
-    c: u64,
-    n: u64,
-    scc_id: @[u64],
-    scc_reaches: @[u8]
-) -> bool
-    requires edge_end <= adj_targets.length
-    requires edge_pos <= edge_end
-    requires n <= scc_id.length
-    terminates by edge_end - edge_pos
-{
-    match edge_pos >= edge_end {
-        true -> false,
-        false -> {
-            let v: u64 = adj_targets[edge_pos];
-            let hits: bool = match v < n {
-                false -> false,
-                true -> target_scc_reaches(v, c, n, scc_id, scc_reaches)
-            };
-            match hits {
-                true -> true,
-                false -> member_reaches_outgoing_loop(adj_targets, edge_pos + 1u64, edge_end, c, n, scc_id, scc_reaches)
-            }
-        }
-    }
-}
-
-machine check_one_scc_member(
-    m: u64,
-    multi: bool,
-    c: u64,
-    n: u64,
-    is_unranked: @[u8],
-    has_self_loop: @[u8],
-    adj_offsets: @[u64],
-    adj_targets: @[u64],
-    scc_id: @[u64],
-    scc_reaches: @[u8]
-) -> bool
-    requires m < n
-    requires n <= is_unranked.length
-    requires n <= has_self_loop.length
-    requires n < adj_offsets.length
-    requires n <= scc_id.length
-{
-    let direct_cycle: bool = is_unranked[m] != 0u8 && (multi || has_self_loop[m] != 0u8);
-    match direct_cycle {
-        true -> true,
-        false -> {
-            let e_start: u64 = adj_offsets[m];
-            let e_end: u64 = adj_offsets[m + 1u64];
-            match e_start <= e_end {
-                false -> false,
-                true ->
-                    match e_end <= adj_targets.length {
-                        false -> false,
-                        true -> member_reaches_outgoing_loop(adj_targets, e_start, e_end, c, n, scc_id, scc_reaches)
-                    }
-            }
-        }
-    }
-}
-
-machine check_scc_reaches_loop(
-    tarjan_stack: @[u64],
-    member_pos: u64,
-    member_end: u64,
-    multi: bool,
-    c: u64,
-    n: u64,
-    is_unranked: @[u8],
-    has_self_loop: @[u8],
-    adj_offsets: @[u64],
-    adj_targets: @[u64],
-    scc_id: @[u64],
-    scc_reaches: @[u8]
-) -> bool
-    requires member_end <= tarjan_stack.length
-    requires member_pos <= member_end
-    requires n <= is_unranked.length
-    requires n <= has_self_loop.length
-    requires n < adj_offsets.length
-    requires n <= scc_id.length
-    terminates by member_end - member_pos
-{
-    match member_pos >= member_end {
-        true -> false,
-        false -> {
-            let m: u64 = tarjan_stack[member_pos];
-            let hits: bool = match m < n {
-                false -> false,
-                true -> check_one_scc_member(m, multi, c, n, is_unranked, has_self_loop, adj_offsets, adj_targets, scc_id, scc_reaches)
-            };
-            match hits {
-                true -> true,
-                false ->
-                    check_scc_reaches_loop(
-                        tarjan_stack,
-                        member_pos + 1u64,
-                        member_end,
-                        multi,
-                        c,
-                        n,
-                        is_unranked,
-                        has_self_loop,
-                        adj_offsets,
-                        adj_targets,
-                        scc_id,
-                        scc_reaches
-                    )
-            }
-        }
-    }
-}
-
-machine finalize_scc(
-    u: u64,
-    c: u64,
-    n: u64,
-    tarjan_stack: @[u64],
-    tarjan_len: u64,
-    is_unranked: @[u8],
-    has_self_loop: @[u8],
-    adj_offsets: @[u64],
-    adj_targets: @[u64],
-    on_stack: @mutable [u8],
-    scc_id: @mutable [u64],
-    scc_reaches: @mutable [u8]
-) -> PopSccOut
-    requires n <= is_unranked.length
-    requires n <= has_self_loop.length
-    requires n < adj_offsets.length
-    requires n <= on_stack.length
-    requires n <= scc_id.length
-    requires n <= scc_reaches.length
-    requires tarjan_len <= tarjan_stack.length
-    ensures result.new_tarjan_len <= tarjan_len
-{
-    let member_start: u64 = pop_scc_members_loop(u, c, tarjan_stack, tarjan_len, on_stack, scc_id, n);
-    let member_count: u64 = tarjan_len - member_start;
-    let multi: bool = member_count > 1u64;
-    let reaches_bool: bool = check_scc_reaches_loop(
-        tarjan_stack,
-        member_start,
-        tarjan_len,
-        multi,
-        c,
-        n,
-        is_unranked,
-        has_self_loop,
-        adj_offsets,
-        adj_targets,
-        @scc_id[..],
-        @scc_reaches[..]
-    );
-    let reaches_byte: u8 = match reaches_bool {
-        true -> 1u8,
-        false -> 0u8
-    };
-    match c < n {
         true -> {
-            scc_reaches[c] = reaches_byte;
-        },
-        false -> {
+            let target: u64 = targets[edge];
+            transition target < out_reaches.length && out_reaches[target] != 0u8 {
+                true -> true,
+                false -> reaches_settled_target(targets, edge + 1u64, end, out_reaches)
+            }
         }
-    };
-    PopSccOut { new_tarjan_len: member_start, reaches: reaches_byte }
+    }
 }
 
-machine visit_dfs_neighbor(
-    u: u64,
-    v: u64,
+machine member_reaches_cycle(
+    member: u64,
+    is_cycle: bool,
     n: u64,
-    adj_offsets: @[u64],
-    index_arr: @mutable [u64],
-    lowlink: @mutable [u64],
-    on_stack: @mutable [u8],
-    tarjan_stack: @mutable [u64],
-    dfs_node: @mutable [u64],
-    dfs_edge: @mutable [u64],
-    st: DfsState
-) -> DfsState
-    requires u < n
-    requires v < n
-    requires n < adj_offsets.length
-    requires n <= index_arr.length
-    requires n <= lowlink.length
-    requires n <= on_stack.length
-    requires n <= tarjan_stack.length
-    requires n <= dfs_node.length
-    requires n <= dfs_edge.length
-    requires st.dfs_len <= n
-    requires st.tarjan_len <= n
-    requires st.rem_edges <= 1000000000u64
-    requires st.rem_unvisited <= 1000000000u64
-    ensures result.dfs_len <= n
-    ensures result.tarjan_len <= n
-    ensures result.rem_edges <= 1000000000u64
-    ensures result.rem_unvisited <= 1000000000u64
+    is_unranked: @[u8],
+    has_self_loop: @[u8],
+    offsets: @[u64],
+    targets: @[u64],
+    out_reaches: @[u8]
+) -> bool
+    requires member < n && n <= is_unranked.length && n <= has_self_loop.length
+    requires n < offsets.length && n <= out_reaches.length
 {
-    match index_arr[v] == UNSET_INDEX {
-        true ->
-            match st.tarjan_len < n {
-                false -> st,
-                true ->
-                    match st.dfs_len < n {
-                        false -> st,
-                        true ->
-                            match st.next_index < UNSET_INDEX {
-                                false -> st,
-                                true ->
-                                    match st.rem_unvisited > 0u64 {
-                                        false -> st,
-                                        true -> {
-                                            index_arr[v] = st.next_index;
-                                            lowlink[v] = st.next_index;
-                                            tarjan_stack[st.tarjan_len] = v;
-                                            on_stack[v] = 1u8;
-                                            dfs_node[st.dfs_len] = v;
-                                            dfs_edge[st.dfs_len] = adj_offsets[v];
-                                            DfsState {
-                                                next_index: st.next_index + 1u64,
-                                                tarjan_len: st.tarjan_len + 1u64,
-                                                dfs_len: st.dfs_len + 1u64,
-                                                scc_count: st.scc_count,
-                                                rem_edges: st.rem_edges,
-                                                rem_unvisited: st.rem_unvisited - 1u64
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-            },
+    let start: u64 = offsets[member];
+    let end: u64 = offsets[member + 1u64];
+    (is_unranked[member] != 0u8 && (is_cycle || has_self_loop[member] != 0u8)) || (start <= end && end <= targets.length && reaches_settled_target(
+        targets,
+        start,
+        end,
+        out_reaches
+    ))
+}
+
+// Tarjan settles callees first. Internal edges still read zero until
+// the result is published to every member of the component.
+machine component_reaches_cycle(
+    n: u64,
+    members: @[u64],
+    position: u64,
+    is_unranked: @[u8],
+    has_self_loop: @[u8],
+    offsets: @[u64],
+    targets: @[u64],
+    out_reaches: @[u8]
+) -> bool
+    requires n <= out_reaches.length
+    requires position <= members.length
+    requires n <= is_unranked.length && n <= has_self_loop.length
+    requires n < offsets.length
+    terminates by members.length - position
+{
+    transition position < members.length {
+        false -> false,
+        true -> {
+            let member: u64 = members[position];
+            let found: bool = match member < n {
+                false -> false,
+                true -> member_reaches_cycle(member, members.length > 1u64, n, is_unranked, has_self_loop, offsets, targets, out_reaches)
+            };
+            transition found {
+                true -> true,
+                false -> component_reaches_cycle(n, members, position + 1u64, is_unranked, has_self_loop, offsets, targets, out_reaches)
+            }
+        }
+    }
+}
+
+machine settle_member(
+    member: u64,
+    n: u64,
+    result_flag: u8,
+    lowlink: @mutable [u64],
+    out_reaches: @mutable [u8]
+)
+    requires member < n && n <= lowlink.length && n <= out_reaches.length
+{
+    lowlink[member] = 0u64;
+    out_reaches[member] = result_flag;
+}
+
+machine settle_component(
+    n: u64,
+    members: @[u64],
+    position: u64,
+    result_flag: u8,
+    lowlink: @mutable [u64],
+    out_reaches: @mutable [u8]
+)
+    requires n <= out_reaches.length
+    requires position <= members.length
+    requires n <= lowlink.length
+    terminates by members.length - position
+{
+    transition position < members.length {
         false -> {
-            match on_stack[v] != 0u8 {
+        },
+        true -> {
+            let member: u64 = members[position];
+            match member < n {
                 true -> {
-                    lowlink[u] = min_u64(lowlink[u], index_arr[v]);
+                    settle_member(member, n, result_flag, lowlink, out_reaches);
                 },
                 false -> {
                 }
             };
-            st
+            settle_component(n, members, position + 1u64, result_flag, lowlink, out_reaches)
         }
     }
 }
 
-machine tarjan_dfs_step(
+// Discovery numbers start at one. A zero discovery number means unseen.
+// Once visited, a zero lowlink means the component has been settled.
+machine discover(
+    node: u64,
+    n: u64,
+    offsets: @[u64],
+    discovery: @mutable [u64],
+    lowlink: @mutable [u64],
+    stack: @mutable [u64],
+    dfs_node: @mutable [u64],
+    dfs_edge: @mutable [u64],
+    state: DfsState
+) -> DfsState
+    requires node < n && n < offsets.length
+    requires n <= discovery.length && n <= lowlink.length && n <= stack.length
+    requires n <= dfs_node.length && n <= dfs_edge.length
+    requires state.dfs_len <= n && state.stack_len <= n
+    ensures result.dfs_len <= n && result.stack_len <= n
+    ensures result.remaining <= state.remaining
+{
+    match state.stack_len < n && state.dfs_len < n && state.visited < n {
+        false -> state,
+        true -> {
+            let number: u64 = state.visited + 1u64;
+            discovery[node] = number;
+            lowlink[node] = number;
+            stack[state.stack_len] = node;
+            dfs_node[state.dfs_len] = node;
+            dfs_edge[state.dfs_len] = offsets[node];
+            DfsState {
+                visited: number,
+                stack_len: state.stack_len + 1u64,
+                dfs_len: state.dfs_len + 1u64,
+                remaining: state.remaining
+            }
+        }
+    }
+}
+
+machine visit_edge(
+    node: u64,
+    target: u64,
+    n: u64,
+    offsets: @[u64],
+    discovery: @mutable [u64],
+    lowlink: @mutable [u64],
+    stack: @mutable [u64],
+    dfs_node: @mutable [u64],
+    dfs_edge: @mutable [u64],
+    state: DfsState
+) -> DfsState
+    requires node < n && target < n && n < offsets.length
+    requires n <= discovery.length && n <= lowlink.length && n <= stack.length
+    requires n <= dfs_node.length && n <= dfs_edge.length
+    requires state.dfs_len <= n && state.stack_len <= n
+    ensures result.dfs_len <= n && result.stack_len <= n
+    ensures result.remaining <= state.remaining
+{
+    match discovery[target] == 0u64 {
+        true -> discover(target, n, offsets, discovery, lowlink, stack, dfs_node, dfs_edge, state),
+        false -> {
+            match lowlink[target] != 0u64 {
+                true -> {
+                    lowlink[node] = min_u64(lowlink[node], discovery[target]);
+                },
+                false -> {
+                }
+            };
+            state
+        }
+    }
+}
+
+// A step consumes one edge or finishes one node. Discovering a neighbor
+// happens in the edge step. All roots share the same bound.
+machine visit_component(
     n: u64,
     is_unranked: @[u8],
     has_self_loop: @[u8],
-    adj_offsets: @[u64],
-    adj_targets: @[u64],
-    index_arr: @mutable [u64],
+    offsets: @[u64],
+    targets: @[u64],
+    discovery: @mutable [u64],
     lowlink: @mutable [u64],
-    on_stack: @mutable [u8],
-    tarjan_stack: @mutable [u64],
-    scc_id: @mutable [u64],
-    scc_reaches: @mutable [u8],
+    stack: @mutable [u64],
     dfs_node: @mutable [u64],
     dfs_edge: @mutable [u64],
-    st: DfsState
+    out_reaches: @mutable [u8],
+    state: DfsState
 ) -> DfsState
-    requires n <= is_unranked.length
-    requires n <= has_self_loop.length
-    requires n < adj_offsets.length
-    requires n <= index_arr.length
-    requires n <= lowlink.length
-    requires n <= on_stack.length
-    requires n <= tarjan_stack.length
-    requires n <= scc_id.length
-    requires n <= scc_reaches.length
-    requires n <= dfs_node.length
-    requires n <= dfs_edge.length
-    requires st.dfs_len > 0u64
-    requires st.dfs_len <= n
-    requires st.tarjan_len <= n
-    requires st.rem_edges <= 1000000000u64
-    requires st.rem_unvisited <= 1000000000u64
-    ensures result.dfs_len <= n
-    ensures result.tarjan_len <= n
-    ensures result.rem_edges <= 1000000000u64
-    ensures result.rem_unvisited <= 1000000000u64
+    requires n <= is_unranked.length && n <= has_self_loop.length && n < offsets.length
+    requires n <= discovery.length && n <= lowlink.length && n <= stack.length
+    requires n <= dfs_node.length && n <= dfs_edge.length
+    requires n <= out_reaches.length
+    requires state.dfs_len <= n && state.stack_len <= n
+    ensures result.dfs_len <= n && result.stack_len <= n
+    terminates by state.remaining
 {
-    let top_idx: u64 = st.dfs_len - 1u64;
-    let u: u64 = dfs_node[top_idx];
-    let ep: u64 = dfs_edge[top_idx];
-    match u < n {
-        false ->
-            DfsState {
-                next_index: st.next_index,
-                tarjan_len: st.tarjan_len,
-                dfs_len: top_idx,
-                scc_count: st.scc_count,
-                rem_edges: st.rem_edges,
-                rem_unvisited: st.rem_unvisited
-            },
+    transition state.dfs_len > 0u64 && state.remaining > 0u64 {
+        false -> state,
         true -> {
-            let e_end: u64 = adj_offsets[u + 1u64];
-            match ep < e_end {
-                true ->
-                    match ep < adj_targets.length && st.rem_edges > 0u64 {
-                        false ->
-                            DfsState {
-                                next_index: st.next_index,
-                                tarjan_len: st.tarjan_len,
-                                dfs_len: top_idx,
-                                scc_count: st.scc_count,
-                                rem_edges: st.rem_edges,
-                                rem_unvisited: st.rem_unvisited
-                            },
+            let top: u64 = state.dfs_len - 1u64;
+            let node: u64 = dfs_node[top];
+            let edge: u64 = dfs_edge[top];
+            let remaining: u64 = state.remaining - 1u64;
+            transition node < n {
+                false -> state,
+                true -> {
+                    let next: DfsState = match edge < offsets[node + 1u64] && edge < targets.length {
                         true -> {
-                            let v: u64 = adj_targets[ep];
-                            dfs_edge[top_idx] = ep + 1u64;
-                            let step_st: DfsState = DfsState {
-                                next_index: st.next_index,
-                                tarjan_len: st.tarjan_len,
-                                dfs_len: st.dfs_len,
-                                scc_count: st.scc_count,
-                                rem_edges: st.rem_edges - 1u64,
-                                rem_unvisited: st.rem_unvisited
+                            let target: u64 = targets[edge];
+                            dfs_edge[top] = edge + 1u64;
+                            let advanced: DfsState = DfsState {
+                                visited: state.visited,
+                                stack_len: state.stack_len,
+                                dfs_len: state.dfs_len,
+                                remaining: remaining
                             };
-                            match v < n {
-                                false -> step_st,
-                                true -> visit_dfs_neighbor(u, v, n, adj_offsets, index_arr, lowlink, on_stack, tarjan_stack, dfs_node, dfs_edge, step_st)
+                            match target < n {
+                                false -> advanced,
+                                true -> visit_edge(node, target, n, offsets, discovery, lowlink, stack, dfs_node, dfs_edge, advanced)
                             }
-                        }
-                    },
-                false -> {
-                    let new_dfs: u64 = top_idx;
-                    match new_dfs > 0u64 {
-                        true -> {
-                            let parent: u64 = dfs_node[new_dfs - 1u64];
-                            match parent < n {
+                        },
+                        false -> {
+                            match top > 0u64 {
                                 true -> {
-                                    lowlink[parent] = min_u64(lowlink[parent], lowlink[u]);
+                                    let parent: u64 = dfs_node[top - 1u64];
+                                    match parent < n {
+                                        true -> {
+                                            lowlink[parent] = min_u64(lowlink[parent], lowlink[node]);
+                                        },
+                                        false -> {
+                                        }
+                                    };
                                 },
                                 false -> {
                                 }
                             };
-                        },
-                        false -> {
-                        }
-                    };
-                    match lowlink[u] == index_arr[u] {
-                        false ->
-                            DfsState {
-                                next_index: st.next_index,
-                                tarjan_len: st.tarjan_len,
-                                dfs_len: new_dfs,
-                                scc_count: st.scc_count,
-                                rem_edges: st.rem_edges,
-                                rem_unvisited: st.rem_unvisited
-                            },
-                        true ->
-                            match st.scc_count < n {
-                                false ->
-                                    DfsState {
-                                        next_index: st.next_index,
-                                        tarjan_len: st.tarjan_len,
-                                        dfs_len: new_dfs,
-                                        scc_count: st.scc_count,
-                                        rem_edges: st.rem_edges,
-                                        rem_unvisited: st.rem_unvisited
-                                    },
+                            let stack_len: u64 = match lowlink[node] == discovery[node] {
+                                false -> state.stack_len,
                                 true -> {
-                                    let popped: PopSccOut = finalize_scc(
-                                        u,
-                                        st.scc_count,
+                                    let start: u64 = component_start(@stack[..], state.stack_len, node);
+                                    let members: @[u64] = @stack[start..state.stack_len];
+                                    let found: bool = component_reaches_cycle(
                                         n,
-                                        @tarjan_stack[..],
-                                        st.tarjan_len,
+                                        members,
+                                        0u64,
                                         is_unranked,
                                         has_self_loop,
-                                        adj_offsets,
-                                        adj_targets,
-                                        on_stack,
-                                        scc_id,
-                                        scc_reaches
+                                        offsets,
+                                        targets,
+                                        @out_reaches[0u64..n]
                                     );
-                                    DfsState {
-                                        next_index: st.next_index,
-                                        tarjan_len: popped.new_tarjan_len,
-                                        dfs_len: new_dfs,
-                                        scc_count: st.scc_count + 1u64,
-                                        rem_edges: st.rem_edges,
-                                        rem_unvisited: st.rem_unvisited
-                                    }
+                                    let flag: u8 = match found {
+                                        true -> 1u8,
+                                        false -> 0u8
+                                    };
+                                    settle_component(n, members, 0u64, flag, lowlink, @mutable out_reaches[0u64..n]);
+                                    start
                                 }
+                            };
+                            DfsState {
+                                visited: state.visited,
+                                stack_len: stack_len,
+                                dfs_len: top,
+                                remaining: remaining
                             }
-                    }
+                        }
+                    };
+                    visit_component(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches, next)
                 }
             }
         }
     }
 }
 
-machine tarjan_dfs_loop(
+machine visit_roots(
     n: u64,
     is_unranked: @[u8],
     has_self_loop: @[u8],
-    adj_offsets: @[u64],
-    adj_targets: @[u64],
-    index_arr: @mutable [u64],
+    offsets: @[u64],
+    targets: @[u64],
+    discovery: @mutable [u64],
     lowlink: @mutable [u64],
-    on_stack: @mutable [u8],
-    tarjan_stack: @mutable [u64],
-    scc_id: @mutable [u64],
-    scc_reaches: @mutable [u8],
+    stack: @mutable [u64],
     dfs_node: @mutable [u64],
     dfs_edge: @mutable [u64],
-    st: DfsState
-) -> DfsState
-    requires n <= is_unranked.length
-    requires n <= has_self_loop.length
-    requires n < adj_offsets.length
-    requires n <= index_arr.length
-    requires n <= lowlink.length
-    requires n <= on_stack.length
-    requires n <= tarjan_stack.length
-    requires n <= scc_id.length
-    requires n <= scc_reaches.length
-    requires n <= dfs_node.length
-    requires n <= dfs_edge.length
-    requires n <= 1000000000u64
-    requires st.dfs_len <= n
-    requires st.tarjan_len <= n
-    requires st.rem_edges <= 1000000000u64
-    requires st.rem_unvisited <= 1000000000u64
-    ensures result.dfs_len <= n
-    ensures result.tarjan_len <= n
-    ensures result.rem_edges <= 1000000000u64
-    ensures result.rem_unvisited <= 1000000000u64
-    terminates by st.rem_edges + 2u64 * st.rem_unvisited + st.dfs_len
-{
-    match st.dfs_len == 0u64 {
-        true -> st,
-        false -> {
-            let next_st: DfsState = tarjan_dfs_step(
-                n,
-                is_unranked,
-                has_self_loop,
-                adj_offsets,
-                adj_targets,
-                index_arr,
-                lowlink,
-                on_stack,
-                tarjan_stack,
-                scc_id,
-                scc_reaches,
-                dfs_node,
-                dfs_edge,
-                st
-            );
-            match next_st.rem_edges + 2u64 * next_st.rem_unvisited + next_st.dfs_len < st.rem_edges + 2u64 * st.rem_unvisited + st.dfs_len {
-                false -> next_st,
-                true ->
-                    tarjan_dfs_loop(
-                        n,
-                        is_unranked,
-                        has_self_loop,
-                        adj_offsets,
-                        adj_targets,
-                        index_arr,
-                        lowlink,
-                        on_stack,
-                        tarjan_stack,
-                        scc_id,
-                        scc_reaches,
-                        dfs_node,
-                        dfs_edge,
-                        next_st
-                    )
-            }
-        }
-    }
-}
-
-machine tarjan_roots_loop(
-    n: u64,
-    start: u64,
-    is_unranked: @[u8],
-    has_self_loop: @[u8],
-    adj_offsets: @[u64],
-    adj_targets: @[u64],
-    index_arr: @mutable [u64],
-    lowlink: @mutable [u64],
-    on_stack: @mutable [u8],
-    tarjan_stack: @mutable [u64],
-    scc_id: @mutable [u64],
-    scc_reaches: @mutable [u8],
-    dfs_node: @mutable [u64],
-    dfs_edge: @mutable [u64],
-    st: DfsState
-) -> DfsState
-    requires n <= is_unranked.length
-    requires n <= has_self_loop.length
-    requires n < adj_offsets.length
-    requires n <= index_arr.length
-    requires n <= lowlink.length
-    requires n <= on_stack.length
-    requires n <= tarjan_stack.length
-    requires n <= scc_id.length
-    requires n <= scc_reaches.length
-    requires n <= dfs_node.length
-    requires n <= dfs_edge.length
-    requires n <= 1000000000u64
-    requires start <= n
-    requires st.dfs_len <= n
-    requires st.tarjan_len <= n
-    requires st.rem_edges <= 1000000000u64
-    requires st.rem_unvisited <= 1000000000u64
-    terminates by n - start
-{
-    match start >= n {
-        true -> st,
-        false ->
-            match index_arr[start] != UNSET_INDEX {
-                true ->
-                    tarjan_roots_loop(
-                        n,
-                        start + 1u64,
-                        is_unranked,
-                        has_self_loop,
-                        adj_offsets,
-                        adj_targets,
-                        index_arr,
-                        lowlink,
-                        on_stack,
-                        tarjan_stack,
-                        scc_id,
-                        scc_reaches,
-                        dfs_node,
-                        dfs_edge,
-                        st
-                    ),
-                false ->
-                    match st.tarjan_len < n {
-                        false -> st,
-                        true ->
-                            match st.dfs_len < n {
-                                false -> st,
-                                true ->
-                                    match st.next_index < UNSET_INDEX && st.rem_unvisited > 0u64 {
-                                        false -> st,
-                                        true -> {
-                                            index_arr[start] = st.next_index;
-                                            lowlink[start] = st.next_index;
-                                            tarjan_stack[st.tarjan_len] = start;
-                                            on_stack[start] = 1u8;
-                                            dfs_node[st.dfs_len] = start;
-                                            dfs_edge[st.dfs_len] = adj_offsets[start];
-                                            let seed: DfsState = DfsState {
-                                                next_index: st.next_index + 1u64,
-                                                tarjan_len: st.tarjan_len + 1u64,
-                                                dfs_len: st.dfs_len + 1u64,
-                                                scc_count: st.scc_count,
-                                                rem_edges: st.rem_edges,
-                                                rem_unvisited: st.rem_unvisited - 1u64
-                                            };
-                                            let after: DfsState = tarjan_dfs_loop(
-                                                n,
-                                                is_unranked,
-                                                has_self_loop,
-                                                adj_offsets,
-                                                adj_targets,
-                                                index_arr,
-                                                lowlink,
-                                                on_stack,
-                                                tarjan_stack,
-                                                scc_id,
-                                                scc_reaches,
-                                                dfs_node,
-                                                dfs_edge,
-                                                seed
-                                            );
-                                            tarjan_roots_loop(
-                                                n,
-                                                start + 1u64,
-                                                is_unranked,
-                                                has_self_loop,
-                                                adj_offsets,
-                                                adj_targets,
-                                                index_arr,
-                                                lowlink,
-                                                on_stack,
-                                                tarjan_stack,
-                                                scc_id,
-                                                scc_reaches,
-                                                dfs_node,
-                                                dfs_edge,
-                                                after
-                                            )
-                                        }
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-machine read_scc_reaches(
-    cid: u64,
-    n: u64,
-    scc_reaches: @[u8]
-) -> u8
-    requires cid < n
-    requires n <= scc_reaches.length
-{
-    scc_reaches[cid]
-}
-
-machine project_reaches_loop(
-    n: u64,
-    pos: u64,
-    scc_id: @[u64],
-    scc_reaches: @[u8],
-    out_reaches: @mutable [u8]
-) -> u64
-    requires n <= scc_id.length
-    requires n <= scc_reaches.length
+    out_reaches: @mutable [u8],
+    root: u64,
+    state: DfsState
+)
+    requires n <= is_unranked.length && n <= has_self_loop.length && n < offsets.length
+    requires n <= discovery.length && n <= lowlink.length && n <= stack.length
+    requires n <= dfs_node.length && n <= dfs_edge.length
     requires n <= out_reaches.length
-    requires pos <= n
-    terminates by n - pos
+    requires root <= n && state.dfs_len <= n && state.stack_len <= n
+    terminates by n - root
 {
-    match pos >= n {
-        true -> n,
+    transition root < n {
         false -> {
-            let cid: u64 = scc_id[pos];
-            out_reaches[pos] = match cid < n {
-                true -> read_scc_reaches(cid, n, scc_reaches),
-                false -> 0u8
+        },
+        true -> {
+            let next: DfsState = match discovery[root] == 0u64 {
+                false -> state,
+                true -> {
+                    let seed: DfsState = discover(root, n, offsets, discovery, lowlink, stack, dfs_node, dfs_edge, state);
+                    visit_component(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches, seed)
+                }
             };
-            project_reaches_loop(n, pos + 1u64, scc_id, scc_reaches, out_reaches)
+            visit_roots(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches, root + 1u64, next)
         }
     }
 }
 
-// Compute for each machine `0..n` whether it can reach any unranked machine
-// lying on a call cycle, over a flat CSR call graph. Skips Tarjan completely
-// when no machine is unranked.
+// The first n rows form a CSR graph. Each edge is stored once in its
+// caller's range. Self calls are recorded in has_self_loop.
 public machine compute_reaches_unranked_cycle(
     n: u64,
     is_unranked: @[u8],
     has_self_loop: @[u8],
-    adj_offsets: @[u64],
-    adj_targets: @[u64],
-    index_arr: @mutable [u64],
+    offsets: @[u64],
+    targets: @[u64],
+    discovery: @mutable [u64],
     lowlink: @mutable [u64],
-    on_stack: @mutable [u8],
-    tarjan_stack: @mutable [u64],
-    scc_id: @mutable [u64],
-    scc_reaches: @mutable [u8],
+    stack: @mutable [u64],
     dfs_node: @mutable [u64],
     dfs_edge: @mutable [u64],
-    out_reaches: @mutable [u8],
-    dfs_fuel: u64
+    out_reaches: @mutable [u8]
 )
-    requires n <= is_unranked.length
-    requires n <= has_self_loop.length
-    requires n < adj_offsets.length
-    requires n <= index_arr.length
-    requires n <= lowlink.length
-    requires n <= on_stack.length
-    requires n <= tarjan_stack.length
-    requires n <= scc_id.length
-    requires n <= scc_reaches.length
-    requires n <= dfs_node.length
-    requires n <= dfs_edge.length
+    requires n <= is_unranked.length && n <= has_self_loop.length && n < offsets.length
+    requires n <= discovery.length && n <= lowlink.length && n <= stack.length
+    requires n <= dfs_node.length && n <= dfs_edge.length
     requires n <= out_reaches.length
+    requires targets.length <= 18446744073709551615u64 - n
 {
-    match n == 0u64 {
-        true -> {
+    _ = fill_u8_loop(out_reaches, n, 0u8, 0u64);
+    match any_nonzero_u8_loop(is_unranked, n, 0u64) {
+        false -> {
         },
-        false ->
-            match any_nonzero_u8_loop(is_unranked, n, 0u64) {
-                false -> {
-                    let _z: u64 = fill_u8_loop(out_reaches, n, 0u8, 0u64);
-                },
-                true ->
-                    match n <= 1000000000u64 && dfs_fuel > 0u64 {
-                        false -> {
-                            let _z: u64 = fill_u8_loop(out_reaches, n, 0u8, 0u64);
-                        },
-                        true -> {
-                            let _i0: u64 = fill_u64_loop(index_arr, n, UNSET_INDEX, 0u64);
-                            let _l0: u64 = fill_u64_loop(lowlink, n, 0u64, 0u64);
-                            let _o0: u64 = fill_u8_loop(on_stack, n, 0u8, 0u64);
-                            let _s0: u64 = fill_u64_loop(scc_id, n, UNSET_INDEX, 0u64);
-                            let _r0: u64 = fill_u8_loop(scc_reaches, n, 0u8, 0u64);
-                            let total_edges: u64 = match adj_targets.length <= 1000000000u64 {
-                                true -> adj_targets.length,
-                                false -> 1000000000u64
-                            };
-                            let init: DfsState = DfsState {
-                                next_index: 0u64,
-                                tarjan_len: 0u64,
-                                dfs_len: 0u64,
-                                scc_count: 0u64,
-                                rem_edges: total_edges,
-                                rem_unvisited: n
-                            };
-                            let _done: DfsState = tarjan_roots_loop(
-                                n,
-                                0u64,
-                                is_unranked,
-                                has_self_loop,
-                                adj_offsets,
-                                adj_targets,
-                                index_arr,
-                                lowlink,
-                                on_stack,
-                                tarjan_stack,
-                                scc_id,
-                                scc_reaches,
-                                dfs_node,
-                                dfs_edge,
-                                init
-                            );
-                            let _p: u64 = project_reaches_loop(n, 0u64, @scc_id[..], @scc_reaches[..], out_reaches);
-                        }
-                    }
-            }
+        true -> {
+            _ = fill_u64_loop(discovery, n, 0u64, 0u64);
+            let initial: DfsState = DfsState {
+                visited: 0u64,
+                stack_len: 0u64,
+                dfs_len: 0u64,
+                remaining: n + targets.length
+            };
+            visit_roots(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches, 0u64, initial)
+        }
     }
 }
 
