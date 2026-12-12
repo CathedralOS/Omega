@@ -1,0 +1,604 @@
+// 1:1 port of Stage 04 `passes/specialization/finite_families.rs` lowering &
+// dispatch synthesis:
+// - Phase 4 enclosing static-parameter pool (per-machine deduplicated spans)
+// - Static-row vs runtime-dispatch call rewrite planning without eager arg copy
+// - Synthetic dispatch machine parameter layout, symbol-remap pairs, lifetime
+//   parameter deduplication, and single-row vs multi-row match-arm emission
+
+use finite_families.omg as ff;
+
+public const REWRITE_STATIC_ROW: u8 = 0u8;
+public const REWRITE_RUNTIME_DISPATCH: u8 = 1u8;
+public const REWRITE_ERROR: u8 = 2u8;
+
+public const PARAM_KIND_CALLEE: u8 = 0u8;
+public const PARAM_KIND_INDEX: u8 = 1u8;
+public const PARAM_KIND_ORIG: u8 = 2u8;
+
+public const DISPATCH_BODY_EMPTY: u8 = 0u8;
+public const DISPATCH_BODY_DIRECT_ROW: u8 = 1u8;
+public const DISPATCH_BODY_MATCH_ARMS: u8 = 2u8;
+
+public const MATCH_ARM_EXACT_VALUES: u8 = 0u8;
+public const MATCH_ARM_WILDCARD_FALLBACK: u8 = 1u8;
+
+public data StaticParamPoolEntry [copy] {
+    offset: u32;
+    len: u32;
+}
+
+public data PoolAppendResult [copy] {
+    entry_index: u32;
+    new_entry_count: u64;
+    new_symbol_count: u64;
+    ok: bool;
+}
+
+public data CallRewritePlan [copy] {
+    kind: u8;
+    error_code: u8;
+    row_index: u64;
+    field_symbol: u32;
+    row_contract: u32;
+    new_arg_count: u64;
+}
+
+public data DispatchParamSlot [copy] {
+    kind: u8;
+    param_symbol: u32;
+    type_ref: u32;
+    source_index: u32;
+}
+
+public data SymbolRemapPair [copy] {
+    from_symbol: u32;
+    to_symbol: u32;
+}
+
+public data DispatchArmPlan [copy] {
+    row_index: u32;
+    pattern_kind: u8;
+    row_contract: u32;
+    field_symbol: u32;
+}
+
+public data DispatchMachineLayout [copy] {
+    param_count: u64;
+    remap_count: u64;
+    lifetime_count: u64;
+    body_kind: u8;
+    arm_count: u64;
+    ok: bool;
+}
+
+machine copy_u32_slice(
+    src: @[u32],
+    dst: @mutable [u32],
+    dst_offset: u64,
+    cursor: u64
+) -> u64
+    requires src.length <= 1048576u64
+    requires dst.length <= 1048576u64
+    requires dst_offset <= dst.length
+    requires src.length <= dst.length - dst_offset
+    requires cursor <= src.length
+    terminates by src.length - cursor
+{
+    transition cursor == src.length {
+        true -> cursor,
+        false -> {
+            dst[dst_offset + cursor] = src[cursor];
+            copy_u32_slice(src, dst, dst_offset, cursor + 1u64)
+        }
+    }
+}
+
+// Appends a non-deferred machine's enclosing `const`/`value` parameter symbols
+// once into a flat pool so every call site in that machine references the entry
+// index instead of cloning `Vec<SymbolHandle>`.
+public machine pool_append_static_params(
+    entries: @mutable [StaticParamPoolEntry],
+    entry_count: u64,
+    symbols: @mutable [u32],
+    symbol_count: u64,
+    machine_static_params: @[u32]
+) -> PoolAppendResult
+    requires entries.length <= 1048576u64
+    requires symbols.length <= 1048576u64
+    requires machine_static_params.length <= 1048576u64
+    requires entry_count <= entries.length
+    requires symbol_count <= symbols.length
+    ensures result.new_entry_count <= entries.length
+    ensures result.new_symbol_count <= symbols.length
+{
+    let param_len: u64 = machine_static_params.length;
+    transition param_len == 0u64 {
+        true -> PoolAppendResult {
+                entry_index: 4294967295u32,
+                new_entry_count: entry_count,
+                new_symbol_count: symbol_count,
+                ok: true
+            },
+        false -> {
+            let entry_avail: bool = entry_count < entries.length;
+            let sym_avail: bool = param_len <= symbols.length - symbol_count;
+            transition entry_avail && sym_avail {
+                false -> PoolAppendResult {
+                        entry_index: 4294967295u32,
+                        new_entry_count: entry_count,
+                        new_symbol_count: symbol_count,
+                        ok: false
+                    },
+                true -> {
+                    _ = copy_u32_slice(machine_static_params, symbols, symbol_count, 0u64);
+                    entries[entry_count] = StaticParamPoolEntry { offset: symbol_count as u32, len: param_len as u32 };
+                    PoolAppendResult {
+                        entry_index: entry_count as u32,
+                        new_entry_count: entry_count + 1u64,
+                        new_symbol_count: symbol_count + param_len,
+                        ok: true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_runtime_arg_ids(
+    plans: @[|ff|::RuntimeArgPlan],
+    count: u64,
+    dst: @mutable [u64],
+    dst_offset: u64,
+    cursor: u64
+) -> u64
+    requires plans.length <= 1048576u64
+    requires dst.length <= 1048576u64
+    requires count <= plans.length
+    requires dst_offset <= dst.length
+    requires count <= dst.length - dst_offset
+    requires cursor <= count
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> cursor,
+        false -> {
+            dst[dst_offset + cursor] = plans[cursor].value_or_id;
+            write_runtime_arg_ids(plans, count, dst, dst_offset, cursor + 1u64)
+        }
+    }
+}
+
+machine write_orig_arg_ids(
+    orig_args: @[u32],
+    dst: @mutable [u64],
+    dst_offset: u64,
+    cursor: u64
+) -> u64
+    requires orig_args.length <= 1048576u64
+    requires dst.length <= 1048576u64
+    requires dst_offset <= dst.length
+    requires orig_args.length <= dst.length - dst_offset
+    requires cursor <= orig_args.length
+    terminates by orig_args.length - cursor
+{
+    transition cursor == orig_args.length {
+        true -> cursor,
+        false -> {
+            dst[dst_offset + cursor] = orig_args[cursor] as u64;
+            write_orig_arg_ids(orig_args, dst, dst_offset, cursor + 1u64)
+        }
+    }
+}
+
+// 1:1 port of Phase 4 call rewrite decision (`lower_all` call loops):
+// - StaticRow: projects `callee.row_k` with `row_contracts[k]`, never copying
+//   `orig_args` into `new_args_out`.
+// - RuntimeValues: builds `[callee_expr, index_exprs..., orig_args...]` into
+//   `new_args_out` for dispatch-machine invocation.
+public machine plan_call_rewrite(
+    type_refs: @[|ff|::TypeRefEntry],
+    params: @[|ff|::FamilyParamSpec],
+    roster: @[u64],
+    row_count: u64,
+    field_symbols: @[u32],
+    row_contracts: @[u32],
+    call_args: @[|ff|::FamilyCallArg],
+    enclosing_static_params: @[u32],
+    callee_expr: u32,
+    orig_args: @[u32],
+    runtime_plans_out: @mutable [|ff|::RuntimeArgPlan],
+    new_args_out: @mutable [u64]
+) -> CallRewritePlan
+    requires params.length <= 64u64
+    requires row_count <= 4096u64
+    requires field_symbols.length == row_count
+    requires row_contracts.length == row_count
+    requires call_args.length <= 64u64
+    requires enclosing_static_params.length <= 256u64
+    requires orig_args.length <= 1048576u64
+    requires runtime_plans_out.length <= 1048576u64
+    requires new_args_out.length <= 1048576u64
+{
+    let classified: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        type_refs,
+        params,
+        roster,
+        row_count,
+        call_args,
+        enclosing_static_params,
+        runtime_plans_out
+    );
+    transition classified.kind == |ff|::DISPATCH_STATIC_ROW {
+        true -> {
+            let row_idx: u64 = classified.row_index;
+            transition row_idx < row_count {
+                true ->
+                    CallRewritePlan {
+                        kind: REWRITE_STATIC_ROW,
+                        error_code: 0u8,
+                        row_index: row_idx,
+                        field_symbol: field_symbols[row_idx],
+                        row_contract: row_contracts[row_idx],
+                        new_arg_count: 0u64
+                    },
+                false ->
+                    CallRewritePlan {
+                        kind: REWRITE_ERROR,
+                        error_code: |ff|::DISPATCH_ERR_NOT_IN_ROSTER,
+                        row_index: 0u64,
+                        field_symbol: 0u32,
+                        row_contract: 0u32,
+                        new_arg_count: 0u64
+                    }
+            }
+        },
+        false -> {
+            transition classified.kind == |ff|::DISPATCH_RUNTIME_VALUES {
+                false ->
+                    CallRewritePlan {
+                        kind: REWRITE_ERROR,
+                        error_code: classified.kind,
+                        row_index: 0u64,
+                        field_symbol: 0u32,
+                        row_contract: 0u32,
+                        new_arg_count: 0u64
+                    },
+                true -> {
+                    let rt_count: u64 = classified.runtime_arg_count;
+                    let orig_len: u64 = orig_args.length;
+                    let plans_len: u64 = runtime_plans_out.length;
+                    let out_len: u64 = new_args_out.length;
+                    transition rt_count <= plans_len && rt_count <= 64u64 && out_len >= 1u64 {
+                        false ->
+                            CallRewritePlan {
+                                kind: REWRITE_ERROR,
+                                error_code: |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
+                                row_index: 0u64,
+                                field_symbol: 0u32,
+                                row_contract: 0u32,
+                                new_arg_count: 0u64
+                            },
+                        true -> {
+                            let rem_after_callee: u64 = out_len - 1u64;
+                            transition rt_count <= rem_after_callee {
+                                false ->
+                                    CallRewritePlan {
+                                        kind: REWRITE_ERROR,
+                                        error_code: |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
+                                        row_index: 0u64,
+                                        field_symbol: 0u32,
+                                        row_contract: 0u32,
+                                        new_arg_count: 0u64
+                                    },
+                                true -> {
+                                    let rem_after_rt: u64 = rem_after_callee - rt_count;
+                                    transition orig_len <= rem_after_rt {
+                                        false ->
+                                            CallRewritePlan {
+                                                kind: REWRITE_ERROR,
+                                                error_code: |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG,
+                                                row_index: 0u64,
+                                                field_symbol: 0u32,
+                                                row_contract: 0u32,
+                                                new_arg_count: 0u64
+                                            },
+                                        true -> {
+                                            new_args_out[0u64] = callee_expr as u64;
+                                            _ = write_runtime_arg_ids(@runtime_plans_out[..], rt_count, new_args_out, 1u64, 0u64);
+                                            _ = write_orig_arg_ids(orig_args, new_args_out, 1u64 + rt_count, 0u64);
+                                            CallRewritePlan {
+                                                kind: REWRITE_RUNTIME_DISPATCH,
+                                                error_code: 0u8,
+                                                row_index: 0u64,
+                                                field_symbol: 0u32,
+                                                row_contract: 0u32,
+                                                new_arg_count: 1u64 + rt_count + orig_len
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_u32_prefix(
+    values: @[u32],
+    len: u64,
+    needle: u32,
+    cursor: u64
+) -> bool
+    requires values.length <= 1048576u64
+    requires len <= values.length
+    requires cursor <= len
+    terminates by len - cursor
+{
+    transition cursor == len {
+        true -> false,
+        false -> {
+            transition values[cursor] == needle {
+                true -> true,
+                false -> contains_u32_prefix(values, len, needle, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine dedup_append_u32(
+    src: @[u32],
+    dst: @mutable [u32],
+    dst_len: u64,
+    cursor: u64
+) -> u64
+    requires src.length <= 1048576u64
+    requires dst.length <= 1048576u64
+    requires dst_len <= dst.length
+    requires cursor <= src.length
+    ensures result <= dst.length
+    terminates by src.length - cursor
+{
+    transition cursor == src.length {
+        true -> dst_len,
+        false -> {
+            let val: u32 = src[cursor];
+            let already: bool = contains_u32_prefix(@dst[..], dst_len, val, 0u64);
+            transition already {
+                true -> dedup_append_u32(src, dst, dst_len, cursor + 1u64),
+                false -> {
+                    transition dst_len < dst.length {
+                        true -> {
+                            dst[dst_len] = val;
+                            dedup_append_u32(src, dst, dst_len + 1u64, cursor + 1u64)
+                        },
+                        false -> dst_len
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_index_params_and_remaps(
+    family_param_symbols: @[u32],
+    family_param_types: @[u32],
+    idx_param_symbols: @[u32],
+    params_out: @mutable [DispatchParamSlot],
+    remaps_out: @mutable [SymbolRemapPair],
+    cursor: u64
+) -> u64
+    requires family_param_symbols.length <= 1048576u64
+    requires family_param_types.length == family_param_symbols.length
+    requires idx_param_symbols.length == family_param_symbols.length
+    requires params_out.length <= 1048576u64
+    requires remaps_out.length <= 1048576u64
+    requires params_out.length >= 1u64 + family_param_symbols.length
+    requires remaps_out.length >= 1u64 + family_param_symbols.length
+    requires cursor <= family_param_symbols.length
+    terminates by family_param_symbols.length - cursor
+{
+    transition cursor == family_param_symbols.length {
+        true -> cursor,
+        false -> {
+            let slot: u64 = 1u64 + cursor;
+            params_out[slot] = DispatchParamSlot {
+                kind: PARAM_KIND_INDEX,
+                param_symbol: idx_param_symbols[cursor],
+                type_ref: family_param_types[cursor],
+                source_index: cursor as u32
+            };
+            remaps_out[slot] = SymbolRemapPair {
+                from_symbol: family_param_symbols[cursor],
+                to_symbol: idx_param_symbols[cursor]
+            };
+            fill_index_params_and_remaps(family_param_symbols, family_param_types, idx_param_symbols, params_out, remaps_out, cursor + 1u64)
+        }
+    }
+}
+
+machine fill_orig_params_and_remaps(
+    orig_param_symbols: @[u32],
+    substituted_orig_types: @[u32],
+    new_orig_param_symbols: @[u32],
+    base_offset: u64,
+    params_out: @mutable [DispatchParamSlot],
+    remaps_out: @mutable [SymbolRemapPair],
+    cursor: u64
+) -> u64
+    requires orig_param_symbols.length <= 1048576u64
+    requires substituted_orig_types.length == orig_param_symbols.length
+    requires new_orig_param_symbols.length == orig_param_symbols.length
+    requires params_out.length <= 1048576u64
+    requires remaps_out.length <= 1048576u64
+    requires base_offset <= params_out.length
+    requires base_offset <= remaps_out.length
+    requires orig_param_symbols.length <= params_out.length - base_offset
+    requires orig_param_symbols.length <= remaps_out.length - base_offset
+    requires cursor <= orig_param_symbols.length
+    terminates by orig_param_symbols.length - cursor
+{
+    transition cursor == orig_param_symbols.length {
+        true -> cursor,
+        false -> {
+            let slot: u64 = base_offset + cursor;
+            params_out[slot] = DispatchParamSlot {
+                kind: PARAM_KIND_ORIG,
+                param_symbol: new_orig_param_symbols[cursor],
+                type_ref: substituted_orig_types[cursor],
+                source_index: cursor as u32
+            };
+            remaps_out[slot] = SymbolRemapPair {
+                from_symbol: orig_param_symbols[cursor],
+                to_symbol: new_orig_param_symbols[cursor]
+            };
+            fill_orig_params_and_remaps(orig_param_symbols, substituted_orig_types, new_orig_param_symbols, base_offset, params_out, remaps_out, cursor + 1u64)
+        }
+    }
+}
+
+machine fill_dispatch_arms(
+    row_contracts: @[u32],
+    field_symbols: @[u32],
+    arms_out: @mutable [DispatchArmPlan],
+    cursor: u64
+) -> u64
+    requires row_contracts.length <= 1048576u64
+    requires field_symbols.length == row_contracts.length
+    requires arms_out.length <= 1048576u64
+    requires row_contracts.length <= arms_out.length
+    requires row_contracts.length >= 2u64
+    requires cursor <= row_contracts.length
+    terminates by row_contracts.length - cursor
+{
+    transition cursor == row_contracts.length {
+        true -> cursor,
+        false -> {
+            let last_row: u64 = row_contracts.length - 1u64;
+            let pat_kind: u8 = match cursor == last_row {
+                true -> MATCH_ARM_WILDCARD_FALLBACK,
+                false -> MATCH_ARM_EXACT_VALUES
+            };
+            arms_out[cursor] = DispatchArmPlan {
+                row_index: cursor as u32,
+                pattern_kind: pat_kind,
+                row_contract: row_contracts[cursor],
+                field_symbol: field_symbols[cursor]
+            };
+            fill_dispatch_arms(row_contracts, field_symbols, arms_out, cursor + 1u64)
+        }
+    }
+}
+
+// 1:1 port of `ensure_dispatch_machine` layout, symbol-remap, lifetime union,
+// and match-arm plan synthesis.
+public machine plan_dispatch_machine_layout(
+    origin_symbol: u32,
+    entry_symbol: u32,
+    callee_symbol: u32,
+    callee_type: u32,
+    family_param_symbols: @[u32],
+    family_param_types: @[u32],
+    idx_param_symbols: @[u32],
+    orig_param_symbols: @[u32],
+    substituted_orig_types: @[u32],
+    new_orig_param_symbols: @[u32],
+    free_lifetimes: @[u32],
+    declared_lifetimes: @[u32],
+    row_contracts: @[u32],
+    field_symbols: @[u32],
+    params_out: @mutable [DispatchParamSlot],
+    remaps_out: @mutable [SymbolRemapPair],
+    lifetimes_out: @mutable [u32],
+    arms_out: @mutable [DispatchArmPlan]
+) -> DispatchMachineLayout
+    requires family_param_symbols.length <= 64u64
+    requires family_param_types.length == family_param_symbols.length
+    requires idx_param_symbols.length == family_param_symbols.length
+    requires orig_param_symbols.length <= 256u64
+    requires substituted_orig_types.length == orig_param_symbols.length
+    requires new_orig_param_symbols.length == orig_param_symbols.length
+    requires free_lifetimes.length <= 256u64
+    requires declared_lifetimes.length <= 256u64
+    requires row_contracts.length <= 4096u64
+    requires field_symbols.length == row_contracts.length
+    requires params_out.length <= 1048576u64
+    requires remaps_out.length <= 1048576u64
+    requires lifetimes_out.length <= 1048576u64
+    requires arms_out.length <= 1048576u64
+{
+    let fam_len: u64 = family_param_symbols.length;
+    let orig_len: u64 = orig_param_symbols.length;
+    let total_params: u64 = 1u64 + fam_len + orig_len;
+    let row_len: u64 = row_contracts.length;
+    let params_fit: bool = total_params <= params_out.length && total_params <= remaps_out.length;
+    let arms_fit: bool = row_len <= arms_out.length;
+    transition params_fit && arms_fit {
+        false ->
+            DispatchMachineLayout {
+                param_count: 0u64,
+                remap_count: 0u64,
+                lifetime_count: 0u64,
+                body_kind: DISPATCH_BODY_EMPTY,
+                arm_count: 0u64,
+                ok: false
+            },
+        true -> {
+            params_out[0u64] = DispatchParamSlot {
+                kind: PARAM_KIND_CALLEE,
+                param_symbol: callee_symbol,
+                type_ref: callee_type,
+                source_index: 0u32
+            };
+            remaps_out[0u64] = SymbolRemapPair { from_symbol: origin_symbol, to_symbol: entry_symbol };
+            _ = fill_index_params_and_remaps(family_param_symbols, family_param_types, idx_param_symbols, params_out, remaps_out, 0u64);
+            _ = fill_orig_params_and_remaps(orig_param_symbols, substituted_orig_types, new_orig_param_symbols, 1u64 + fam_len, params_out, remaps_out, 0u64);
+            let lt_after_free: u64 = dedup_append_u32(free_lifetimes, lifetimes_out, 0u64, 0u64);
+            let lt_total: u64 = dedup_append_u32(declared_lifetimes, lifetimes_out, lt_after_free, 0u64);
+            transition row_len == 0u64 {
+                true ->
+                    DispatchMachineLayout {
+                        param_count: total_params,
+                        remap_count: total_params,
+                        lifetime_count: lt_total,
+                        body_kind: DISPATCH_BODY_EMPTY,
+                        arm_count: 0u64,
+                        ok: true
+                    },
+                false -> {
+                    transition row_len == 1u64 {
+                        true -> {
+                            arms_out[0u64] = DispatchArmPlan {
+                                row_index: 0u32,
+                                pattern_kind: MATCH_ARM_WILDCARD_FALLBACK,
+                                row_contract: row_contracts[0u64],
+                                field_symbol: field_symbols[0u64]
+                            };
+                            DispatchMachineLayout {
+                                param_count: total_params,
+                                remap_count: total_params,
+                                lifetime_count: lt_total,
+                                body_kind: DISPATCH_BODY_DIRECT_ROW,
+                                arm_count: 1u64,
+                                ok: true
+                            }
+                        },
+                        false -> {
+                            _ = fill_dispatch_arms(row_contracts, field_symbols, arms_out, 0u64);
+                            DispatchMachineLayout {
+                                param_count: total_params,
+                                remap_count: total_params,
+                                lifetime_count: lt_total,
+                                body_kind: DISPATCH_BODY_MATCH_ARMS,
+                                arm_count: row_len,
+                                ok: true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
