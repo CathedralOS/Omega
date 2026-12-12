@@ -371,17 +371,58 @@ pub struct PropositionContext {
     structural_places: Vec<(PlaceId, StructuralPlaceKind)>,
 }
 
+fn find_sorted_id<K: Copy + Ord, V>(
+    entries: &[(K, V)],
+    target: K,
+    raw: impl Fn(K) -> u64,
+) -> Result<usize, usize> {
+    let Some(&(first, _)) = entries.first() else {
+        return Err(0);
+    };
+    if target < first {
+        return Err(0);
+    }
+    if target == first {
+        return Ok(0);
+    }
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    let last = entries[last_index].0;
+    if target > last {
+        return Err(entries.len());
+    }
+    if target == last {
+        return Ok(last_index);
+    }
+    if last_index <= 1 {
+        return Err(1);
+    }
+    let first_raw = raw(first);
+    let target_raw = raw(target);
+    let offset = (target_raw - first_raw) as usize;
+    if raw(last) - first_raw == last_index as u64 {
+        return Ok(offset);
+    }
+    if offset < last_index && entries[offset].0 == target {
+        return Ok(offset);
+    }
+    match entries[1..last_index].binary_search_by_key(&target, |&(entry_id, _)| entry_id) {
+        Ok(interior_offset) => Ok(interior_offset + 1),
+        Err(interior_offset) => Err(interior_offset + 1),
+    }
+}
+
 impl PropositionContext {
     fn value_type(&self, id: ValueId) -> Option<ScalarType> {
-        self.value_types
-            .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
+        find_sorted_id(&self.value_types, id, ValueId::get)
             .ok()
             .map(|index| self.value_types[index].1)
     }
 
     fn place_kind(&self, id: PlaceId) -> Option<StructuralPlaceKind> {
-        self.structural_places
-            .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
+        find_sorted_id(&self.structural_places, id, PlaceId::get)
             .ok()
             .map(|index| self.structural_places[index].1)
     }
@@ -391,26 +432,43 @@ impl PropositionContext {
         id: PlaceId,
         kind: StructuralPlaceKind,
     ) -> Option<StructuralPlaceKind> {
-        match self
-            .structural_places
-            .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
-        {
-            Ok(index) => Some(std::mem::replace(
-                &mut self.structural_places[index].1,
-                kind,
-            )),
-            Err(index) => {
-                self.structural_places.insert(index, (id, kind));
+        match self.structural_places.last_mut() {
+            None => {
+                self.structural_places.push((id, kind));
                 None
             }
+            Some((last_id, last_kind)) if *last_id < id => {
+                let _ = (last_id, last_kind);
+                self.structural_places.push((id, kind));
+                None
+            }
+            Some((last_id, last_kind)) if *last_id == id => {
+                Some(std::mem::replace(last_kind, kind))
+            }
+            Some(_) => match find_sorted_id(&self.structural_places, id, PlaceId::get) {
+                Ok(index) => Some(std::mem::replace(
+                    &mut self.structural_places[index].1,
+                    kind,
+                )),
+                Err(index) => {
+                    self.structural_places.insert(index, (id, kind));
+                    None
+                }
+            },
         }
     }
 
     fn remove_place_kind(&mut self, id: PlaceId) {
-        if let Ok(index) = self
-            .structural_places
-            .binary_search_by_key(&id, |&(entry_id, _)| entry_id)
-        {
+        if let Some(&(last_id, _)) = self.structural_places.last() {
+            if id == last_id {
+                self.structural_places.pop();
+                return;
+            }
+            if id > last_id {
+                return;
+            }
+        }
+        if let Ok(index) = find_sorted_id(&self.structural_places, id, PlaceId::get) {
             self.structural_places.remove(index);
         }
     }
@@ -426,47 +484,51 @@ impl PropositionContext {
         structural_places: impl IntoIterator<Item = (PlaceId, StructuralPlaceKind)>,
     ) -> Result<Self, PropositionError> {
         let mut sorted_values: Vec<(ValueId, ScalarType)> = value_types.into_iter().collect();
-        sorted_values.sort_by_key(|&(id, _)| id);
-        let mut write = 0usize;
-        for read in 0..sorted_values.len() {
-            let entry = sorted_values[read];
-            if write > 0 && sorted_values[write - 1].0 == entry.0 {
-                let previous = sorted_values[write - 1].1;
-                if previous != entry.1 {
-                    return Err(PropositionError::ConflictingValueType {
-                        id: entry.0,
-                        first: previous,
-                        second: entry.1,
-                    });
+        if !sorted_values.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            sorted_values.sort_by_key(|&(id, _)| id);
+            let mut write = 0usize;
+            for read in 0..sorted_values.len() {
+                let entry = sorted_values[read];
+                if write > 0 && sorted_values[write - 1].0 == entry.0 {
+                    let previous = sorted_values[write - 1].1;
+                    if previous != entry.1 {
+                        return Err(PropositionError::ConflictingValueType {
+                            id: entry.0,
+                            first: previous,
+                            second: entry.1,
+                        });
+                    }
+                } else {
+                    sorted_values[write] = entry;
+                    write += 1;
                 }
-            } else {
-                sorted_values[write] = entry;
-                write += 1;
             }
+            sorted_values.truncate(write);
         }
-        sorted_values.truncate(write);
 
         let mut sorted_places: Vec<(PlaceId, StructuralPlaceKind)> =
             structural_places.into_iter().collect();
-        sorted_places.sort_by_key(|&(id, _)| id);
-        let mut write_place = 0usize;
-        for read in 0..sorted_places.len() {
-            let entry = sorted_places[read];
-            if write_place > 0 && sorted_places[write_place - 1].0 == entry.0 {
-                let previous = sorted_places[write_place - 1].1;
-                if previous != entry.1 {
-                    return Err(PropositionError::ConflictingStructuralPlaceKind {
-                        id: entry.0,
-                        first: previous,
-                        second: entry.1,
-                    });
+        if !sorted_places.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            sorted_places.sort_by_key(|&(id, _)| id);
+            let mut write_place = 0usize;
+            for read in 0..sorted_places.len() {
+                let entry = sorted_places[read];
+                if write_place > 0 && sorted_places[write_place - 1].0 == entry.0 {
+                    let previous = sorted_places[write_place - 1].1;
+                    if previous != entry.1 {
+                        return Err(PropositionError::ConflictingStructuralPlaceKind {
+                            id: entry.0,
+                            first: previous,
+                            second: entry.1,
+                        });
+                    }
+                } else {
+                    sorted_places[write_place] = entry;
+                    write_place += 1;
                 }
-            } else {
-                sorted_places[write_place] = entry;
-                write_place += 1;
             }
+            sorted_places.truncate(write_place);
         }
-        sorted_places.truncate(write_place);
 
         Ok(Self {
             value_types: sorted_values,
