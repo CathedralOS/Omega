@@ -413,6 +413,7 @@ public machine test_replacements_beyond_sixteen()
 {
     mutable rows: [|fptr|::PayloadReplacementEntry; 18];
     fill(@mutable rows[..], 0u64);
+    assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..17u64]), 17u64, 17u64, false));
     let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(8u64);
     let frozen: |fptr|::PayloadTargetKey = |fptr|::frozen_storage_key(8u64, 1u64);
     let matching: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::OmitRedundant { installed: known(8u64) };
@@ -449,4 +450,86 @@ public machine test_replacements_beyond_sixteen()
             }
         }
     }
+}
+
+machine replacement(
+    target: |fptr|::PayloadTargetKey,
+    value: |fptr|::ReplacementValue
+) -> |fptr|::PayloadReplacementEntry {
+    |fptr|::PayloadReplacementEntry { target: target, value: value }
+}
+
+machine prepared(
+    result: |fptr|::ContentsInstallation,
+    expected_storage: u64,
+    expected_total: u64,
+    expected_invalidation: bool
+) -> bool {
+    match result {
+        |fptr|::ContentsInstallation::Ready { storage_end as storage, incoming_end as total, contents_invalidated as invalidated } ->
+            (storage == expected_storage && total == expected_total && invalidated == expected_invalidation),
+        _ -> false
+    }
+}
+
+machine invalid_target(
+    result: |fptr|::ContentsInstallation
+) -> bool {
+    match result {
+        |fptr|::ContentsInstallation::InvalidTarget -> true,
+        _ -> false
+    }
+}
+
+public machine test_installation_ranges_and_invalid_handles()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    mutable rows: [|fptr|::PayloadReplacementEntry; 1];
+    assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..0u64]), 0u64, 0u64, false));
+    assert_true(invalid_target(|fptr|::prepare_contents_installation(@mutable rows[..])));
+    rows[0u64] = replacement(|fptr|::incoming_key(0u64), known(0u64));
+    assert_true(invalid_target(|fptr|::prepare_contents_installation(@mutable rows[..])));
+    rows[0u64] = replacement(|fptr|::incoming_key(1u64), known(0u64));
+    assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..]), 0u64, 1u64, false));
+    rows[0u64].target.completed_cut = 2u64;
+    assert_true(invalid_target(|fptr|::prepare_contents_installation(@mutable rows[..])));
+    rows[0u64] = replacement(|fptr|::frozen_storage_key(1u64, 2u64), known(1u64));
+    assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..]), 0u64, 0u64, true));
+    rows[0u64] = replacement(|fptr|::live_storage_key(1u64), known(1u64));
+    assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..]), 1u64, 1u64, false));
+    rows[0u64].target.kind = 2u64;
+    assert_true(invalid_target(|fptr|::prepare_contents_installation(@mutable rows[..])));
+}
+
+public machine test_installation_keeps_last_live_and_incoming_writes()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(1u64);
+    let other: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(2u64);
+    let incoming: |fptr|::PayloadTargetKey = |fptr|::incoming_key(1u64);
+    let frozen: |fptr|::PayloadTargetKey = |fptr|::frozen_storage_key(1u64, 2u64);
+    mutable rows: [|fptr|::PayloadReplacementEntry; 6] = [
+        replacement(incoming, known(1u64)),
+        replacement(other, known(2u64)),
+        replacement(live, known(4u64)),
+        replacement(incoming, known(0u64)),
+        replacement(live, |fptr|::ReplacementValue::Unknown),
+        replacement(frozen, known(8u64))
+    ];
+    assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..]), 2u64, 3u64, true));
+    assert_true(
+        match |fptr|::replacement_map_get(@rows[..2u64], live) {
+            |fptr|::ReplacementLookup::Found { value as value } ->
+                match value {
+                    |fptr|::ReplacementValue::Unknown -> true,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    assert_true(has_origins(|fptr|::replacement_map_get(@rows[..2u64], other), 2u64));
+    assert_true(has_origins(|fptr|::replacement_map_get(@rows[2u64..3u64], incoming), 0u64));
+    assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..3u64]), 2u64, 3u64, false));
 }

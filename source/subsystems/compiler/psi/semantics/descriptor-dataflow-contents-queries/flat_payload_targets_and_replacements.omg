@@ -367,3 +367,65 @@ public machine replacement_map_edit(
         }
     }
 }
+
+// Ready publishes live storage in [0, storage_end) and incoming queries
+// in [storage_end, incoming_end). Frozen writes invalidate contents without
+// replacing the current slot. A failed preparation publishes neither range.
+public data ContentsInstallation [copy] {
+    case InvalidTarget;
+    case Ready(storage_end: u64, incoming_end: u64, contents_invalidated: bool);
+}
+
+// Consume the occupied rows. Sorted maps without frozen entries need no
+// moves. Raw batches use the same last-write rule as the Rust installer.
+public machine prepare_contents_installation(
+    entries: @mutable [PayloadReplacementEntry]
+) -> ContentsInstallation {
+    compact(entries, 0u64, 0u64, false)
+
+    machine compact(
+        entries: @mutable [PayloadReplacementEntry],
+        index: u64,
+        count: u64,
+        invalidated: bool
+    ) -> ContentsInstallation
+        requires count <= index && index <= entries.length
+        terminates by entries.length - index
+    {
+        transition index < entries.length {
+            false -> {
+                // Zero is not a query handle. Its insertion point separates
+                // all live slots from the incoming queries.
+                let boundary: u64 = replacement_position(@entries[..count], incoming_key(0u64));
+                ContentsInstallation::Ready {
+                    storage_end: boundary,
+                    incoming_end: count,
+                    contents_invalidated: invalidated
+                }
+            },
+            true -> {
+                let entry: PayloadReplacementEntry = entries[index];
+                let target: PayloadTargetKey = entry.target;
+                transition {
+                    target.location_id == 0u64 || target.kind > 1u64 || (target.kind == 1u64 && target.completed_cut != 0u64) ->
+                        ContentsInstallation::InvalidTarget,
+                    target.completed_cut != 0u64 -> compact(entries, index + 1u64, count, true),
+                    count == index && (index == 0u64 || target_key_lt(entries[index - 1u64].target, target)) ->
+                        compact(entries, index + 1u64, index + 1u64, invalidated),
+                    _ -> {
+                        let edit: ReplacementEdit = ReplacementEdit::Overwrite { value: entry.value };
+                        match replacement_map_edit(entries, count, target, edit) {
+                            ReplacementWrite::Written { count as next } -> {
+                                transition next <= index + 1u64 {
+                                    true -> compact(entries, index + 1u64, next, invalidated),
+                                    false -> ContentsInstallation::InvalidTarget
+                                }
+                            },
+                            _ -> ContentsInstallation::InvalidTarget
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

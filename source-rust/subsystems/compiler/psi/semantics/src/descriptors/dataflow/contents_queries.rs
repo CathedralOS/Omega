@@ -2028,44 +2028,38 @@ impl DescriptorDataflow<'_> {
         if replacements.is_empty() {
             return;
         }
-        let mut storage_updates = Vec::new();
-        for (target, value) in replacements {
-            match target {
+        let single = replacements.len() == 1;
+        let mut live = replacements
+            .into_iter()
+            .filter_map(|(target, value)| match target {
                 DescriptorPayloadTarget::Storage {
                     location,
                     completed: None,
-                } => {
-                    storage_updates.push((location, value));
-                }
+                } => Some((location, value)),
                 DescriptorPayloadTarget::Storage {
                     completed: Some(_), ..
                 } => {
                     state.contents_invalidated = true;
+                    None
                 }
                 DescriptorPayloadTarget::Incoming(query) => {
                     state.contents_mut().insert(query, value);
+                    None
                 }
+            });
+        if single {
+            if let Some((location, value)) = live.next() {
+                state.slots_mut().replace_subtree(location, value);
             }
+            return;
         }
-        if !storage_updates.is_empty() {
-            if storage_updates.len() > 1 && !storage_updates.windows(2).all(|w| w[0].0 < w[1].0) {
-                if !storage_updates.is_sorted_by(|(a, _), (b, _)| a <= b) {
-                    storage_updates.sort_by(|(a, _), (b, _)| a.cmp(b));
-                }
-                let mut write_cursor = 1usize;
-                for read_cursor in 1..storage_updates.len() {
-                    if storage_updates[write_cursor - 1].0 == storage_updates[read_cursor].0 {
-                        storage_updates.swap(write_cursor - 1, read_cursor);
-                    } else {
-                        if write_cursor != read_cursor {
-                            storage_updates.swap(write_cursor, read_cursor);
-                        }
-                        write_cursor += 1;
-                    }
-                }
-                storage_updates.truncate(write_cursor);
-            }
-            state.slots_mut().replace_subtrees_sorted(storage_updates);
+
+        // Consume the owned rows so the live projection can reuse their buffer.
+        // Sorted maps stay ordered. Raw batches keep their last write per key.
+        let mut updates = live.collect::<Vec<_>>();
+        if !updates.is_empty() {
+            super::location_map::sort_and_dedup_last_wins(&mut updates);
+            state.slots_mut().replace_subtrees_sorted(updates);
         }
     }
 
@@ -2152,6 +2146,93 @@ impl DescriptorDataflow<'_> {
 mod tests {
     use super::*;
     use semantic_vocabulary::{BlockId, PlaceId};
+
+    #[test]
+    fn installation_routes_only_live_storage_to_slots() {
+        let root = DescriptorLocation::whole(PlaceId::new(1).unwrap());
+        let child = DescriptorLocation {
+            root: root.root,
+            path: vec![DescriptorPathSegment::FixedIndex(2)],
+        };
+        let query = DescriptorContentsQuery::from_location(&root);
+        let frozen = DescriptorPayloadTarget::Storage {
+            location: root.clone(),
+            completed: Some((MachineId::new(1).unwrap(), (BlockId::new(1).unwrap(), 0))),
+        };
+        let old = Some(OriginSet::singleton(Origin::Storage(child.clone())));
+        let empty = Some(OriginSet::new());
+        let mut before = State::default();
+        before.slots_mut().insert(root.clone(), old.clone());
+        before.slots_mut().insert(child.clone(), old.clone());
+        before.contents_mut().insert(query.clone(), old.clone());
+
+        let mut after = before.clone();
+        DescriptorDataflow::install_contents(&mut after, Vec::new());
+        assert!(after == before);
+        DescriptorDataflow::install_contents(&mut after, vec![(frozen.clone(), None)]);
+        assert!(after.contents_invalidated);
+        assert!(std::sync::Arc::ptr_eq(&before.slots, &after.slots));
+        assert!(std::sync::Arc::ptr_eq(&before.contents, &after.contents));
+
+        let incoming = DescriptorPayloadTarget::Incoming(query.clone());
+        DescriptorDataflow::install_contents(&mut after, vec![(incoming.clone(), None)]);
+        assert_eq!(after.contents.get(&query), Some(&None));
+        assert!(std::sync::Arc::ptr_eq(&before.slots, &after.slots));
+        let live = DescriptorPayloadTarget::current(root.clone());
+        DescriptorDataflow::install_contents(&mut after, vec![(live.clone(), empty.clone())]);
+        assert_eq!(after.slots.get(&root), Some(&empty));
+        assert!(after.slots.get(&child).is_none());
+        assert!(after.contents_invalidated);
+
+        let mut mixed = before.clone();
+        DescriptorDataflow::install_contents(
+            &mut mixed,
+            vec![
+                (live, None),
+                (frozen, old.clone()),
+                (
+                    DescriptorPayloadTarget::current(child.clone()),
+                    empty.clone(),
+                ),
+                (incoming, empty.clone()),
+            ],
+        );
+        assert!(mixed.contents_invalidated);
+        assert_eq!(mixed.slots.get(&root), Some(&None));
+        assert_eq!(mixed.slots.get(&child), Some(&empty));
+        assert_eq!(mixed.contents.get(&query), Some(&empty));
+        assert_eq!(before.slots.get(&child), Some(&old));
+        assert_eq!(before.contents.get(&query), Some(&old));
+        assert!(!before.contents_invalidated);
+    }
+
+    #[test]
+    fn installation_orders_raw_storage_and_keeps_the_last_write() {
+        let root = DescriptorLocation::whole(PlaceId::new(1).unwrap());
+        let child = |index| DescriptorLocation {
+            root: root.root,
+            path: vec![DescriptorPathSegment::FixedIndex(index)],
+        };
+        let mut replacements = PayloadReplacementMap::with_capacity(19);
+        for index in (0..17).rev() {
+            replacements.push((DescriptorPayloadTarget::current(child(index)), None));
+        }
+        let empty = Some(OriginSet::new());
+        replacements.push((
+            DescriptorPayloadTarget::current(root.clone()),
+            empty.clone(),
+        ));
+        replacements.push((DescriptorPayloadTarget::current(child(5)), empty.clone()));
+        let mut state = State::default();
+        DescriptorDataflow::install_contents(&mut state, replacements);
+        assert_eq!(state.slots.get(&root), Some(&empty));
+        for index in 0..17 {
+            let expected = if index == 5 { &empty } else { &None };
+            assert_eq!(state.slots.get(&child(index)), Some(expected));
+        }
+        assert!(state.contents.is_empty());
+        assert!(!state.contents_invalidated);
+    }
 
     #[test]
     fn replacements_unite_known_origins_and_keep_unknown_until_overwritten() {
