@@ -33,6 +33,80 @@ impl BoundaryNativeParameterShape {
     }
 }
 
+struct FreshParameterIdIndex {
+    buckets: Vec<u32>,
+}
+
+impl FreshParameterIdIndex {
+    const EMPTY: u32 = u32::MAX;
+    const LINEAR_THRESHOLD: usize = 8;
+
+    fn new() -> Self {
+        Self {
+            buckets: Vec::new(),
+        }
+    }
+
+    fn hash_id(id: NativeParameterId) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in id.get().to_le_bytes() {
+            h ^= u64::from(byte);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    fn rebuild(&mut self, parameters: &[BoundaryNativeParameterGeometry], capacity: usize) {
+        let table_len = capacity.next_power_of_two().max(32);
+        self.buckets.clear();
+        self.buckets.resize(table_len, Self::EMPTY);
+        let mask = table_len - 1;
+        for (index, parameter) in parameters.iter().enumerate() {
+            let mut slot = (Self::hash_id(parameter.identity) as usize) & mask;
+            while self.buckets[slot] != Self::EMPTY {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = index as u32;
+        }
+    }
+
+    fn check_and_record(
+        &mut self,
+        parameters: &[BoundaryNativeParameterGeometry],
+        identity: NativeParameterId,
+        ordinal: u32,
+    ) -> Result<(), String> {
+        if self.buckets.is_empty() {
+            if parameters.len() <= Self::LINEAR_THRESHOLD {
+                return validate_fresh_native_parameter_identity(
+                    parameters.iter().map(|prior| prior.identity),
+                    identity,
+                    ordinal,
+                );
+            }
+            self.rebuild(parameters, parameters.len() * 2);
+        }
+        if (parameters.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.rebuild(parameters, self.buckets.len() * 2);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (Self::hash_id(identity) as usize) & mask;
+        loop {
+            let existing = self.buckets[slot];
+            if existing == Self::EMPTY {
+                self.buckets[slot] = parameters.len() as u32;
+                return Ok(());
+            }
+            if parameters[existing as usize].identity == identity {
+                return Err(format!(
+                    "boundary runtime parameter {ordinal} collides with an earlier exact parameter on one compact native-parameter report identity"
+                ));
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 impl NativeParameterTelescope {
     pub fn close(
         semantic: impl IntoIterator<Item = BoundaryNativeParameterGeometry>,
@@ -47,6 +121,7 @@ impl NativeParameterTelescope {
                 .0
                 .saturating_add(callbacks.size_hint().0),
         );
+        let mut fresh_ids = FreshParameterIdIndex::new();
         for parameter in semantic {
             if !matches!(
                 parameter.origin,
@@ -56,19 +131,15 @@ impl NativeParameterTelescope {
                     "native telescope semantic input contains a native-only parameter".into(),
                 );
             }
-            validate_fresh_native_parameter_identity(
-                parameters.iter().map(|prior| prior.identity),
+            fresh_ids.check_and_record(
+                &parameters,
                 parameter.identity,
                 parameter.native_ordinal,
             )?;
             parameters.push(parameter);
         }
         for callback in callbacks {
-            validate_fresh_native_parameter_identity(
-                parameters.iter().map(|prior| prior.identity),
-                callback.identity,
-                callback.native_ordinal,
-            )?;
+            fresh_ids.check_and_record(&parameters, callback.identity, callback.native_ordinal)?;
             parameters.push(BoundaryNativeParameterGeometry {
                 identity: callback.identity,
                 native_ordinal: callback.native_ordinal,
@@ -79,7 +150,11 @@ impl NativeParameterTelescope {
                 },
             });
         }
-        parameters.sort_unstable_by_key(|parameter| parameter.native_ordinal);
+        if parameters.len() > 1
+            && !parameters.is_sorted_by_key(|parameter| parameter.native_ordinal)
+        {
+            parameters.sort_unstable_by_key(|parameter| parameter.native_ordinal);
+        }
         for (expected, parameter) in parameters.iter().enumerate() {
             if usize::try_from(parameter.native_ordinal).ok() != Some(expected) {
                 return Err(format!(
@@ -138,6 +213,18 @@ impl crate::BoundaryCallingApplication {
         let mut result = vec![None; count];
         let mut native_seen = super::CompactSeenSet::new(count);
         let mut scalar_seen = super::CompactSeenSet::new(formals.len());
+        let sorted_formals: Option<Vec<(usize, usize)>> = (rows.len() > 1 && formals.len() > 8)
+            .then(|| {
+                let mut pairs: Vec<_> = formals
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &(position, _))| (position, index))
+                    .collect();
+                if !pairs.is_sorted() {
+                    pairs.sort_unstable();
+                }
+                pairs
+            });
         for row in rows {
             let ordinal = usize::try_from(row.native_ordinal)
                 .map_err(|_| "foreign frame native ordinal overflows")?;
@@ -156,15 +243,25 @@ impl crate::BoundaryCallingApplication {
             if formal >= formal_count {
                 return Err("foreign frame semantic ordinal is outside its declaration".into());
             }
-            if let Some((index, (_, scalar))) = formals
-                .iter()
-                .enumerate()
-                .find(|(_, (position, _))| *position == formal)
-            {
+            let matched = match &sorted_formals {
+                Some(indexed) => {
+                    let pos = indexed.partition_point(|&(position, _)| position < formal);
+                    indexed
+                        .get(pos)
+                        .filter(|&&(position, _)| position == formal)
+                        .map(|&(_, index)| (index, formals[index].1))
+                }
+                None => formals
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (position, _))| *position == formal)
+                    .map(|(index, &(_, scalar))| (index, scalar)),
+            };
+            if let Some((index, scalar)) = matched {
                 if scalar_seen.mark(index).unwrap_or(true) {
                     return Err("foreign frame scalar formal has repeated native transport".into());
                 }
-                result[ordinal] = Some(*scalar);
+                result[ordinal] = Some(scalar);
             }
         }
         if scalar_seen.has_unseen() {
@@ -261,5 +358,30 @@ mod tests {
             .err()
             .unwrap();
         assert!(pointer.contains("8/8 target function-pointer shape"));
+    }
+
+    #[test]
+    fn large_telescope_hash_index_accepts_unique_and_rejects_duplicate_identities() {
+        let semantics: Vec<_> = (0..24u32)
+            .map(|i| semantic(u64::from(i) + 1, i * 2, i))
+            .collect();
+        let callbacks: Vec<_> = (0..24u32)
+            .map(|i| callback(u64::from(i) + 100, i * 2 + 1))
+            .collect();
+        let closed =
+            NativeParameterTelescope::close(semantics.clone(), callbacks.clone(), target())
+                .expect("48 unique parameters must close cleanly");
+        assert_eq!(closed.parameters.len(), 48);
+        assert_eq!(closed.direct_demands().count(), 24);
+
+        let mut dup_callbacks = callbacks;
+        dup_callbacks[20].identity = NativeParameterId::new(15).unwrap();
+        let err = NativeParameterTelescope::close(semantics, dup_callbacks, target())
+            .err()
+            .expect("duplicate identity above threshold must be rejected");
+        assert!(
+            err.contains("compact native-parameter report identity"),
+            "unexpected error: {err}"
+        );
     }
 }

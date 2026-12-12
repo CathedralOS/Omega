@@ -127,13 +127,33 @@ impl<'geometry> NativeCallProjection<'geometry> {
         if dispatch_only_formal.is_some_and(|formal| formal as usize >= semantic_parameter_count) {
             return Err("dispatch formal is outside the public semantic telescope".into());
         }
+        let sorted_identities: Option<Vec<(crate::NativeParameterId, usize)>> =
+            (parameters.len() > 8).then(|| {
+                let mut rows: Vec<_> = parameters
+                    .iter()
+                    .enumerate()
+                    .map(|(index, parameter)| (parameter.identity, index))
+                    .collect();
+                if !rows.is_sorted() {
+                    rows.sort_unstable();
+                }
+                rows
+            });
         let mut semantic_seen = CompactSeenSet::new(semantic_parameter_count);
         let mut dispatch_only_native_ordinal = None;
         for (ordinal, parameter) in parameters.iter().enumerate() {
-            if usize::try_from(parameter.native_ordinal).ok() != Some(ordinal)
-                || parameters[..ordinal]
+            let duplicate_identity = match &sorted_identities {
+                Some(indexed) => {
+                    let pos = indexed.partition_point(|&(id, _)| id < parameter.identity);
+                    indexed.get(pos).is_some_and(|&(id, first_index)| {
+                        id == parameter.identity && first_index < ordinal
+                    })
+                }
+                None => parameters[..ordinal]
                     .iter()
-                    .any(|prior| prior.identity == parameter.identity)
+                    .any(|prior| prior.identity == parameter.identity),
+            };
+            if usize::try_from(parameter.native_ordinal).ok() != Some(ordinal) || duplicate_identity
             {
                 return Err(
                     "native call projection repeats an identity or changes row order".into(),
@@ -370,10 +390,48 @@ mod projection_tests {
 
         // Negative 5: duplicate row rejects.
         assert!(
-            build(vec![valid_row.clone(), valid_row])
+            build(vec![valid_row.clone(), valid_row.clone()])
                 .validate()
                 .is_err()
         );
+
+        // Positive & Negative 6: > 8 opaque rows exercise the sorted duplicate index.
+        let mut distinct_rows: Vec<_> = (0..12u64)
+            .map(|i| {
+                let mut row = valid_row.clone();
+                row.application_report_fingerprint = 100 + i;
+                row
+            })
+            .collect();
+        build(distinct_rows.clone()).validate().unwrap();
+        distinct_rows[10] = distinct_rows[3].clone();
+        let err = build(distinct_rows)
+            .validate()
+            .expect_err("duplicate opaque row above threshold must reject");
+        assert!(err.contains("repeats an opaque representation row"));
+    }
+
+    #[test]
+    fn large_native_call_projection_indexed_identity_check_detects_duplicates() {
+        let mut large: Vec<_> = (0..16u32)
+            .map(|ordinal| BoundaryNativeParameterGeometry {
+                identity: NativeParameterId::new(u64::from(ordinal) + 1).unwrap(),
+                native_ordinal: ordinal,
+                origin: BoundaryNativeParameterOrigin::SemanticFormal {
+                    formal_ordinal: ordinal,
+                },
+                shape: BoundaryNativeParameterShape::Semantic(0),
+            })
+            .collect();
+        let projection = NativeCallProjection::new(&large, 16, Some(5)).unwrap();
+        assert_eq!(projection.parameter_ordinal(5).unwrap(), None);
+        assert_eq!(projection.parameter_ordinal(15).unwrap(), Some(14));
+
+        large[12].identity = large[4].identity;
+        let err = NativeCallProjection::new(&large, 16, Some(5))
+            .err()
+            .expect("duplicate identity above threshold must reject");
+        assert!(err.contains("repeats an identity"));
     }
 }
 
@@ -542,15 +600,38 @@ impl BoundaryCallingApplication {
             .callback_bindings
             .span(self.signature.callback_binding_rows)
             .ok_or("callback application has stale binder correspondence")?;
+        let sorted_binders: Option<Vec<(crate::StaticMachineBinderId, usize)>> =
+            (bindings.len() > 8).then(|| {
+                let mut rows: Vec<_> = bindings
+                    .iter()
+                    .enumerate()
+                    .map(|(index, binding)| (binding.binder, index))
+                    .collect();
+                if !rows.is_sorted() {
+                    rows.sort_unstable();
+                }
+                rows
+            });
         strong.len(bindings.len());
         for (position, binding) in bindings.iter().enumerate() {
+            let non_increasing_ordinal = position > 0
+                && bindings[position - 1].static_machine_ordinal >= binding.static_machine_ordinal;
+            let duplicate_binder = match &sorted_binders {
+                Some(indexed) => {
+                    let pos = indexed.partition_point(|&(id, _)| id < binding.binder);
+                    indexed.get(pos).is_some_and(|&(id, first_index)| {
+                        id == binding.binder && first_index < position
+                    })
+                }
+                None => bindings[..position]
+                    .iter()
+                    .any(|prior| prior.binder == binding.binder),
+            };
             if binding.requirement_identity.is_empty()
                 || crate::callback_requirement_id(&binding.requirement_identity)
                     != binding.requirement
-                || bindings[..position].iter().any(|prior| {
-                    prior.binder == binding.binder
-                        || prior.static_machine_ordinal >= binding.static_machine_ordinal
-                })
+                || non_increasing_ordinal
+                || duplicate_binder
             {
                 return Err("callback application has invalid exact binder correspondence".into());
             }
@@ -560,8 +641,26 @@ impl BoundaryCallingApplication {
             strong.string(&binding.requirement_identity);
             strong.byte(u8::from(binding.invokes_synchronously));
         }
-        if bindings.len() != self.callback_context.binders.len()
-            || bindings.iter().any(|binding| {
+        let context_binders_mismatch = if bindings.len() != self.callback_context.binders.len() {
+            true
+        } else if bindings.len() > 8 {
+            let mut context_keys: Vec<_> = self
+                .callback_context
+                .binders
+                .iter()
+                .map(|row| (row.binder, row.requirement))
+                .collect();
+            if !context_keys.is_sorted() {
+                context_keys.sort_unstable();
+            }
+            bindings.iter().any(|binding| {
+                let key = (binding.binder, binding.requirement);
+                let pos = context_keys.partition_point(|candidate| *candidate < key);
+                !(context_keys.get(pos) == Some(&key)
+                    && context_keys.get(pos + 1).is_none_or(|next| *next != key))
+            })
+        } else {
+            bindings.iter().any(|binding| {
                 self.callback_context
                     .binders
                     .iter()
@@ -571,7 +670,8 @@ impl BoundaryCallingApplication {
                     .count()
                     != 1
             })
-        {
+        };
+        if context_binders_mismatch {
             return Err("callback application changed its complete binder correspondence".into());
         }
         strong.raw(&self.plan.contract_commitment_digest());
@@ -764,6 +864,34 @@ impl BoundaryCallingApplicationCandidate {
         if validated.plan() != &plan {
             return Err("recovered boundary calling plan is not canonical".to_owned());
         }
+        let opaque_key = |row: &BoundaryOpaqueApplication| {
+            (
+                row.shape_root,
+                row.application_report_fingerprint,
+                row.selected_application_commitment,
+                row.conformance_application_commitment,
+                row.representation_schema_version,
+                row.checked_semantic_copy,
+            )
+        };
+        let opaque_has_later_duplicate: Option<Vec<bool>> =
+            (opaque_applications.len() > 8).then(|| {
+                let mut rows: Vec<_> = opaque_applications
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| (opaque_key(row), index))
+                    .collect();
+                if !rows.is_sorted() {
+                    rows.sort_unstable();
+                }
+                let mut flags = vec![false; opaque_applications.len()];
+                for pair in rows.windows(2) {
+                    if pair[0].0 == pair[1].0 {
+                        flags[pair[0].1] = true;
+                    }
+                }
+                flags
+            });
         for (index, representation) in opaque_applications.iter().enumerate() {
             if usize::from(representation.shape_root) >= signature.shapes.len() {
                 return Err(
@@ -780,7 +908,11 @@ impl BoundaryCallingApplicationCandidate {
                         .to_owned(),
                 );
             }
-            if opaque_applications[index + 1..].contains(representation) {
+            let has_duplicate = match &opaque_has_later_duplicate {
+                Some(flags) => flags[index],
+                None => opaque_applications[index + 1..].contains(representation),
+            };
+            if has_duplicate {
                 return Err(
                     "recovered calling application repeats an opaque representation row".to_owned(),
                 );
