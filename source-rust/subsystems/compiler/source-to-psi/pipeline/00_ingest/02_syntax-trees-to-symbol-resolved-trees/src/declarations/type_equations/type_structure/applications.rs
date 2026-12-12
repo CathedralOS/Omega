@@ -44,11 +44,17 @@ pub(super) enum Constructor {
     Integer(IntegerSign),
 }
 
+#[derive(Clone, Copy)]
+enum ApplicationParameter {
+    Type,
+    Const(TypeReferenceHandle),
+}
+
 pub(super) struct Application {
-    name: Identifier,
+    name: Option<Identifier>,
     pub(super) constructor: Constructor,
     arguments: Vec<TypeReferenceHandle>,
-    parameters: Vec<TypeParameter>,
+    parameters: Vec<ApplicationParameter>,
     /*
         `Some` when the head is a declared domain: construction emits the
         constrained runtime spelling rather than a nominal generic node.
@@ -66,8 +72,9 @@ struct DomainApplication {
     /*
         The declaration's qualified name; it materializes the constraint name
         verbatim so module-law selection decides reachability downstream.
+        Populated only when constructing a rewritten application.
     */
-    declared_name: Identifier,
+    declared_name: Option<Identifier>,
     /*
         The matched carrier: the declared target for a `Carrier::Name<..>`
         head, the authored base for a `base in Name<..>` constraint.
@@ -82,6 +89,16 @@ impl Solver<'_, '_> {
         pattern: bool,
         span: SourceSpan,
     ) -> Result<Application, Diagnostic> {
+        self.application_with_names(reference, pattern, false, span)
+    }
+
+    fn application_with_names(
+        &mut self,
+        reference: TypeReferenceHandle,
+        pattern: bool,
+        need_names: bool,
+        span: SourceSpan,
+    ) -> Result<Application, Diagnostic> {
         let origin = self
             .syntax
             .type_references
@@ -89,24 +106,26 @@ impl Solver<'_, '_> {
         let reference = if origin.is_valid() { origin } else { reference };
         enum AppShape {
             Generic {
-                name: Identifier,
+                name: Option<Identifier>,
                 constructor: Constructor,
-                parameters: Vec<TypeParameter>,
+                parameters: Vec<ApplicationParameter>,
                 arguments: arena::HandleSpan<TypeReferenceHandle>,
                 domain: Option<DomainApplication>,
             },
             GenericInteger {
-                name: Identifier,
                 sign: IntegerSign,
                 arguments: arena::HandleSpan<TypeReferenceHandle>,
             },
             ConstrainedDomain {
                 base_type: TypeReferenceHandle,
-                name: Identifier,
+                declaration: ItemHandle,
+                target_type: TypeReferenceHandle,
+                generic_carrier: bool,
+                declared_name: Option<Identifier>,
+                parameters: Vec<ApplicationParameter>,
                 arguments: arena::HandleSpan<TypeReferenceHandle>,
             },
             NamedInteger {
-                name: Identifier,
                 sign: IntegerSign,
                 width: u64,
             },
@@ -148,12 +167,17 @@ impl Solver<'_, '_> {
                                 span,
                             ));
                         }
+                        let raw_parameters =
+                            syntax_items(self.syntax).type_parameters(definition.type_parameters);
+                        let parameters = self.compact_application_parameters(
+                            raw_parameters,
+                            arguments.count() as usize,
+                            span,
+                        )?;
                         AppShape::Generic {
-                            name: base_name.clone(),
+                            name: need_names.then(|| base_name.clone()),
                             constructor: Constructor::Declared(declaration),
-                            parameters: syntax_items(self.syntax)
-                                .type_parameters(definition.type_parameters)
-                                .to_vec(),
+                            parameters,
                             arguments,
                             domain: None,
                         }
@@ -165,11 +189,13 @@ impl Solver<'_, '_> {
                                 span,
                             ));
                         }
-                        AppShape::GenericInteger {
-                            name: base_name.clone(),
-                            sign,
-                            arguments,
+                        if arguments.count() != 1 {
+                            return Err(self.type_structure_error(
+                                "requires a complete constructor argument tuple",
+                                span,
+                            ));
                         }
+                        AppShape::GenericInteger { sign, arguments }
                     }
                     _ => {
                         let Some(domain) = self.domain_head(base_name) else {
@@ -184,13 +210,18 @@ impl Solver<'_, '_> {
                                 span,
                             ));
                         }
+                        let parameters = self.compact_application_parameters(
+                            &domain.index_parameters,
+                            arguments.count() as usize,
+                            span,
+                        )?;
                         AppShape::Generic {
-                            name: base_name.clone(),
+                            name: None,
                             constructor: Constructor::Declared(domain.declaration),
-                            parameters: domain.index_parameters,
+                            parameters,
                             arguments,
                             domain: Some(DomainApplication {
-                                declared_name: domain.declared_name,
+                                declared_name: need_names.then_some(domain.declared_name),
                                 carrier: domain.carrier,
                             }),
                         }
@@ -207,9 +238,36 @@ impl Solver<'_, '_> {
                         self.type_structure_error("requires an exact declared application", span)
                     );
                 };
+                let decline = || {
+                    self.type_structure_error(
+                        "requires a selected domain application declaration",
+                        constraint.name.source_span(),
+                    )
+                };
+                let declaration =
+                    selected_domain_family(self.syntax, self.selection, &constraint.name, None)
+                        .ok_or_else(decline)?;
+                let definition = self
+                    .syntax
+                    .root_item(declaration)
+                    .as_domain()
+                    .ok_or_else(decline)?;
+                let declared_name = need_names.then(|| definition.name.clone());
+                let target_type = definition.target_type;
+                let (index_parameters, generic_carrier) =
+                    domain_index_telescope(self.syntax, definition);
+                let parameters = self.compact_application_parameters(
+                    &index_parameters,
+                    constraint.arguments.count() as usize,
+                    span,
+                )?;
                 AppShape::ConstrainedDomain {
                     base_type: *base_type,
-                    name: constraint.name.clone(),
+                    declaration,
+                    target_type,
+                    generic_carrier,
+                    declared_name,
+                    parameters,
                     arguments: constraint.arguments,
                 }
             }
@@ -222,7 +280,6 @@ impl Solver<'_, '_> {
                     );
                 };
                 AppShape::NamedInteger {
-                    name: name.clone(),
                     sign: carrier.sign(),
                     width: carrier.width(),
                 }
@@ -246,61 +303,81 @@ impl Solver<'_, '_> {
                     .type_references
                     .type_reference_handles(arguments)
                     .to_vec();
-                self.complete_application(name, constructor, parameters, arguments, domain, span)
+                Application {
+                    name,
+                    constructor,
+                    arguments,
+                    parameters,
+                    domain,
+                }
             }
-            AppShape::GenericInteger {
-                name,
-                sign,
-                arguments,
-            } => {
+            AppShape::GenericInteger { sign, arguments } => {
                 let arguments = self
                     .syntax
                     .type_references
                     .type_reference_handles(arguments)
                     .to_vec();
                 let parameters = self.width_parameters();
-                self.complete_application(
-                    name,
-                    Constructor::Integer(sign),
-                    parameters,
+                Application {
+                    name: None,
+                    constructor: Constructor::Integer(sign),
                     arguments,
-                    None,
-                    span,
-                )
+                    parameters,
+                    domain: None,
+                }
             }
             AppShape::ConstrainedDomain {
                 base_type,
-                name,
+                declaration,
+                target_type,
+                generic_carrier,
+                declared_name,
+                parameters,
                 arguments,
-            } => self.domain_constraint_application(base_type, name, arguments, span),
-            AppShape::NamedInteger { name, sign, width } => {
+            } => {
+                if !generic_carrier {
+                    self.require_equal_type_structure(target_type, base_type, span)?;
+                }
+                let arguments = self
+                    .syntax
+                    .type_references
+                    .type_reference_handles(arguments)
+                    .to_vec();
+                Application {
+                    name: None,
+                    constructor: Constructor::Declared(declaration),
+                    arguments,
+                    parameters,
+                    domain: Some(DomainApplication {
+                        declared_name,
+                        carrier: DomainCarrier::Type(base_type),
+                    }),
+                }
+            }
+            AppShape::NamedInteger { sign, width } => {
                 let width = self.syntax.type_references.insert(TypeReferenceNode::Named(
                     Identifier::generated(width.to_string()),
                 ));
                 let parameters = self.width_parameters();
-                self.complete_application(
-                    name,
-                    Constructor::Integer(sign),
+                Application {
+                    name: None,
+                    constructor: Constructor::Integer(sign),
+                    arguments: vec![width],
                     parameters,
-                    vec![width],
-                    None,
-                    span,
-                )
+                    domain: None,
+                }
             }
-        }?;
+        };
         if pattern {
             self.require_constructor_const_binder_carriers(&application, span)?;
         }
         Ok(application)
     }
 
-    fn width_parameters(&mut self) -> Vec<TypeParameter> {
-        vec![TypeParameter {
-            kind: TypeParameterKind::Const {
-                type_reference: crate::declarations::integer_widths::width_type(self.syntax),
-            },
-            ..Default::default()
-        }]
+    fn width_parameters(&mut self) -> Vec<ApplicationParameter> {
+        vec![ApplicationParameter::Const(
+            crate::declarations::integer_widths::width_type(self.syntax),
+        )]
     }
 
     fn require_constructor_const_binder_carriers(
@@ -309,7 +386,7 @@ impl Solver<'_, '_> {
         span: SourceSpan,
     ) -> Result<(), Diagnostic> {
         for (argument, parameter) in application.arguments.iter().zip(&application.parameters) {
-            let TypeParameterKind::Const { type_reference } = parameter.kind else {
+            let ApplicationParameter::Const(type_reference) = *parameter else {
                 continue;
             };
             let Some(name) = self.type_reference_name(*argument) else {
@@ -344,40 +421,35 @@ impl Solver<'_, '_> {
     /*
         The tuple discipline shared by nominal and domain applications: arity
         against the head's declared telescope, then only type and canonical const
-        indices.
+        indices, compacted to copy-only kinds before cloning argument spans.
     */
-    fn complete_application(
+    fn compact_application_parameters(
         &self,
-        name: Identifier,
-        constructor: Constructor,
-        parameters: Vec<TypeParameter>,
-        arguments: Vec<TypeReferenceHandle>,
-        domain: Option<DomainApplication>,
+        raw_parameters: &[TypeParameter],
+        argument_count: usize,
         span: SourceSpan,
-    ) -> Result<Application, Diagnostic> {
-        if parameters.len() != arguments.len() {
+    ) -> Result<Vec<ApplicationParameter>, Diagnostic> {
+        if raw_parameters.len() != argument_count {
             return Err(
                 self.type_structure_error("requires a complete constructor argument tuple", span)
             );
         }
-        if parameters.iter().any(|parameter| {
-            !matches!(
-                parameter.kind,
-                TypeParameterKind::Type | TypeParameterKind::Const { .. }
-            )
-        }) {
-            return Err(self.type_structure_error(
-                "requires type and scalar const constructor parameters",
-                span,
-            ));
+        let mut parameters = Vec::with_capacity(raw_parameters.len());
+        for parameter in raw_parameters {
+            match parameter.kind {
+                TypeParameterKind::Type => parameters.push(ApplicationParameter::Type),
+                TypeParameterKind::Const { type_reference } => {
+                    parameters.push(ApplicationParameter::Const(type_reference));
+                }
+                _ => {
+                    return Err(self.type_structure_error(
+                        "requires type and scalar const constructor parameters",
+                        span,
+                    ));
+                }
+            }
         }
-        Ok(Application {
-            name,
-            constructor,
-            arguments,
-            parameters,
-            domain,
-        })
+        Ok(parameters)
     }
 
     /*
@@ -392,56 +464,6 @@ impl Solver<'_, '_> {
         domain_application_head(self.syntax, self.selection, name)
     }
 
-    /*
-        The `base in Name<index, ..>` spelling: the constraint name reaches a
-        declaration's leaf or its full qualified name, and the declared carrier
-        must be the base's closed identity. Competing carriers or an ambiguous
-        leaf decline rather than match on spelling.
-    */
-    fn domain_constraint_application(
-        &mut self,
-        base_type: TypeReferenceHandle,
-        constraint_name: Identifier,
-        constraint_arguments: arena::HandleSpan<TypeReferenceHandle>,
-        span: SourceSpan,
-    ) -> Result<Application, Diagnostic> {
-        let decline = || {
-            self.type_structure_error(
-                "requires a selected domain application declaration",
-                constraint_name.source_span(),
-            )
-        };
-        let declaration =
-            selected_domain_family(self.syntax, self.selection, &constraint_name, None)
-                .ok_or_else(decline)?;
-        let definition = self
-            .syntax
-            .root_item(declaration)
-            .as_domain()
-            .ok_or_else(decline)?;
-        let declared_name = definition.name.clone();
-        let (index_parameters, generic_carrier) = domain_index_telescope(self.syntax, definition);
-        if !generic_carrier {
-            self.require_equal_type_structure(definition.target_type, base_type, span)?;
-        }
-        let arguments = self
-            .syntax
-            .type_references
-            .type_reference_handles(constraint_arguments)
-            .to_vec();
-        self.complete_application(
-            constraint_name,
-            Constructor::Declared(declaration),
-            index_parameters,
-            arguments,
-            Some(DomainApplication {
-                declared_name,
-                carrier: DomainCarrier::Type(base_type),
-            }),
-            span,
-        )
-    }
-
     pub(super) fn match_application(
         &mut self,
         pattern: TypeReferenceHandle,
@@ -453,9 +475,9 @@ impl Solver<'_, '_> {
         if pattern.constructor != actual.constructor {
             return Err(self.type_structure_error("has conflicting nominal constructors", span));
         }
-        if let (Some(pattern_domain), Some(actual_domain)) = (&pattern.domain, &actual.domain) {
-            let pattern_carrier = pattern_domain.carrier.clone().materialize(self.syntax);
-            let actual_carrier = actual_domain.carrier.clone().materialize(self.syntax);
+        if let (Some(pattern_domain), Some(actual_domain)) = (pattern.domain, actual.domain) {
+            let pattern_carrier = pattern_domain.carrier.materialize(self.syntax);
+            let actual_carrier = actual_domain.carrier.materialize(self.syntax);
             self.match_type_structure(pattern_carrier, actual_carrier, span)?;
         }
         for ((pattern, actual), parameter) in pattern
@@ -464,12 +486,12 @@ impl Solver<'_, '_> {
             .zip(actual.arguments)
             .zip(pattern.parameters)
         {
-            match parameter.kind {
-                TypeParameterKind::Type => {
+            match parameter {
+                ApplicationParameter::Type => {
                     self.require_lifetime_free_argument(actual, span)?;
                     self.match_type_structure(pattern, actual, span)?;
                 }
-                TypeParameterKind::Const { type_reference } => {
+                ApplicationParameter::Const(type_reference) => {
                     if self.boolean_constructor_parameter(type_reference) {
                         self.match_application_boolean(pattern, actual, type_reference, span)?;
                         continue;
@@ -505,11 +527,6 @@ impl Solver<'_, '_> {
                             .type_structure_error("has conflicting constructor constants", span));
                     }
                 }
-                _ => {
-                    return Err(
-                        self.type_structure_error("has an unsupported constructor parameter", span)
-                    );
-                }
             }
         }
         Ok(())
@@ -520,22 +537,22 @@ impl Solver<'_, '_> {
         pattern: TypeReferenceHandle,
         span: SourceSpan,
     ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
-        let application = self.application(pattern, true, span)?;
+        let application = self.application_with_names(pattern, true, true, span)?;
         let mut arguments = Vec::with_capacity(application.arguments.len());
         for (argument, parameter) in application
             .arguments
             .into_iter()
             .zip(application.parameters)
         {
-            let reference = match parameter.kind {
-                TypeParameterKind::Type => {
+            let reference = match parameter {
+                ApplicationParameter::Type => {
                     let Some(reference) = self.construct_type_structure(argument, span)? else {
                         return Ok(None);
                     };
                     self.require_lifetime_free_argument(reference, span)?;
                     reference
                 }
-                TypeParameterKind::Const { type_reference } => {
+                ApplicationParameter::Const(type_reference) => {
                     if self.boolean_constructor_parameter(type_reference) {
                         let Some(value) =
                             self.application_boolean(argument, type_reference, true, span)?
@@ -568,11 +585,6 @@ impl Solver<'_, '_> {
                         Identifier::generated(value.to_string()),
                     ))
                 }
-                _ => {
-                    return Err(
-                        self.type_structure_error("has an unsupported constructor parameter", span)
-                    );
-                }
             };
             arguments.push(reference);
         }
@@ -598,11 +610,14 @@ impl Solver<'_, '_> {
             let Some(base_type) = self.construct_type_structure(carrier, span)? else {
                 return Ok(None);
             };
+            let declared_name = domain
+                .declared_name
+                .expect("construct_application requests domain declared_name");
             let constraints =
                 self.syntax
                     .type_references
                     .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
-                        name: domain.declared_name,
+                        name: declared_name,
                         arguments,
                     })]);
             return Ok(Some(self.syntax.type_references.insert(
@@ -612,9 +627,12 @@ impl Solver<'_, '_> {
                 },
             )));
         }
+        let base_name = application
+            .name
+            .expect("construct_application requests nominal base_name");
         Ok(Some(self.syntax.type_references.insert(
             TypeReferenceNode::Generic {
-                base_name: application.name,
+                base_name,
                 lifetime_arguments: Default::default(),
                 arguments,
             },
@@ -913,7 +931,7 @@ impl Solver<'_, '_> {
                     .into_iter()
                     .zip(application.parameters)
                 {
-                    if matches!(parameter.kind, TypeParameterKind::Type) {
+                    if matches!(parameter, ApplicationParameter::Type) {
                         self.require_lifetime_free_argument(argument, span)?;
                     }
                 }
@@ -1017,11 +1035,11 @@ impl Solver<'_, '_> {
             .zip(actual.arguments)
             .zip(expected.parameters)
         {
-            match parameter.kind {
-                TypeParameterKind::Type => {
+            match parameter {
+                ApplicationParameter::Type => {
                     self.require_equal_type_structure(expected, actual, span)?;
                 }
-                TypeParameterKind::Const { type_reference } => {
+                ApplicationParameter::Const(type_reference) => {
                     if self.boolean_constructor_parameter(type_reference) {
                         let expected =
                             self.application_boolean(expected, type_reference, false, span)?;
@@ -1052,7 +1070,6 @@ impl Solver<'_, '_> {
                         return Err(undecidable(self));
                     }
                 }
-                _ => return Err(undecidable(self)),
             }
         }
         Ok(())

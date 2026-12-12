@@ -1,5 +1,6 @@
 use type_structure_matching.omg as tsm;
 use solver_and_classification.omg as sc;
+use application_planning.omg as ap;
 
 public trait TypeEquationsTests {
     machine run()
@@ -1338,4 +1339,111 @@ public machine test_disjunctive_constructor_refutation_solve()
     assert_eq_u32(report.status, |sc|::SOLVE_OK);
     assert_eq_u32(bindings[1u64].type_handle, 0u32);
     assert_eq_i64(bindings[2u64].int_value, 12i64);
+}
+
+// 8. Name materialization plan skips base/domain clones on inspect/match and integer heads.
+public machine test_application_name_materialization_plan()
+    satisfies TypeEquationsTests::run
+    crashes? Trap
+{
+    let match_nominal: |ap|::NameMaterializationPlan = |ap|::classify_application_name_need(|ap|::APP_MODE_MATCH, |ap|::APP_KIND_NOMINAL_GENERIC);
+    assert_eq_bool(match_nominal.clone_base_name, false);
+    assert_eq_bool(match_nominal.clone_declared_domain_name, false);
+    assert_eq_bool(match_nominal.move_domain_carrier, false);
+
+    let construct_nominal: |ap|::NameMaterializationPlan = |ap|::classify_application_name_need(|ap|::APP_MODE_CONSTRUCT, |ap|::APP_KIND_NOMINAL_GENERIC);
+    assert_eq_bool(construct_nominal.clone_base_name, true);
+    assert_eq_bool(construct_nominal.clone_declared_domain_name, false);
+    assert_eq_bool(construct_nominal.move_domain_carrier, false);
+
+    let construct_int_family: |ap|::NameMaterializationPlan = |ap|::classify_application_name_need(|ap|::APP_MODE_CONSTRUCT, |ap|::APP_KIND_INTEGER_FAMILY);
+    assert_eq_bool(construct_int_family.clone_base_name, false);
+    assert_eq_bool(construct_int_family.clone_declared_domain_name, false);
+
+    let match_domain: |ap|::NameMaterializationPlan = |ap|::classify_application_name_need(|ap|::APP_MODE_MATCH, |ap|::APP_KIND_CONSTRAINED_DOMAIN);
+    assert_eq_bool(match_domain.clone_base_name, false);
+    assert_eq_bool(match_domain.clone_declared_domain_name, false);
+    assert_eq_bool(match_domain.move_domain_carrier, true);
+
+    let construct_domain: |ap|::NameMaterializationPlan = |ap|::classify_application_name_need(|ap|::APP_MODE_CONSTRUCT, |ap|::APP_KIND_DOMAIN_HEAD);
+    assert_eq_bool(construct_domain.clone_base_name, false);
+    assert_eq_bool(construct_domain.clone_declared_domain_name, true);
+    assert_eq_bool(construct_domain.move_domain_carrier, true);
+}
+
+// 9. Parameter compaction enforces arity/kinds upfront and carrier check validates const binders.
+public machine test_application_parameter_compaction_and_const_carriers()
+    satisfies TypeEquationsTests::run
+    crashes? Trap
+{
+    let raw_ok: [u32; 3] = [
+        |ap|::RAW_PARAM_TYPE,
+        |ap|::RAW_PARAM_CONST,
+        |ap|::RAW_PARAM_TYPE
+    ];
+    mutable compacted: [u32; 4];
+    let ok_rep: |ap|::ParameterCompactionReport = |ap|::validate_and_compact_parameter_kinds(@raw_ok[..], 3u64, @mutable compacted[..]);
+    assert_eq_u32(ok_rep.status, |ap|::COMPACT_OK);
+    assert_eq_bool(ok_rep.written == 3u64, true);
+    assert_eq_bool(ok_rep.type_param_count == 2u64, true);
+    assert_eq_bool(ok_rep.const_param_count == 1u64, true);
+    assert_eq_u32(compacted[0u64], |ap|::RAW_PARAM_TYPE);
+    assert_eq_u32(compacted[1u64], |ap|::RAW_PARAM_CONST);
+    assert_eq_u32(compacted[2u64], |ap|::RAW_PARAM_TYPE);
+
+    let arity_bad: |ap|::ParameterCompactionReport = |ap|::validate_and_compact_parameter_kinds(@raw_ok[..], 2u64, @mutable compacted[..]);
+    assert_eq_u32(arity_bad.status, |ap|::COMPACT_ARITY_MISMATCH);
+    assert_eq_bool(arity_bad.written == 0u64, true);
+
+    let raw_lifetime: [u32; 2] = [|ap|::RAW_PARAM_TYPE, |ap|::RAW_PARAM_LIFETIME];
+    let lt_bad: |ap|::ParameterCompactionReport = |ap|::validate_and_compact_parameter_kinds(@raw_lifetime[..], 2u64, @mutable compacted[..]);
+    assert_eq_u32(lt_bad.status, |ap|::COMPACT_UNSUPPORTED_PARAM);
+
+    let args_ok: [|ap|::BinderCarrierArg; 3] = [
+        |ap|::BinderCarrierArg {
+            is_binder: true,
+            binder_is_type: true,
+            binder_carrier_id: |ap|::NO_CARRIER_ID,
+            selected_carrier_id: |ap|::NO_CARRIER_ID
+        },
+        |ap|::BinderCarrierArg {
+            is_binder: true,
+            binder_is_type: false,
+            binder_carrier_id: 64u32,
+            selected_carrier_id: 64u32
+        },
+        |ap|::BinderCarrierArg {
+            is_binder: false,
+            binder_is_type: false,
+            binder_carrier_id: |ap|::NO_CARRIER_ID,
+            selected_carrier_id: |ap|::NO_CARRIER_ID
+        }
+    ];
+    assert_eq_u32(|ap|::check_constructor_const_binder_carriers(@compacted[0u64..3u64], @args_ok[..], ok_rep.const_param_count), |ap|::CARRIER_OK);
+
+    let args_mix: [|ap|::BinderCarrierArg; 3] = [
+        args_ok[0u64],
+        |ap|::BinderCarrierArg {
+            is_binder: true,
+            binder_is_type: true,
+            binder_carrier_id: 64u32,
+            selected_carrier_id: 64u32
+        },
+        args_ok[2u64]
+    ];
+    assert_eq_u32(|ap|::check_constructor_const_binder_carriers(@compacted[0u64..3u64], @args_mix[..], 1u64), |ap|::CARRIER_KIND_MIX);
+
+    let args_mismatch: [|ap|::BinderCarrierArg; 3] = [
+        args_ok[0u64],
+        |ap|::BinderCarrierArg {
+            is_binder: true,
+            binder_is_type: false,
+            binder_carrier_id: 32u32,
+            selected_carrier_id: 64u32
+        },
+        args_ok[2u64]
+    ];
+    assert_eq_u32(|ap|::check_constructor_const_binder_carriers(@compacted[0u64..3u64], @args_mismatch[..], 1u64), |ap|::CARRIER_MISMATCH);
+    // Zero-const fast path skips all slots cleanly.
+    assert_eq_u32(|ap|::check_constructor_const_binder_carriers(@compacted[0u64..3u64], @args_mismatch[..], 0u64), |ap|::CARRIER_OK);
 }
