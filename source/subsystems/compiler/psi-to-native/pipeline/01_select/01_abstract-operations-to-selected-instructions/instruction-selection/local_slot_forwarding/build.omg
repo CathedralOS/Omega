@@ -1,0 +1,8 @@
+use local_slot_forwarding_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "local_slot_forwarding" };
+    _ = builder.tests.group::<|tests|::LocalSlotForwardingTests::run>();
+}

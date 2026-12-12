@@ -1,0 +1,390 @@
+/*
+local_slot_forwarding.omg:
+1:1 Omega port of the core local-slot store-to-load forwarding and dead-store
+elimination algorithms in
+`instruction-selection/src/instruction_selection/selection/transport/local_slot_forwarding.rs`:
+- `zero_extended_width_for_constant` and `propagate_known_zero_ext_widths`
+- `invalidate_tracked_range` (in-place overlapping byte-range invalidation on a local slot)
+- `lookup_forwardable_local_value` (exact slot/offset/size match, zero-extension width
+  soundness, and return-fixed-use eligibility)
+- `is_range_covered` (fast single-write cover check + clipped interval sort & sweep
+  for dead-store elimination)
+
+Zero `terminates?`: every loop and fixpoint carries a proved `terminates by` bound.
+*/
+
+public const MAX_U32: u32 = 4294967295u32;
+
+public data TrackedLocalValue [copy] {
+    slot_id: u32;
+    byte_offset: u32;
+    byte_size: u32;
+    value_register: u32;
+    from_exact_load: bool;
+}
+
+public data CopyEdge [copy] {
+    source_register: u32;
+    destination_register: u32;
+}
+
+public data WrittenByteRange [copy] {
+    slot_id: u32;
+    start_offset: u32;
+    end_offset: u32;
+}
+
+public data ClippedInterval [copy] {
+    start_offset: u32;
+    end_offset: u32;
+}
+
+public data ForwardLookupResult [copy] {
+    found: bool;
+    value_register: u32;
+}
+
+// Mirrors `zero_extended_width_for_constant`.
+public machine zero_extended_width_for_constant(
+    is_negative: bool,
+    unsigned_magnitude: u64
+) -> u8 {
+    match is_negative {
+        true -> 8u8,
+        false ->
+            match unsigned_magnitude <= 255u64 {
+                true -> 1u8,
+                false ->
+                    match unsigned_magnitude <= 65535u64 {
+                        true -> 2u8,
+                        false ->
+                            match unsigned_magnitude <= 4294967295u64 {
+                                true -> 4u8,
+                                false -> 8u8
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors the CopyI64 width-narrowing fixpoint in `compute_known_zero_extended_bytes`.
+public machine propagate_known_zero_ext_widths(
+    edges: @[CopyEdge],
+    widths: @mutable [u8],
+    max_rounds: u64
+) -> u64 {
+    run_round(edges, widths, 0u64, max_rounds)
+
+    machine sweep_edges(
+        edges: @[CopyEdge],
+        widths: @mutable [u8],
+        edge_index: u64,
+        changed: bool
+    ) -> bool
+        requires edge_index <= edges.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> changed,
+            true -> {
+                let edge: CopyEdge = edges[edge_index];
+                let src_idx: u64 = edge.source_register as u64;
+                let dst_idx: u64 = edge.destination_register as u64;
+                transition src_idx < widths.length && dst_idx < widths.length {
+                    false -> sweep_edges(edges, widths, edge_index + 1u64, changed),
+                    true -> {
+                        let src_w: u8 = widths[src_idx];
+                        let dst_w: u8 = widths[dst_idx];
+                        match src_w < dst_w {
+                            true -> {
+                                widths[dst_idx] = src_w;
+                                sweep_edges(edges, widths, edge_index + 1u64, true)
+                            },
+                            false -> sweep_edges(edges, widths, edge_index + 1u64, changed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_round(
+        edges: @[CopyEdge],
+        widths: @mutable [u8],
+        rounds_done: u64,
+        remaining: u64
+    ) -> u64
+        requires rounds_done <= 1048576u64
+        terminates by remaining
+    {
+        transition remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64 {
+            false -> rounds_done,
+            true -> {
+                let changed: bool = sweep_edges(edges, widths, 0u64, false);
+                match changed {
+                    false -> rounds_done + 1u64,
+                    true -> run_round(edges, widths, rounds_done + 1u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine saturating_add_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match a <= MAX_U32 - b {
+        true -> a + b,
+        false -> MAX_U32
+    }
+}
+
+// Mirrors `invalidate_range`: compact `tracked[0..count]` in place, dropping any
+// entry on `slot_id` overlapping `[byte_offset, byte_offset + byte_size)`.
+public machine invalidate_tracked_range(
+    tracked: @mutable [TrackedLocalValue],
+    tracked_count: u64,
+    slot_id: u32,
+    byte_offset: u32,
+    byte_size: u32
+) -> u64 {
+    let range_end: u32 = saturating_add_u32(byte_offset, byte_size);
+    transition tracked_count <= tracked.length {
+        false -> 0u64,
+        true -> compact(tracked, tracked_count, slot_id, byte_offset, range_end, 0u64, 0u64)
+    }
+
+    machine compact(
+        items: @mutable [TrackedLocalValue],
+        count: u64,
+        slot_id: u32,
+        start_off: u32,
+        end_off: u32,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires count <= items.length
+        requires write_index <= read_index && read_index <= count
+        terminates by count - read_index
+    {
+        transition read_index < count {
+            false -> write_index,
+            true -> {
+                let entry: TrackedLocalValue = items[read_index];
+                let entry_end: u32 = saturating_add_u32(entry.byte_offset, entry.byte_size);
+                let overlaps: bool = entry.slot_id == slot_id && entry.byte_offset < end_off && start_off < entry_end;
+                match overlaps {
+                    true -> compact(items, count, slot_id, start_off, end_off, read_index + 1u64, write_index),
+                    false -> {
+                        items[write_index] = entry;
+                        compact(items, count, slot_id, start_off, end_off, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the store/load forwarding match predicate in `forward_local_slot_loads::scan_block`.
+public machine lookup_forwardable_local_value(
+    tracked: @[TrackedLocalValue],
+    tracked_count: u64,
+    known_zero_ext_bytes: @[u8],
+    can_take_return_fixed: @[bool],
+    fixed_use_assigned: @[bool],
+    slot_id: u32,
+    byte_offset: u32,
+    load_size: u32,
+    needs_return_fixed: bool
+) -> ForwardLookupResult {
+    transition tracked_count <= tracked.length {
+        false -> ForwardLookupResult { found: false, value_register: 0u32 },
+        true ->
+            scan(
+                tracked,
+                tracked_count,
+                known_zero_ext_bytes,
+                can_take_return_fixed,
+                fixed_use_assigned,
+                slot_id,
+                byte_offset,
+                load_size,
+                needs_return_fixed,
+                0u64
+            )
+    }
+
+    machine scan(
+        items: @[TrackedLocalValue],
+        count: u64,
+        known_zero_ext: @[u8],
+        can_ret_fixed: @[bool],
+        fixed_assigned: @[bool],
+        slot_id: u32,
+        byte_offset: u32,
+        load_size: u32,
+        needs_ret_fixed: bool,
+        item_index: u64
+    ) -> ForwardLookupResult
+        requires count <= items.length && item_index <= count
+        terminates by count - item_index
+    {
+        transition item_index < count {
+            false -> ForwardLookupResult { found: false, value_register: 0u32 },
+            true -> {
+                let entry: TrackedLocalValue = items[item_index];
+                let reg_idx: u64 = entry.value_register as u64;
+                let known_w: u32 = match reg_idx < known_zero_ext.length {
+                    true -> known_zero_ext[reg_idx] as u32,
+                    false -> 8u32
+                };
+                let width_ok: bool = entry.from_exact_load || load_size == 8u32 || known_w <= load_size;
+                let ret_ok: bool = match needs_ret_fixed {
+                    false -> true,
+                    true -> reg_idx < can_ret_fixed.length && reg_idx < fixed_assigned.length && can_ret_fixed[reg_idx] && !fixed_assigned[reg_idx]
+                };
+                let matched: bool = entry.slot_id == slot_id && entry.byte_offset == byte_offset && entry.byte_size == load_size && width_ok && ret_ok;
+                match matched {
+                    true -> ForwardLookupResult { found: true, value_register: entry.value_register },
+                    false ->
+                        scan(items, count, known_zero_ext, can_ret_fixed, fixed_assigned, slot_id, byte_offset, load_size, needs_ret_fixed, item_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `is_range_covered`: fast single-write cover + clipped interval insertion sort + sweep.
+public machine is_range_covered(
+    written: @[WrittenByteRange],
+    slot_id: u32,
+    start_offset: u32,
+    end_offset: u32
+) -> bool {
+    match start_offset >= end_offset {
+        true -> false,
+        false -> {
+            mutable clipped: [ClippedInterval; 16];
+            collect_and_check(written, slot_id, start_offset, end_offset, 0u64, @mutable clipped[..], 0u64)
+        }
+    }
+
+    machine insert_sorted(
+        intervals: @mutable [ClippedInterval],
+        count: u64,
+        new_interval: ClippedInterval
+    )
+        requires count < intervals.length
+    {
+        shift_loop(intervals, count, new_interval)
+    }
+
+    machine shift_loop(
+        intervals: @mutable [ClippedInterval],
+        pos: u64,
+        key: ClippedInterval
+    )
+        requires pos < intervals.length
+        terminates by pos
+    {
+        transition pos == 0u64 {
+            true -> {
+                intervals[0u64] = key;
+            },
+            false -> {
+                let prev_idx: u64 = pos - 1u64;
+                let prev: ClippedInterval = intervals[prev_idx];
+                let prev_greater: bool = prev.start_offset > key.start_offset || (prev.start_offset == key.start_offset && prev.end_offset > key.end_offset);
+                match prev_greater {
+                    true -> {
+                        intervals[pos] = prev;
+                        shift_loop(intervals, prev_idx, key)
+                    },
+                    false -> {
+                        intervals[pos] = key;
+                    }
+                }
+            }
+        }
+    }
+
+    machine sweep_covered(
+        intervals: @[ClippedInterval],
+        count: u64,
+        interval_index: u64,
+        covered_end: u32,
+        target_end: u32
+    ) -> bool
+        requires count <= intervals.length && interval_index <= count
+        terminates by count - interval_index
+    {
+        transition interval_index < count {
+            false -> {
+                covered_end >= target_end
+            },
+            true -> {
+                let iv: ClippedInterval = intervals[interval_index];
+                match iv.start_offset > covered_end {
+                    true -> false,
+                    false -> {
+                        let next_covered: u32 = match iv.end_offset > covered_end {
+                            true -> iv.end_offset,
+                            false -> covered_end
+                        };
+                        match next_covered >= target_end {
+                            true -> true,
+                            false -> sweep_covered(intervals, count, interval_index + 1u64, next_covered, target_end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_and_check(
+        written: @[WrittenByteRange],
+        slot_id: u32,
+        start_off: u32,
+        end_off: u32,
+        write_index: u64,
+        clipped: @mutable [ClippedInterval],
+        clipped_count: u64
+    ) -> bool
+        requires write_index <= written.length && clipped_count <= clipped.length
+        terminates by written.length - write_index
+    {
+        transition write_index < written.length {
+            false -> sweep_covered(@clipped[..], clipped_count, 0u64, start_off, end_off),
+            true -> {
+                let w: WrittenByteRange = written[write_index];
+                let overlaps: bool = w.slot_id == slot_id && w.end_offset > start_off && w.start_offset < end_off;
+                match overlaps {
+                    false -> collect_and_check(written, slot_id, start_off, end_off, write_index + 1u64, clipped, clipped_count),
+                    true -> {
+                        let c_start: u32 = match w.start_offset > start_off {
+                            true -> w.start_offset,
+                            false -> start_off
+                        };
+                        let c_end: u32 = match w.end_offset < end_off {
+                            true -> w.end_offset,
+                            false -> end_off
+                        };
+                        match c_start == start_off && c_end == end_off {
+                            true -> true,
+                            false -> {
+                                transition clipped_count < clipped.length {
+                                    false -> false,
+                                    true -> {
+                                        insert_sorted(clipped, clipped_count, ClippedInterval { start_offset: c_start, end_offset: c_end });
+                                        collect_and_check(written, slot_id, start_off, end_off, write_index + 1u64, clipped, clipped_count + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

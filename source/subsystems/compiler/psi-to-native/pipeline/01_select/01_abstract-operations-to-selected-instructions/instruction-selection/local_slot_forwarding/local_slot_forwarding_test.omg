@@ -1,0 +1,126 @@
+use local_slot_forwarding.omg as lsf;
+
+public trait LocalSlotForwardingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_zero_ext_propagation_and_forwarding_lookup()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    require_true(|lsf|::zero_extended_width_for_constant(false, 255u64) == 1u8);
+    require_true(|lsf|::zero_extended_width_for_constant(false, 256u64) == 2u8);
+    require_true(|lsf|::zero_extended_width_for_constant(false, 65536u64) == 4u8);
+    require_true(|lsf|::zero_extended_width_for_constant(false, 5000000000u64) == 8u8);
+    require_true(|lsf|::zero_extended_width_for_constant(true, 1u64) == 8u8);
+
+    // Propagate width 1 across a 2-hop CopyI64 chain: reg 0 (1B) -> reg 1 (8B) -> reg 2 (8B).
+    let edges: [|lsf|::CopyEdge; 2] = [
+        |lsf|::CopyEdge { source_register: 1u32, destination_register: 2u32 },
+        |lsf|::CopyEdge { source_register: 0u32, destination_register: 1u32 }
+    ];
+    mutable widths: [u8; 4] = [1u8, 8u8, 8u8, 4u8];
+    let rounds: u64 = |lsf|::propagate_known_zero_ext_widths(@edges[..], @mutable widths[..], 8u64);
+    require_true(rounds >= 2u64 && widths[1u64] == 1u8 && widths[2u64] == 1u8 && widths[3u64] == 4u8);
+
+    // Tracked local values + range invalidation + forwarding lookup.
+    mutable tracked: [|lsf|::TrackedLocalValue; 3] = [
+        |lsf|::TrackedLocalValue {
+            slot_id: 1u32,
+            byte_offset: 0u32,
+            byte_size: 2u32,
+            value_register: 2u32,
+            from_exact_load: false
+        },
+        |lsf|::TrackedLocalValue {
+            slot_id: 1u32,
+            byte_offset: 8u32,
+            byte_size: 4u32,
+            value_register: 3u32,
+            from_exact_load: false
+        },
+        |lsf|::TrackedLocalValue {
+            slot_id: 2u32,
+            byte_offset: 0u32,
+            byte_size: 8u32,
+            value_register: 0u32,
+            from_exact_load: true
+        }
+    ];
+    let can_ret: [bool; 4] = [true, true, true, false];
+    let assigned: [bool; 4] = [false, false, false, false];
+    // reg 2 has known zero-ext width 1 <= load_size 2 -> forwardable!
+    let hit: |lsf|::ForwardLookupResult = |lsf|::lookup_forwardable_local_value(
+        @tracked[..],
+        3u64,
+        @widths[..],
+        @can_ret[..],
+        @assigned[..],
+        1u32,
+        0u32,
+        2u32,
+        true
+    );
+    require_true(hit.found && hit.value_register == 2u32);
+    // reg 3 cannot take return-fixed use -> rejected when needs_return_fixed = true.
+    let miss_ret: |lsf|::ForwardLookupResult = |lsf|::lookup_forwardable_local_value(
+        @tracked[..],
+        3u64,
+        @widths[..],
+        @can_ret[..],
+        @assigned[..],
+        1u32,
+        8u32,
+        4u32,
+        true
+    );
+    require_true(!miss_ret.found);
+
+    // Overlapping store [1..4) on slot 1 evicts entry 0 ([0..2)), keeps entries 1 ([8..12)) and 2 (slot 2).
+    let rem: u64 = |lsf|::invalidate_tracked_range(@mutable tracked[..], 3u64, 1u32, 1u32, 3u32);
+    require_true(rem == 2u64 && tracked[0u64].byte_offset == 8u32 && tracked[1u64].slot_id == 2u32);
+}
+
+public machine test_dead_store_range_coverage()
+    satisfies LocalSlotForwardingTests::run
+    crashes? Trap
+{
+    // Unordered writes on slot 1 covering [0..16) via [8..16) + [0..8), plus noise on slot 2.
+    let writes_full: [|lsf|::WrittenByteRange; 3] = [
+        |lsf|::WrittenByteRange { slot_id: 1u32, start_offset: 8u32, end_offset: 16u32 },
+        |lsf|::WrittenByteRange { slot_id: 2u32, start_offset: 0u32, end_offset: 16u32 },
+        |lsf|::WrittenByteRange { slot_id: 1u32, start_offset: 0u32, end_offset: 8u32 }
+    ];
+    require_true(|lsf|::is_range_covered(@writes_full[..], 1u32, 0u32, 16u32));
+    // Single-write fast-path: [8..16) directly covers [10..14).
+    require_true(|lsf|::is_range_covered(@writes_full[..], 1u32, 10u32, 14u32));
+
+    // Gap at [4..8) MUST return false.
+    let writes_gap: [|lsf|::WrittenByteRange; 2] = [
+        |lsf|::WrittenByteRange { slot_id: 1u32, start_offset: 0u32, end_offset: 4u32 },
+        |lsf|::WrittenByteRange { slot_id: 1u32, start_offset: 8u32, end_offset: 16u32 }
+    ];
+    require_true(!|lsf|::is_range_covered(@writes_gap[..], 1u32, 0u32, 16u32));
+    require_true(!|lsf|::is_range_covered(@writes_full[..], 1u32, 8u32, 8u32));
+}
