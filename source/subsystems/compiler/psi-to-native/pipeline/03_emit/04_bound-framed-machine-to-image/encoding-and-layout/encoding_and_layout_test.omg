@@ -8,6 +8,7 @@ use text_placement.omg as tplace;
 use post_alloc_scheduler.omg as pas;
 use spill_reload.omg as sr;
 use aarch64_ldpstp.omg as ldp;
+use post_alloc_decode_and_liveness.omg as pdl;
 
 public trait EncodingAndLayoutTests {
     machine run()
@@ -1013,4 +1014,66 @@ public machine test_function_alignment_padding_and_x86_nops()
     // AArch64 appends zero padding bytes.
     let arm_res: |rb|::AlignmentPaddingResult = |rb|::append_function_alignment_padding(|tp|::ARCH_AARCH64, 12u64, @mutable buf[..], 2u64);
     require_true(arm_res.status == |tplace|::TP_OK && arm_res.placed_length == 12u64 && arm_res.end_offset == 2u64);
+}
+
+public machine test_post_alloc_decoders_and_x86_liveness()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. AArch64 single-register unsigned-offset ldr/str decoding.
+    // `ldr x1, [sp, #16]` => 0xf9400be1 (imm12 = 2, rn = 31, rt = 1).
+    let ldr_x1: |pdl|::Aarch64SingleMemOp = |pdl|::decode_aarch64_single_mem_op(0xf9400be1u32);
+    require_true(ldr_x1.matched && ldr_x1.is_load && ldr_x1.reg_class == |pdl|::REG_CLASS_X && ldr_x1.target_register == 1u32 && ldr_x1.base_register == 31u32
+        && ldr_x1.byte_offset == 16i64);
+    // `str w2, [x0, #12]` => 0xb9000c02 (imm12 = 3, rn = 0, rt = 2).
+    let str_w2: |pdl|::Aarch64SingleMemOp = |pdl|::decode_aarch64_single_mem_op(0xb9000c02u32);
+    require_true(str_w2.matched && !str_w2.is_load && str_w2.reg_class == |pdl|::REG_CLASS_W && str_w2.target_register == 2u32 && str_w2.base_register == 0u32
+        && str_w2.byte_offset == 12i64);
+    require_true(|pdl|::aarch64_gpr_or_zr_mask(31u32) == 0u64);
+    require_true(|pdl|::aarch64_gpr_or_sp_mask(31u32) == (1u64 << 31u64));
+
+    // 2. x86-64 instruction decoding: zero-idiom `xor eax, eax` (`31 c0`), `mov rax, [rsp+8]` (`48 8b 44 24 08`), `cmp rax, rbx` (`48 39 d8`).
+    let xor_zero: [u8; 2] = [0x31u8, 0xc0u8];
+    let d_xor: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@xor_zero[..]);
+    require_true(!d_xor.is_barrier && d_xor.reads_gpr == 0u16 && d_xor.writes_gpr == 1u16 && d_xor.writes_flags);
+
+    let mov_load: [u8; 5] = [0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x08u8];
+    let d_load: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@mov_load[..]);
+    require_true(!d_load.is_barrier && d_load.mem_access == |pdl|::MEM_ACCESS_LOAD && d_load.mem_base_known && d_load.mem_base_register == 4u8
+        && d_load.mem_displacement == 8i64 && d_load.writes_gpr == 1u16 && d_load.latency == 4u16);
+
+    let cmp_ab: [u8; 3] = [0x48u8, 0x39u8, 0xd8u8];
+    let d_cmp: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@cmp_ab[..]);
+    require_true(!d_cmp.is_barrier && d_cmp.reads_gpr == 9u16 && d_cmp.writes_gpr == 0u16 && d_cmp.writes_flags);
+
+    // 3. Affine liveness transfer + 2-block CSR fixpoint (B0 -> B1 -> exit).
+    let tf_xor: |pdl|::AffineLivenessTransfer = |pdl|::x86_64_decoded_liveness_transfer(d_xor, false);
+    require_true((tf_xor.keep_mask & 1u32) == 0u32 && (tf_xor.keep_mask & |pdl|::LIVE_FLAGS_BIT) == 0u32 && tf_xor.use_mask == 0u32);
+
+    let blocks: [|pdl|::BlockLivenessRow; 2] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 2u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 1u64,
+            edge_count: 0u64,
+            exit_live: |pdl|::LIVE_GPRS_MASK,
+            pass_mask: tf_xor.keep_mask,
+            gen_mask: 4u32
+        }
+    ];
+    let succs: [u64; 1] = [1u64];
+    mutable live_in: [u32; 2] = [0u32, 0u32];
+    mutable live_out: [u32; 2] = [0u32, 0u32];
+    let iters: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@blocks[..], @succs[..], @mutable live_in[..], @mutable live_out[..], 8u64);
+    require_true(iters == 2u64);
+    // B1 kills bit 0 (rax) and flags, keeps other GPRs from exit_live (0xffff), and generates bit 2.
+    require_true(live_out[1u64] == |pdl|::LIVE_GPRS_MASK);
+    require_true(live_in[1u64] == (|pdl|::LIVE_GPRS_MASK ^ 1u32));
+    require_true(live_out[0u64] == live_in[1u64]);
+    require_true(live_in[0u64] == (live_in[1u64] | 2u32));
 }
