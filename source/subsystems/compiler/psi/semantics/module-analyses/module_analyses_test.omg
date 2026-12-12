@@ -26,71 +26,73 @@ machine machine_slots_dense_sparse_duplicate_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
 {
-    // 1. Dense unsorted input sorts and activates O(1) dense lookup.
     let ids: [u64; 3] = [6u64, 2u64, 4u64];
-    let e: |slots|::MachineSlotEntry = |slots|::empty_entry();
-    mutable by_id: [|slots|::MachineSlotEntry; 4] = [e, e, e, e];
-    mutable dense_present: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable dense_slot: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let res1: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable dense_present[..], @mutable dense_slot[..]);
-    assert_true(res1.status == |slots|::BUILD_OK);
-    assert_true(res1.count == 3u64);
-    assert_true(res1.uses_dense);
-    assert_true(res1.max_id == 6u64);
+    mutable by_id: [|slots|::MachineSlotEntry; 4];
+    mutable handles: [u32; 8];
+    let dense: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable handles[..]);
+    assert_true(dense.status == |slots|::BUILD_OK && dense.count == 3 && dense.dense_len == 7 && dense.max_id == 6);
+    let first: |slots|::SlotLookup = |slots|::lookup_machine_slot(6, @by_id[..], dense.count, @handles[0..dense.dense_len]);
+    let second: |slots|::SlotLookup = |slots|::lookup_machine_slot(2, @by_id[..], dense.count, @handles[0..dense.dense_len]);
+    assert_true(first.found && first.slot == 0);
+    assert_true(second.found && second.slot == 1);
+    assert_true(!|slots|::lookup_machine_slot(3, @by_id[..], dense.count, @handles[0..dense.dense_len]).found);
+    assert_true(!|slots|::lookup_machine_slot(4294967302u64, @by_id[..], dense.count, @handles[0..dense.dense_len]).found);
 
-    let l6: |slots|::SlotLookup = |slots|::lookup_machine_slot(6u64, @by_id[..], res1.count, res1.uses_dense, res1.max_id, @dense_present[..], @dense_slot[..]);
-    assert_true(l6.found && l6.slot == 0u64);
+    // Reusing a buffer must clear holes and hide slots above the new maximum.
+    let replacement: [u64; 2] = [1u64, 4u64];
+    let rebuilt: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@replacement[..], @mutable by_id[..], @mutable handles[..]);
+    assert_true(rebuilt.status == |slots|::BUILD_OK && rebuilt.dense_len == 5);
+    assert_true(!|slots|::lookup_machine_slot(2, @by_id[..], rebuilt.count, @handles[0..rebuilt.dense_len]).found);
+    assert_true(!|slots|::lookup_machine_slot(6, @by_id[..], rebuilt.count, @handles[0..rebuilt.dense_len]).found);
 
-    let l2: |slots|::SlotLookup = |slots|::lookup_machine_slot(2u64, @by_id[..], res1.count, res1.uses_dense, res1.max_id, @dense_present[..], @dense_slot[..]);
-    assert_true(l2.found && l2.slot == 1u64);
+    let sparse_ids: [u64; 2] = [100u64, 18446744073709551615u64];
+    let sparse: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@sparse_ids[..], @mutable by_id[..], @mutable handles[..]);
+    assert_true(sparse.status == |slots|::BUILD_OK && sparse.count == 2 && sparse.dense_len == 0);
+    let last: |slots|::SlotLookup = |slots|::lookup_machine_slot(18446744073709551615u64, @by_id[..], sparse.count, @handles[0..sparse.dense_len]);
+    assert_true(last.found && last.slot == 1);
+    assert_true(!|slots|::lookup_machine_slot(200, @by_id[..], sparse.count, @handles[0..sparse.dense_len]).found);
 
-    let l3: |slots|::SlotLookup = |slots|::lookup_machine_slot(3u64, @by_id[..], res1.count, res1.uses_dense, res1.max_id, @dense_present[..], @dense_slot[..]);
-    assert_true(!l3.found);
+    let duplicates: [u64; 3] = [7u64, 3u64, 7u64];
+    let rejected: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@duplicates[..], @mutable by_id[..], @mutable handles[..]);
+    assert_true(rejected.status == |slots|::BUILD_DUPLICATE && rejected.duplicate_id == 7 && rejected.dense_len == 0);
 
-    // 2. Sparse sorted input skips dense table and resolves via binary search.
-    let sparse_ids: [u64; 2] = [100u64, 5000u64];
-    let res2: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(
-        @sparse_ids[..],
-        @mutable by_id[..],
-        @mutable dense_present[..],
-        @mutable dense_slot[..]
-    );
-    assert_true(res2.status == |slots|::BUILD_OK);
-    assert_true(res2.count == 2u64);
-    assert_true(!res2.uses_dense);
-    assert_true(res2.max_id == 5000u64);
+    let empty: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[0..0], @mutable by_id[..], @mutable handles[..]);
+    assert_true(empty.status == |slots|::BUILD_OK && empty.count == 0 && empty.dense_len == 0);
+    assert_true(!|slots|::lookup_machine_slot(6, @by_id[..], empty.count, @handles[0..empty.dense_len]).found);
+}
 
-    let l5000: |slots|::SlotLookup = |slots|::lookup_machine_slot(
-        5000u64,
-        @by_id[..],
-        res2.count,
-        res2.uses_dense,
-        res2.max_id,
-        @dense_present[..],
-        @dense_slot[..]
-    );
-    assert_true(l5000.found && l5000.slot == 1u64);
+machine machine_slots_respect_density_threshold()
+    satisfies PsiSemanticsModuleAnalysesTests::run
+    crashes? Trap
+{
+    mutable by_id: [|slots|::MachineSlotEntry; 1];
+    mutable handles: [u32; 70];
+    let at_limit: [u64; 1] = [68u64];
+    let dense: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@at_limit[..], @mutable by_id[..], @mutable handles[..]);
+    assert_true(dense.status == |slots|::BUILD_OK && dense.dense_len == 69);
+    let above_limit: [u64; 1] = [69u64];
+    let sparse: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@above_limit[..], @mutable by_id[..], @mutable handles[..]);
+    assert_true(sparse.status == |slots|::BUILD_OK && sparse.dense_len == 0);
+    let first: |slots|::SlotLookup = |slots|::lookup_machine_slot(69, @by_id[..], sparse.count, @handles[0..sparse.dense_len]);
+    assert_true(first.found && first.slot == 0);
+    assert_true(!|slots|::lookup_machine_slot(68, @by_id[..], sparse.count, @handles[0..sparse.dense_len]).found);
+}
 
-    let l200: |slots|::SlotLookup = |slots|::lookup_machine_slot(
-        200u64,
-        @by_id[..],
-        res2.count,
-        res2.uses_dense,
-        res2.max_id,
-        @dense_present[..],
-        @dense_slot[..]
-    );
-    assert_true(!l200.found);
+machine machine_slots_fall_back_when_dense_storage_is_short()
+    satisfies PsiSemanticsModuleAnalysesTests::run
+    crashes? Trap
+{
+    let ids: [u64; 3] = [6u64, 2u64, 4u64];
+    mutable by_id: [|slots|::MachineSlotEntry; 3];
+    mutable handles: [u32; 6];
+    let sparse: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable handles[..]);
+    assert_true(sparse.status == |slots|::BUILD_OK && sparse.count == 3 && sparse.dense_len == 0);
+    let first: |slots|::SlotLookup = |slots|::lookup_machine_slot(6, @by_id[..], sparse.count, @handles[0..sparse.dense_len]);
+    assert_true(first.found && first.slot == 0);
+    assert_true(!|slots|::lookup_machine_slot(3, @by_id[..], sparse.count, @handles[0..sparse.dense_len]).found);
 
-    // 3. Duplicate machine ID is refused.
-    let dup_ids: [u64; 3] = [7u64, 3u64, 7u64];
-    let res3: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(
-        @dup_ids[..],
-        @mutable by_id[..],
-        @mutable dense_present[..],
-        @mutable dense_slot[..]
-    );
-    assert_true(res3.status == |slots|::BUILD_DUPLICATE && res3.duplicate_id == 7u64);
+    let short: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[0..2], @mutable handles[..]);
+    assert_true(short.status == |slots|::BUILD_CAPACITY_EXCEEDED && short.count == 0 && short.dense_len == 0);
 }
 
 machine descriptor_closure_invalidation_and_dynamic_test()
@@ -143,14 +145,8 @@ machine descriptor_closure_invalidation_and_dynamic_test()
     let ids: [u64; 3] = [1u64, 2u64, 3u64];
     let e: |slots|::MachineSlotEntry = |slots|::empty_entry();
     mutable by_id: [|slots|::MachineSlotEntry; 4] = [e, e, e, e];
-    mutable dense_present: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable dense_slot: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(
-        @ids[..],
-        @mutable by_id[..],
-        @mutable dense_present[..],
-        @mutable dense_slot[..]
-    );
+    mutable dense_handles: [u32; 8];
+    let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable dense_handles[..]);
     assert_true(built.status == |slots|::BUILD_OK && built.count == 3u64);
 
     mutable states: [|ma|::RowSlotState; 3] = [|ma|::row_ready(), |ma|::row_ready(), |ma|::row_ready()];
@@ -170,10 +166,7 @@ machine descriptor_closure_invalidation_and_dynamic_test()
         1u64,
         @by_id[..],
         3u64,
-        built.uses_dense,
-        built.max_id,
-        @dense_present[..],
-        @dense_slot[..],
+        @dense_handles[0..built.dense_len],
         @states[..],
         @offsets[..],
         @counts[..],
@@ -196,10 +189,7 @@ machine descriptor_closure_invalidation_and_dynamic_test()
         1u64,
         @by_id[..],
         3u64,
-        built.uses_dense,
-        built.max_id,
-        @dense_present[..],
-        @dense_slot[..],
+        @dense_handles[0..built.dense_len],
         @states[..],
         @offsets[..],
         @counts[..],
@@ -222,10 +212,7 @@ machine descriptor_closure_invalidation_and_dynamic_test()
         2u64,
         @by_id[..],
         3u64,
-        built.uses_dense,
-        built.max_id,
-        @dense_present[..],
-        @dense_slot[..],
+        @dense_handles[0..built.dense_len],
         @err_states[..],
         @offsets[..],
         @counts[..],
@@ -270,16 +257,10 @@ machine reference_end_affected_machines_test()
     // slot 2 (id 3) leaf
     // slot 3 (id 4) cold non-borrowed-storage (skipped cleanly)
     let ids: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
-    let e: |slots|::MachineSlotEntry = |slots|::empty_entry();
-    mutable by_id: [|slots|::MachineSlotEntry; 4] = [e, e, e, e];
-    mutable dense_present: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable dense_slot: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(
-        @ids[..],
-        @mutable by_id[..],
-        @mutable dense_present[..],
-        @mutable dense_slot[..]
-    );
+    let empty_entry: |slots|::MachineSlotEntry = |slots|::empty_entry();
+    mutable by_id: [|slots|::MachineSlotEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+    mutable dense_handles: [u32; 8];
+    let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable dense_handles[..]);
     assert_true(built.status == |slots|::BUILD_OK && built.count == 4u64);
 
     let states: [|ma|::RowSlotState; 4] = [
@@ -292,103 +273,150 @@ machine reference_end_affected_machines_test()
     let offsets: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
     let counts: [u64; 4] = [1u64, 1u64, 0u64, 0u64];
     let pool: [u64; 2] = [2u64, 3u64];
-    mutable edited: [bool; 4] = [false, false, false, false];
-    mutable reached: [bool; 4] = [false, false, false, false];
-    mutable active: [bool; 4] = [false, false, false, false];
-    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable caller_slots: [|ma|::CallerSlot; 4];
+    mutable links: [|ma|::CallerLink; 2];
     mutable affected: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // 1. Local-only fast path sorts & deduplicates without touching graph.
     let local_only: [u64; 3] = [4u64, 1u64, 4u64];
     let empty_summary: [u64; 1] = [0u64];
-    let r1: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
+    let local_result: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
         @local_only[..],
         3u64,
         @empty_summary[..],
         0u64,
         true,
-        @ids[..],
         @by_id[..],
         4u64,
-        built.uses_dense,
-        built.max_id,
-        @dense_present[..],
-        @dense_slot[..],
+        @dense_handles[0..built.dense_len],
         @states[..],
         @borrowed_flags[..],
         @offsets[..],
         @counts[..],
         @pool[..],
-        @mutable edited[..],
-        @mutable reached[..],
-        @mutable active[..],
-        @mutable queue[..],
+        @mutable caller_slots[..],
+        @mutable links[..],
         @mutable affected[..],
         32u64
     );
-    assert_true(r1.exact && r1.count == 2u64);
+    assert_true(local_result.exact && local_result.count == 2u64);
     assert_true(affected[0u64] == 1u64 && affected[1u64] == 4u64);
 
     // 2. Summary change on leaf 3 propagates transitively to 2 and 1,
     //    while cold non-borrowed slot 3 (id 4) does NOT trigger fallback.
     let no_local: [u64; 1] = [0u64];
     let changed_leaf: [u64; 1] = [3u64];
-    let r2: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
+    let transitive_result: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
         @no_local[..],
         0u64,
         @changed_leaf[..],
         1u64,
         false,
-        @ids[..],
         @by_id[..],
         4u64,
-        built.uses_dense,
-        built.max_id,
-        @dense_present[..],
-        @dense_slot[..],
+        @dense_handles[0..built.dense_len],
         @states[..],
         @borrowed_flags[..],
         @offsets[..],
         @counts[..],
         @pool[..],
-        @mutable edited[..],
-        @mutable reached[..],
-        @mutable active[..],
-        @mutable queue[..],
+        @mutable caller_slots[..],
+        @mutable links[..],
         @mutable affected[..],
         32u64
     );
-    assert_true(r2.exact && r2.count == 3u64);
+    assert_true(transitive_result.exact && transitive_result.count == 3u64);
     assert_true(affected[0u64] == 1u64 && affected[1u64] == 2u64 && affected[2u64] == 3u64);
 
     // 3. Cold unedited borrowed-storage machine triggers conservative FallbackFullScan.
     let cold_borrowed_flags: [bool; 4] = [true, true, true, true];
-    let r3: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
+    let cold_result: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
         @no_local[..],
         0u64,
         @changed_leaf[..],
         1u64,
         false,
-        @ids[..],
         @by_id[..],
         4u64,
-        built.uses_dense,
-        built.max_id,
-        @dense_present[..],
-        @dense_slot[..],
+        @dense_handles[0..built.dense_len],
         @states[..],
         @cold_borrowed_flags[..],
         @offsets[..],
         @counts[..],
         @pool[..],
-        @mutable edited[..],
-        @mutable reached[..],
-        @mutable active[..],
-        @mutable queue[..],
+        @mutable caller_slots[..],
+        @mutable links[..],
         @mutable affected[..],
         32u64
     );
-    assert_true(!r3.exact);
+    assert_true(!cold_result.exact);
+}
+
+machine sparse_caller_walk(
+    links: @mutable [|ma|::CallerLink],
+    affected: @mutable [u64],
+    budget: u64
+) -> |ma|::AffectedMachinesOutcome {
+    let ids: [u64; 6] = [90u64, 8000u64, 75u64, 10u64, 5000u64, 30u64];
+    mutable by_id: [|slots|::MachineSlotEntry; 6];
+    mutable dense_handles: [u32; 1];
+    let built: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..], @mutable by_id[..], @mutable dense_handles[..]);
+    let states: [|ma|::RowSlotState; 6] = [
+        |ma|::row_ready(),
+        |ma|::row_ready(),
+        |ma|::row_ready(),
+        |ma|::row_ready(),
+        |ma|::row_ready(),
+        |ma|::row_ready()
+    ];
+    let borrowed: [bool; 6] = [true, true, true, true, true, true];
+    let offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 6u64, 5u64];
+    let counts: [u64; 6] = [1u64, 1u64, 1u64, 3u64, 0u64, 1u64];
+    // Two callers share the last pool entry. Machine 10 also repeats 30.
+    let pool: [u64; 6] = [30u64, 10u64, 5000u64, 30u64, 30u64, 90u64];
+    let local: [u64; 3] = [5000u64, 10u64, 5000u64];
+    let changed: [u64; 2] = [90u64, 90u64];
+    mutable caller_slots: [|ma|::CallerSlot; 6];
+    match built.status == |slots|::BUILD_OK && built.dense_len == 0u64 {
+        true ->
+            |ma|::reference_end_affected_machines(
+                @local[..],
+                3u64,
+                @changed[..],
+                2u64,
+                false,
+                @by_id[..],
+                6u64,
+                @dense_handles[0..0],
+                @states[..],
+                @borrowed[..],
+                @offsets[..],
+                @counts[..],
+                @pool[..],
+                @mutable caller_slots[..],
+                links,
+                affected,
+                budget
+            ),
+        false -> |ma|::AffectedMachinesOutcome { exact: false, count: 0u64 }
+    }
+}
+
+machine sparse_reverse_calls_and_incomplete_walks_test()
+    satisfies PsiSemanticsModuleAnalysesTests::run
+    crashes? Trap
+{
+    mutable links: [|ma|::CallerLink; 7];
+    mutable affected: [u64; 5];
+    let complete: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[..], @mutable affected[..], 4u64);
+    assert_true(complete.exact && complete.count == 5u64);
+    assert_true(affected[0] == 10u64 && affected[1] == 30u64 && affected[2] == 90u64 && affected[3] == 5000u64 && affected[4] == 8000u64);
+    let short_budget: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[..], @mutable affected[..], 3u64);
+    let short_links: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[0..6], @mutable affected[..], 4u64);
+    let short_output: |ma|::AffectedMachinesOutcome = sparse_caller_walk(@mutable links[..], @mutable affected[0..4], 4u64);
+    assert_true(!short_budget.exact && short_budget.count == 0u64);
+    assert_true(!short_links.exact && short_links.count == 0u64);
+    assert_true(!short_output.exact && short_output.count == 0u64);
 }
 
 machine dense_slot_probe_and_sort_dedup_fast_paths_test()

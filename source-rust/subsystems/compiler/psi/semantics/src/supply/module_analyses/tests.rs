@@ -164,6 +164,56 @@ fn shapes<'a>(rows: impl IntoIterator<Item = &'a DescriptorMachine>) -> Vec<Stri
 }
 
 #[test]
+fn reference_end_changes_follow_reverse_calls_once_in_identity_order() {
+    let mut module = TerminalModule::for_entry(id(8000));
+    module.machines = vec![
+        machine(90, vec![call(1, 30)]),
+        machine(8000, vec![call(1, 10)]),
+        machine(75, vec![call(1, 5000)]),
+        machine(10, vec![call(1, 30), call(2, 30), call(3, 90)]),
+        machine(5000, Vec::new()),
+        machine(30, vec![call(1, 90)]),
+    ];
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    analyses
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [id(8000), id(75)])
+        .unwrap();
+    // A local edit can also be reached through a summary change. In that
+    // case its callers are affected too. Unrelated local edits stop there.
+    assert_eq!(
+        analyses.reference_end_affected_machines(&[id(5000), id(10), id(5000)], &[id(90), id(90)]),
+        Some(vec![id(10), id(30), id(90), id(5000), id(8000)])
+    );
+    assert_eq!(
+        analyses.reference_end_affected_machines(&[], &[id(5000)]),
+        Some(vec![id(75), id(5000)])
+    );
+    assert_eq!(
+        analyses.reference_end_affected_machines(&[], &[id(MISSING)]),
+        None
+    );
+}
+
+#[test]
+fn failed_caller_rows_force_a_full_scan_only_for_summary_changes() {
+    let module = module();
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    assert!(
+        analyses
+            .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [id(CALLS_MISSING)])
+            .is_err()
+    );
+    assert_eq!(
+        analyses.reference_end_affected_machines(&[], &[id(LEAF)]),
+        None
+    );
+    assert_eq!(
+        analyses.reference_end_affected_machines(&[id(LEAF), id(ROOT), id(LEAF)], &[]),
+        Some(vec![id(ROOT), id(LEAF)])
+    );
+}
+
+#[test]
 fn a_closure_without_dynamic_calls_shares_the_rows_the_free_closure_builds() {
     let module = module();
     let analyses = ModuleAnalyses::new(&module).unwrap();
@@ -360,6 +410,28 @@ fn callable_projection_preserves_every_body_and_missing_target_in_table_order() 
         row_results(&analyses.callable_reference_rows()),
         row_results(&expected)
     );
+}
+
+#[test]
+fn machine_slots_distinguish_the_first_machine_from_holes_and_sparse_ids() {
+    let mut module = TerminalModule::for_entry(id(6));
+    let empty = MachineSlots::new(&module).unwrap();
+    assert_eq!(empty.slot(id(6)), None);
+
+    module.machines = vec![machine(6, vec![]), machine(2, vec![]), machine(4, vec![])];
+    let dense = MachineSlots::new(&module).unwrap();
+    assert_eq!(dense.slot(id(6)), Some(0));
+    assert_eq!(dense.slot(id(2)), Some(1));
+    assert_eq!(dense.slot(id(4)), Some(2));
+    assert_eq!(dense.slot(id(3)), None);
+    assert_eq!(dense.slot(id(7)), None);
+    assert_eq!(dense.slot(id((1u64 << 32) + 6)), None);
+
+    module.machines.push(machine(u64::MAX, vec![]));
+    let sparse = MachineSlots::new(&module).unwrap();
+    assert_eq!(sparse.slot(id(6)), Some(0));
+    assert_eq!(sparse.slot(id(u64::MAX)), Some(3));
+    assert_eq!(sparse.slot(id(3)), None);
 }
 
 #[test]

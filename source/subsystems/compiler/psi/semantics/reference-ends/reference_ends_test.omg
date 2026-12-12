@@ -46,12 +46,20 @@ public machine test_block_graph_cycles_and_dead_tail_cutoff()
         }
     ];
     mutable in_cycle: [bool; 3] = [false, false, false];
-    mutable unsafe_blk: [bool; 3] = [false, false, false];
-    mutable reached: [bool; 3] = [false, false, false];
-    let gr: |re|::BlockGraphResult = |re|::analyze_block_graph(@ids[..], @edges[..], @mutable in_cycle[..], @mutable unsafe_blk[..], @mutable reached[..]);
-    assert_true(gr.dense && !gr.is_acyclic);
+    mutable unsafe_block: [bool; 3] = [false, false, false];
+    mutable visits: [|re|::BlockVisit; 3];
+    mutable successors: [|re|::BlockSuccessor; 3];
+    let graph: |re|::BlockGraphResult = |re|::analyze_block_graph(
+        @ids[..],
+        @edges[..],
+        @mutable in_cycle[..],
+        @mutable unsafe_block[..],
+        @mutable visits[..],
+        @mutable successors[..]
+    );
+    assert_true(graph.dense && !graph.is_acyclic);
     assert_true(in_cycle[0u64] && in_cycle[1u64] && !in_cycle[2u64]);
-    assert_true(!unsafe_blk[0u64] && !unsafe_blk[1u64] && unsafe_blk[2u64]);
+    assert_true(!unsafe_block[0u64] && !unsafe_block[1u64] && unsafe_block[2u64]);
 
     // Dead-tail cutoff admission inside cyclic block requires no derivation and whole_def before non-def touch.
     let ok_cyc: |re|::DeadTailCheck = |re|::DeadTailCheck {
@@ -80,6 +88,155 @@ public machine test_block_graph_cycles_and_dead_tail_cutoff()
     };
     assert_true(|re|::dead_tail_cutoff_admitted(ok_cyc));
     assert_true(!|re|::dead_tail_cutoff_admitted(bad_cyc));
+}
+
+// Disabled edges fall through within the source block.
+machine optional_edge(
+    source: u64,
+    target: u64,
+    enabled: bool
+) -> |re|::FlowEdgeSpec {
+    match enabled {
+        true -> |re|::FlowEdgeSpec {
+                src_block_id: source,
+                src_ord: 0u64,
+                dst_block_id: target,
+                dst_ord: 0u64
+            },
+        false -> |re|::FlowEdgeSpec {
+                src_block_id: source,
+                src_ord: 0u64,
+                dst_block_id: source,
+                dst_ord: 1u64
+            }
+    }
+}
+
+machine check_three_block_graphs(
+    mask: u64
+) -> bool
+    requires mask <= 64u64
+    terminates by 64u64 - mask
+{
+    transition mask < 64u64 {
+        true -> {
+            let ids: [u64; 3] = [1u64, 2u64, 3u64];
+            let edges: [|re|::FlowEdgeSpec; 6] = [
+                optional_edge(1u64, 2u64, (mask & 1u64) != 0u64),
+                optional_edge(2u64, 3u64, (mask & 2u64) != 0u64),
+                optional_edge(3u64, 1u64, (mask & 4u64) != 0u64),
+                optional_edge(2u64, 1u64, (mask & 8u64) != 0u64),
+                optional_edge(3u64, 2u64, (mask & 16u64) != 0u64),
+                optional_edge(1u64, 3u64, (mask & 32u64) != 0u64)
+            ];
+            mutable visits: [|re|::BlockVisit; 3];
+            mutable successors: [|re|::BlockSuccessor; 6];
+            mutable in_cycle: [bool; 3];
+            mutable unsafe_block: [bool; 3];
+            let graph: |re|::BlockGraphResult = |re|::analyze_block_graph(
+                @ids[..],
+                @edges[..],
+                @mutable in_cycle[..],
+                @mutable unsafe_block[..],
+                @mutable visits[..],
+                @mutable successors[..]
+            );
+            // The only simple cycles are the two triangles and three pairs.
+            let triangle: bool = (mask & 7u64) == 7u64 || (mask & 56u64) == 56u64;
+            let first_second: bool = (mask & 9u64) == 9u64;
+            let second_third: bool = (mask & 18u64) == 18u64;
+            let third_first: bool = (mask & 36u64) == 36u64;
+            let acyclic: bool = !(triangle || first_second || second_third || third_first);
+            transition graph.is_acyclic == acyclic && in_cycle[0] == (triangle || first_second || third_first) && in_cycle[1] == (triangle || first_second
+                    || second_third) && in_cycle[2] == (triangle || second_third || third_first) {
+                true -> check_three_block_graphs(mask + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine test_all_three_block_cycle_memberships()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+{
+    assert_true(check_three_block_graphs(0u64));
+}
+
+public machine test_sparse_cycles_and_reused_traversal_storage()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+{
+    let ids: [u64; 4] = [40u64, 30u64, 10u64, 20u64];
+    let edges: [|re|::FlowEdgeSpec; 5] = [
+        |re|::FlowEdgeSpec {
+            src_block_id: 20u64,
+            src_ord: 0u64,
+            dst_block_id: 10u64,
+            dst_ord: 0u64
+        },
+        |re|::FlowEdgeSpec {
+            src_block_id: 10u64,
+            src_ord: 0u64,
+            dst_block_id: 10u64,
+            dst_ord: 1u64
+        },
+        |re|::FlowEdgeSpec {
+            src_block_id: 10u64,
+            src_ord: 1u64,
+            dst_block_id: 20u64,
+            dst_ord: 0u64
+        },
+        |re|::FlowEdgeSpec {
+            src_block_id: 40u64,
+            src_ord: 2u64,
+            dst_block_id: 40u64,
+            dst_ord: 1u64
+        },
+        |re|::FlowEdgeSpec {
+            src_block_id: 10u64,
+            src_ord: 2u64,
+            dst_block_id: 30u64,
+            dst_ord: 1u64
+        }
+    ];
+    mutable in_cycle: [bool; 4];
+    mutable unsafe_block: [bool; 4];
+    mutable visits: [|re|::BlockVisit; 4];
+    mutable successors: [|re|::BlockSuccessor; 5];
+    let graph: |re|::BlockGraphResult = |re|::analyze_block_graph(
+        @ids[..],
+        @edges[..],
+        @mutable in_cycle[..],
+        @mutable unsafe_block[..],
+        @mutable visits[..],
+        @mutable successors[..]
+    );
+    assert_true(!graph.dense && !graph.is_acyclic);
+    assert_true(in_cycle[0] && !in_cycle[1] && in_cycle[2] && in_cycle[3]);
+    assert_true(unsafe_block[0] && unsafe_block[1] && !unsafe_block[2] && !unsafe_block[3]);
+    let unknown: [|re|::FlowEdgeSpec; 1] = [|re|::FlowEdgeSpec { src_block_id: 10u64, src_ord: 0u64, dst_block_id: 50u64, dst_ord: 0u64 }];
+    let incomplete: |re|::BlockGraphResult = |re|::analyze_block_graph(
+        @ids[..],
+        @unknown[..],
+        @mutable in_cycle[..],
+        @mutable unsafe_block[..],
+        @mutable visits[..],
+        @mutable successors[..]
+    );
+    assert_true(!incomplete.is_acyclic);
+    assert_true(!in_cycle[0] && !in_cycle[1] && !in_cycle[2] && !in_cycle[3]);
+    assert_true(!unsafe_block[0] && !unsafe_block[1] && !unsafe_block[2] && !unsafe_block[3]);
+    let chain: |re|::BlockGraphResult = |re|::analyze_block_graph(
+        @ids[..],
+        @edges[0u64..2u64],
+        @mutable in_cycle[..],
+        @mutable unsafe_block[..],
+        @mutable visits[..],
+        @mutable successors[..]
+    );
+    assert_true(chain.is_acyclic);
 }
 
 public machine test_live_dep_propagation_and_kahn_ordering()
@@ -238,4 +395,10 @@ public machine test_heap_kahn_ordering_and_candidates_table()
     assert_true(found_b1_3.found && found_b1_3.entry_index == 1u64 && entries[found_b1_3.entry_index].candidate_count == 1u64);
     let missing: |re|::PositionLookup = |re|::candidates_find_position(@entries[..], r6.entry_count, |re|::PositionKey { block_id: 2u64, ordinal: 0u32 });
     assert_true(!missing.found && missing.entry_index == 2u64);
+    let first: |re|::PositionLookup = |re|::candidates_find_position(@entries[..], r6.entry_count, pos_b1_0);
+    assert_true(first.found && first.entry_index == 0u64);
+    let past_end: |re|::PositionLookup = |re|::candidates_find_position(@entries[..], r6.entry_count, |re|::PositionKey { block_id: 3u64, ordinal: 1u32 });
+    assert_true(!past_end.found && past_end.entry_index == r6.entry_count);
+    let empty: |re|::PositionLookup = |re|::candidates_find_position(@entries[..], 0u64, pos_b1_0);
+    assert_true(!empty.found && empty.entry_index == 0u64);
 }
