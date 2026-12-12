@@ -38,6 +38,12 @@ fn upsert_sorted_ref<'a, V>(
     source: &Arc<str>,
     default: impl FnOnce() -> V,
 ) -> &'a mut V {
+    if entries.last().is_none_or(|(last, _)| {
+        compare_identity(last, path, offset, source.as_ref()) == Ordering::Less
+    }) {
+        entries.push(((path.to_path_buf(), offset, Arc::clone(source)), default()));
+        return &mut entries.last_mut().expect("pushed entry").1;
+    }
     match entries
         .binary_search_by(|(existing, _)| compare_identity(existing, path, offset, source.as_ref()))
     {
@@ -50,6 +56,43 @@ fn upsert_sorted_ref<'a, V>(
             &mut entries[index].1
         }
     }
+}
+
+fn merge_sorted_advisories<V: Clone>(
+    target: &mut Vec<(AdvisoryIdentity, V)>,
+    other: &[(AdvisoryIdentity, V)],
+    mut merge_value: impl FnMut(&mut V, &V),
+) {
+    if other.is_empty() {
+        return;
+    }
+    if target.is_empty() {
+        target.extend(other.iter().cloned());
+        return;
+    }
+    let existing = std::mem::take(target);
+    let mut merged = Vec::with_capacity(existing.len() + other.len());
+    let mut left = existing.into_iter().peekable();
+    let mut right = other.iter().peekable();
+    while let (Some((left_key, _)), Some((right_key, _))) = (left.peek(), right.peek()) {
+        match compare_identity(left_key, &right_key.0, right_key.1, right_key.2.as_ref()) {
+            Ordering::Less => {
+                merged.push(left.next().expect("peeked left"));
+            }
+            Ordering::Greater => {
+                merged.push(right.next().expect("peeked right").clone());
+            }
+            Ordering::Equal => {
+                let mut left_row = left.next().expect("peeked left");
+                let right_row = right.next().expect("peeked right");
+                merge_value(&mut left_row.1, &right_row.1);
+                merged.push(left_row);
+            }
+        }
+    }
+    merged.extend(left);
+    merged.extend(right.cloned());
+    *target = merged;
 }
 
 /// The same captured file may be checked under Build and Product scopes or across
@@ -203,16 +246,8 @@ impl DeclarationUsageAdvisories {
     }
 
     pub fn extend(&mut self, other: &Self) {
-        for (key, (kind, name, used)) in &other.0 {
-            upsert_sorted_ref(&mut self.0, &key.0, key.1, &key.2, || {
-                (*kind, name.clone(), false)
-            })
-            .2 |= used;
-        }
-        for (key, (name, granted)) in &other.1 {
-            upsert_sorted_ref(&mut self.1, &key.0, key.1, &key.2, || (name.clone(), false)).1 |=
-                granted;
-        }
+        merge_sorted_advisories(&mut self.0, &other.0, |left, right| left.2 |= right.2);
+        merge_sorted_advisories(&mut self.1, &other.1, |left, right| left.1 |= right.1);
     }
 
     pub fn warnings(&self) -> Vec<Diagnostic> {
@@ -257,8 +292,10 @@ mod tests {
     fn sorted_advisory_upsert_and_extend_or_merge_usage_and_claim_flags() {
         let path_a = PathBuf::from("alpha.omg");
         let path_b = PathBuf::from("beta.omg");
+        let path_c = PathBuf::from("gamma.omg");
         let src_a: Arc<str> = Arc::from("machine a() {}");
         let src_b: Arc<str> = Arc::from("machine b() {}");
+        let src_c: Arc<str> = Arc::from("const c: u8 = 0;");
 
         let mut first = DeclarationUsageAdvisories::default();
         upsert_sorted_ref(&mut first.0, &path_b, 20, &src_b, || {
@@ -279,19 +316,33 @@ mod tests {
             ("machine", "a".to_owned(), false)
         })
         .2 |= true;
+        upsert_sorted_ref(&mut second.0, &path_c, 30, &src_c, || {
+            ("const", "c".to_owned(), false)
+        })
+        .2 |= false;
         upsert_sorted_ref(&mut second.1, &path_a, 10, &src_a, || {
             ("claim_a".to_owned(), false)
         })
         .1 |= true;
 
         first.extend(&second);
-        assert_eq!(first.0.len(), 2);
+        assert_eq!(first.0.len(), 3);
         assert_eq!(first.0[0].0.0, path_a);
+        assert_eq!(first.0[1].0.0, path_b);
+        assert_eq!(first.0[2].0.0, path_c);
         assert!(first.0[0].1.2);
         assert!(!first.0[1].1.2);
+        assert!(!first.0[2].1.2);
         assert!(first.1[0].1.1);
         let warnings = first.warnings();
-        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings.len(), 2);
         assert!(warnings[0].message.contains("unused machine `b`"));
+        assert!(warnings[1].message.contains("unused const `c`"));
+
+        // Empty-target fast path clones sorted rows identically.
+        let mut empty = DeclarationUsageAdvisories::default();
+        empty.extend(&first);
+        assert_eq!(empty.0.len(), first.0.len());
+        assert_eq!(empty.1.len(), first.1.len());
     }
 }

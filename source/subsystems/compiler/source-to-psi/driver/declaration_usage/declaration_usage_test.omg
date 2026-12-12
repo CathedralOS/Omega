@@ -1,0 +1,139 @@
+use declaration_usage.omg as du;
+
+public trait CompilerDriverDeclarationUsageTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_sorted_upsert_and_linear_merge()
+    satisfies CompilerDriverDeclarationUsageTests::run
+    crashes? Trap
+{
+    // Pool:
+    //  0..9   "alpha.omg"
+    //  9..17  "beta.omg"
+    // 17..26  "gamma.omg"
+    // 26..40  "machine a() {}"
+    // 40..54  "machine b() {}"
+    // 54..68  "machine c() {}"
+    // 68..69  "a"
+    // 69..70  "b"
+    // 70..71  "c"
+    // 71..78  "claim_a"
+    // 78..85  "claim_c"
+    let pool: [u8; 85] = "alpha.omgbeta.omggamma.omgmachine a() {}machine b() {}machine c() {}abcclaim_aclaim_c";
+    let id_a: |du|::AdvisoryIdentity = |du|::AdvisoryIdentity {
+        path: |du|::TextSpan { start: 0u64, len: 9u64 },
+        byte_offset: 10u64,
+        source: |du|::TextSpan { start: 26u64, len: 14u64 }
+    };
+    let id_b: |du|::AdvisoryIdentity = |du|::AdvisoryIdentity {
+        path: |du|::TextSpan { start: 9u64, len: 8u64 },
+        byte_offset: 20u64,
+        source: |du|::TextSpan { start: 40u64, len: 14u64 }
+    };
+    let id_c: |du|::AdvisoryIdentity = |du|::AdvisoryIdentity {
+        path: |du|::TextSpan { start: 17u64, len: 9u64 },
+        byte_offset: 30u64,
+        source: |du|::TextSpan { start: 54u64, len: 14u64 }
+    };
+
+    let row_a_unused: |du|::UsageAdvisoryRow = |du|::UsageAdvisoryRow {
+        identity: id_a,
+        decl_kind: |du|::DECL_KIND_MACHINE,
+        name: |du|::TextSpan { start: 68u64, len: 1u64 },
+        used: false
+    };
+    let row_a_used: |du|::UsageAdvisoryRow = |du|::UsageAdvisoryRow {
+        identity: id_a,
+        decl_kind: |du|::DECL_KIND_MACHINE,
+        name: |du|::TextSpan { start: 68u64, len: 1u64 },
+        used: true
+    };
+    let row_b_unused: |du|::UsageAdvisoryRow = |du|::UsageAdvisoryRow {
+        identity: id_b,
+        decl_kind: |du|::DECL_KIND_MACHINE,
+        name: |du|::TextSpan { start: 69u64, len: 1u64 },
+        used: false
+    };
+    let row_c_unused: |du|::UsageAdvisoryRow = |du|::UsageAdvisoryRow {
+        identity: id_c,
+        decl_kind: |du|::DECL_KIND_CONST,
+        name: |du|::TextSpan { start: 70u64, len: 1u64 },
+        used: false
+    };
+
+    // Upsert out-of-order (beta then alpha) exercises binary-search insertion and tail-append fast path.
+    mutable left_usage: [|du|::UsageAdvisoryRow; 4];
+    let u1: |du|::UpsertOutcome = |du|::upsert_sorted_usage(@pool[..], @mutable left_usage[..], 0u64, row_b_unused);
+    require_true(u1.ok && u1.new_len == 1u64);
+    let u2: |du|::UpsertOutcome = |du|::upsert_sorted_usage(@pool[..], @mutable left_usage[..], u1.new_len, row_a_unused);
+    require_true(u2.ok && u2.new_len == 2u64);
+    require_true(left_usage[0u64].identity.byte_offset == 10u64 && left_usage[1u64].identity.byte_offset == 20u64);
+
+    // Right table has [alpha(used=true), gamma(used=false)]; O(N+M) merge produces [alpha(true), beta(false), gamma(false)].
+    let right_usage: [|du|::UsageAdvisoryRow; 2] = [row_a_used, row_c_unused];
+    mutable merged_usage: [|du|::UsageAdvisoryRow; 4];
+    let mu: |du|::MergeOutcome = |du|::merge_sorted_usage(@pool[..], @left_usage[..], 2u64, @right_usage[..], 2u64, @mutable merged_usage[..]);
+    require_true(mu.ok && mu.merged_len == 3u64);
+    require_true(merged_usage[0u64].identity.byte_offset == 10u64 && merged_usage[0u64].used);
+    require_true(merged_usage[1u64].identity.byte_offset == 20u64 && !merged_usage[1u64].used);
+    require_true(merged_usage[2u64].identity.byte_offset == 30u64 && !merged_usage[2u64].used);
+
+    // Claims merge ORs granted flag on collision and retains disjoint ungranted claims.
+    let left_claims: [|du|::ClaimAdvisoryRow; 1] = [|du|::ClaimAdvisoryRow { identity: id_a, name: |du|::TextSpan { start: 71u64, len: 7u64 }, granted: false }];
+    let right_claims: [|du|::ClaimAdvisoryRow; 2] = [
+        |du|::ClaimAdvisoryRow {
+            identity: id_a,
+            name: |du|::TextSpan { start: 71u64, len: 7u64 },
+            granted: true
+        },
+        |du|::ClaimAdvisoryRow {
+            identity: id_c,
+            name: |du|::TextSpan { start: 78u64, len: 7u64 },
+            granted: false
+        }
+    ];
+    mutable merged_claims: [|du|::ClaimAdvisoryRow; 4];
+    let mc: |du|::MergeOutcome = |du|::merge_sorted_claims(@pool[..], @left_claims[..], 1u64, @right_claims[..], 2u64, @mutable merged_claims[..]);
+    require_true(mc.ok && mc.merged_len == 2u64);
+    require_true(merged_claims[0u64].granted && !merged_claims[1u64].granted);
+
+    let counts: |du|::WarningCounts = |du|::count_pending_warnings(@merged_usage[..], mu.merged_len, @merged_claims[..], mc.merged_len);
+    require_true(counts.unused_declarations == 2u64 && counts.ungranted_claims == 1u64);
+}
+
+public machine test_usage_candidate_classification()
+    satisfies CompilerDriverDeclarationUsageTests::run
+    crashes? Trap
+{
+    // Public declarations and conformances act as reachability roots.
+    require_true(|du|::classify_usage_candidate(true, true, true, true, |du|::PARENT_ROOT_OR_MODULE, |du|::DECL_KIND_MACHINE, false) == |du|::CANDIDATE_ROOT);
+    require_true(|du|::classify_usage_candidate(true, true, true, false, |du|::PARENT_ROOT_OR_MODULE, |du|::DECL_KIND_CONFORMANCE, false) == |du|::CANDIDATE_ROOT);
+
+    // Top-level private machine/const/data/domain are tracked, except ProviderDefaults.
+    require_true(|du|::classify_usage_candidate(true, true, true, false, |du|::PARENT_ROOT_OR_MODULE, |du|::DECL_KIND_MACHINE, false) == |du|::CANDIDATE_PRIVATE_TRACKED);
+    require_true(|du|::classify_usage_candidate(true, true, true, false, |du|::PARENT_ROOT_OR_MODULE, |du|::DECL_KIND_CONST, false) == |du|::CANDIDATE_PRIVATE_TRACKED);
+    require_true(|du|::classify_usage_candidate(true, true, true, false, |du|::PARENT_ROOT_OR_MODULE, |du|::DECL_KIND_DATA, false) == |du|::CANDIDATE_PRIVATE_TRACKED);
+    require_true(|du|::classify_usage_candidate(true, true, true, false, |du|::PARENT_ROOT_OR_MODULE, |du|::DECL_KIND_DOMAIN, false) == |du|::CANDIDATE_PRIVATE_TRACKED);
+
+    // Negative twins: ProviderDefaults, nested items, non-authored origins, and out-of-subject items are skipped.
+    require_true(|du|::classify_usage_candidate(true, true, true, false, |du|::PARENT_ROOT_OR_MODULE, |du|::DECL_KIND_MACHINE, true) == |du|::CANDIDATE_SKIP);
+    require_true(|du|::classify_usage_candidate(true, true, true, false, |du|::PARENT_NESTED, |du|::DECL_KIND_MACHINE, false) == |du|::CANDIDATE_SKIP);
+    require_true(|du|::classify_usage_candidate(true, false, true, false, |du|::PARENT_ROOT_OR_MODULE, |du|::DECL_KIND_MACHINE, false) == |du|::CANDIDATE_SKIP);
+    require_true(|du|::classify_usage_candidate(false, true, true, false, |du|::PARENT_ROOT_OR_MODULE, |du|::DECL_KIND_MACHINE, false) == |du|::CANDIDATE_SKIP);
+}
