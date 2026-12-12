@@ -388,3 +388,36 @@ public machine is_range_covered(
         }
     }
 }
+
+public data LocalForwardingPrecheck [copy] {
+    should_run: bool;
+    needs_zero_extension_analysis: bool;
+}
+
+// Mirrors the fast pre-scan gate in `forward_local_slot_loads`:
+// forwarding requires at least one local FrameAddress root, at least one
+// scalar local load, and either a store or a second load (for exact-load
+// reuse). Zero-extension width analysis is only required when narrow (<8B)
+// loads are present.
+public machine plan_local_slot_forwarding_precheck(
+    virtual_register_count: u64,
+    has_local_frame_address: bool,
+    has_candidate_store: bool,
+    local_load_count: u64,
+    has_narrow_load: bool
+) -> LocalForwardingPrecheck {
+    let should_run: bool = virtual_register_count > 0u64 && has_local_frame_address && local_load_count > 0u64 && (has_candidate_store || local_load_count >= 2u64);
+    LocalForwardingPrecheck {
+        should_run: should_run,
+        needs_zero_extension_analysis: should_run && has_narrow_load
+    }
+}
+
+// Mirrors the fast pre-scan gate in `eliminate_dead_local_slot_stores`.
+public machine should_run_dead_local_store_elimination(
+    virtual_register_count: u64,
+    has_structural_local_slot: bool,
+    has_candidate_store: bool
+) -> bool {
+    virtual_register_count > 0u64 && has_structural_local_slot && has_candidate_store
+}
