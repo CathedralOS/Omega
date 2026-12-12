@@ -222,8 +222,9 @@ public machine test_sorted_worker_result_paths_and_binary_search()
 {
     let raw: [u64; 5] = [30u64, 10u64, 30u64, 20u64, 10u64];
     mutable sorted: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let count: u64 = |prepared_worker|::build_sorted_worker_result_paths(@raw[..], @mutable sorted[..]);
-    require_true(count == 3u64);
+    let roster: |prepared_worker|::WorkerResultPaths = |prepared_worker|::build_sorted_worker_result_paths(@raw[..], @mutable sorted[..]);
+    require_true(roster.ok && roster.count == 3u64);
+    let count: u64 = roster.count;
     require_true(sorted[0u64] == 10u64 && sorted[1u64] == 20u64 && sorted[2u64] == 30u64);
 
     // Handles are one-based even for the first path.
@@ -235,4 +236,21 @@ public machine test_sorted_worker_result_paths_and_binary_search()
     require_true(|prepared_worker|::worker_result_handle(@sorted[0u64..count], 5u64) == 0u64);
     require_true(|prepared_worker|::worker_result_handle(@sorted[0u64..count], 25u64) == 0u64);
     require_true(|prepared_worker|::worker_result_handle(@sorted[0u64..count], 99u64) == 0u64);
+}
+
+public machine test_worker_result_capacity()
+    satisfies DescriptorDataflowPreparedWorkerTests::run
+    crashes? Trap
+{
+    let raw: [u64; 4] = [20u64, 30u64, 20u64, 10u64];
+    mutable sorted: [u64; 3] = [0u64, 0u64, 0u64];
+    let empty: |prepared_worker|::WorkerResultPaths = |prepared_worker|::build_sorted_worker_result_paths(@raw[0u64..0u64], @mutable sorted[0u64..0u64]);
+    require_true(empty.ok && empty.count == 0u64);
+    let full: |prepared_worker|::WorkerResultPaths = |prepared_worker|::build_sorted_worker_result_paths(@raw[0u64..3u64], @mutable sorted[0u64..2u64]);
+    require_true(full.ok && full.count == 2u64 && sorted[0u64] == 20u64 && sorted[1u64] == 30u64);
+    let short: |prepared_worker|::WorkerResultPaths = |prepared_worker|::build_sorted_worker_result_paths(@raw[..], @mutable sorted[0u64..2u64]);
+    require_true(!short.ok && short.count == 0u64);
+    let retry: |prepared_worker|::WorkerResultPaths = |prepared_worker|::build_sorted_worker_result_paths(@raw[..], @mutable sorted[..]);
+    require_true(retry.ok && retry.count == 3u64);
+    require_true(sorted[0u64] == 10u64 && sorted[1u64] == 20u64 && sorted[2u64] == 30u64);
 }
