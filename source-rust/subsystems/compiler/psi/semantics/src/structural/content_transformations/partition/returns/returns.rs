@@ -521,9 +521,18 @@ impl Flow {
             if !bindings.is_sorted_by_key(|(id, _)| *id) {
                 bindings.sort_by_key(|(id, _)| *id);
             }
-            bindings.reverse();
-            bindings.dedup_by_key(|(id, _)| *id);
-            bindings.reverse();
+            let mut write_cursor = 0usize;
+            for read_cursor in 1..bindings.len() {
+                if bindings[read_cursor].0 == bindings[write_cursor].0 {
+                    bindings.swap(write_cursor, read_cursor);
+                } else {
+                    write_cursor += 1;
+                    if write_cursor != read_cursor {
+                        bindings.swap(write_cursor, read_cursor);
+                    }
+                }
+            }
+            bindings.truncate(write_cursor + 1);
         }
         let bindings = SortedMap(bindings);
         // The guarantee names each argument by its value; relate that value
@@ -1087,8 +1096,8 @@ pub(super) fn check(
                 // Returning exactly the pieces one conserving call produced
                 // restates that call's law: the same records stand on both
                 // sides, and the callee proved them separate.
-                if forwarded.windows(2).any(|pair| pair[0] > pair[1]) {
-                    forwarded.sort();
+                if forwarded.len() > 1 && !forwarded.is_sorted() {
+                    forwarded.sort_unstable();
                 }
                 let restated = flow.consumed.is_empty()
                     && origins.is_empty()
@@ -1212,8 +1221,10 @@ pub(super) fn check(
         return Err("content partition has no checked normal return".into());
     }
     if !lost.is_empty() {
-        if lost.len() > 1 {
-            lost.sort_unstable();
+        if lost.len() > 1 && !lost.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !lost.is_sorted() {
+                lost.sort_unstable();
+            }
             lost.dedup();
         }
         retained.retain(|(edge, place, _)| lost.binary_search(&(*edge, *place)).is_err());

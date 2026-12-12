@@ -205,7 +205,7 @@ public machine casts_contains(
     }
 }
 
-// Mirrors Rust `Casts::insert`: sorted unique insertion.
+// Mirrors Rust `Casts::insert`: O(1) ascending-tail fast path + sorted unique insertion.
 public machine casts_insert(
     casts: @mutable FlatCasts,
     item: CastEntry
@@ -215,27 +215,185 @@ public machine casts_insert(
     let len: u64 = casts.len;
     transition len <= PC_MAX_CASTS {
         true -> {
-            let pos: u64 = casts_lower_bound(@casts.rows[0u64..len], 0u64, len, item);
-            let hit: bool = match pos < len {
-                true -> cast_cmp(casts.rows[pos], item) == 0i8,
-                _ -> false
-            };
-            transition hit {
-                true -> true,
-                _ -> {
-                    transition len < PC_MAX_CASTS && pos <= len {
-                        true -> {
-                            casts_shift_right(casts, pos, len);
-                            casts.rows[pos] = item;
-                            casts.len = len + 1u64;
-                            true
-                        },
-                        _ -> false
+            match len > 0u64 {
+                true -> {
+                    let tail_cmp: i8 = cast_cmp(item, casts.rows[len - 1u64]);
+                    match tail_cmp == 0i8 {
+                        true -> true,
+                        false ->
+                            match tail_cmp > 0i8 {
+                                true ->
+                                    match len < PC_MAX_CASTS {
+                                        true -> {
+                                            casts.rows[len] = item;
+                                            casts.len = len + 1u64;
+                                            true
+                                        },
+                                        false -> false
+                                    },
+                                false -> {
+                                    let pos: u64 = casts_lower_bound(@casts.rows[0u64..len], 0u64, len, item);
+                                    let hit: bool = match pos < len {
+                                        true -> cast_cmp(casts.rows[pos], item) == 0i8,
+                                        _ -> false
+                                    };
+                                    transition hit {
+                                        true -> true,
+                                        _ -> {
+                                            transition len < PC_MAX_CASTS && pos <= len {
+                                                true -> {
+                                                    casts_shift_right(casts, pos, len);
+                                                    casts.rows[pos] = item;
+                                                    casts.len = len + 1u64;
+                                                    true
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                     }
+                },
+                false -> {
+                    casts.rows[0u64] = item;
+                    casts.len = 1u64;
+                    true
                 }
             }
         },
         _ -> false
+    }
+}
+
+machine casts_copy_slice(
+    source: @FlatCasts,
+    source_len: u64,
+    read_cursor: u64,
+    output: @mutable FlatCasts,
+    write_cursor: u64
+) -> bool
+    requires source_len <= PC_MAX_CASTS
+    requires read_cursor <= source_len
+    requires write_cursor <= PC_MAX_CASTS
+    reaches none
+    terminates by source_len - read_cursor
+{
+    match read_cursor < source_len {
+        false -> {
+            output.len = write_cursor;
+            true
+        },
+        true ->
+            match write_cursor < PC_MAX_CASTS {
+                false -> false,
+                true -> {
+                    output.rows[write_cursor] = source.rows[read_cursor];
+                    casts_copy_slice(source, source_len, read_cursor + 1u64, output, write_cursor + 1u64)
+                }
+            }
+    }
+}
+
+machine casts_merge_two_pointer(
+    left: @FlatCasts,
+    left_len: u64,
+    left_cursor: u64,
+    right: @FlatCasts,
+    right_len: u64,
+    right_cursor: u64,
+    output: @mutable FlatCasts,
+    write_cursor: u64
+) -> bool
+    requires left_len <= PC_MAX_CASTS && right_len <= PC_MAX_CASTS
+    requires left_cursor <= left_len && right_cursor <= right_len
+    requires write_cursor <= PC_MAX_CASTS
+    reaches none
+    terminates by PC_MAX_CASTS - write_cursor
+{
+    match left_cursor < left_len {
+        false -> casts_copy_slice(right, right_len, right_cursor, output, write_cursor),
+        true ->
+            match right_cursor < right_len {
+                false -> casts_copy_slice(left, left_len, left_cursor, output, write_cursor),
+                true ->
+                    match write_cursor < PC_MAX_CASTS {
+                        false -> false,
+                        true -> {
+                            let left_entry: CastEntry = left.rows[left_cursor];
+                            let right_entry: CastEntry = right.rows[right_cursor];
+                            let order: i8 = cast_cmp(left_entry, right_entry);
+                            match order < 0i8 {
+                                true -> {
+                                    output.rows[write_cursor] = left_entry;
+                                    casts_merge_two_pointer(left, left_len, left_cursor + 1u64, right, right_len, right_cursor, output, write_cursor + 1u64)
+                                },
+                                false ->
+                                    match order > 0i8 {
+                                        true -> {
+                                            output.rows[write_cursor] = right_entry;
+                                            casts_merge_two_pointer(
+                                                left,
+                                                left_len,
+                                                left_cursor,
+                                                right,
+                                                right_len,
+                                                right_cursor + 1u64,
+                                                output,
+                                                write_cursor + 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            output.rows[write_cursor] = left_entry;
+                                            casts_merge_two_pointer(
+                                                left,
+                                                left_len,
+                                                left_cursor + 1u64,
+                                                right,
+                                                right_len,
+                                                right_cursor + 1u64,
+                                                output,
+                                                write_cursor + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors Rust `Casts::merge`: O(N + M) sorted two-pointer merge with disjoint-tail fast path.
+public machine casts_merge(
+    left: @FlatCasts,
+    right: @FlatCasts,
+    output: @mutable FlatCasts
+) -> bool
+    reaches none
+{
+    let left_len: u64 = left.len;
+    let right_len: u64 = right.len;
+    output.len = 0u64;
+    match left_len <= PC_MAX_CASTS && right_len <= PC_MAX_CASTS {
+        false -> false,
+        true ->
+            match right_len == 0u64 {
+                true -> casts_copy_slice(left, left_len, 0u64, output, 0u64),
+                false ->
+                    match left_len == 0u64 {
+                        true -> casts_copy_slice(right, right_len, 0u64, output, 0u64),
+                        false ->
+                            match cast_cmp(left.rows[left_len - 1u64], right.rows[0u64]) < 0i8 {
+                                true ->
+                                    match casts_copy_slice(left, left_len, 0u64, output, 0u64) {
+                                        false -> false,
+                                        true -> casts_copy_slice(right, right_len, 0u64, output, left_len)
+                                    },
+                                false -> casts_merge_two_pointer(left, left_len, 0u64, right, right_len, 0u64, output, 0u64)
+                            }
+                    }
+            }
     }
 }
 
@@ -315,23 +473,50 @@ public machine lost_insert(
     let len: u64 = lost.len;
     transition len <= PC_MAX_ARRIVALS {
         true -> {
-            let pos: u64 = lost_lower_bound(@lost.rows[0u64..len], 0u64, len, key);
-            let hit: bool = match pos < len {
-                true -> arrival_cmp(lost.rows[pos], key) == 0i8,
-                _ -> false
-            };
-            transition hit {
-                true -> true,
-                _ -> {
-                    transition len < PC_MAX_ARRIVALS && pos <= len {
-                        true -> {
-                            lost_shift_right(lost, pos, len);
-                            lost.rows[pos] = key;
-                            lost.len = len + 1u64;
-                            true
-                        },
-                        _ -> false
+            match len > 0u64 {
+                true -> {
+                    let tail_cmp: i8 = arrival_cmp(key, lost.rows[len - 1u64]);
+                    match tail_cmp == 0i8 {
+                        true -> true,
+                        false ->
+                            match tail_cmp > 0i8 {
+                                true ->
+                                    match len < PC_MAX_ARRIVALS {
+                                        true -> {
+                                            lost.rows[len] = key;
+                                            lost.len = len + 1u64;
+                                            true
+                                        },
+                                        false -> false
+                                    },
+                                false -> {
+                                    let pos: u64 = lost_lower_bound(@lost.rows[0u64..len], 0u64, len, key);
+                                    let hit: bool = match pos < len {
+                                        true -> arrival_cmp(lost.rows[pos], key) == 0i8,
+                                        _ -> false
+                                    };
+                                    transition hit {
+                                        true -> true,
+                                        _ -> {
+                                            transition len < PC_MAX_ARRIVALS && pos <= len {
+                                                true -> {
+                                                    lost_shift_right(lost, pos, len);
+                                                    lost.rows[pos] = key;
+                                                    lost.len = len + 1u64;
+                                                    true
+                                                },
+                                                _ -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                     }
+                },
+                false -> {
+                    lost.rows[0u64] = key;
+                    lost.len = 1u64;
+                    true
                 }
             }
         },

@@ -83,7 +83,9 @@ pub(super) fn compositions_with(
         rows.push(call.instantiate(operation, guarantee)?);
     }
     if rows.len() > 1 {
-        rows.sort_unstable();
+        if !rows.is_sorted() {
+            rows.sort_unstable();
+        }
         if rows.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("boundary call repeats a conservation guarantee");
         }
@@ -102,7 +104,7 @@ fn for_machine(
     for operation in machine.operations() {
         rows.extend(compositions_with(module, analyses, machine, operation)?);
     }
-    if rows.len() > 1 {
+    if rows.len() > 1 && !rows.is_sorted() {
         rows.sort_unstable();
     }
     Ok(rows)

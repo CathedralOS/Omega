@@ -464,13 +464,33 @@ fn entry_claim_is_retired(
             if frontier.len() > 1 && !frontier.is_sorted_by_key(|claim| claim.identity) {
                 frontier.sort_unstable_by_key(|claim| claim.identity);
             }
-            if let Some((_, previous)) = entered.iter().find(|(candidate, _)| *candidate == block) {
-                if previous != &frontier {
-                    return Err("nominal retirement frontier differs across incoming paths");
+            let insert_slot = if let Some((last_block, previous)) = entered.last() {
+                if block > *last_block {
+                    Some(entered.len())
+                } else if block == *last_block {
+                    if previous != &frontier {
+                        return Err("nominal retirement frontier differs across incoming paths");
+                    }
+                    continue;
+                } else {
+                    match entered.binary_search_by_key(&block, |(candidate, _)| *candidate) {
+                        Ok(existing_slot) => {
+                            if entered[existing_slot].1 != frontier {
+                                return Err(
+                                    "nominal retirement frontier differs across incoming paths",
+                                );
+                            }
+                            continue;
+                        }
+                        Err(slot) => Some(slot),
+                    }
                 }
-                continue;
+            } else {
+                Some(0)
+            };
+            if let Some(slot) = insert_slot {
+                entered.insert(slot, (block, frontier.clone()));
             }
-            entered.push((block, frontier.clone()));
             let body = machine
                 .block(&block)
                 .ok_or("nominal retirement control block is absent")?;
