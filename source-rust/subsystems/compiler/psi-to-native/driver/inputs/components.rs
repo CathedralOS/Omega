@@ -58,23 +58,24 @@ pub(super) fn verify(
         Finish(Box<ComponentSourcePublication>, Vec<PackageKeyIdentity>),
     }
     let mut pending: Vec<_> = roots.into_iter().map(Visit::Open).collect();
-    let mut open: std::collections::BTreeSet<PackageKeyIdentity> =
-        std::collections::BTreeSet::new();
-    let mut verified: std::collections::BTreeMap<PackageKeyIdentity, Supplier> =
-        std::collections::BTreeMap::new();
+    let mut open: Vec<PackageKeyIdentity> = Vec::new();
+    let mut verified: VerifiedSuppliers = Vec::new();
     while let Some(visit) = pending.pop() {
         match visit {
-            Visit::Open(package) if verified.contains_key(&package) => {
+            Visit::Open(package) if supplier(&verified, package).is_some() => {
                 continue;
             }
             Visit::Open(package) => {
-                if !open.insert(package) {
-                    return Err(vec![
-                        Diagnostic::error("cyclic independent supplier selection")
-                            .with_refusal_kind(
-                                diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
-                            ),
-                    ]);
+                match open.binary_search(&package) {
+                    Ok(_) => {
+                        return Err(vec![
+                            Diagnostic::error("cyclic independent supplier selection")
+                                .with_refusal_kind(
+                                    diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
+                                ),
+                        ]);
+                    }
+                    Err(pos) => open.insert(pos, package),
                 }
                 let component = publish(package, profile)?;
                 if component.package != package {
@@ -102,8 +103,7 @@ pub(super) fn verify(
                 let descriptions = dependencies
                     .into_iter()
                     .map(|dependency| {
-                        verified
-                            .get(&dependency)
+                        supplier(&verified, dependency)
                             .map(|supplier| (dependency, Arc::clone(&supplier.component)))
                             .ok_or_else(|| {
                                 vec![
@@ -118,12 +118,17 @@ pub(super) fn verify(
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let result = verify_publication(*component, profile, descriptions)?;
-                verified.insert(package, result);
-                open.remove(&package);
+                match verified.binary_search_by_key(&package, |(key, _)| *key) {
+                    Ok(pos) => verified[pos].1 = result,
+                    Err(pos) => verified.insert(pos, (package, result)),
+                }
+                if let Ok(pos) = open.binary_search(&package) {
+                    open.remove(pos);
+                }
             }
         }
     }
-    Ok(verified.into_iter().collect())
+    Ok(verified)
 }
 
 fn verify_publication(
