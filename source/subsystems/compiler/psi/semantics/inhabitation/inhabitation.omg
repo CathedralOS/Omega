@@ -63,9 +63,9 @@ public machine find_type_index(
                 true ->
                     match types[slot].id == id {
                         true -> slot,
-                        _ -> bsearch(types, num_types, id, 0u64, num_types, 8u64)
+                        _ -> bsearch(types, num_types, id, 0u64, num_types)
                     },
-                _ -> bsearch(types, num_types, id, 0u64, num_types, 8u64)
+                _ -> bsearch(types, num_types, id, 0u64, num_types)
             }
         }
     }
@@ -75,29 +75,32 @@ public machine find_type_index(
         num_types: u64,
         target: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> u64
         requires num_types <= MAX_TYPES && num_types <= types.length && lo <= hi && hi <= num_types
         ensures result <= MAX_TYPES
-        terminates by fuel
+        terminates by hi - lo
     {
-        transition lo < hi && fuel > 0u64 {
+        transition lo < hi {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 match lo <= mid && mid < hi {
                     false -> MAX_TYPES,
-                    _ -> {
-                        let v: u64 = types[mid].id;
-                        match v == target {
-                            true -> mid,
-                            _ ->
-                                match v < target {
-                                    true -> bsearch(types, num_types, target, mid + 1u64, hi, fuel - 1u64),
-                                    _ -> bsearch(types, num_types, target, lo, mid, fuel - 1u64)
+                    _ ->
+                        match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                            false -> MAX_TYPES,
+                            _ -> {
+                                let v: u64 = types[mid].id;
+                                match v == target {
+                                    true -> mid,
+                                    _ ->
+                                        match v < target {
+                                            true -> bsearch(types, num_types, target, mid + 1u64, hi),
+                                            _ -> bsearch(types, num_types, target, lo, mid)
+                                        }
                                 }
+                            }
                         }
-                    }
                 }
             },
             _ -> MAX_TYPES
@@ -1484,8 +1487,7 @@ public machine solve_inhabitation(
             @link_next[..],
             @mutable queue[..],
             0u64,
-            q2,
-            128u64
+            q2
         );
         let mask: u64 = pack_empty_mask(@type_empty[..], num_types, 0u64, 0u64);
         SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: mask }
@@ -1814,8 +1816,7 @@ public machine solve_inhabitation(
         link_dep: @[u64],
         link_next: @[u64],
         queue: @mutable [u64],
-        qlen: u64,
-        fuel: u64
+        qlen: u64
     ) -> u64
         requires type_empty.length == MAX_TYPES
             && cases_left.length == MAX_TYPES
@@ -1827,15 +1828,18 @@ public machine solve_inhabitation(
             && queue.length == MAX_TYPES
             && qlen <= MAX_TYPES
         ensures result <= MAX_TYPES
-        terminates by fuel
+        terminates by link
     {
-        transition link < MAX_EDGES && fuel > 0u64 {
+        transition link < MAX_EDGES {
             true -> {
                 let is_c: bool = link_is_case[link];
                 let dep: u64 = link_dep[link];
                 let next_l: u64 = link_next[link];
                 let next_q: u64 = notify_dep(is_c, dep, type_empty, cases_left, case_owner, case_empty, queue, qlen);
-                walk_links(next_l, type_empty, cases_left, case_owner, case_empty, link_is_case, link_dep, link_next, queue, next_q, fuel - 1u64)
+                match next_l < link {
+                    true -> walk_links(next_l, type_empty, cases_left, case_owner, case_empty, link_is_case, link_dep, link_next, queue, next_q),
+                    _ -> next_q
+                }
             },
             _ -> qlen
         }
@@ -1852,8 +1856,7 @@ public machine solve_inhabitation(
         link_next: @[u64],
         queue: @mutable [u64],
         cursor: u64,
-        qlen: u64,
-        fuel: u64
+        qlen: u64
     ) -> u64
         requires type_empty.length == MAX_TYPES
             && cases_left.length == MAX_TYPES
@@ -1866,42 +1869,16 @@ public machine solve_inhabitation(
             && queue.length == MAX_TYPES
             && cursor <= MAX_TYPES
             && qlen <= MAX_TYPES
-        terminates by fuel
+        terminates by MAX_TYPES - cursor
     {
-        transition cursor < qlen && fuel > 0u64 {
+        transition cursor < qlen {
             true -> {
                 let popped: u64 = queue[cursor];
                 let next_q: u64 = match popped < MAX_TYPES {
-                    true ->
-                        walk_links(
-                            first_link[popped],
-                            type_empty,
-                            cases_left,
-                            case_owner,
-                            case_empty,
-                            link_is_case,
-                            link_dep,
-                            link_next,
-                            queue,
-                            qlen,
-                            MAX_EDGES
-                        ),
+                    true -> walk_links(first_link[popped], type_empty, cases_left, case_owner, case_empty, link_is_case, link_dep, link_next, queue, qlen),
                     _ -> qlen
                 };
-                drain_queue(
-                    type_empty,
-                    cases_left,
-                    case_owner,
-                    case_empty,
-                    first_link,
-                    link_is_case,
-                    link_dep,
-                    link_next,
-                    queue,
-                    cursor + 1u64,
-                    next_q,
-                    fuel - 1u64
-                )
+                drain_queue(type_empty, cases_left, case_owner, case_empty, first_link, link_is_case, link_dep, link_next, queue, cursor + 1u64, next_q)
             },
             _ -> qlen
         }

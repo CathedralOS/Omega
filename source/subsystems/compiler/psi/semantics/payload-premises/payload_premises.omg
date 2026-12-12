@@ -39,19 +39,26 @@ machine lower_bound_rows(
     rows: @[PremiseRow],
     target_key: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi && hi <= rows.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match lo == hi || fuel == 0u64 {
+    match lo == hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match rows[mid].key < target_key {
-                true -> lower_bound_rows(rows, target_key, mid + 1u64, hi, fuel - 1u64),
-                false -> lower_bound_rows(rows, target_key, lo, mid, fuel - 1u64)
+            match lo <= mid && mid < hi {
+                false -> lo,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> lo,
+                        true ->
+                            match rows[mid].key < target_key {
+                                true -> lower_bound_rows(rows, target_key, mid + 1u64, hi),
+                                false -> lower_bound_rows(rows, target_key, lo, mid)
+                            }
+                    }
             }
         }
     }
@@ -61,23 +68,31 @@ machine bsearch_u64(
     items: @[u64],
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> bool
     requires lo <= hi && hi <= items.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match lo == hi || fuel == 0u64 {
+    match lo == hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let v: u64 = items[mid];
-            match v == target {
-                true -> true,
-                false ->
-                    match v < target {
-                        true -> bsearch_u64(items, target, mid + 1u64, hi, fuel - 1u64),
-                        false -> bsearch_u64(items, target, lo, mid, fuel - 1u64)
+            match lo <= mid && mid < hi {
+                false -> false,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> false,
+                        true -> {
+                            let v: u64 = items[mid];
+                            match v == target {
+                                true -> true,
+                                false ->
+                                    match v < target {
+                                        true -> bsearch_u64(items, target, mid + 1u64, hi),
+                                        false -> bsearch_u64(items, target, lo, mid)
+                                    }
+                            }
+                        }
                     }
             }
         }
@@ -187,7 +202,7 @@ public machine intern_premise(
                 renumbered: false
             },
         true -> {
-            let pos: u64 = lower_bound_rows(@rows[..], key, 0u64, count, 64u64);
+            let pos: u64 = lower_bound_rows(@rows[..], key, 0u64, count);
             match pos < count && pos < rows.length && rows[pos].key == key {
                 true -> InternResult {
                         ok: true,
@@ -254,7 +269,7 @@ machine mentions_any_loop(
     match idx == definitions.length {
         true -> false,
         false ->
-            match bsearch_u64(sorted_values, definitions[idx], 0u64, sorted_values.length, 64u64) {
+            match bsearch_u64(sorted_values, definitions[idx], 0u64, sorted_values.length) {
                 true -> true,
                 false -> mentions_any_loop(sorted_values, definitions, idx + 1u64)
             }
@@ -345,7 +360,7 @@ machine contains_unsorted_loop(
     match b_idx == rebound.length {
         true -> true,
         false ->
-            match bsearch_u64(retained, rebound[b_idx], 0u64, retained.length, 64u64) {
+            match bsearch_u64(retained, rebound[b_idx], 0u64, retained.length) {
                 false -> false,
                 true -> contains_unsorted_loop(retained, rebound, b_idx + 1u64)
             }
@@ -369,13 +384,12 @@ machine merge_sorted_loop(
     right: @[u64],
     r_idx: u64,
     out: @mutable [u64],
-    out_len: u64,
-    fuel: u64
+    out_len: u64
 ) -> u64
-    requires l_idx <= left.length && r_idx <= right.length
-    terminates by fuel
+    requires l_idx <= left.length && r_idx <= right.length && out_len <= out.length
+    terminates by out.length - out_len
 {
-    match fuel == 0u64 || (l_idx == left.length && r_idx == right.length) {
+    match l_idx == left.length && r_idx == right.length {
         true -> out_len,
         false ->
             match out_len < out.length {
@@ -384,13 +398,13 @@ machine merge_sorted_loop(
                     match l_idx == left.length {
                         true -> {
                             out[out_len] = right[r_idx];
-                            merge_sorted_loop(left, l_idx, right, r_idx + 1u64, out, out_len + 1u64, fuel - 1u64)
+                            merge_sorted_loop(left, l_idx, right, r_idx + 1u64, out, out_len + 1u64)
                         },
                         false ->
                             match r_idx == right.length {
                                 true -> {
                                     out[out_len] = left[l_idx];
-                                    merge_sorted_loop(left, l_idx + 1u64, right, r_idx, out, out_len + 1u64, fuel - 1u64)
+                                    merge_sorted_loop(left, l_idx + 1u64, right, r_idx, out, out_len + 1u64)
                                 },
                                 false -> {
                                     let lv: u64 = left[l_idx];
@@ -398,17 +412,17 @@ machine merge_sorted_loop(
                                     match lv < rv {
                                         true -> {
                                             out[out_len] = lv;
-                                            merge_sorted_loop(left, l_idx + 1u64, right, r_idx, out, out_len + 1u64, fuel - 1u64)
+                                            merge_sorted_loop(left, l_idx + 1u64, right, r_idx, out, out_len + 1u64)
                                         },
                                         false ->
                                             match lv > rv {
                                                 true -> {
                                                     out[out_len] = rv;
-                                                    merge_sorted_loop(left, l_idx, right, r_idx + 1u64, out, out_len + 1u64, fuel - 1u64)
+                                                    merge_sorted_loop(left, l_idx, right, r_idx + 1u64, out, out_len + 1u64)
                                                 },
                                                 false -> {
                                                     out[out_len] = lv;
-                                                    merge_sorted_loop(left, l_idx + 1u64, right, r_idx + 1u64, out, out_len + 1u64, fuel - 1u64)
+                                                    merge_sorted_loop(left, l_idx + 1u64, right, r_idx + 1u64, out, out_len + 1u64)
                                                 }
                                             }
                                     }
@@ -427,7 +441,7 @@ public machine extend_canonical_premises(
     match contains_sorted_loop(retained, 0u64, additional, 0u64) {
         true -> MergeResult { changed: false, new_len: retained.length },
         false -> {
-            let new_len: u64 = merge_sorted_loop(retained, 0u64, additional, 0u64, out, 0u64, 128u64);
+            let new_len: u64 = merge_sorted_loop(retained, 0u64, additional, 0u64, out, 0u64);
             MergeResult { changed: true, new_len: new_len }
         }
     }
