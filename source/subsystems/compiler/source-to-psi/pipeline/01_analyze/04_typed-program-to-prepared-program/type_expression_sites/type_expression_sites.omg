@@ -1,0 +1,366 @@
+/*
+Stage 01_analyze/04_typed-program-to-prepared-program:
+Two-pass discovery of generic calls inside `ConstExpression` type operands,
+reusing the checked-root scratch set as `visited_roots` and stopping early once
+every candidate root has been visited.
+
+1:1 Omega port of
+`source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/applications/type_expressions.rs`.
+*/
+
+public const TYPE_REF_OTHER: u8 = 0u8;
+public const TYPE_REF_CONST_EXPRESSION: u8 = 1u8;
+
+public data TypeReferenceRow [copy] {
+    kind: u8;
+    root_expression_index: u64;
+}
+
+public data ConstRootSubtreeRow [copy] {
+    call_offset: u64;
+    call_count: u64;
+}
+
+public data SubtreeCallRow [copy] {
+    expression_handle: u64;
+    has_machine_arguments: bool;
+}
+
+public data TypeOccurrenceRow [copy] {
+    lexical_owner: u64;
+    type_reference_index: u64;
+}
+
+public data TypeExpressionCallSite [copy] {
+    lexical_owner: u64;
+    expression_handle: u64;
+}
+
+public data TypeExpressionScanSummary [copy] {
+    candidate_root_count: u64;
+    occurrences_scanned: u64;
+    site_count: u64;
+}
+
+machine clear_bool_flags_loop(
+    flags: @mutable [bool],
+    flag_index: u64
+)
+    requires flag_index <= flags.length
+    terminates by flags.length - flag_index
+{
+    transition flag_index < flags.length {
+        false -> {
+        },
+        true -> {
+            flags[flag_index] = false;
+            clear_bool_flags_loop(flags, flag_index + 1u64)
+        }
+    }
+}
+
+machine subtree_has_generic_call_loop(
+    subtree_calls: @[SubtreeCallRow],
+    call_offset: u64,
+    call_count: u64,
+    call_index: u64
+) -> bool
+    requires call_offset <= subtree_calls.length
+    requires call_count <= subtree_calls.length - call_offset
+    requires call_index <= call_count
+    terminates by call_count - call_index
+{
+    transition call_index < call_count {
+        false -> false,
+        true ->
+            match subtree_calls[call_offset + call_index].has_machine_arguments {
+                true -> true,
+                false -> subtree_has_generic_call_loop(subtree_calls, call_offset, call_count, call_index + 1u64)
+            }
+    }
+}
+
+machine prescan_candidate_roots_loop(
+    type_references: @[TypeReferenceRow],
+    type_reference_count: u64,
+    type_reference_index: u64,
+    root_subtrees: @[ConstRootSubtreeRow],
+    subtree_calls: @[SubtreeCallRow],
+    checked_roots: @mutable [bool],
+    candidate_roots: @mutable [bool],
+    candidate_count: u64
+) -> u64
+    requires type_reference_index <= type_reference_count, type_reference_count <= type_references.length
+    requires candidate_count <= type_reference_index
+    ensures result <= type_reference_count
+    terminates by type_reference_count - type_reference_index
+{
+    transition type_reference_index < type_reference_count {
+        false -> candidate_count,
+        true -> {
+            let row: TypeReferenceRow = type_references[type_reference_index];
+            let next_candidates: u64 = match row.kind == TYPE_REF_CONST_EXPRESSION && row.root_expression_index < root_subtrees.length && row.root_expression_index < checked_roots.length
+                    && row.root_expression_index < candidate_roots.length {
+                false -> candidate_count,
+                true -> {
+                    let root_index: u64 = row.root_expression_index;
+                    match checked_roots[root_index] {
+                        true -> candidate_count,
+                        false -> {
+                            checked_roots[root_index] = true;
+                            let subtree: ConstRootSubtreeRow = root_subtrees[root_index];
+                            let has_generic: bool = subtree.call_offset <= subtree_calls.length && subtree.call_count <= subtree_calls.length - subtree.call_offset
+                                && subtree_has_generic_call_loop(subtree_calls, subtree.call_offset, subtree.call_count, 0u64);
+                            match has_generic {
+                                true -> {
+                                    candidate_roots[root_index] = true;
+                                    candidate_count + 1u64
+                                },
+                                false -> candidate_count
+                            }
+                        }
+                    }
+                }
+            };
+            prescan_candidate_roots_loop(
+                type_references,
+                type_reference_count,
+                type_reference_index + 1u64,
+                root_subtrees,
+                subtree_calls,
+                checked_roots,
+                candidate_roots,
+                next_candidates
+            )
+        }
+    }
+}
+
+machine emit_root_generic_calls_loop(
+    subtree_calls: @[SubtreeCallRow],
+    call_offset: u64,
+    call_count: u64,
+    call_index: u64,
+    lexical_owner: u64,
+    seen_calls: @mutable [bool],
+    sites_out: @mutable [TypeExpressionCallSite],
+    site_count: u64
+) -> u64
+    requires call_offset <= subtree_calls.length
+    requires call_count <= subtree_calls.length - call_offset
+    requires call_index <= call_count
+    requires site_count <= sites_out.length
+    ensures result <= sites_out.length
+    terminates by call_count - call_index
+{
+    transition call_index < call_count {
+        false -> site_count,
+        true -> {
+            let call_row: SubtreeCallRow = subtree_calls[call_offset + call_index];
+            let next_site_count: u64 = match call_row.has_machine_arguments && call_row.expression_handle < seen_calls.length && site_count < sites_out.length {
+                false -> site_count,
+                true ->
+                    match seen_calls[call_row.expression_handle] {
+                        true -> site_count,
+                        false -> {
+                            seen_calls[call_row.expression_handle] = true;
+                            sites_out[site_count] = TypeExpressionCallSite {
+                                lexical_owner: lexical_owner,
+                                expression_handle: call_row.expression_handle
+                            };
+                            site_count + 1u64
+                        }
+                    }
+            };
+            emit_root_generic_calls_loop(subtree_calls, call_offset, call_count, call_index + 1u64, lexical_owner, seen_calls, sites_out, next_site_count)
+        }
+    }
+}
+
+machine scan_authored_occurrences_loop(
+    occurrences: @[TypeOccurrenceRow],
+    occurrence_count: u64,
+    occurrence_index: u64,
+    type_references: @[TypeReferenceRow],
+    root_subtrees: @[ConstRootSubtreeRow],
+    subtree_calls: @[SubtreeCallRow],
+    candidate_roots: @[bool],
+    expected_roots: u64,
+    visited_roots: @mutable [bool],
+    visited_count: u64,
+    seen_calls: @mutable [bool],
+    sites_out: @mutable [TypeExpressionCallSite],
+    site_count: u64
+) -> TypeExpressionScanSummary
+    requires occurrence_index <= occurrence_count, occurrence_count <= occurrences.length
+    requires site_count <= sites_out.length
+    ensures result.site_count <= sites_out.length
+    terminates by occurrence_count - occurrence_index
+{
+    transition occurrence_index < occurrence_count && visited_count < expected_roots {
+        false -> TypeExpressionScanSummary {
+                candidate_root_count: expected_roots,
+                occurrences_scanned: occurrence_index,
+                site_count: site_count
+            },
+        true -> {
+            let occurrence: TypeOccurrenceRow = occurrences[occurrence_index];
+            let ref_index: u64 = occurrence.type_reference_index;
+            match ref_index < type_references.length {
+                false ->
+                    scan_authored_occurrences_loop(
+                        occurrences,
+                        occurrence_count,
+                        occurrence_index + 1u64,
+                        type_references,
+                        root_subtrees,
+                        subtree_calls,
+                        candidate_roots,
+                        expected_roots,
+                        visited_roots,
+                        visited_count,
+                        seen_calls,
+                        sites_out,
+                        site_count
+                    ),
+                true -> {
+                    let type_row: TypeReferenceRow = type_references[ref_index];
+                    let root_index: u64 = type_row.root_expression_index;
+                    match type_row.kind == TYPE_REF_CONST_EXPRESSION && root_index < root_subtrees.length && root_index < candidate_roots.length
+                            && root_index < visited_roots.length {
+                        false ->
+                            scan_authored_occurrences_loop(
+                                occurrences,
+                                occurrence_count,
+                                occurrence_index + 1u64,
+                                type_references,
+                                root_subtrees,
+                                subtree_calls,
+                                candidate_roots,
+                                expected_roots,
+                                visited_roots,
+                                visited_count,
+                                seen_calls,
+                                sites_out,
+                                site_count
+                            ),
+                        true ->
+                            match candidate_roots[root_index] && !visited_roots[root_index] {
+                                false ->
+                                    scan_authored_occurrences_loop(
+                                        occurrences,
+                                        occurrence_count,
+                                        occurrence_index + 1u64,
+                                        type_references,
+                                        root_subtrees,
+                                        subtree_calls,
+                                        candidate_roots,
+                                        expected_roots,
+                                        visited_roots,
+                                        visited_count,
+                                        seen_calls,
+                                        sites_out,
+                                        site_count
+                                    ),
+                                true -> {
+                                    visited_roots[root_index] = true;
+                                    let subtree: ConstRootSubtreeRow = root_subtrees[root_index];
+                                    let updated_sites: u64 = match subtree.call_offset <= subtree_calls.length && subtree.call_count <= subtree_calls.length - subtree.call_offset {
+                                        true ->
+                                            emit_root_generic_calls_loop(
+                                                subtree_calls,
+                                                subtree.call_offset,
+                                                subtree.call_count,
+                                                0u64,
+                                                occurrence.lexical_owner,
+                                                seen_calls,
+                                                sites_out,
+                                                site_count
+                                            ),
+                                        false -> site_count
+                                    };
+                                    scan_authored_occurrences_loop(
+                                        occurrences,
+                                        occurrence_count,
+                                        occurrence_index + 1u64,
+                                        type_references,
+                                        root_subtrees,
+                                        subtree_calls,
+                                        candidate_roots,
+                                        expected_roots,
+                                        visited_roots,
+                                        visited_count + 1u64,
+                                        seen_calls,
+                                        sites_out,
+                                        updated_sites
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Discover every generic call inside `ConstExpression` type operands.
+// Mirrors `type_expressions::call_sites`:
+// 1. Pre-scans flat `type_references` to find candidate roots; skips `occurrences`
+//    entirely when zero candidate roots exist.
+// 2. Clears and reuses `checked_roots` as `visited_roots`, stopping early once
+//    `visited_count == candidate_count`.
+public machine collect_type_expression_call_sites(
+    type_references: @[TypeReferenceRow],
+    type_reference_count: u64,
+    root_subtrees: @[ConstRootSubtreeRow],
+    subtree_calls: @[SubtreeCallRow],
+    occurrences: @[TypeOccurrenceRow],
+    occurrence_count: u64,
+    checked_roots: @mutable [bool],
+    candidate_roots: @mutable [bool],
+    seen_calls: @mutable [bool],
+    sites_out: @mutable [TypeExpressionCallSite]
+) -> TypeExpressionScanSummary
+    requires type_reference_count <= type_references.length
+    requires occurrence_count <= occurrences.length
+    ensures result.site_count <= sites_out.length
+{
+    clear_bool_flags_loop(checked_roots, 0u64);
+    clear_bool_flags_loop(candidate_roots, 0u64);
+    let candidate_count: u64 = prescan_candidate_roots_loop(
+        type_references,
+        type_reference_count,
+        0u64,
+        root_subtrees,
+        subtree_calls,
+        checked_roots,
+        candidate_roots,
+        0u64
+    );
+    match candidate_count == 0u64 {
+        true -> TypeExpressionScanSummary {
+                candidate_root_count: 0u64,
+                occurrences_scanned: 0u64,
+                site_count: 0u64
+            },
+        false -> {
+            clear_bool_flags_loop(checked_roots, 0u64);
+            clear_bool_flags_loop(seen_calls, 0u64);
+            scan_authored_occurrences_loop(
+                occurrences,
+                occurrence_count,
+                0u64,
+                type_references,
+                root_subtrees,
+                subtree_calls,
+                @candidate_roots[..],
+                candidate_count,
+                checked_roots,
+                0u64,
+                seen_calls,
+                sites_out,
+                0u64
+            )
+        }
+    }
+}

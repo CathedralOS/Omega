@@ -1,0 +1,139 @@
+use type_expression_sites.omg as ty_sites;
+
+public data Trap {}
+
+public trait Stage04TypeExpressionSitesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine empty_site(
+) -> |ty_sites|::TypeExpressionCallSite {
+    |ty_sites|::TypeExpressionCallSite { lexical_owner: 0u64, expression_handle: 0u64 }
+}
+
+public machine test_fast_path_skips_occurrences_when_no_generic_const_calls()
+    satisfies Stage04TypeExpressionSitesTests::run
+    crashes? Trap
+{
+    let type_references: [|ty_sites|::TypeReferenceRow; 2] = [
+        |ty_sites|::TypeReferenceRow {
+            kind: |ty_sites|::TYPE_REF_OTHER,
+            root_expression_index: 0u64
+        },
+        |ty_sites|::TypeReferenceRow {
+            kind: |ty_sites|::TYPE_REF_CONST_EXPRESSION,
+            root_expression_index: 0u64
+        }
+    ];
+    let root_subtrees: [|ty_sites|::ConstRootSubtreeRow; 1] = [|ty_sites|::ConstRootSubtreeRow { call_offset: 0u64, call_count: 1u64 }];
+    let subtree_calls: [|ty_sites|::SubtreeCallRow; 1] = [|ty_sites|::SubtreeCallRow { expression_handle: 1u64, has_machine_arguments: false }];
+    let occurrences: [|ty_sites|::TypeOccurrenceRow; 2] = [
+        |ty_sites|::TypeOccurrenceRow { lexical_owner: 10u64, type_reference_index: 0u64 },
+        |ty_sites|::TypeOccurrenceRow { lexical_owner: 10u64, type_reference_index: 1u64 }
+    ];
+    mutable checked_roots: [bool; 4] = [false, false, false, false];
+    mutable candidate_roots: [bool; 4] = [false, false, false, false];
+    mutable seen_calls: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable sites_out: [|ty_sites|::TypeExpressionCallSite; 4] = [empty_site(), empty_site(), empty_site(), empty_site()];
+
+    let summary: |ty_sites|::TypeExpressionScanSummary = |ty_sites|::collect_type_expression_call_sites(
+        @type_references[..],
+        2u64,
+        @root_subtrees[..],
+        @subtree_calls[..],
+        @occurrences[..],
+        2u64,
+        @mutable checked_roots[..],
+        @mutable candidate_roots[..],
+        @mutable seen_calls[..],
+        @mutable sites_out[..]
+    );
+    assert_true(summary.candidate_root_count == 0u64);
+    assert_true(summary.occurrences_scanned == 0u64);
+    assert_true(summary.site_count == 0u64);
+}
+
+public machine test_early_exit_and_deduplication_across_shared_roots_and_calls()
+    satisfies Stage04TypeExpressionSitesTests::run
+    crashes? Trap
+{
+    // Two type references point to the same candidate root 1, plus root 0 (plain) and root 2 (generic).
+    let type_references: [|ty_sites|::TypeReferenceRow; 4] = [
+        |ty_sites|::TypeReferenceRow {
+            kind: |ty_sites|::TYPE_REF_CONST_EXPRESSION,
+            root_expression_index: 0u64
+        },
+        |ty_sites|::TypeReferenceRow {
+            kind: |ty_sites|::TYPE_REF_CONST_EXPRESSION,
+            root_expression_index: 1u64
+        },
+        |ty_sites|::TypeReferenceRow {
+            kind: |ty_sites|::TYPE_REF_CONST_EXPRESSION,
+            root_expression_index: 1u64
+        },
+        |ty_sites|::TypeReferenceRow {
+            kind: |ty_sites|::TYPE_REF_CONST_EXPRESSION,
+            root_expression_index: 2u64
+        }
+    ];
+    let root_subtrees: [|ty_sites|::ConstRootSubtreeRow; 3] = [
+        |ty_sites|::ConstRootSubtreeRow { call_offset: 0u64, call_count: 1u64 },
+        |ty_sites|::ConstRootSubtreeRow { call_offset: 1u64, call_count: 2u64 },
+        |ty_sites|::ConstRootSubtreeRow { call_offset: 3u64, call_count: 2u64 }
+    ];
+    // Root 1 has generic call 3 + non-generic call 4; Root 2 shares call 3 (deduped) + generic call 5.
+    let subtree_calls: [|ty_sites|::SubtreeCallRow; 5] = [
+        |ty_sites|::SubtreeCallRow { expression_handle: 2u64, has_machine_arguments: false },
+        |ty_sites|::SubtreeCallRow { expression_handle: 3u64, has_machine_arguments: true },
+        |ty_sites|::SubtreeCallRow { expression_handle: 4u64, has_machine_arguments: false },
+        |ty_sites|::SubtreeCallRow { expression_handle: 3u64, has_machine_arguments: true },
+        |ty_sites|::SubtreeCallRow { expression_handle: 5u64, has_machine_arguments: true }
+    ];
+    // 5 occurrences: index 0 (root 0), index 1 (root 1), index 2 (dup root 1), index 3 (root 2 -> hits expected_roots == 2),
+    // index 4 (trailing occurrence that early-exit must NOT scan!).
+    let occurrences: [|ty_sites|::TypeOccurrenceRow; 5] = [
+        |ty_sites|::TypeOccurrenceRow { lexical_owner: 10u64, type_reference_index: 0u64 },
+        |ty_sites|::TypeOccurrenceRow { lexical_owner: 20u64, type_reference_index: 1u64 },
+        |ty_sites|::TypeOccurrenceRow { lexical_owner: 21u64, type_reference_index: 2u64 },
+        |ty_sites|::TypeOccurrenceRow { lexical_owner: 30u64, type_reference_index: 3u64 },
+        |ty_sites|::TypeOccurrenceRow { lexical_owner: 40u64, type_reference_index: 0u64 }
+    ];
+    mutable checked_roots: [bool; 4] = [false, false, false, false];
+    mutable candidate_roots: [bool; 4] = [false, false, false, false];
+    mutable seen_calls: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable sites_out: [|ty_sites|::TypeExpressionCallSite; 4] = [empty_site(), empty_site(), empty_site(), empty_site()];
+
+    let summary: |ty_sites|::TypeExpressionScanSummary = |ty_sites|::collect_type_expression_call_sites(
+        @type_references[..],
+        4u64,
+        @root_subtrees[..],
+        @subtree_calls[..],
+        @occurrences[..],
+        5u64,
+        @mutable checked_roots[..],
+        @mutable candidate_roots[..],
+        @mutable seen_calls[..],
+        @mutable sites_out[..]
+    );
+    assert_true(summary.candidate_root_count == 2u64);
+    // Stopped immediately after occurrence index 3 (4 scanned out of 5).
+    assert_true(summary.occurrences_scanned == 4u64);
+    assert_true(summary.site_count == 2u64);
+    assert_true(sites_out[0u64].lexical_owner == 20u64 && sites_out[0u64].expression_handle == 3u64);
+    assert_true(sites_out[1u64].lexical_owner == 30u64 && sites_out[1u64].expression_handle == 5u64);
+}

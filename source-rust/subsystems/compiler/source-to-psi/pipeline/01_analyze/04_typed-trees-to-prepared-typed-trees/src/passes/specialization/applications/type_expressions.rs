@@ -39,9 +39,11 @@ pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
         return Vec::new();
     }
 
-    let mut sites = Vec::new();
-    let mut roots: HandleSet<ExpressionNode> = HandleSet::default();
+    let mut sites = Vec::with_capacity(candidate_roots.len());
+    checked_roots.clear();
+    let mut visited_roots = checked_roots;
     let mut seen: HandleSet<ExpressionNode> = HandleSet::default();
+    let expected_roots = candidate_roots.len();
     for occurrence in collect_authored_program_type_occurrences(program) {
         let TypeReferenceNode::ConstExpression(root) = program
             .type_reference_table
@@ -49,7 +51,7 @@ pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
         else {
             continue;
         };
-        if candidate_roots.contains(root) && roots.insert(*root) {
+        if candidate_roots.contains(root) && visited_roots.insert(*root) {
             program.subtree_for_each(*root, SubtreeEdges::default(), |handle, node| {
                 if let ExpressionNode::Call(call) = node
                     && !call.machine_arguments.is_empty()
@@ -58,6 +60,9 @@ pub(super) fn call_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
                     sites.push((occurrence.lexical_owner, Site::Expression(handle)));
                 }
             });
+            if visited_roots.len() == expected_roots {
+                break;
+            }
         }
     }
     sites
@@ -132,7 +137,8 @@ mod tests {
         assert!(call_sites(&program).is_empty());
 
         // Add a `ConstExpression` holding a generic call and verify it is found
-        // with the enclosing state's lexical owner.
+        // once with the enclosing state's lexical owner even when referenced in
+        // multiple type occurrences.
         let generic_call = program
             .expression_table
             .insert(ExpressionNode::Call(Box::new(TableCallExpression {
@@ -144,8 +150,20 @@ mod tests {
         let call_ty = program
             .type_reference_table
             .insert(TypeReferenceNode::ConstExpression(generic_call));
+        let duplicate_call_ty = program
+            .type_reference_table
+            .insert(TypeReferenceNode::ConstExpression(generic_call));
         let state_handle = program.machines()[0].states.handle_at(0);
         program.machine_states.get_mut(state_handle).return_type = call_ty;
+        let param_handle = program
+            .machine_states
+            .get(state_handle)
+            .parameters
+            .handle_at(0);
+        program
+            .state_parameters
+            .get_mut(param_handle)
+            .type_reference = duplicate_call_ty;
 
         let found = call_sites(&program);
         assert_eq!(found.len(), 1);
