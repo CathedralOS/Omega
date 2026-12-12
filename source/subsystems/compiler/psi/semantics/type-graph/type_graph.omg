@@ -31,6 +31,30 @@ public machine bit_u64(
     }
 }
 
+machine popcount16(
+    mask: u64
+) -> u64
+    ensures result <= 510u64
+{
+    let m: u64 = mask & 65535u64;
+    let b1: u64 = (m & 21845u64) + ((m >> 1u64) & 21845u64);
+    let b2: u64 = (b1 & 13107u64) + ((b1 >> 2u64) & 13107u64);
+    let b4: u64 = (b2 & 3855u64) + ((b2 >> 4u64) & 3855u64);
+    (b4 & 255u64) + ((b4 >> 8u64) & 255u64)
+}
+
+machine unseen64(
+    mask: u64
+) -> u64
+    ensures result <= 64u64
+{
+    let seen: u64 = popcount16(mask) + popcount16(mask >> 16u64) + popcount16(mask >> 32u64) + popcount16(mask >> 48u64);
+    match seen <= 64u64 {
+        true -> 64u64 - seen,
+        false -> 0u64
+    }
+}
+
 /// Validates that `row_ids[0..num_types]` is strictly ascending (no duplicates).
 public machine validate_sorted_unique_ids(
     row_ids: @[u64],
@@ -84,9 +108,9 @@ public machine find_row(
                 true ->
                     match row_ids[slot] == id {
                         true -> slot,
-                        _ -> bsearch(row_ids, num_types, id, 0u64, num_types, 8u64)
+                        _ -> bsearch(row_ids, num_types, id, 0u64, num_types)
                     },
-                _ -> bsearch(row_ids, num_types, id, 0u64, num_types, 8u64)
+                _ -> bsearch(row_ids, num_types, id, 0u64, num_types)
             }
         }
     }
@@ -96,29 +120,32 @@ public machine find_row(
         num_types: u64,
         target: u64,
         lo: u64,
-        hi: u64,
-        fuel: u64
+        hi: u64
     ) -> u64
         requires num_types <= MAX_TYPES && num_types <= row_ids.length && lo <= hi && hi <= num_types
         ensures result <= MAX_TYPES
-        terminates by fuel
+        terminates by hi - lo
     {
-        transition lo < hi && fuel > 0u64 {
+        transition lo < hi {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 match lo <= mid && mid < hi {
                     false -> MAX_TYPES,
-                    _ -> {
-                        let v: u64 = row_ids[mid];
-                        match v == target {
-                            true -> mid,
-                            _ ->
-                                match v < target {
-                                    true -> bsearch(row_ids, num_types, target, mid + 1u64, hi, fuel - 1u64),
-                                    _ -> bsearch(row_ids, num_types, target, lo, mid, fuel - 1u64)
+                    _ ->
+                        match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                            false -> MAX_TYPES,
+                            _ -> {
+                                let v: u64 = row_ids[mid];
+                                match v == target {
+                                    true -> mid,
+                                    _ ->
+                                        match v < target {
+                                            true -> bsearch(row_ids, num_types, target, mid + 1u64, hi),
+                                            _ -> bsearch(row_ids, num_types, target, lo, mid)
+                                        }
                                 }
+                            }
                         }
-                    }
                 }
             },
             _ -> MAX_TYPES
@@ -767,7 +794,7 @@ public machine validate_acyclic(
         stack_val: @mutable [u64],
         stack_fin: @mutable [bool],
         sp: u64,
-        fuel: u64
+        unseen: u64
     ) -> GraphCheckResult
         requires num_types <= MAX_TYPES
             && num_types <= row_ids.length
@@ -777,9 +804,10 @@ public machine validate_acyclic(
             && stack_val.length == 256u64
             && stack_fin.length == 256u64
             && sp <= 256u64
-        terminates by fuel
+            && unseen <= MAX_TYPES
+        terminates by 257u64 * unseen + sp
     {
-        transition sp > 0u64 && fuel > 0u64 {
+        transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let val: u64 = stack_val[top];
@@ -793,7 +821,7 @@ public machine validate_acyclic(
                             _ -> {
                             }
                         };
-                        dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, top, fuel - 1u64)
+                        dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, top, unseen)
                     },
                     _ -> {
                         let r: u64 = find_row(row_ids, num_types, val);
@@ -802,22 +830,31 @@ public machine validate_acyclic(
                             _ -> {
                                 let vst: u32 = visits[r];
                                 match vst == 2u32 {
-                                    true -> dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, top, fuel - 1u64),
+                                    true -> dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, top, unseen),
                                     _ ->
                                         match vst == 1u32 {
                                             true -> GraphCheckResult { status: GRAPH_ERR_CYCLE, offending_id: row_ids[r] },
-                                            _ -> {
-                                                visits[r] = 1u32;
-                                                stack_val[top] = r;
-                                                stack_fin[top] = true;
-                                                let cstart: u64 = child_offsets[r];
-                                                let cend: u64 = child_offsets[r + 1u64];
-                                                let next_sp: u64 = match cstart <= cend && cend <= child_ids.length {
-                                                    true -> push_children_rev(child_ids, cstart, cend, stack_val, stack_fin, top + 1u64),
-                                                    _ -> top + 1u64
-                                                };
-                                                dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, next_sp, fuel - 1u64)
-                                            }
+                                            _ ->
+                                                match unseen > 0u64 {
+                                                    false -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 },
+                                                    true -> {
+                                                        let next_u: u64 = unseen - 1u64;
+                                                        visits[r] = 1u32;
+                                                        stack_val[top] = r;
+                                                        stack_fin[top] = true;
+                                                        let cstart: u64 = child_offsets[r];
+                                                        let cend: u64 = child_offsets[r + 1u64];
+                                                        let next_sp: u64 = match cstart <= cend && cend <= child_ids.length {
+                                                            true -> push_children_rev(child_ids, cstart, cend, stack_val, stack_fin, top + 1u64),
+                                                            _ -> top + 1u64
+                                                        };
+                                                        match 257u64 * next_u + next_sp < 257u64 * unseen + sp {
+                                                            true ->
+                                                                dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, next_sp, next_u),
+                                                            false -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 }
+                                                        }
+                                                    }
+                                                }
                                         }
                                 }
                             }
@@ -856,7 +893,7 @@ public machine validate_acyclic(
                     _ -> {
                         stack_val[0u64] = row_ids[root_row];
                         stack_fin[0u64] = false;
-                        let res: GraphCheckResult = dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, 1u64, 512u64);
+                        let res: GraphCheckResult = dfs(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, 1u64, MAX_TYPES);
                         match res.status != GRAPH_OK {
                             true -> res,
                             _ -> walk_roots(row_ids, num_types, child_offsets, child_ids, visits, stack_val, stack_fin, root_row + 1u64)
@@ -1143,7 +1180,7 @@ public machine storage_reachable_from(
         0u64
     ];
     let sp0: u64 = seed_roots(roots, @mutable stack[..], 0u64);
-    walk(row_ids, num_types, child_offsets, child_ids, @mutable stack[..], sp0, 0u64, 512u64)
+    walk(row_ids, num_types, child_offsets, child_ids, @mutable stack[..], sp0, 0u64, 64u64)
 
     machine seed_roots(
         roots: @[u64],
@@ -1195,7 +1232,7 @@ public machine storage_reachable_from(
         stack: @mutable [u64],
         sp: u64,
         visited: u64,
-        fuel: u64
+        unseen: u64
     ) -> ReachResult
         requires num_types <= MAX_TYPES
             && num_types <= row_ids.length
@@ -1203,9 +1240,10 @@ public machine storage_reachable_from(
             && child_ids.length <= 256u64
             && stack.length == 256u64
             && sp <= 256u64
-        terminates by fuel
+            && unseen <= 64u64
+        terminates by 257u64 * unseen + sp
     {
-        transition sp > 0u64 && fuel > 0u64 {
+        transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let id: u64 = stack[top];
@@ -1214,16 +1252,20 @@ public machine storage_reachable_from(
                     false -> ReachResult { status: GRAPH_ERR_MISSING, offending_id: id, mask: 0u64 },
                     _ ->
                         match (visited & bit_u64(r)) != 0u64 {
-                            true -> walk(row_ids, num_types, child_offsets, child_ids, stack, top, visited, fuel - 1u64),
+                            true -> walk(row_ids, num_types, child_offsets, child_ids, stack, top, visited, unseen),
                             _ -> {
                                 let next_vis: u64 = visited | bit_u64(r);
+                                let next_u: u64 = unseen64(next_vis);
                                 let cstart: u64 = child_offsets[r];
                                 let cend: u64 = child_offsets[r + 1u64];
                                 let next_sp: u64 = match cstart <= cend && cend <= child_ids.length {
                                     true -> push_slice(child_ids, cstart, cend, stack, top),
                                     _ -> top
                                 };
-                                walk(row_ids, num_types, child_offsets, child_ids, stack, next_sp, next_vis, fuel - 1u64)
+                                match 257u64 * next_u + next_sp < 257u64 * unseen + sp {
+                                    true -> walk(row_ids, num_types, child_offsets, child_ids, stack, next_sp, next_vis, next_u),
+                                    false -> ReachResult { status: GRAPH_OK, offending_id: 0u64, mask: next_vis }
+                                }
                             }
                         }
                 }
