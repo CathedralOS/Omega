@@ -225,18 +225,73 @@ machine has_adjacent_duplicate_loop(
     }
 }
 
+const ORDER_STRICTLY_ASCENDING: u8 = 0u8;
+const ORDER_SORTED_WITH_DUP: u8 = 1u8;
+const ORDER_UNSORTED: u8 = 2u8;
+
+machine classify_u64_order_loop(
+    values: @[u64],
+    count: u64,
+    idx: u64,
+    saw_dup: bool
+) -> u8
+    requires count <= values.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {
+            transition saw_dup {
+                true -> ORDER_SORTED_WITH_DUP,
+                false -> ORDER_STRICTLY_ASCENDING
+            }
+        },
+        true -> {
+            transition idx > 0u64 {
+                false -> classify_u64_order_loop(values, count, idx + 1u64, saw_dup),
+                true -> {
+                    let prev: u64 = values[idx - 1u64];
+                    let curr: u64 = values[idx];
+                    transition prev > curr {
+                        true -> ORDER_UNSORTED,
+                        false -> classify_u64_order_loop(values, count, idx + 1u64, saw_dup || prev == curr)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine has_duplicate_requirements(
     reqs: @mutable [u64],
     count: u64
 ) -> bool
     requires count <= reqs.length
 {
-    transition count > 1u64 {
-        true -> {
-            sort_u64_loop(reqs, count, 1u64);
-            has_adjacent_duplicate_loop(@reqs[..], count, 0u64)
-        },
-        false -> false
+    transition count <= 1u64 {
+        true -> false,
+        false -> {
+            transition count == 2u64 {
+                true -> {
+                    reqs[0u64] == reqs[1u64]
+                },
+                false -> {
+                    let order: u8 = classify_u64_order_loop(@reqs[..], count, 0u64, false);
+                    transition order == ORDER_STRICTLY_ASCENDING {
+                        true -> false,
+                        false -> {
+                            transition order == ORDER_SORTED_WITH_DUP {
+                                true -> true,
+                                false -> {
+                                    sort_u64_loop(reqs, count, 1u64);
+                                    has_adjacent_duplicate_loop(@reqs[..], count, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

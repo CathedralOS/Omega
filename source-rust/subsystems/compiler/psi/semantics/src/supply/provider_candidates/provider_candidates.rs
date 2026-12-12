@@ -32,13 +32,12 @@ pub fn selected_candidate_positions(
     let owner = (!query.declaration.is_empty())
         .then_some(query.declaration)
         .ok_or("checked provider plan has no exact selecting declaration")?;
-    let candidate_matches = |position: usize, row: &CheckedProviderRow<'_>| {
+    let candidate_matches_details = |position: usize, row: &CheckedProviderRow<'_>| {
         let candidate = &module.interfaces.provider_candidates[position];
-        candidate.source_candidate_package_identity == row.machine_package
-            && module
-                .identities
-                .text(candidate.provider_declaration.identity())
-                == Some(owner)
+        module
+            .identities
+            .text(candidate.provider_declaration.identity())
+            == Some(owner)
             && module.identities.text(candidate.provider_identity) == Some(query.provider)
             && receiving_application_matches(
                 query.surface,
@@ -47,6 +46,11 @@ pub fn selected_candidate_positions(
                 candidate.declaration_application,
             )
             && boundary_slot_belongs_to_surface(query.surface, module, candidate.boundary)
+    };
+    let candidate_matches = |position: usize, row: &CheckedProviderRow<'_>| {
+        module.interfaces.provider_candidates[position].source_candidate_package_identity
+            == row.machine_package
+            && candidate_matches_details(position, row)
     };
     let candidate_index = (query.rows.len() > 1).then(|| {
         let mut index = module
@@ -64,7 +68,9 @@ pub fn selected_candidate_positions(
                 Some(((requirement, machine), position))
             })
             .collect::<Vec<_>>();
-        index.sort_unstable();
+        if index.len() > 1 && !index.is_sorted() {
+            index.sort_unstable();
+        }
         index
     });
     let mut selections = Vec::with_capacity(query.rows.len());
@@ -94,37 +100,45 @@ pub fn selected_candidate_positions(
                             == Some(requirement)
                         && module.identities.text(candidate.source_candidate_identity)
                             == Some(row.machine)
-                        && candidate_matches(position, row))
+                        && candidate_matches_details(position, row))
                     .then_some(position)
                 })
                 .collect::<Vec<_>>()
         };
-        if matching.len() > 1 {
+        let has_duplicate_realization = if matching.len() == 2 {
+            module.interfaces.provider_candidates[matching[0]].requirement_identity
+                == module.interfaces.provider_candidates[matching[1]].requirement_identity
+        } else if matching.len() > 2 {
             requirements.clear();
             requirements.extend(matching.iter().map(|position| {
                 module.interfaces.provider_candidates[*position].requirement_identity
             }));
-            requirements.sort_unstable();
-            if requirements.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(format!(
-                    "selected provider requirement `{requirement}` has duplicate canonical realizations: {:?}",
-                    matching
-                        .iter()
-                        .map(|position| &module.interfaces.provider_candidates[*position])
-                        .map(|candidate| (
-                            candidate.candidate,
-                            module.identities.text(candidate.candidate_identity),
-                            module
-                                .machine(candidate.candidate)
-                                .and_then(|machine| machine.declaration.as_ref())
-                                .and_then(|declaration| module
-                                    .identities
-                                    .text(declaration.semantic_declaration)),
-                            module.identities.text(candidate.receiving_application),
-                        ))
-                        .collect::<Vec<_>>()
-                ));
+            if !requirements.is_sorted() {
+                requirements.sort_unstable();
             }
+            requirements.windows(2).any(|pair| pair[0] == pair[1])
+        } else {
+            false
+        };
+        if has_duplicate_realization {
+            return Err(format!(
+                "selected provider requirement `{requirement}` has duplicate canonical realizations: {:?}",
+                matching
+                    .iter()
+                    .map(|position| &module.interfaces.provider_candidates[*position])
+                    .map(|candidate| (
+                        candidate.candidate,
+                        module.identities.text(candidate.candidate_identity),
+                        module
+                            .machine(candidate.candidate)
+                            .and_then(|machine| machine.declaration.as_ref())
+                            .and_then(|declaration| module
+                                .identities
+                                .text(declaration.semantic_declaration)),
+                        module.identities.text(candidate.receiving_application),
+                    ))
+                    .collect::<Vec<_>>()
+            ));
         }
         selections.push(matching);
     }
@@ -140,7 +154,9 @@ pub fn selected_candidate_positions(
                 Some(((obligations.package, template), position))
             })
             .collect::<Vec<_>>();
-        index.sort_unstable();
+        if index.len() > 1 && !index.is_sorted() {
+            index.sort_unstable();
+        }
         index
     });
     let check_obligation = |row: &CheckedProviderRow<'_>,
