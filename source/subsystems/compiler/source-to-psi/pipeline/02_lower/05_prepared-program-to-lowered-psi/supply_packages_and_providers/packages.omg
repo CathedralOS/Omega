@@ -750,37 +750,55 @@ machine array_or_ref_agrees_loop(
     input: @StorageAgreementInput,
     interned: @[WitnessRow; 8],
     interned_count: u64,
-    fuel: u64
+    visited_mask: u64,
+    rem_unvisited: u64
 ) -> bool
-    terminates by fuel
+    requires rem_unvisited <= 16u64
+    terminates by rem_unvisited
 {
-    match fuel == 0u64 || actual_row >= 16u64 || public_row >= 16u64 {
+    match rem_unvisited == 0u64 || actual_row >= 16u64 || public_row >= 16u64 {
         true -> false,
         false -> {
-            let a: RecordRefInfo = records[actual_row];
-            let p: RecordRefInfo = records[public_row];
-            match a.is_array && p.is_array {
-                true ->
-                    match a.array_len == p.array_len {
-                        true -> array_or_ref_agrees_loop(a.element_row, p.element_row, records, input, interned, interned_count, fuel - 1u64),
-                        false -> false
-                    },
-                false ->
-                    match a.is_reference && p.is_reference && a.access == p.access {
+            let bit: u64 = 1u64 << actual_row;
+            match (visited_mask & bit) != 0u64 {
+                true -> false,
+                false -> {
+                    let a: RecordRefInfo = records[actual_row];
+                    let p: RecordRefInfo = records[public_row];
+                    match a.is_array && p.is_array {
                         true ->
-                            match_witness_binder_loop(
-                                @input.binders,
-                                @input.witness_rows,
-                                input.binder_count,
-                                input.witness_count,
-                                0u64,
-                                a.referent,
-                                p.referent,
-                                interned,
-                                interned_count
-                            ),
-                        false -> false
+                            match a.array_len == p.array_len {
+                                true ->
+                                    array_or_ref_agrees_loop(
+                                        a.element_row,
+                                        p.element_row,
+                                        records,
+                                        input,
+                                        interned,
+                                        interned_count,
+                                        visited_mask | bit,
+                                        rem_unvisited - 1u64
+                                    ),
+                                false -> false
+                            },
+                        false ->
+                            match a.is_reference && p.is_reference && a.access == p.access {
+                                true ->
+                                    match_witness_binder_loop(
+                                        @input.binders,
+                                        @input.witness_rows,
+                                        input.binder_count,
+                                        input.witness_count,
+                                        0u64,
+                                        a.referent,
+                                        p.referent,
+                                        interned,
+                                        interned_count
+                                    ),
+                                false -> false
+                            }
                     }
+                }
             }
         }
     }
@@ -805,7 +823,17 @@ public machine package_field_storage_agrees(
                                 true -> true,
                                 false ->
                                     match input.has_data_decl && input.storage_region_len == 1u64 && input.concrete_region_len >= 1u64 && input.storage_outer_region == input.concrete_outer_region {
-                                        true -> array_or_ref_agrees_loop(input.concrete_row, input.storage_row, records, input, interned, interned_count, 8u64),
+                                        true ->
+                                            array_or_ref_agrees_loop(
+                                                input.concrete_row,
+                                                input.storage_row,
+                                                records,
+                                                input,
+                                                interned,
+                                                interned_count,
+                                                0u64,
+                                                16u64
+                                            ),
                                         false -> false
                                     }
                             }

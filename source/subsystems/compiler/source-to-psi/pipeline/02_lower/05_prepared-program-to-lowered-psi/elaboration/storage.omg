@@ -98,29 +98,24 @@ machine binary_search_store_step(
     planned: @[PlannedStoreEntry],
     op_id: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo == hi {
+    match lo == hi {
         true -> planned.length,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < planned.length {
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < planned.length {
                 true -> {
                     let mid_id: u64 = planned[mid].op_id;
                     match mid_id == op_id {
                         true -> mid,
                         false ->
                             match mid_id < op_id {
-                                true ->
-                                    match mid < hi {
-                                        true -> binary_search_store_step(planned, op_id, mid + 1u64, hi, fuel - 1u64),
-                                        false -> planned.length
-                                    },
-                                false -> binary_search_store_step(planned, op_id, lo, mid, fuel - 1u64)
+                                true -> binary_search_store_step(planned, op_id, mid + 1u64, hi),
+                                false -> binary_search_store_step(planned, op_id, lo, mid)
                             }
                     }
                 },
@@ -145,7 +140,7 @@ machine update_stores_step(
             let op: StoreOpSpec = ops[idx];
             let next_changed: bool = match op.is_store {
                 true -> {
-                    let pos: u64 = binary_search_store_step(planned_stores, op.op_id, 0u64, planned_stores.length, 64u64);
+                    let pos: u64 = binary_search_store_step(planned_stores, op.op_id, 0u64, planned_stores.length);
                     match pos < planned_stores.length && op.disposition != planned_stores[pos].disposition {
                         true -> {
                             ops[idx] = StoreOpSpec {
@@ -169,29 +164,24 @@ machine binary_search_cleanup_edge_step(
     planned: @[PlannedCleanupEdge],
     edge_id: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo == hi {
+    match lo == hi {
         true -> planned.length,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < planned.length {
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < planned.length {
                 true -> {
                     let mid_id: u64 = planned[mid].edge_id;
                     match mid_id == edge_id {
                         true -> mid,
                         false ->
                             match mid_id < edge_id {
-                                true ->
-                                    match mid < hi {
-                                        true -> binary_search_cleanup_edge_step(planned, edge_id, mid + 1u64, hi, fuel - 1u64),
-                                        false -> planned.length
-                                    },
-                                false -> binary_search_cleanup_edge_step(planned, edge_id, lo, mid, fuel - 1u64)
+                                true -> binary_search_cleanup_edge_step(planned, edge_id, mid + 1u64, hi),
+                                false -> binary_search_cleanup_edge_step(planned, edge_id, lo, mid)
                             }
                     }
                 },
@@ -372,7 +362,7 @@ machine update_rosters_step(
                 false,
                 false
             );
-            let pos: u64 = binary_search_cleanup_edge_step(planned_cleanup, edge.edge_id, 0u64, planned_cleanup.length, 64u64);
+            let pos: u64 = binary_search_cleanup_edge_step(planned_cleanup, edge.edge_id, 0u64, planned_cleanup.length);
             let appended: AppendActionsOut = match pos < planned_cleanup.length && planned_cleanup[pos].action_count > 0u64 {
                 true ->
                     append_planned_actions_step(
