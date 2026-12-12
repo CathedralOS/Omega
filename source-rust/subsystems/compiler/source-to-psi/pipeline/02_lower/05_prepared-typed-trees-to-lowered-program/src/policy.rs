@@ -196,6 +196,7 @@ pub(crate) fn saturating_shift_left<C: IntegerComputation>(
         count_carrier,
         IntegerValue::Unsigned(u128::from(closed.bits() - 1)),
     )?;
+    let is_signed = closed.sign() == IntegerSign::Signed;
     let shifted = computation.binary(
         Strict::ShiftLeft,
         Some(Policy::Wrapping),
@@ -204,20 +205,53 @@ pub(crate) fn saturating_shift_left<C: IntegerComputation>(
         count.clone(),
     )?;
     let restored = computation.binary(Strict::ShiftRight, None, carrier, shifted.clone(), count)?;
-    let difference =
-        computation.binary(Strict::BitwiseXor, None, carrier, value.clone(), restored)?;
-    let negative = computation.binary(
-        Strict::Subtract,
-        Some(Policy::Wrapping),
-        carrier,
-        zero.clone(),
-        difference.clone(),
-    )?;
-    let either = computation.binary(Strict::BitwiseOr, None, carrier, difference, negative)?;
-    let sign = computation.binary(Strict::ShiftRight, None, carrier, either, highest.clone())?;
-    let mask = if closed.sign() == IntegerSign::Signed {
-        sign
+    let (difference, value_for_endpoint) = if is_signed {
+        (
+            computation.binary(Strict::BitwiseXor, None, carrier, value.clone(), restored)?,
+            Some(value),
+        )
     } else {
+        (
+            computation.binary(Strict::BitwiseXor, None, carrier, value, restored)?,
+            None,
+        )
+    };
+    let (negative, zero_for_mask) = if is_signed {
+        (
+            computation.binary(
+                Strict::Subtract,
+                Some(Policy::Wrapping),
+                carrier,
+                zero,
+                difference.clone(),
+            )?,
+            None,
+        )
+    } else {
+        (
+            computation.binary(
+                Strict::Subtract,
+                Some(Policy::Wrapping),
+                carrier,
+                zero.clone(),
+                difference.clone(),
+            )?,
+            Some(zero),
+        )
+    };
+    let either = computation.binary(Strict::BitwiseOr, None, carrier, difference, negative)?;
+    let (sign, highest_for_endpoint) = if is_signed {
+        (
+            computation.binary(Strict::ShiftRight, None, carrier, either, highest.clone())?,
+            Some(highest),
+        )
+    } else {
+        (
+            computation.binary(Strict::ShiftRight, None, carrier, either, highest)?,
+            None,
+        )
+    };
+    let mask = if let Some(zero) = zero_for_mask {
         computation.binary(
             Strict::Subtract,
             Some(Policy::Wrapping),
@@ -225,9 +259,12 @@ pub(crate) fn saturating_shift_left<C: IntegerComputation>(
             zero,
             sign,
         )?
+    } else {
+        sign
     };
     let maximum = computation.constant_big(carrier, &closed.maximum_big())?;
-    let endpoint = if closed.sign() == IntegerSign::Signed {
+    let endpoint = if let (Some(value), Some(highest)) = (value_for_endpoint, highest_for_endpoint)
+    {
         let sign = computation.binary(Strict::ShiftRight, None, carrier, value, highest)?;
         computation.binary(Strict::BitwiseXor, None, carrier, maximum, sign)?
     } else {
