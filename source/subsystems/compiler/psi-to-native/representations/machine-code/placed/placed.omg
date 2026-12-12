@@ -12,6 +12,7 @@ public const CHECK_BRANCHES_ERR_RECORDED_ERROR: u8 = 3u8;
 public const CHECK_BRANCHES_ERR_LENGTH_MISMATCH: u8 = 4u8;
 public const CHECK_BRANCHES_ERR_BYTES_MISMATCH: u8 = 5u8;
 public const CHECK_BRANCHES_ERR_INVALID_SPAN: u8 = 6u8;
+public const CHECK_BRANCHES_ERR_PADDING_MISMATCH: u8 = 7u8;
 
 public data PlacedBodyEvidenceSummary [copy] {
     bindings_digest: [u8; 32];
@@ -151,9 +152,10 @@ public machine check_installed_branches(
                                                                     let r_slice: @[|br|::CheckedBranchSpan] = all_rows[r_start..r_start + r_len];
                                                                     let b_slice: @[u8] = all_bytes[b_start..b_start + b_len];
                                                                     let v: u8 = |br|::checked_branches_verify_bytes(
-                                                                        chk.function_length,
+                                                                        chk.body_length,
                                                                         r_slice,
                                                                         b_slice,
+                                                                        chk.padding_start,
                                                                         actual_bytes
                                                                     );
                                                                     match v {
@@ -172,6 +174,12 @@ public machine check_installed_branches(
                                                                         2u8 ->
                                                                             BranchCheckOutcome {
                                                                                 status: CHECK_BRANCHES_ERR_BYTES_MISMATCH,
+                                                                                recorded_error: no_err,
+                                                                                checked_index: idx
+                                                                            },
+                                                                        4u8 ->
+                                                                            BranchCheckOutcome {
+                                                                                status: CHECK_BRANCHES_ERR_PADDING_MISMATCH,
                                                                                 recorded_error: no_err,
                                                                                 checked_index: idx
                                                                             },

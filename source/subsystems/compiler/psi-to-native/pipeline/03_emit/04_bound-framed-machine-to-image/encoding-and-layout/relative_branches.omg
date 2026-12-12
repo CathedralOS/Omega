@@ -2,7 +2,14 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/relative_branches.rs` 1:1.
 
 use {backend_target}/target_profile.omg as tp;
+use text_placement.omg as tplace;
 use x86_branch_relaxation.omg as br;
+
+public data AlignmentPaddingResult [copy] {
+    status: u8;
+    placed_length: u64;
+    end_offset: u64;
+}
 
 // Mirrors `validate_branch_row` jump displacement verification:
 // x86-64 measures relative to instruction end (`offset + byte_len`);
@@ -84,6 +91,57 @@ public machine validate_conditional_branch(
                                         _ -> false
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the alignment-padding suffix appended in `relative_branches.rs`:
+// computes the placed symbol length using `padded_function_byte_count` and writes
+// the canonical x86-64 NOP suffix into `out_bytes[padding_start..]`.
+public machine append_function_alignment_padding(
+    arch: u8,
+    body_byte_count: u64,
+    out_bytes: @mutable [u8],
+    padding_start: u64
+) -> AlignmentPaddingResult
+    requires padding_start <= out_bytes.length
+{
+    let padded: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(arch, body_byte_count);
+    transition padded.status != |tplace|::TP_OK {
+        true -> AlignmentPaddingResult {
+                status: padded.status,
+                placed_length: 0u64,
+                end_offset: padding_start
+            },
+        false -> {
+            transition padded.byte_count < body_byte_count {
+                true -> AlignmentPaddingResult {
+                        status: |tplace|::TP_ERR_ARTIFACT_MISMATCH,
+                        placed_length: 0u64,
+                        end_offset: padding_start
+                    },
+                false -> {
+                    let padding_len: u64 = padded.byte_count - body_byte_count;
+                    transition padding_len > out_bytes.length - padding_start {
+                        true -> AlignmentPaddingResult {
+                                status: |tplace|::TP_ERR_CAPACITY,
+                                placed_length: padded.byte_count,
+                                end_offset: padding_start
+                            },
+                        false -> {
+                            let end_offset: u64 = match padding_len == 0u64 {
+                                true -> padding_start,
+                                false -> |tplace|::append_x86_64_nop_padding(out_bytes, padding_start, padding_len)
+                            };
+                            AlignmentPaddingResult {
+                                status: |tplace|::TP_OK,
+                                placed_length: padded.byte_count,
+                                end_offset: end_offset
                             }
                         }
                     }

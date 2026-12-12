@@ -965,3 +965,52 @@ public machine test_aarch64_ldpstp_pairing_post_index_and_streaming()
     require_true(|ldp|::fold_post_index(@mutable pair_post[..]));
     require_true(pair_post[0u64] == 0xa8c1_0440u32 && pair_post[1u64] == |ldp|::WORD_ELIDED);
 }
+
+// 1:1 port of function alignment padding & branch evidence suffix construction (#13498).
+public machine test_function_alignment_padding_and_x86_nops()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let x86_0: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 0u64);
+    let x86_5: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 5u64);
+    let x86_16: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 16u64);
+    let x86_ovf: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 18446744073709551610u64);
+    let arm_7: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_AARCH64, 7u64);
+    require_true(x86_0.status == |tplace|::TP_OK && x86_0.byte_count == 0u64);
+    require_true(x86_5.status == |tplace|::TP_OK && x86_5.byte_count == 16u64);
+    require_true(x86_16.status == |tplace|::TP_OK && x86_16.byte_count == 16u64);
+    require_true(x86_ovf.status == |tplace|::TP_ERR_OVERFLOW);
+    require_true(arm_7.status == |tplace|::TP_OK && arm_7.byte_count == 7u64);
+
+    // x86-64 body length 5 needs 11 bytes of padding = 9-byte NOP + 2-byte NOP.
+    mutable buf: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    buf[0u64] = 0xebu8;
+    buf[1u64] = 0x02u8;
+    let pad_res: |rb|::AlignmentPaddingResult = |rb|::append_function_alignment_padding(|tp|::ARCH_X86_64, 5u64, @mutable buf[..], 2u64);
+    require_true(pad_res.status == |tplace|::TP_OK && pad_res.placed_length == 16u64 && pad_res.end_offset == 13u64);
+    // 9-byte NOP at 2..11: 66 0f 1f 84 00 00 00 00 00; 2-byte NOP at 11..13: 66 90.
+    require_true(buf[2u64] == 0x66u8 && buf[3u64] == 0x0fu8 && buf[4u64] == 0x1fu8 && buf[5u64] == 0x84u8);
+    require_true(buf[6u64] == 0x00u8 && buf[7u64] == 0x00u8 && buf[8u64] == 0x00u8 && buf[9u64] == 0x00u8 && buf[10u64] == 0x00u8);
+    require_true(buf[11u64] == 0x66u8 && buf[12u64] == 0x90u8);
+
+    // AArch64 appends zero padding bytes.
+    let arm_res: |rb|::AlignmentPaddingResult = |rb|::append_function_alignment_padding(|tp|::ARCH_AARCH64, 12u64, @mutable buf[..], 2u64);
+    require_true(arm_res.status == |tplace|::TP_OK && arm_res.placed_length == 12u64 && arm_res.end_offset == 2u64);
+}
