@@ -256,23 +256,46 @@ pub(super) fn enters_package(
     let Some(root) = machine.structural_place_type(operand.root) else {
         return false;
     };
-    (0..=operand.path.len()).any(|i| {
-        let tip = crate::runtime_structural_path_tip(type_index, root, &operand.path[..i]);
-        let Some(row) = tip else { return false };
-        let Ok(fields) = fields_indexed(type_index, row.id) else {
-            return false;
-        };
-        let field = match operand.path.get(i) {
-            Some(StructuralPathSegment::Field(identity)) => {
-                fields.iter().find(|f| f.identity == *identity)
+    // A scalar projection can have an inline carrier. Only that case needs
+    // a separate lookup of the prefix to recover the owner's declaration.
+    let owner_at = |declared, length| match declared {
+        Some(owner) => type_index.unique(owner),
+        None => crate::runtime_structural_path_tip(type_index, root, &operand.path[..length]),
+    };
+    let mut entered = false;
+    let mut position = 0;
+    let tip = crate::structural::primitive_place::projection_tip_with_policy(
+        type_index,
+        root,
+        operand.path,
+        |declared, segment| {
+            // Check the field before descending, including scalar fields and
+            // protected prefixes whose remaining steps cannot be resolved.
+            if let StructuralPathSegment::Field(identity) = segment
+                && let Some(owner) = owner_at(declared, position)
+                && let StructuralTypeShape::Record { fields, .. } = &owner.shape
+                && let Some(field) = fields.iter().find(|field| field.identity == *identity)
+                && field_needs_opening(module, type_index, owner.id, field)
+            {
+                entered = true;
+                return false;
             }
-            None => operand
-                .field
-                .and_then(|id| fields.iter().find(|f| f.id == id)),
-            _ => None,
-        };
-        field.is_some_and(|field| field_needs_opening(module, type_index, row.id, field))
-    })
+            position += 1;
+            true
+        },
+    );
+    if entered {
+        return true;
+    }
+    // A separate operation field uses its declared ID. Runtime steps use identity.
+    if let (Some(id), Some(declared)) = (operand.field, tip)
+        && let Some(owner) = owner_at(declared, operand.path.len())
+        && let StructuralTypeShape::Record { fields, .. } = &owner.shape
+        && let Some(field) = fields.iter().find(|field| field.id == id)
+    {
+        return field_needs_opening(module, type_index, owner.id, field);
+    }
+    false
 }
 
 pub(super) fn check_field_accesses(

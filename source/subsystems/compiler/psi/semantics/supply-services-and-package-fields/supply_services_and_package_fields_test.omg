@@ -513,9 +513,9 @@ public machine test_hidden_reference_field_and_check_field_accesses()
         |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 300u64 },
         |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 200u64 },
         |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 30u64 },
-        s0,
-        s0,
-        s0,
+        |pfg|::PathStep { kind: |pfg|::SEG_FIXED_INDEX, id: 0u64 },
+        |pfg|::PathStep { kind: |pfg|::SEG_RUNTIME_INDEX, id: 9u64 },
+        |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 300u64 },
         s0,
         s0,
         s0,
@@ -535,6 +535,25 @@ public machine test_hidden_reference_field_and_check_field_accesses()
     assert_true(hidden.tail_start == 1u64);
     assert_true(hidden.access == |pfg|::ACCESS_MUTABLE);
     assert_true(hidden.referent == 0u64);
+
+    // The runtime path selects by identity. A separate trailing field uses its ID.
+    assert_true(|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 0u64, 2u64, false, 0u64));
+    // A later invalid step cannot hide the protected first field.
+    assert_true(|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 0u64, 3u64, false, 0u64));
+    assert_true(!|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 2u64, 1u64, false, 0u64));
+    assert_true(|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 16u64, 0u64, true, 30u64));
+    assert_true(!|pfg|::enters_package(@types, @fields, @contracts, 3u64, @paths, 16u64, 0u64, true, 300u64));
+    mutable nested: [|pfg|::TypeRow; 32] = types;
+    nested[4u64] = nested[3u64];
+    nested[4u64].shape = |pfg|::SHAPE_FIXED_ARRAY;
+    nested[4u64].is_package_schema = false;
+    nested[4u64].field_len = 0u64;
+    nested[4u64].referent_or_element = 3u64;
+    nested[5u64] = nested[4u64];
+    nested[5u64].referent_or_element = 4u64;
+    assert_true(|pfg|::enters_package(@nested, @fields, @contracts, 5u64, @paths, 3u64, 3u64, false, 0u64));
+    assert_true(|pfg|::enters_package(@nested, @fields, @contracts, 5u64, @paths, 3u64, 2u64, true, 30u64));
+    assert_true(!|pfg|::enters_package(@nested, @fields, @contracts, 5u64, @paths, 3u64, 2u64, false, 0u64));
 
     // Unopened projection fails without event, succeeds on Project / checked Store / tested Invoke
     let proj_uses: [|pfg|::StorageUseRow; 16] = [
