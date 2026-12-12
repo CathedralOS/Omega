@@ -544,11 +544,21 @@ public machine product_schema_custody_build(
                                             conflicting: false
                                         };
                                         match_decls(m, packet, req.identity_text, declaration_count, 0u64, @mutable row);
-                                        let insert_at: u64 = find_identity_insert_pos(out, current_count, row.identity, 0u64);
-                                        shift_rows_right(row_texts, out, insert_at, current_count);
-                                        out.rows[insert_at] = row;
-                                        row_texts[insert_at] = req.identity_text;
-                                        out.count = current_count + 1u64;
+                                        let tail_append: bool = current_count == 0u64 || out.rows[current_count - 1u64].identity < row.identity;
+                                        match tail_append {
+                                            true -> {
+                                                out.rows[current_count] = row;
+                                                row_texts[current_count] = req.identity_text;
+                                                out.count = current_count + 1u64;
+                                            },
+                                            _ -> {
+                                                let insert_at: u64 = find_identity_insert_pos(out, current_count, row.identity, 0u64);
+                                                shift_rows_right(row_texts, out, insert_at, current_count);
+                                                out.rows[insert_at] = row;
+                                                row_texts[insert_at] = req.identity_text;
+                                                out.count = current_count + 1u64;
+                                            }
+                                        };
                                     },
                                     _ -> {
                                     }
@@ -1861,6 +1871,182 @@ public machine admit_selection_questions_with_consent(
                 }
             },
             _ -> SQ_OK
+        }
+    }
+}
+
+public data BoundaryOriginEntry [copy] {
+    boundary_id: u64;
+    declaration_id: u64;
+}
+
+// Mirrors O(1) dense 1-based probe + O(log B) binary-search fallback on sorted
+// `boundary_origins` in `selection_questions.rs::lookup_boundary_origin`.
+public machine lookup_boundary_origin_dense(
+    rows: @[BoundaryOriginEntry],
+    boundary_id: u64
+) -> u64 {
+    match boundary_id > 0u64 {
+        true -> {
+            let dense_idx: u64 = boundary_id - 1u64;
+            match dense_idx < rows.length && rows[dense_idx].boundary_id == boundary_id {
+                true -> dense_idx,
+                _ -> bsearch_borigin(rows, boundary_id, 0u64, rows.length)
+            }
+        },
+        _ -> bsearch_borigin(rows, boundary_id, 0u64, rows.length)
+    }
+
+    machine bsearch_borigin(
+        xs: @[BoundaryOriginEntry],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        terminates by span
+    {
+        transition span > 0u64 {
+            false -> xs.length,
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span && half <= 18446744073709551615u64 - lo {
+                    false -> xs.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let rem: u64 = span - half;
+                        match mid < xs.length {
+                            false -> xs.length,
+                            true -> {
+                                let v: u64 = xs[mid].boundary_id;
+                                match v == target {
+                                    true -> mid,
+                                    _ ->
+                                        match v < target {
+                                            true ->
+                                                match rem >= 1u64 {
+                                                    false -> xs.length,
+                                                    true -> bsearch_borigin(xs, target, mid + 1u64, rem - 1u64)
+                                                },
+                                            _ -> bsearch_borigin(xs, target, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors sorted-guard + sort + dedup normalization of `joined_questions` and
+// `generated_accessor_boundaries` in `selection_questions.rs`.
+public machine normalize_u64_ids(
+    ids: @mutable [u64],
+    count: u64
+) -> u64 {
+    let limit: u64 = match count <= ids.length {
+        true -> count,
+        _ -> ids.length
+    };
+    transition limit <= 1u64 {
+        true -> limit,
+        _ -> {
+            transition is_sorted_u64(@ids[..], limit, 1u64) {
+                true -> dedup_sorted_u64(ids, limit, 1u64, 1u64),
+                _ -> {
+                    sort_u64(ids, limit, 1u64);
+                    dedup_sorted_u64(ids, limit, 1u64, 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_sorted_u64(
+        xs: @[u64],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i >= 1u64 && i <= n && n <= xs.length
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match xs[i - 1u64] > xs[i] {
+                    true -> false,
+                    _ -> is_sorted_u64(xs, n, i + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine shift_u64(
+        xs: @mutable [u64],
+        key: u64,
+        j: u64
+    )
+        requires j < xs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                transition xs[prev] > key {
+                    true -> {
+                        xs[j] = xs[prev];
+                        shift_u64(xs, key, prev)
+                    },
+                    _ -> {
+                        xs[j] = key;
+                    }
+                }
+            },
+            _ -> {
+                xs[0u64] = key;
+            }
+        }
+    }
+
+    machine sort_u64(
+        xs: @mutable [u64],
+        n: u64,
+        i: u64
+    )
+        requires i >= 1u64 && i <= n && n <= xs.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let key: u64 = xs[i];
+                shift_u64(xs, key, i);
+                sort_u64(xs, n, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine dedup_sorted_u64(
+        xs: @mutable [u64],
+        n: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires write >= 1u64 && write <= read && read <= n && n <= xs.length
+        terminates by n - read
+    {
+        transition read < n {
+            false -> write,
+            true -> {
+                let v: u64 = xs[read];
+                transition xs[write - 1u64] == v {
+                    true -> dedup_sorted_u64(xs, n, read + 1u64, write),
+                    _ -> {
+                        xs[write] = v;
+                        dedup_sorted_u64(xs, n, read + 1u64, write + 1u64)
+                    }
+                }
+            }
         }
     }
 }

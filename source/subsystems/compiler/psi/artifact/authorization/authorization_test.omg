@@ -378,3 +378,28 @@ public machine test_selection_questions_validation_and_admission(
     bufs.packet.join_count = 2u64;
     require_true(|sq|::validate_selection_questions(@bufs.module_view, @bufs.packet, @mutable bufs.scratch) == |sq|::SQ_ERR_UNCOVERED_EMITTED);
 }
+
+public machine test_selection_questions_fast_paths(
+    _bufs: @mutable AuthTestBufs
+)
+    satisfies AuthorizationTests::run
+    crashes? Trap
+{
+    // 1. O(1) dense 1-based probe + binary-search fallback on boundary origins.
+    let borigins: [|sq|::BoundaryOriginEntry; 3] = [
+        |sq|::BoundaryOriginEntry { boundary_id: 1u64, declaration_id: 10u64 },
+        |sq|::BoundaryOriginEntry { boundary_id: 2u64, declaration_id: 20u64 },
+        |sq|::BoundaryOriginEntry { boundary_id: 6u64, declaration_id: 60u64 }
+    ];
+    require_true(|sq|::lookup_boundary_origin_dense(@borigins[..], 1u64) == 0u64);
+    require_true(|sq|::lookup_boundary_origin_dense(@borigins[..], 2u64) == 1u64);
+    require_true(|sq|::lookup_boundary_origin_dense(@borigins[..], 6u64) == 2u64);
+    require_true(|sq|::lookup_boundary_origin_dense(@borigins[..], 4u64) == 3u64);
+
+    // 2. Sorted-guard + sort + dedup normalization for joined questions & accessors.
+    mutable qids: [u64; 5] = [8u64, 2u64, 8u64, 5u64, 2u64];
+    let n1: u64 = |sq|::normalize_u64_ids(@mutable qids[..], 5u64);
+    require_true(n1 == 3u64 && qids[0u64] == 2u64 && qids[1u64] == 5u64 && qids[2u64] == 8u64);
+    let n2: u64 = |sq|::normalize_u64_ids(@mutable qids[..], n1);
+    require_true(n2 == 3u64 && qids[0u64] == 2u64 && qids[2u64] == 8u64);
+}
