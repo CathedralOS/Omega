@@ -13,13 +13,11 @@ pub(crate) fn prepare(
     let mut schemas = Vec::new();
     for position in 0..program.domain_definitions().len() {
         let domain = program.domain_definitions().at(position);
-        if demanded.is_some_and(|d| !d.contains(domain.symbol)) {
-            continue;
-        }
         if domain.type_parameters.is_empty()
             || (domain.predicate_presence == language_core::DomainPredicatePresence::Absent
                 && domain.facts.is_empty()
                 && domain.content_projections.is_empty())
+            || demanded.is_some_and(|d| !d.contains(domain.symbol))
             || !domain::has_direct_index_telescope(program, domain)
         {
             continue;
@@ -67,25 +65,28 @@ fn apply(
     identity: SemanticDomainId,
     arguments: &[types::TypeReferenceHandle],
 ) -> Result<domain::DomainDefinition, &'static str> {
-    let mut theory = {
-        let domain = program
-            .domain_definition(declaration)
-            .ok_or("applied domain lost its declaration")?;
-        if !domain::has_direct_index_telescope(program, domain) {
-            return Err("domain index declaration is not its direct parameter telescope");
-        }
-        if program.domain_type_parameters(domain).len() != arguments.len() {
-            return Err("applied domain has an incomplete declaration telescope");
-        }
-        domain.clone()
-    };
-
-    // The declaration application has its original subject and expression
-    // occurrences. An identity substitution must preserve their source selections.
-    let parameters = program.domain_type_parameters(&theory);
-    let own_binders = parameters.iter().zip(arguments).all(|(parameter, argument)| {
-        matches!(program.type_reference_table.type_reference(*argument), types::TypeReferenceNode::Named { symbol, .. } if *symbol == parameter.symbol)
-    });
+    let (mut theory, own_binders) =
+        {
+            let domain = program
+                .domain_definition(declaration)
+                .ok_or("applied domain lost its declaration")?;
+            if !domain::has_direct_index_telescope(program, domain) {
+                return Err("domain index declaration is not its direct parameter telescope");
+            }
+            let parameters = program.domain_type_parameters(domain);
+            if parameters.len() != arguments.len() {
+                return Err("applied domain has an incomplete declaration telescope");
+            }
+            // The declaration application has its original subject and expression
+            // occurrences. An identity substitution must preserve their source selections.
+            let own_binders = parameters.iter().zip(arguments).all(|(parameter, argument)| {
+            matches!(
+                program.type_reference_table.type_reference(*argument),
+                types::TypeReferenceNode::Named { symbol, .. } if *symbol == parameter.symbol
+            )
+        });
+            (domain.clone(), own_binders)
+        };
     if !own_binders {
         let source_subject = theory.subject_symbol;
         let subject = if source_subject.is_valid() {

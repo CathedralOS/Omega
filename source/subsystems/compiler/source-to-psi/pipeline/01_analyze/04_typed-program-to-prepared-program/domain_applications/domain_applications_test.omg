@@ -1,0 +1,133 @@
+use domain_applications.omg as da;
+
+public data Trap {}
+
+public trait Stage04DomainApplicationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_collect_domain_schema_candidates_and_classification()
+    satisfies Stage04DomainApplicationsTests::run
+    crashes? Trap
+{
+    let definitions: [|da|::DomainDefinitionSummary; 6] = [
+        // 0: non-generic -> skipped immediately
+        |da|::DomainDefinitionSummary {
+            symbol: 1u64,
+            type_parameter_count: 0u64,
+            has_predicate: true,
+            fact_count: 1u64,
+            projection_count: 0u64,
+            is_demanded: true,
+            has_direct_index_telescope: true
+        },
+        // 1: absent predicate, no facts, no projections -> skipped immediately
+        |da|::DomainDefinitionSummary {
+            symbol: 2u64,
+            type_parameter_count: 1u64,
+            has_predicate: false,
+            fact_count: 0u64,
+            projection_count: 0u64,
+            is_demanded: true,
+            has_direct_index_telescope: true
+        },
+        // 2: not demanded -> skipped
+        |da|::DomainDefinitionSummary {
+            symbol: 3u64,
+            type_parameter_count: 1u64,
+            has_predicate: true,
+            fact_count: 0u64,
+            projection_count: 0u64,
+            is_demanded: false,
+            has_direct_index_telescope: true
+        },
+        // 3: indirect telescope -> skipped
+        |da|::DomainDefinitionSummary {
+            symbol: 4u64,
+            type_parameter_count: 1u64,
+            has_predicate: false,
+            fact_count: 1u64,
+            projection_count: 0u64,
+            is_demanded: true,
+            has_direct_index_telescope: false
+        },
+        // 4: demanded generic with predicate and direct telescope -> kept
+        |da|::DomainDefinitionSummary {
+            symbol: 5u64,
+            type_parameter_count: 1u64,
+            has_predicate: true,
+            fact_count: 0u64,
+            projection_count: 0u64,
+            is_demanded: true,
+            has_direct_index_telescope: true
+        },
+        // 5: demanded generic with content projection and direct telescope -> kept
+        |da|::DomainDefinitionSummary {
+            symbol: 6u64,
+            type_parameter_count: 2u64,
+            has_predicate: false,
+            fact_count: 0u64,
+            projection_count: 1u64,
+            is_demanded: true,
+            has_direct_index_telescope: true
+        }
+    ];
+    mutable output_symbols: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let kept_count: u64 = |da|::collect_domain_schema_candidates(@definitions[0u64..6u64], @mutable output_symbols[0u64..4u64]);
+    assert_true(kept_count == 2u64);
+    assert_true(output_symbols[0u64] == 5u64);
+    assert_true(output_symbols[1u64] == 6u64);
+
+    let params: [u64; 2] = [10u64, 20u64];
+    let identity_args: [|da|::TypeRefBinding; 2] = [
+        |da|::TypeRefBinding { kind: |da|::TYPE_REF_NAMED, symbol: 10u64 },
+        |da|::TypeRefBinding { kind: |da|::TYPE_REF_NAMED, symbol: 20u64 }
+    ];
+    let concrete_args: [|da|::TypeRefBinding; 2] = [
+        |da|::TypeRefBinding { kind: |da|::TYPE_REF_NAMED, symbol: 10u64 },
+        |da|::TypeRefBinding { kind: |da|::TYPE_REF_NAMED, symbol: 99u64 }
+    ];
+    let short_args: [|da|::TypeRefBinding; 1] = [|da|::TypeRefBinding { kind: |da|::TYPE_REF_NAMED, symbol: 10u64 }];
+
+    assert_true(|da|::classify_domain_application(false, true, @params[0u64..2u64], @identity_args[0u64..2u64]) == |da|::DOMAIN_APPLY_MISSING_DECL);
+    assert_true(|da|::classify_domain_application(true, false, @params[0u64..2u64], @identity_args[0u64..2u64]) == |da|::DOMAIN_APPLY_INDIRECT_TELESCOPE);
+    assert_true(|da|::classify_domain_application(true, true, @params[0u64..2u64], @short_args[0u64..1u64]) == |da|::DOMAIN_APPLY_ARITY_MISMATCH);
+    assert_true(|da|::classify_domain_application(true, true, @params[0u64..2u64], @identity_args[0u64..2u64]) == |da|::DOMAIN_APPLY_IDENTITY_BINDERS);
+    assert_true(|da|::classify_domain_application(true, true, @params[0u64..2u64], @concrete_args[0u64..2u64]) == |da|::DOMAIN_APPLY_SUBSTITUTE);
+}
+
+public machine test_drain_pending_domain_applications_visits_appended_rows()
+    satisfies Stage04DomainApplicationsTests::run
+    crashes? Trap
+{
+    mutable rows: [|da|::PendingDomainRow; 4] = [
+        |da|::PendingDomainRow { has_theory: true, spawns_followup_count: 0u64 },
+        |da|::PendingDomainRow { has_theory: false, spawns_followup_count: 2u64 },
+        |da|::PendingDomainRow { has_theory: false, spawns_followup_count: 0u64 },
+        |da|::PendingDomainRow { has_theory: false, spawns_followup_count: 0u64 }
+    ];
+    // Start with 2 active rows; row 1 spawns 2 follow-ups (rows 2 and 3).
+    let instantiated: u64 = |da|::drain_pending_domain_applications(@mutable rows[0u64..4u64], 2u64);
+    assert_true(instantiated == 3u64);
+    assert_true(rows[0u64].has_theory);
+    assert_true(rows[1u64].has_theory);
+    assert_true(rows[2u64].has_theory);
+    assert_true(rows[3u64].has_theory);
+    // Re-running drain on already-prepared rows is a no-op.
+    assert_true(|da|::drain_pending_domain_applications(@mutable rows[0u64..4u64], 4u64) == 0u64);
+}

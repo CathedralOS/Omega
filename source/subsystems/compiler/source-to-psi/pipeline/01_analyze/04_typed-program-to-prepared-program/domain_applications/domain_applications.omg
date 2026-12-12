@@ -1,0 +1,158 @@
+// Stage 04 retained domain application schema filtering, identity-binder
+// classification, and pending-queue drainage mirroring `passes/domain_applications.rs`.
+
+public const TYPE_REF_NAMED: u8 = 0u8;
+public const TYPE_REF_OTHER: u8 = 1u8;
+
+public const DOMAIN_APPLY_MISSING_DECL: u8 = 0u8;
+public const DOMAIN_APPLY_INDIRECT_TELESCOPE: u8 = 1u8;
+public const DOMAIN_APPLY_ARITY_MISMATCH: u8 = 2u8;
+public const DOMAIN_APPLY_IDENTITY_BINDERS: u8 = 3u8;
+public const DOMAIN_APPLY_SUBSTITUTE: u8 = 4u8;
+
+public data DomainDefinitionSummary [copy] {
+    symbol: u64;
+    type_parameter_count: u64;
+    has_predicate: bool;
+    fact_count: u64;
+    projection_count: u64;
+    is_demanded: bool;
+    has_direct_index_telescope: bool;
+}
+
+public data TypeRefBinding [copy] {
+    kind: u8;
+    symbol: u64;
+}
+
+public data PendingDomainRow [copy] {
+    has_theory: bool;
+    spawns_followup_count: u64;
+}
+
+// Mirrors `domain_applications::prepare` cheap-first filter order:
+// inline empty checks run before demanded-set lookup and telescope check.
+public machine needs_domain_schema_preparation(
+    summary: DomainDefinitionSummary
+) -> bool {
+    match {
+        summary.type_parameter_count == 0u64 -> false,
+        !summary.has_predicate && summary.fact_count == 0u64 && summary.projection_count == 0u64 -> false,
+        !summary.is_demanded -> false,
+        _ -> summary.has_direct_index_telescope
+    }
+}
+
+machine collect_domain_schemas_loop(
+    definitions: @[DomainDefinitionSummary],
+    definition_index: u64,
+    output_symbols: @mutable [u64],
+    written_count: u64
+) -> u64
+    requires definition_index <= definitions.length, written_count <= output_symbols.length
+    ensures result <= output_symbols.length
+    terminates by definitions.length - definition_index
+{
+    transition definition_index < definitions.length {
+        false -> written_count,
+        true -> {
+            let summary: DomainDefinitionSummary = definitions[definition_index];
+            let next_written: u64 = match needs_domain_schema_preparation(summary) && written_count < output_symbols.length {
+                false -> written_count,
+                true -> {
+                    output_symbols[written_count] = summary.symbol;
+                    written_count + 1u64
+                }
+            };
+            collect_domain_schemas_loop(definitions, definition_index + 1u64, output_symbols, next_written)
+        }
+    }
+}
+
+public machine collect_domain_schema_candidates(
+    definitions: @[DomainDefinitionSummary],
+    output_symbols: @mutable [u64]
+) -> u64
+    ensures result <= output_symbols.length
+{
+    collect_domain_schemas_loop(definitions, 0u64, output_symbols, 0u64)
+}
+
+machine all_own_binders_loop(
+    parameter_symbols: @[u64],
+    argument_bindings: @[TypeRefBinding],
+    pair_index: u64
+) -> bool
+    requires parameter_symbols.length == argument_bindings.length, pair_index <= parameter_symbols.length
+    terminates by parameter_symbols.length - pair_index
+{
+    transition pair_index < parameter_symbols.length {
+        false -> true,
+        true -> {
+            let binding: TypeRefBinding = argument_bindings[pair_index];
+            match binding.kind == TYPE_REF_NAMED && binding.symbol == parameter_symbols[pair_index] {
+                false -> false,
+                true -> all_own_binders_loop(parameter_symbols, argument_bindings, pair_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `domain_applications::apply` validation and identity-binder detection
+// (an identity substitution preserves source subject and expression occurrences).
+public machine classify_domain_application(
+    declaration_exists: bool,
+    has_direct_index_telescope: bool,
+    parameter_symbols: @[u64],
+    argument_bindings: @[TypeRefBinding]
+) -> u8 {
+    match {
+        !declaration_exists -> DOMAIN_APPLY_MISSING_DECL,
+        !has_direct_index_telescope -> DOMAIN_APPLY_INDIRECT_TELESCOPE,
+        parameter_symbols.length != argument_bindings.length -> DOMAIN_APPLY_ARITY_MISMATCH,
+        all_own_binders_loop(parameter_symbols, argument_bindings, 0u64) -> DOMAIN_APPLY_IDENTITY_BINDERS,
+        _ -> DOMAIN_APPLY_SUBSTITUTE
+    }
+}
+
+machine drain_pending_loop(
+    rows: @mutable [PendingDomainRow],
+    position: u64,
+    active_count: u64,
+    instantiated_count: u64
+) -> u64
+    requires position <= active_count, active_count <= rows.length, instantiated_count <= position
+    ensures result <= rows.length
+    terminates by rows.length - position
+{
+    transition position < active_count {
+        false -> instantiated_count,
+        true -> {
+            let row: PendingDomainRow = rows[position];
+            match row.has_theory {
+                true -> drain_pending_loop(rows, position + 1u64, active_count, instantiated_count),
+                false -> {
+                    rows[position] = PendingDomainRow { has_theory: true, spawns_followup_count: 0u64 };
+                    let remaining_capacity: u64 = rows.length - active_count;
+                    let added_count: u64 = match row.spawns_followup_count <= remaining_capacity {
+                        true -> row.spawns_followup_count,
+                        false -> remaining_capacity
+                    };
+                    drain_pending_loop(rows, position + 1u64, active_count + added_count, instantiated_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_pending`: visits pending rows in order, including rows
+// appended while copying facts of earlier rows, and skips already-instantiated rows.
+public machine drain_pending_domain_applications(
+    rows: @mutable [PendingDomainRow],
+    initial_count: u64
+) -> u64
+    requires initial_count <= rows.length
+    ensures result <= rows.length
+{
+    drain_pending_loop(rows, 0u64, initial_count, 0u64)
+}

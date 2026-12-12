@@ -1,0 +1,8 @@
+use domain_applications_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_domain_applications" };
+    _ = builder.tests.group::<|test|::Stage04DomainApplicationsTests::run>();
+}
