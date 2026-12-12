@@ -59,10 +59,110 @@ public machine test_service_map_lookup_and_sorted_union()
     fail_if(row[0u64] != 2u64 || row[1u64] != 4u64 || row[2u64] != 5u64 || row[3u64] != 7u64);
 }
 
+machine fill_duplicate_roots(
+    roots: @mutable [u64],
+    count: u64
+)
+    requires count <= roots.length
+    terminates by count
+{
+    transition count > 0u64 {
+        false -> {
+        },
+        true -> {
+            roots[count - 1u64] = 1u64;
+            fill_duplicate_roots(roots, count - 1u64)
+        }
+    }
+}
+
+public machine test_closure_visits_roots_beyond_the_first_sixty_four()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let dirty: |rch|::ClosureSlot = |rch|::ClosureSlot { previous: 99u64, remaining: 99u64, visit: 2u8 };
+    mutable slots: [|rch|::ClosureSlot; 2] = [dirty, dirty];
+    let defs: [|rch|::ServiceNodeDef; 2] = [
+        |rch|::ServiceNodeDef { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
+        |rch|::ServiceNodeDef { id: 2u64, parent_start: 0u64, parent_count: 0u64 }
+    ];
+    mutable roots: [u64; 65];
+    fill_duplicate_roots(@mutable roots[..], 64u64);
+    roots[64] = 2u64;
+    mutable out: [u64; 2] = [0u64, 0u64];
+    let result: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 2u64, @roots[0u64..0u64], @roots[..], 65u64, @mutable slots[..], @mutable out[..]);
+    fail_if(result.status != |rch|::CLOSURE_OK || result.count != 2u64 || out[0] != 1u64 || out[1] != 2u64);
+}
+
+machine fill_service_chain(
+    defs: @mutable [|rch|::ServiceNodeDef],
+    parents: @mutable [u64],
+    count: u64
+)
+    requires count <= defs.length && count <= parents.length
+    terminates by count
+{
+    transition count > 0u64 {
+        false -> {
+        },
+        true -> {
+            let index: u64 = count - 1u64;
+            let parent_count: u64 = match index > 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            defs[index] = |rch|::ServiceNodeDef { id: count, parent_start: index, parent_count: parent_count };
+            parents[index] = index;
+            fill_service_chain(defs, parents, index)
+        }
+    }
+}
+
+public machine test_closure_walks_a_deep_inheritance_chain()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    mutable defs: [|rch|::ServiceNodeDef; 70];
+    mutable parents: [u64; 70];
+    mutable slots: [|rch|::ClosureSlot; 70];
+    mutable out: [u64; 70];
+    let roots: [u64; 1] = [70u64];
+    fill_service_chain(@mutable defs[..], @mutable parents[..], 70u64);
+    let result: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 70u64, @parents[..], @roots[..], 1u64, @mutable slots[..], @mutable out[..]);
+    fail_if(result.status != |rch|::CLOSURE_OK || result.count != 70u64);
+    fail_if(out[0] != 1u64 || out[34] != 35u64 || out[69] != 70u64);
+}
+
+public machine test_closure_rejects_short_output_and_malformed_parent_spans()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    let defs: [|rch|::ServiceNodeDef; 3] = [
+        |rch|::ServiceNodeDef { id: 90u64, parent_start: 0u64, parent_count: 1u64 },
+        |rch|::ServiceNodeDef { id: 4u64, parent_start: 0u64, parent_count: 0u64 },
+        |rch|::ServiceNodeDef { id: 7u64, parent_start: 1u64, parent_count: 1u64 }
+    ];
+    let parents: [u64; 1] = [4u64];
+    let roots: [u64; 2] = [90u64, 7u64];
+    mutable slots: [|rch|::ClosureSlot; 3];
+    mutable out: [u64; 2] = [11u64, 22u64];
+
+    let short: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 3u64, @parents[..], @roots[..], 1u64, @mutable slots[..], @mutable out[0u64..1u64]);
+    fail_if(short.status != |rch|::CLOSURE_ERR_CAPACITY || short.count != 0u64);
+    let invalid: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 3u64, @parents[..], @roots[..], 2u64, @mutable slots[..], @mutable out[..]);
+    fail_if(invalid.status != |rch|::CLOSURE_ERR_UNKNOWN || invalid.count != 0u64);
+    fail_if(out[0] != 11u64 || out[1] != 22u64);
+
+    let valid: |rch|::ClosureOut = |rch|::compute_source_closure(@defs[..], 3u64, @parents[..], @roots[..], 1u64, @mutable slots[..], @mutable out[..]);
+    fail_if(valid.status != |rch|::CLOSURE_OK || valid.count != 2u64 || out[0] != 4u64 || out[1] != 90u64);
+}
+
 public machine test_source_closure_dag_and_cycle_detection()
     satisfies Stage05PublicationTests::run
     crashes? Trap
 {
+    let dirty: |rch|::ClosureSlot = |rch|::ClosureSlot { previous: 99u64, remaining: 99u64, visit: 2u8 };
+    mutable slots: [|rch|::ClosureSlot; 4] = [dirty, dirty, dirty, dirty];
     // Diamond DAG: 1 -> {2, 3}, 2 -> {4}, 3 -> {4}, 4 -> {}.
     let dag_defs: [|rch|::ServiceNodeDef; 4] = [
         |rch|::ServiceNodeDef { id: 1u64, parent_start: 0u64, parent_count: 2u64 },
@@ -74,7 +174,15 @@ public machine test_source_closure_dag_and_cycle_detection()
     let roots: [u64; 1] = [1u64];
     mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let dag_res: |rch|::ClosureOut = |rch|::compute_source_closure(@dag_defs[..], 4u64, @dag_parents[..], @roots[..], 1u64, @mutable out[..]);
+    let dag_res: |rch|::ClosureOut = |rch|::compute_source_closure(
+        @dag_defs[..],
+        4u64,
+        @dag_parents[..],
+        @roots[..],
+        1u64,
+        @mutable slots[..],
+        @mutable out[..]
+    );
     fail_if(dag_res.status != |rch|::CLOSURE_OK || dag_res.count != 4u64);
     fail_if(out[0u64] != 1u64 || out[1u64] != 2u64 || out[2u64] != 3u64 || out[3u64] != 4u64);
 
@@ -84,13 +192,29 @@ public machine test_source_closure_dag_and_cycle_detection()
         |rch|::ServiceNodeDef { id: 2u64, parent_start: 1u64, parent_count: 1u64 }
     ];
     let cyc_parents: [u64; 2] = [2u64, 1u64];
-    let cyc_res: |rch|::ClosureOut = |rch|::compute_source_closure(@cyc_defs[..], 2u64, @cyc_parents[..], @roots[..], 1u64, @mutable out[..]);
+    let cyc_res: |rch|::ClosureOut = |rch|::compute_source_closure(
+        @cyc_defs[..],
+        2u64,
+        @cyc_parents[..],
+        @roots[..],
+        1u64,
+        @mutable slots[..],
+        @mutable out[..]
+    );
     fail_if(cyc_res.status != |rch|::CLOSURE_ERR_CYCLE);
 
     // Unknown parent: 1 -> 99.
     let bad_parents: [u64; 1] = [99u64];
     let bad_defs: [|rch|::ServiceNodeDef; 1] = [|rch|::ServiceNodeDef { id: 1u64, parent_start: 0u64, parent_count: 1u64 }];
-    let unk_res: |rch|::ClosureOut = |rch|::compute_source_closure(@bad_defs[..], 1u64, @bad_parents[..], @roots[..], 1u64, @mutable out[..]);
+    let unk_res: |rch|::ClosureOut = |rch|::compute_source_closure(
+        @bad_defs[..],
+        1u64,
+        @bad_parents[..],
+        @roots[..],
+        1u64,
+        @mutable slots[..],
+        @mutable out[..]
+    );
     fail_if(unk_res.status != |rch|::CLOSURE_ERR_UNKNOWN);
 }
 
