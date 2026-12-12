@@ -1,0 +1,2 @@
+machine set(cell: @mutable u8) -> u8 { 42 }
+machine main() -> u8 { let cell: u8 = 7; set(@mutable cell) }

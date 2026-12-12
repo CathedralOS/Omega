@@ -1,0 +1,3 @@
+data Cell { number: u8; }
+machine set(cell: @mutable Cell) -> u8 { cell.number = 42; cell.number }
+machine main() -> u8 { mutable cell: Cell; cell.number = 7; set(@mutable cell) }

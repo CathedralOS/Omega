@@ -1,0 +1,1 @@
+machine main() -> u8 { let number: u8 = 7; number = 42; number }

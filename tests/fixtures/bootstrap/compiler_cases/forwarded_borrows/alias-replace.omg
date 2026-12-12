@@ -1,0 +1,9 @@
+data Cell { number: u8; }
+machine main() -> u8 {
+    mutable cell: Cell; cell.number = 7;
+    mutable other: Cell; other.number = 11;
+    mutable edit: @mutable Cell = @mutable cell;
+    edit = @other;
+    edit.number = 42;
+    edit.number
+}

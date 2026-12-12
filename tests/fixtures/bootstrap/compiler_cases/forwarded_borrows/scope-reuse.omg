@@ -1,0 +1,4 @@
+machine main() -> u8 {
+    match true { true -> { mutable number: u8 = 7; number = 42; }, _ -> {} };
+    let number: u8 = 7; number = 42; number
+}

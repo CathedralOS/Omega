@@ -1,0 +1,7 @@
+data Cell { number: u8; }
+machine main() -> u8 {
+    mutable cell: Cell; cell.number = 7;
+    let edit: @mutable Cell = @cell;
+    edit.number = 42;
+    edit.number
+}
