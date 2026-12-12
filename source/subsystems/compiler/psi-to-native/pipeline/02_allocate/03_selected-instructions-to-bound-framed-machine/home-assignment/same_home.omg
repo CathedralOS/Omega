@@ -1,0 +1,575 @@
+// Disjoint-set (`SameHomeComponents`) construction over tied-operand pairs and
+// block-edge transfers, storing flat CSR component member lists and dense
+// `root_by_id` lookup for O(1) `leader`, `has_multiple_members`, and member
+// range queries.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/assignment/same_home.rs` 1:1.
+
+public const ROOT_UNASSIGNED: u32 = 4294967295u32;
+
+public data SameHomeRelation [copy] {
+    left: u32;
+    right: u32;
+}
+
+public data MemberRange [copy] {
+    in_component: bool;
+    start: u64;
+    end: u64;
+}
+
+public data BuildSummary [copy] {
+    register_count: u64;
+}
+
+// =========================================================================
+// Sorting & deduplicating participating virtual register IDs
+// =========================================================================
+
+machine collect_endpoints_loop(
+    rels: @[SameHomeRelation],
+    idx: u64,
+    out_regs: @mutable [u32],
+    out_len: u64
+) -> u64
+    requires idx <= rels.length && out_len <= out_regs.length
+    ensures result <= out_regs.length
+    terminates by rels.length - idx
+{
+    transition idx < rels.length {
+        true -> {
+            let rel: SameHomeRelation = rels[idx];
+            transition out_regs.length >= 2u64 && out_len <= out_regs.length - 2u64 {
+                true -> {
+                    out_regs[out_len] = rel.left;
+                    out_regs[out_len + 1u64] = rel.right;
+                    collect_endpoints_loop(rels, idx + 1u64, out_regs, out_len + 2u64)
+                },
+                _ -> out_len
+            }
+        },
+        _ -> out_len
+    }
+}
+
+machine insert_u32_step(
+    arr: @mutable [u32],
+    pos: u64,
+    key: u32
+)
+    requires pos < arr.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev: u32 = arr[pos - 1u64];
+            match prev > key {
+                true -> {
+                    arr[pos] = prev;
+                    insert_u32_step(arr, pos - 1u64, key)
+                },
+                _ -> {
+                    arr[pos] = key;
+                }
+            }
+        },
+        _ -> {
+            arr[0u64] = key;
+        }
+    }
+}
+
+machine sort_u32_loop(
+    arr: @mutable [u32],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len && len <= arr.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let key: u32 = arr[idx];
+            insert_u32_step(arr, idx, key);
+            sort_u32_loop(arr, len, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dedup_sorted_u32_loop(
+    arr: @mutable [u32],
+    len: u64,
+    read_idx: u64,
+    write_len: u64
+) -> u64
+    requires read_idx <= len && len <= arr.length && write_len <= read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    transition read_idx < len {
+        true -> {
+            let v: u32 = arr[read_idx];
+            let keep: bool = write_len == 0u64 || arr[write_len - 1u64] != v;
+            match keep {
+                true -> {
+                    arr[write_len] = v;
+                    dedup_sorted_u32_loop(arr, len, read_idx + 1u64, write_len + 1u64)
+                },
+                _ -> dedup_sorted_u32_loop(arr, len, read_idx + 1u64, write_len)
+            }
+        },
+        _ -> write_len
+    }
+}
+
+// =========================================================================
+// Union-find with path halving & O(1) dense endpoint mapping
+// =========================================================================
+
+machine init_fill_u32_loop(
+    arr: @mutable [u32],
+    len: u64,
+    val: u32,
+    idx: u64
+)
+    requires idx <= len && len <= arr.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            arr[idx] = val;
+            init_fill_u32_loop(arr, len, val, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine init_identity_parents_loop(
+    parents: @mutable [u32],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len && len <= parents.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match idx <= 4294967294u64 {
+                true -> {
+                    parents[idx] = idx as u32;
+                    init_identity_parents_loop(parents, len, idx + 1u64)
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine populate_pos_by_id_loop(
+    regs: @[u32],
+    reg_count: u64,
+    idx: u64,
+    pos_by_id: @mutable [u32]
+)
+    requires idx <= reg_count && reg_count <= regs.length
+    terminates by reg_count - idx
+{
+    transition idx < reg_count {
+        true -> {
+            let rid: u64 = regs[idx] as u64;
+            match rid < pos_by_id.length && idx <= 4294967294u64 {
+                true -> {
+                    pos_by_id[rid] = idx as u32;
+                    populate_pos_by_id_loop(regs, reg_count, idx + 1u64, pos_by_id)
+                },
+                _ -> populate_pos_by_id_loop(regs, reg_count, idx + 1u64, pos_by_id)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+// Bounded path-halving root finder (depth <= reg_count).
+machine find_root_halving(
+    parents: @mutable [u32],
+    reg_count: u64,
+    pos: u64,
+    budget: u64
+) -> u64
+    requires pos < reg_count && reg_count <= parents.length
+    ensures result < reg_count
+    terminates by budget
+{
+    transition budget > 0u64 {
+        true -> {
+            let p: u64 = parents[pos] as u64;
+            transition p < reg_count && p != pos {
+                true -> {
+                    let gp: u32 = parents[p];
+                    parents[pos] = gp;
+                    let gp64: u64 = gp as u64;
+                    transition gp64 < reg_count {
+                        true -> find_root_halving(parents, reg_count, gp64, budget - 1u64),
+                        _ -> p
+                    }
+                },
+                _ -> pos
+            }
+        },
+        _ -> pos
+    }
+}
+
+machine union_relations_loop(
+    rels: @[SameHomeRelation],
+    idx: u64,
+    pos_by_id: @[u32],
+    parents: @mutable [u32],
+    reg_count: u64
+)
+    requires idx <= rels.length && reg_count <= parents.length
+    terminates by rels.length - idx
+{
+    transition idx < rels.length {
+        true -> {
+            let rel: SameHomeRelation = rels[idx];
+            let lid: u64 = rel.left as u64;
+            let rid: u64 = rel.right as u64;
+            match lid < pos_by_id.length && rid < pos_by_id.length {
+                true -> {
+                    let lpos: u64 = pos_by_id[lid] as u64;
+                    let rpos: u64 = pos_by_id[rid] as u64;
+                    transition lpos < reg_count && rpos < reg_count {
+                        true -> {
+                            let lroot: u64 = find_root_halving(parents, reg_count, lpos, reg_count);
+                            let rroot: u64 = find_root_halving(parents, reg_count, rpos, reg_count);
+                            match lroot <= 4294967294u64 {
+                                true -> {
+                                    parents[rroot] = lroot as u32;
+                                    union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
+                                },
+                                _ -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
+                            }
+                        },
+                        _ -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
+                    }
+                },
+                _ -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+// =========================================================================
+// CSR member bucket construction
+// =========================================================================
+
+machine maybe_write_root_by_id(
+    root_by_id: @mutable [u32],
+    rid: u64,
+    r: u32
+) {
+    transition rid < root_by_id.length {
+        true -> {
+            root_by_id[rid] = r;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_inc_u32_slot(
+    arr: @mutable [u32],
+    slot: u64
+)
+    requires slot < arr.length
+{
+    let cur: u32 = arr[slot];
+    transition cur < 4294967295u32 {
+        true -> {
+            arr[slot] = cur + 1u32;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine flatten_roots_and_count_loop(
+    regs: @[u32],
+    reg_count: u64,
+    idx: u64,
+    parents: @mutable [u32],
+    root_by_id: @mutable [u32],
+    member_offsets: @mutable [u32]
+)
+    requires idx <= reg_count && reg_count <= regs.length && reg_count <= parents.length && member_offsets.length > reg_count
+    terminates by reg_count - idx
+{
+    transition idx < reg_count {
+        true -> {
+            let r: u64 = find_root_halving(parents, reg_count, idx, reg_count);
+            transition r <= 4294967294u64 {
+                true -> {
+                    parents[idx] = r as u32;
+                    let rid: u64 = regs[idx] as u64;
+                    maybe_write_root_by_id(root_by_id, rid, r as u32);
+                    maybe_inc_u32_slot(member_offsets, r + 1u64);
+                    flatten_roots_and_count_loop(regs, reg_count, idx + 1u64, parents, root_by_id, member_offsets)
+                },
+                _ -> flatten_roots_and_count_loop(regs, reg_count, idx + 1u64, parents, root_by_id, member_offsets)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_add_u32_slot(
+    offsets: @mutable [u32],
+    idx: u64,
+    prev: u32
+)
+    requires idx < offsets.length
+{
+    let cur: u32 = offsets[idx];
+    transition cur <= 4294967295u32 - prev {
+        true -> {
+            offsets[idx] = cur + prev;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine prefix_sum_offsets_loop(
+    offsets: @mutable [u32],
+    reg_count: u64,
+    idx: u64
+)
+    requires idx <= reg_count && offsets.length > reg_count
+    terminates by reg_count - idx
+{
+    transition idx < reg_count {
+        true -> {
+            let prev: u32 = offsets[idx];
+            maybe_add_u32_slot(offsets, idx + 1u64, prev);
+            prefix_sum_offsets_loop(offsets, reg_count, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_scatter_member(
+    offsets: @mutable [u32],
+    member_targets: @mutable [u32],
+    r: u64,
+    reg: u32
+)
+    requires r < offsets.length
+{
+    let wpos: u32 = offsets[r];
+    let wpos64: u64 = wpos as u64;
+    transition wpos64 < member_targets.length && wpos < 4294967295u32 {
+        true -> {
+            member_targets[wpos64] = reg;
+            offsets[r] = wpos + 1u32;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine scatter_members_loop(
+    regs: @[u32],
+    parents: @[u32],
+    reg_count: u64,
+    idx: u64,
+    offsets: @mutable [u32],
+    member_targets: @mutable [u32]
+)
+    requires idx <= reg_count && reg_count <= regs.length && reg_count <= parents.length && offsets.length > reg_count
+    terminates by reg_count - idx
+{
+    transition idx < reg_count {
+        true -> {
+            let r: u64 = parents[idx] as u64;
+            transition r < reg_count && r < offsets.length {
+                true -> {
+                    maybe_scatter_member(offsets, member_targets, r, regs[idx]);
+                    scatter_members_loop(regs, parents, reg_count, idx + 1u64, offsets, member_targets)
+                },
+                _ -> scatter_members_loop(regs, parents, reg_count, idx + 1u64, offsets, member_targets)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine shift_offsets_right_loop(
+    offsets: @mutable [u32],
+    pos: u64
+)
+    requires pos < offsets.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        true -> {
+            offsets[pos] = offsets[pos - 1u64];
+            shift_offsets_right_loop(offsets, pos - 1u64)
+        },
+        _ -> {
+            offsets[0u64] = 0u32;
+        }
+    }
+}
+
+// Builds `SameHomeComponents` from `rels` (tied pairs + edge transfers).
+// Caller supplies scratch/output buffers:
+// - `registers` & `parents` & `member_targets`: length >= 2 * rels.length
+// - `member_offsets`: length >= 2 * rels.length + 1
+// - `root_by_id`: length > max virtual register ID in `rels`
+machine maybe_sort_u32(
+    arr: @mutable [u32],
+    len: u64
+)
+    requires len <= arr.length
+{
+    transition len > 1u64 {
+        true -> {
+            sort_u32_loop(arr, len, 1u64);
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine build_same_home_components(
+    rels: @[SameHomeRelation],
+    registers: @mutable [u32],
+    parents: @mutable [u32],
+    root_by_id: @mutable [u32],
+    member_offsets: @mutable [u32],
+    member_targets: @mutable [u32]
+) -> BuildSummary
+    requires
+    registers.length <= parents.length && member_offsets.length >
+    registers.length
+    ensures result.register_count <=
+    registers.length
+{
+    let rbi_len: u64 = root_by_id.length;
+    init_fill_u32_loop(root_by_id, rbi_len, ROOT_UNASSIGNED, 0u64);
+    let raw_len: u64 = collect_endpoints_loop(rels, 0u64, registers, 0u64);
+    maybe_sort_u32(registers, raw_len);
+    let reg_count: u64 = dedup_sorted_u32_loop(registers, raw_len, 0u64, 0u64);
+    init_identity_parents_loop(parents, reg_count, 0u64);
+    populate_pos_by_id_loop(registers, reg_count, 0u64, root_by_id);
+    union_relations_loop(rels, 0u64, root_by_id, parents, reg_count);
+    init_fill_u32_loop(member_offsets, reg_count + 1u64, 0u32, 0u64);
+    flatten_roots_and_count_loop(registers, reg_count, 0u64, parents, root_by_id, member_offsets);
+    prefix_sum_offsets_loop(member_offsets, reg_count, 0u64);
+    scatter_members_loop(registers, parents, reg_count, 0u64, member_offsets, member_targets);
+    shift_offsets_right_loop(member_offsets, reg_count);
+    BuildSummary { register_count: reg_count }
+}
+
+// =========================================================================
+// O(1) Queries (`leader`, `has_multiple_members`, `member_range`)
+// =========================================================================
+
+public machine same_home_leader(
+    registers: @[u32],
+    reg_count: u64,
+    root_by_id: @[u32],
+    vreg: u32
+) -> u32
+    requires reg_count <=
+    registers.length
+{
+    let id64: u64 = vreg as u64;
+    match id64 < root_by_id.length {
+        false -> vreg,
+        _ -> {
+            let r: u32 = root_by_id[id64];
+            let r64: u64 = r as u64;
+            match r != ROOT_UNASSIGNED && r64 < reg_count && r64 < registers.length {
+                true -> registers[r64],
+                _ -> vreg
+            }
+        }
+    }
+}
+
+public machine same_home_has_multiple_members(
+    reg_count: u64,
+    root_by_id: @[u32],
+    member_offsets: @[u32],
+    vreg: u32
+) -> bool
+    requires member_offsets.length > reg_count
+{
+    let id64: u64 = vreg as u64;
+    match id64 < root_by_id.length {
+        false -> false,
+        _ -> {
+            let r: u32 = root_by_id[id64];
+            let r64: u64 = r as u64;
+            match r != ROOT_UNASSIGNED && r64 < reg_count {
+                true -> {
+                    let next_r: u64 = r64 + 1u64;
+                    transition r64 < member_offsets.length && next_r < member_offsets.length {
+                        true -> {
+                            let start: u32 = member_offsets[r64];
+                            let end: u32 = member_offsets[next_r];
+                            end >= start && end - start > 1u32
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine same_home_member_range(
+    reg_count: u64,
+    root_by_id: @[u32],
+    member_offsets: @[u32],
+    vreg: u32
+) -> MemberRange
+    requires member_offsets.length > reg_count
+{
+    let id64: u64 = vreg as u64;
+    match id64 < root_by_id.length {
+        false -> MemberRange { in_component: false, start: 0u64, end: 0u64 },
+        _ -> {
+            let r: u32 = root_by_id[id64];
+            let r64: u64 = r as u64;
+            match r != ROOT_UNASSIGNED && r64 < reg_count {
+                true -> {
+                    let next_r: u64 = r64 + 1u64;
+                    transition r64 < member_offsets.length && next_r < member_offsets.length {
+                        true -> MemberRange {
+                                in_component: true,
+                                start: member_offsets[r64] as u64,
+                                end: member_offsets[next_r] as u64
+                            },
+                        _ -> MemberRange { in_component: false, start: 0u64, end: 0u64 }
+                    }
+                },
+                _ -> MemberRange { in_component: false, start: 0u64, end: 0u64 }
+            }
+        }
+    }
+}

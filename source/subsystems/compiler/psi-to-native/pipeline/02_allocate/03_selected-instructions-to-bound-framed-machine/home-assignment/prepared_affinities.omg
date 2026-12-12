@@ -1,0 +1,279 @@
+// Two-pass flat CSR index (`PreparedAffinities`) mapping each allocation domain
+// to its copy-affinity partner registers and partner domains.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/prepared_affinities.rs` 1:1.
+
+public const DOMAIN_NONE: u32 = 4294967295u32;
+
+public data CopyAffinityDesc [copy] {
+    source: u32;
+    destination: u32;
+}
+
+public data DomainAffinity [copy] {
+    partner: u32;
+    has_partner_domain: bool;
+    partner_domain: u32;
+}
+
+public data AffinityRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine empty_affinity(
+) -> DomainAffinity {
+    DomainAffinity {
+        partner: 0u32,
+        has_partner_domain: false,
+        partner_domain: 0u32
+    }
+}
+
+machine lookup_domain(
+    domain_of: @[u32],
+    domain_count: u64,
+    vreg: u32
+) -> u32 {
+    let id64: u64 = vreg as u64;
+    match id64 < domain_of.length {
+        false -> DOMAIN_NONE,
+        _ -> {
+            let d: u32 = domain_of[id64];
+            let d64: u64 = d as u64;
+            match d != DOMAIN_NONE && d64 < domain_count {
+                true -> d,
+                _ -> DOMAIN_NONE
+            }
+        }
+    }
+}
+
+machine zero_offsets_loop(
+    offsets: @mutable [u32],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len && len <= offsets.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            offsets[idx] = 0u32;
+            zero_offsets_loop(offsets, len, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_bump_count(
+    offsets: @mutable [u32],
+    domain_count: u64,
+    d: u32
+)
+    requires offsets.length > domain_count
+{
+    let d64: u64 = d as u64;
+    transition d != DOMAIN_NONE && d64 < domain_count {
+        true -> {
+            let c: u32 = offsets[d64 + 1u64];
+            transition c < 4294967295u32 {
+                true -> {
+                    offsets[d64 + 1u64] = c + 1u32;
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine count_affinities_loop(
+    affinities: @[CopyAffinityDesc],
+    domain_of: @[u32],
+    domain_count: u64,
+    idx: u64,
+    offsets: @mutable [u32]
+)
+    requires idx <= affinities.length && offsets.length > domain_count
+    terminates by affinities.length - idx
+{
+    transition idx < affinities.length {
+        true -> {
+            let aff: CopyAffinityDesc = affinities[idx];
+            let sd: u32 = lookup_domain(domain_of, domain_count, aff.source);
+            let dd: u32 = lookup_domain(domain_of, domain_count, aff.destination);
+            maybe_bump_count(offsets, domain_count, sd);
+            let dd_distinct: u32 = match dd != sd {
+                true -> dd,
+                _ -> DOMAIN_NONE
+            };
+            maybe_bump_count(offsets, domain_count, dd_distinct);
+            count_affinities_loop(affinities, domain_of, domain_count, idx + 1u64, offsets)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_add_prefix(
+    offsets: @mutable [u32],
+    slot: u64,
+    prev: u32
+)
+    requires slot < offsets.length
+{
+    let cur: u32 = offsets[slot];
+    transition cur <= 4294967295u32 - prev {
+        true -> {
+            offsets[slot] = cur + prev;
+        },
+        _ -> {
+        }
+    }
+}
+
+machine prefix_sum_loop(
+    offsets: @mutable [u32],
+    domain_count: u64,
+    idx: u64
+)
+    requires idx <= domain_count && offsets.length > domain_count
+    terminates by domain_count - idx
+{
+    transition idx < domain_count {
+        true -> {
+            let prev: u32 = offsets[idx];
+            maybe_add_prefix(offsets, idx + 1u64, prev);
+            prefix_sum_loop(offsets, domain_count, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine maybe_scatter_entry(
+    offsets: @mutable [u32],
+    entries: @mutable [DomainAffinity],
+    domain_count: u64,
+    d: u32,
+    partner: u32,
+    partner_domain: u32
+)
+    requires offsets.length > domain_count
+{
+    let d64: u64 = d as u64;
+    transition d != DOMAIN_NONE && d64 < domain_count {
+        true -> {
+            let wpos: u32 = offsets[d64];
+            let wpos64: u64 = wpos as u64;
+            transition wpos64 < entries.length && wpos < 4294967295u32 {
+                true -> {
+                    entries[wpos64] = DomainAffinity {
+                        partner: partner,
+                        has_partner_domain: partner_domain != DOMAIN_NONE,
+                        partner_domain: partner_domain
+                    };
+                    offsets[d64] = wpos + 1u32;
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine scatter_affinities_loop(
+    affinities: @[CopyAffinityDesc],
+    domain_of: @[u32],
+    domain_count: u64,
+    idx: u64,
+    offsets: @mutable [u32],
+    entries: @mutable [DomainAffinity]
+)
+    requires idx <= affinities.length && offsets.length > domain_count
+    terminates by affinities.length - idx
+{
+    transition idx < affinities.length {
+        true -> {
+            let aff: CopyAffinityDesc = affinities[idx];
+            let sd: u32 = lookup_domain(domain_of, domain_count, aff.source);
+            let dd: u32 = lookup_domain(domain_of, domain_count, aff.destination);
+            maybe_scatter_entry(offsets, entries, domain_count, sd, aff.destination, dd);
+            let dd_distinct: u32 = match dd != sd {
+                true -> dd,
+                _ -> DOMAIN_NONE
+            };
+            maybe_scatter_entry(offsets, entries, domain_count, dd_distinct, aff.source, sd);
+            scatter_affinities_loop(affinities, domain_of, domain_count, idx + 1u64, offsets, entries)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine shift_right_loop(
+    offsets: @mutable [u32],
+    pos: u64
+)
+    requires pos < offsets.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        true -> {
+            offsets[pos] = offsets[pos - 1u64];
+            shift_right_loop(offsets, pos - 1u64)
+        },
+        _ -> {
+            offsets[0u64] = 0u32;
+        }
+    }
+}
+
+// Builds flat CSR `offsets[0..=domain_count]` and `entries[0..total]`,
+// returning `total` entry count.
+public machine build_prepared_affinities(
+    domain_count: u64,
+    domain_of: @[u32],
+    affinities: @[CopyAffinityDesc],
+    offsets: @mutable [u32],
+    entries: @mutable [DomainAffinity]
+) -> u64
+    requires offsets.length > domain_count
+{
+    zero_offsets_loop(offsets, domain_count + 1u64, 0u64);
+    match affinities.length == 0u64 || domain_count == 0u64 {
+        true -> 0u64,
+        _ -> {
+            count_affinities_loop(affinities, domain_of, domain_count, 0u64, offsets);
+            prefix_sum_loop(offsets, domain_count, 0u64);
+            let total: u64 = offsets[domain_count] as u64;
+            match total == 0u64 {
+                true -> 0u64,
+                _ -> {
+                    scatter_affinities_loop(affinities, domain_of, domain_count, 0u64, offsets, entries);
+                    shift_right_loop(offsets, domain_count);
+                    total
+                }
+            }
+        }
+    }
+}
+
+public machine get_domain_affinity_range(
+    offsets: @[u32],
+    total_entries: u64,
+    domain: u64
+) -> AffinityRange {
+    match total_entries == 0u64 || offsets.length < 2u64 || domain >= offsets.length - 1u64 {
+        true -> AffinityRange { start: 0u64, end: 0u64 },
+        _ -> AffinityRange {
+                start: offsets[domain] as u64,
+                end: offsets[domain + 1u64] as u64
+            }
+    }
+}
