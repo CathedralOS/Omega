@@ -96,8 +96,12 @@ fn parse_lexicographic_components<'tokens, 'source>(
     }
 
     let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-    let body = syntax_trees
-        .expressions
-        .insert_expression_handles(components);
+    let body = if components.is_empty() {
+        HandleSpan::empty()
+    } else {
+        syntax_trees
+            .expressions
+            .insert_expression_handles(components)
+    };
     Ok((body, input))
 }
