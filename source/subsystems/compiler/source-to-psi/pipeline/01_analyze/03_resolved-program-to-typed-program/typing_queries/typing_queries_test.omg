@@ -1,5 +1,6 @@
 use call_and_field_queries.omg;
 use projection_spine_and_fields.omg;
+use result_types.omg;
 
 public trait Stage03TypingQueriesTests {
     machine run()
@@ -252,4 +253,154 @@ public machine test_unique_field_selection_and_owner_role_dispatch()
         |projection_spine_and_fields|::classify_contract_owner_role(|projection_spine_and_fields|::OWNER_KIND_CALLABLE_CONTRACT, true),
         |projection_spine_and_fields|::OWNER_ROLE_CALLABLE_SIGNATURE
     );
+}
+
+// 5. Expression result-type routing, call substitution fast paths, and inline single-match conformance requirement lookup.
+public machine test_result_type_routing_and_conformance_requirement_lookup()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+{
+    let len_member: |result_types|::ExprResultFlags = |result_types|::ExprResultFlags {
+        expr_kind: |result_types|::EXPR_KIND_MEMBER,
+        saved_has_pattern_head: false,
+        saved_is_fields_component: false,
+        member_is_length_measure: true,
+        struct_has_type: false,
+        call_is_layout_query: false
+    };
+    assert_equal_u32(|result_types|::classify_expression_result_route(len_member), |result_types|::ROUTE_BUILTIN_U64);
+
+    let call_normal: |result_types|::ExprResultFlags = |result_types|::ExprResultFlags {
+        expr_kind: |result_types|::EXPR_KIND_CALL,
+        saved_has_pattern_head: false,
+        saved_is_fields_component: false,
+        member_is_length_measure: false,
+        struct_has_type: false,
+        call_is_layout_query: false
+    };
+    assert_equal_u32(|result_types|::classify_expression_result_route(call_normal), |result_types|::ROUTE_CALL_DECLARED_RETURN);
+
+    // Call substitution fast paths: explicit-all skips arg walk; zero type params skips all.
+    assert_equal_u32(|result_types|::classify_call_substitution_plan(0u64, 0u64, 3u64), |result_types|::SUBST_SKIP_NONE);
+    assert_equal_u32(|result_types|::classify_call_substitution_plan(2u64, 2u64, 3u64), |result_types|::SUBST_APPLY_EXPLICIT_ONLY);
+    assert_equal_u32(|result_types|::classify_call_substitution_plan(2u64, 1u64, 3u64), |result_types|::SUBST_INFER_FROM_ARGS);
+
+    // Trait 10 requires Trait 20. Unique requirement `step` (hash 77) on Trait 20 is found; duplicate `dup` (hash 88) rejects.
+    let reqs: [|result_types|::TraitRequirementRow; 3] = [
+        |result_types|::TraitRequirementRow {
+            trait_symbol: 20u32,
+            name_hash: 77u64,
+            requirement_symbol: 201u32,
+            return_type: 900u32
+        },
+        |result_types|::TraitRequirementRow {
+            trait_symbol: 10u32,
+            name_hash: 88u64,
+            requirement_symbol: 101u32,
+            return_type: 901u32
+        },
+        |result_types|::TraitRequirementRow {
+            trait_symbol: 20u32,
+            name_hash: 88u64,
+            requirement_symbol: 202u32,
+            return_type: 902u32
+        }
+    ];
+    let edges: [|result_types|::TraitReqParentEdge; 1] = [|result_types|::TraitReqParentEdge { trait_symbol: 10u32, parent_trait_symbol: 20u32 }];
+    mutable visited: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let unique: |result_types|::UniqueRequirementResult = |result_types|::select_unique_conformance_requirement(
+        @reqs[..],
+        @edges[..],
+        10u32,
+        77u64,
+        @mutable visited[..]
+    );
+    assert_equal_bool(unique.found_unique, true);
+    assert_equal_u32(unique.requirement_symbol, 201u32);
+    assert_equal_u32(unique.return_type, 900u32);
+
+    let ambig: |result_types|::UniqueRequirementResult = |result_types|::select_unique_conformance_requirement(
+        @reqs[..],
+        @edges[..],
+        10u32,
+        88u64,
+        @mutable visited[..]
+    );
+    assert_equal_bool(ambig.found_unique, false);
+}
+
+// 6. Iterative declared type-argument inference peels constraints/references/generics with first-write-wins binding.
+public machine test_iterative_declared_type_argument_inference()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+{
+    // Node 0: Reference -> Node 1 (Generic base 500, args [2, 2])
+    // Node 2: Named(param symbol 10)
+    // Node 3: Reference -> Node 4 (Constrained -> Node 5: Generic base 500, args [6, 7])
+    // Node 6: Named(u32 sym 32); Node 7: Named(u64 sym 64)
+    let nodes: [|result_types|::InferTypeNode; 8] = [
+        |result_types|::InferTypeNode {
+            kind: |result_types|::TNODE_REFERENCE,
+            symbol: 0u32,
+            inner: 1u32,
+            arg_start: 0u32,
+            arg_count: 0u32
+        },
+        |result_types|::InferTypeNode {
+            kind: |result_types|::TNODE_GENERIC,
+            symbol: 500u32,
+            inner: 0u32,
+            arg_start: 0u32,
+            arg_count: 2u32
+        },
+        |result_types|::InferTypeNode {
+            kind: |result_types|::TNODE_NAMED,
+            symbol: 10u32,
+            inner: 0u32,
+            arg_start: 0u32,
+            arg_count: 0u32
+        },
+        |result_types|::InferTypeNode {
+            kind: |result_types|::TNODE_REFERENCE,
+            symbol: 0u32,
+            inner: 4u32,
+            arg_start: 0u32,
+            arg_count: 0u32
+        },
+        |result_types|::InferTypeNode {
+            kind: |result_types|::TNODE_CONSTRAINED,
+            symbol: 0u32,
+            inner: 5u32,
+            arg_start: 0u32,
+            arg_count: 0u32
+        },
+        |result_types|::InferTypeNode {
+            kind: |result_types|::TNODE_GENERIC,
+            symbol: 500u32,
+            inner: 0u32,
+            arg_start: 2u32,
+            arg_count: 2u32
+        },
+        |result_types|::InferTypeNode {
+            kind: |result_types|::TNODE_NAMED,
+            symbol: 32u32,
+            inner: 0u32,
+            arg_start: 0u32,
+            arg_count: 0u32
+        },
+        |result_types|::InferTypeNode {
+            kind: |result_types|::TNODE_NAMED,
+            symbol: 64u32,
+            inner: 0u32,
+            arg_start: 0u32,
+            arg_count: 0u32
+        }
+    ];
+    let child_args: [u32; 4] = [2u32, 2u32, 6u32, 7u32];
+    let params: [u32; 1] = [10u32];
+    mutable substs: [u32; 1] = [|result_types|::RESULT_ABSENT];
+    mutable stack: [|result_types|::TypePairWork; 8];
+    |result_types|::infer_declared_type_arguments_iterative(@nodes[..], @child_args[..], @params[..], 0u32, 3u32, @mutable substs[..], @mutable stack[..]);
+    // Stack pops LIFO (index 1 first -> node 7), and first-write-wins preserves node 7.
+    assert_equal_u32(substs[0u64], 7u32);
 }

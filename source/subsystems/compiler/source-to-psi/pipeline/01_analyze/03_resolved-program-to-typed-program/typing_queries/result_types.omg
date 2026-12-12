@@ -1,0 +1,565 @@
+// Stage 03 expression result-type inference: expression route classification,
+// inline single-match conformance requirement lookup across trait hierarchies,
+// iterative declared type-argument inference, and call substitution fast paths.
+// Mirrors `expressions/result_types.rs`.
+
+public const RESULT_ABSENT: u32 = 4294967295u32;
+
+public const EXPR_KIND_SAVED_SUBJECT: u32 = 0u32;
+public const EXPR_KIND_BORROW: u32 = 1u32;
+public const EXPR_KIND_MEMBER: u32 = 2u32;
+public const EXPR_KIND_STRUCT_LITERAL: u32 = 3u32;
+public const EXPR_KIND_CALL: u32 = 4u32;
+public const EXPR_KIND_NAME: u32 = 5u32;
+public const EXPR_KIND_INDEXED: u32 = 6u32;
+public const EXPR_KIND_BOOLEAN_RESULT: u32 = 7u32;
+public const EXPR_KIND_OTHER: u32 = 8u32;
+
+public const ROUTE_NONE: u32 = 0u32;
+public const ROUTE_UNWRAP_SAVED_SUBJECT: u32 = 1u32;
+public const ROUTE_WRAP_REFERENCE: u32 = 2u32;
+public const ROUTE_BUILTIN_U64: u32 = 3u32;
+public const ROUTE_STRUCT_TYPE: u32 = 4u32;
+public const ROUTE_CALL_DECLARED_RETURN: u32 = 5u32;
+public const ROUTE_PROJECTION_WALK: u32 = 6u32;
+public const ROUTE_BUILTIN_BOOL: u32 = 7u32;
+
+public const TNODE_NAMED: u32 = 0u32;
+public const TNODE_CONSTRAINED: u32 = 1u32;
+public const TNODE_REFERENCE: u32 = 2u32;
+public const TNODE_SLICE: u32 = 3u32;
+public const TNODE_FIXED_ARRAY: u32 = 4u32;
+public const TNODE_GENERIC: u32 = 5u32;
+public const TNODE_OTHER: u32 = 6u32;
+
+public const SUBST_SKIP_NONE: u32 = 0u32;
+public const SUBST_APPLY_EXPLICIT_ONLY: u32 = 1u32;
+public const SUBST_INFER_FROM_ARGS: u32 = 2u32;
+
+public data ExprResultFlags [copy] {
+    expr_kind: u32;
+    saved_has_pattern_head: bool;
+    saved_is_fields_component: bool;
+    member_is_length_measure: bool;
+    struct_has_type: bool;
+    call_is_layout_query: bool;
+}
+
+public data TraitRequirementRow [copy] {
+    trait_symbol: u32;
+    name_hash: u64;
+    requirement_symbol: u32;
+    return_type: u32;
+}
+
+public data TraitReqParentEdge [copy] {
+    trait_symbol: u32;
+    parent_trait_symbol: u32;
+}
+
+public data UniqueRequirementResult [copy] {
+    found_unique: bool;
+    requirement_symbol: u32;
+    return_type: u32;
+}
+
+public data InferTypeNode [copy] {
+    kind: u32;
+    symbol: u32;
+    inner: u32;
+    arg_start: u32;
+    arg_count: u32;
+}
+
+public data TypePairWork [copy] {
+    formal: u32;
+    concrete: u32;
+}
+
+// Mirrors `ExpressionTypes::infer` top-level routing precedence.
+public machine classify_expression_result_route(
+    flags: ExprResultFlags
+) -> u32 {
+    transition flags.expr_kind == EXPR_KIND_SAVED_SUBJECT {
+        true -> {
+            let unwrap: bool = !flags.saved_has_pattern_head && flags.saved_is_fields_component;
+            transition unwrap {
+                true -> ROUTE_UNWRAP_SAVED_SUBJECT,
+                false -> ROUTE_NONE
+            }
+        },
+        false -> {
+            transition flags.expr_kind == EXPR_KIND_BORROW {
+                true -> ROUTE_WRAP_REFERENCE,
+                false -> {
+                    transition flags.expr_kind == EXPR_KIND_MEMBER {
+                        true -> {
+                            transition flags.member_is_length_measure {
+                                true -> ROUTE_BUILTIN_U64,
+                                false -> ROUTE_PROJECTION_WALK
+                            }
+                        },
+                        false -> {
+                            transition flags.expr_kind == EXPR_KIND_STRUCT_LITERAL {
+                                true -> {
+                                    transition flags.struct_has_type {
+                                        true -> ROUTE_STRUCT_TYPE,
+                                        false -> ROUTE_NONE
+                                    }
+                                },
+                                false -> {
+                                    transition flags.expr_kind == EXPR_KIND_CALL {
+                                        true -> {
+                                            transition flags.call_is_layout_query {
+                                                true -> ROUTE_BUILTIN_U64,
+                                                false -> ROUTE_CALL_DECLARED_RETURN
+                                            }
+                                        },
+                                        false -> {
+                                            let is_proj: bool = (flags.expr_kind == EXPR_KIND_NAME) || (flags.expr_kind == EXPR_KIND_INDEXED);
+                                            transition is_proj {
+                                                true -> ROUTE_PROJECTION_WALK,
+                                                false -> {
+                                                    transition flags.expr_kind == EXPR_KIND_BOOLEAN_RESULT {
+                                                        true -> ROUTE_BUILTIN_BOOL,
+                                                        false -> ROUTE_NONE
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `instantiate_declared_call_result` fast paths: skip when no type params,
+// skip operand walk when explicit arguments already bound all type params.
+public machine classify_call_substitution_plan(
+    total_type_param_count: u64,
+    explicit_bound_count: u64,
+    call_argument_count: u64
+) -> u32 {
+    transition total_type_param_count == 0u64 {
+        true -> SUBST_SKIP_NONE,
+        false -> {
+            transition explicit_bound_count >= total_type_param_count {
+                true -> SUBST_APPLY_EXPLICIT_ONLY,
+                false -> {
+                    transition call_argument_count > 0u64 {
+                        true -> SUBST_INFER_FROM_ARGS,
+                        false -> {
+                            transition explicit_bound_count > 0u64 {
+                                true -> SUBST_APPLY_EXPLICIT_ONLY,
+                                false -> SUBST_SKIP_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u32_in_prefix(
+    values: @[u32],
+    count: u64,
+    target: u32,
+    cursor: u64
+) -> bool
+    requires cursor <= count
+    requires count <= values.length
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> false,
+        false -> {
+            transition values[cursor] == target {
+                true -> true,
+                false -> u32_in_prefix(values, count, target, cursor + 1u64)
+            }
+        }
+    }
+}
+
+public data ReqMatchAccum [copy] {
+    ambiguous: bool;
+    has_match: bool;
+    req_symbol: u32;
+    ret_type: u32;
+}
+
+machine scan_trait_reqs_for_name(
+    requirements: @[TraitRequirementRow],
+    trait_sym: u32,
+    target_name_hash: u64,
+    cursor: u64,
+    acc: ReqMatchAccum
+) -> ReqMatchAccum
+    requires cursor <= requirements.length
+    terminates by requirements.length - cursor
+{
+    transition cursor == requirements.length {
+        true -> acc,
+        false -> {
+            let row: TraitRequirementRow = requirements[cursor];
+            let matches: bool = (row.trait_symbol == trait_sym) && (row.name_hash == target_name_hash);
+            transition matches {
+                false -> scan_trait_reqs_for_name(requirements, trait_sym, target_name_hash, cursor + 1u64, acc),
+                true -> {
+                    transition acc.has_match {
+                        true -> ReqMatchAccum {
+                                ambiguous: true,
+                                has_match: true,
+                                req_symbol: RESULT_ABSENT,
+                                ret_type: RESULT_ABSENT
+                            },
+                        false ->
+                            scan_trait_reqs_for_name(
+                                requirements,
+                                trait_sym,
+                                target_name_hash,
+                                cursor + 1u64,
+                                ReqMatchAccum {
+                                    ambiguous: false,
+                                    has_match: true,
+                                    req_symbol: row.requirement_symbol,
+                                    ret_type: row.return_type
+                                }
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine enqueue_trait_parents(
+    edges: @[TraitReqParentEdge],
+    trait_sym: u32,
+    cursor: u64,
+    visited: @mutable [u32],
+    visited_count: u64
+) -> u64
+    requires cursor <= edges.length
+    requires visited_count <= visited.length
+    ensures result <= visited.length
+    ensures result >= visited_count
+    terminates by edges.length - cursor
+{
+    transition cursor == edges.length {
+        true -> visited_count,
+        false -> {
+            let edge: TraitReqParentEdge = edges[cursor];
+            let matches: bool = (edge.trait_symbol == trait_sym) && (edge.parent_trait_symbol != RESULT_ABSENT);
+            transition matches {
+                false -> enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count),
+                true -> {
+                    let seen: bool = u32_in_prefix(@visited[..], visited_count, edge.parent_trait_symbol, 0u64);
+                    let push: bool = !seen && (visited_count < visited.length);
+                    transition push {
+                        true -> {
+                            visited[visited_count] = edge.parent_trait_symbol;
+                            enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count + 1u64)
+                        },
+                        false -> enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_conformance_traits(
+    requirements: @[TraitRequirementRow],
+    edges: @[TraitReqParentEdge],
+    target_name_hash: u64,
+    visited: @mutable [u32],
+    read_cursor: u64,
+    visited_count: u64,
+    acc: ReqMatchAccum,
+    fuel: u64
+) -> UniqueRequirementResult
+    requires read_cursor <= visited_count
+    requires visited_count <= visited.length
+    terminates by fuel
+{
+    transition (fuel == 0u64) || (read_cursor == visited_count) {
+        true -> {
+            let ok: bool = acc.has_match && !acc.ambiguous && (acc.ret_type != RESULT_ABSENT);
+            transition ok {
+                true -> UniqueRequirementResult {
+                        found_unique: true,
+                        requirement_symbol: acc.req_symbol,
+                        return_type: acc.ret_type
+                    },
+                false -> UniqueRequirementResult {
+                        found_unique: false,
+                        requirement_symbol: RESULT_ABSENT,
+                        return_type: RESULT_ABSENT
+                    }
+            }
+        },
+        false -> {
+            let current_trait: u32 = visited[read_cursor];
+            let next_acc: ReqMatchAccum = scan_trait_reqs_for_name(requirements, current_trait, target_name_hash, 0u64, acc);
+            transition next_acc.ambiguous {
+                true -> UniqueRequirementResult {
+                        found_unique: false,
+                        requirement_symbol: RESULT_ABSENT,
+                        return_type: RESULT_ABSENT
+                    },
+                false -> {
+                    let next_count: u64 = enqueue_trait_parents(edges, current_trait, 0u64, visited, visited_count);
+                    walk_conformance_traits(requirements, edges, target_name_hash, visited, read_cursor + 1u64, next_count, next_acc, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `static_conformance_requirement_return`: walks trait requirement graph
+// with inline single-match tracking and early exit on ambiguity.
+public machine select_unique_conformance_requirement(
+    requirements: @[TraitRequirementRow],
+    edges: @[TraitReqParentEdge],
+    root_trait: u32,
+    target_name_hash: u64,
+    visited_scratch: @mutable [u32]
+) -> UniqueRequirementResult {
+    transition (root_trait == RESULT_ABSENT) || (visited_scratch.length == 0u64) {
+        true -> UniqueRequirementResult {
+                found_unique: false,
+                requirement_symbol: RESULT_ABSENT,
+                return_type: RESULT_ABSENT
+            },
+        false -> {
+            let max_steps: u64 = visited_scratch.length;
+            visited_scratch[0u64] = root_trait;
+            walk_conformance_traits(
+                requirements,
+                edges,
+                target_name_hash,
+                visited_scratch,
+                0u64,
+                1u64,
+                ReqMatchAccum {
+                    ambiguous: false,
+                    has_match: false,
+                    req_symbol: RESULT_ABSENT,
+                    ret_type: RESULT_ABSENT
+                },
+                max_steps
+            )
+        }
+    }
+}
+
+machine find_param_index(
+    param_symbols: @[u32],
+    target: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= param_symbols.length
+    ensures result <= param_symbols.length
+    terminates by param_symbols.length - cursor
+{
+    transition cursor == param_symbols.length {
+        true -> param_symbols.length,
+        false -> {
+            transition param_symbols[cursor] == target {
+                true -> cursor,
+                false -> find_param_index(param_symbols, target, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine push_generic_args(
+    child_args: @[u32],
+    formal_start: u64,
+    concrete_start: u64,
+    count: u64,
+    cursor: u64,
+    stack: @mutable [TypePairWork],
+    depth: u64
+) -> u64
+    requires formal_start <= child_args.length
+    requires concrete_start <= child_args.length
+    requires cursor <= count
+    requires depth <= stack.length
+    ensures result <= stack.length
+    terminates by count - cursor
+{
+    transition (cursor == count) || (depth == stack.length) {
+        true -> depth,
+        false -> {
+            let f_rem: u64 = child_args.length - formal_start;
+            let c_rem: u64 = child_args.length - concrete_start;
+            let in_bounds: bool = (cursor < f_rem) && (cursor < c_rem);
+            transition in_bounds {
+                false -> depth,
+                true -> {
+                    stack[depth] = TypePairWork {
+                        formal: child_args[formal_start + cursor],
+                        concrete: child_args[concrete_start + cursor]
+                    };
+                    push_generic_args(child_args, formal_start, concrete_start, count, cursor + 1u64, stack, depth + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine drain_type_arg_inference(
+    nodes: @[InferTypeNode],
+    child_args: @[u32],
+    param_symbols: @[u32],
+    substitutions: @mutable [u32],
+    stack: @mutable [TypePairWork],
+    depth: u64,
+    fuel: u32
+)
+    requires param_symbols.length == substitutions.length
+    requires depth <= stack.length
+    terminates by fuel
+{
+    transition (fuel == 0u32) || (depth == 0u64) {
+        true -> {
+        },
+        false -> {
+            let top: u64 = depth - 1u64;
+            let pair: TypePairWork = stack[top];
+            let f_idx: u64 = pair.formal as u64;
+            let c_idx: u64 = pair.concrete as u64;
+            let valid: bool = (f_idx < nodes.length) && (c_idx < nodes.length);
+            transition valid {
+                false -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32),
+                true -> {
+                    let f_node: InferTypeNode = nodes[f_idx];
+                    let c_node: InferTypeNode = nodes[c_idx];
+                    transition f_node.kind == TNODE_NAMED {
+                        true -> {
+                            let slot: u64 = find_param_index(param_symbols, f_node.symbol, 0u64);
+                            transition slot < substitutions.length {
+                                true -> {
+                                    transition substitutions[slot] == RESULT_ABSENT {
+                                        true -> {
+                                            substitutions[slot] = pair.concrete;
+                                            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32)
+                                        },
+                                        false -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32)
+                                    }
+                                },
+                                false -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32)
+                            }
+                        },
+                        false -> {
+                            transition f_node.kind == TNODE_CONSTRAINED {
+                                true -> {
+                                    stack[top] = TypePairWork { formal: f_node.inner, concrete: pair.concrete };
+                                    drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top + 1u64, fuel - 1u32)
+                                },
+                                false -> {
+                                    transition c_node.kind == TNODE_CONSTRAINED {
+                                        true -> {
+                                            stack[top] = TypePairWork { formal: pair.formal, concrete: c_node.inner };
+                                            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top + 1u64, fuel - 1u32)
+                                        },
+                                        false -> {
+                                            let same_unary_wrap: bool = (f_node.kind == c_node.kind) && ((f_node.kind == TNODE_REFERENCE) || (f_node.kind == TNODE_SLICE)
+                                                || (f_node.kind == TNODE_FIXED_ARRAY));
+                                            transition same_unary_wrap {
+                                                true -> {
+                                                    stack[top] = TypePairWork { formal: f_node.inner, concrete: c_node.inner };
+                                                    drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top + 1u64, fuel - 1u32)
+                                                },
+                                                false -> {
+                                                    let same_generic: bool = (f_node.kind == TNODE_GENERIC) && (c_node.kind == TNODE_GENERIC)
+                                                        && (f_node.symbol == c_node.symbol);
+                                                    transition same_generic {
+                                                        false ->
+                                                            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, top, fuel - 1u32),
+                                                        true -> {
+                                                            let f_start: u64 = f_node.arg_start as u64;
+                                                            let c_start: u64 = c_node.arg_start as u64;
+                                                            let min_count: u64 = match f_node.arg_count <= c_node.arg_count {
+                                                                true -> f_node.arg_count as u64,
+                                                                false -> c_node.arg_count as u64
+                                                            };
+                                                            let starts_ok: bool = (f_start <= child_args.length) && (c_start <= child_args.length);
+                                                            transition starts_ok {
+                                                                false ->
+                                                                    drain_type_arg_inference(
+                                                                        nodes,
+                                                                        child_args,
+                                                                        param_symbols,
+                                                                        substitutions,
+                                                                        stack,
+                                                                        top,
+                                                                        fuel - 1u32
+                                                                    ),
+                                                                true -> {
+                                                                    let next_depth: u64 = push_generic_args(
+                                                                        child_args,
+                                                                        f_start,
+                                                                        c_start,
+                                                                        min_count,
+                                                                        0u64,
+                                                                        stack,
+                                                                        top
+                                                                    );
+                                                                    drain_type_arg_inference(
+                                                                        nodes,
+                                                                        child_args,
+                                                                        param_symbols,
+                                                                        substitutions,
+                                                                        stack,
+                                                                        next_depth,
+                                                                        fuel - 1u32
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `infer_declared_type_arguments`: first-write-wins binding of type
+// parameter slots across constrained/reference/slice/array/generic wrappers.
+public machine infer_declared_type_arguments_iterative(
+    nodes: @[InferTypeNode],
+    child_args: @[u32],
+    param_symbols: @[u32],
+    formal_root: u32,
+    concrete_root: u32,
+    substitutions: @mutable [u32],
+    work_stack: @mutable [TypePairWork]
+)
+    requires param_symbols.length == substitutions.length
+{
+    transition work_stack.length == 0u64 {
+        true -> {
+        },
+        false -> {
+            work_stack[0u64] = TypePairWork { formal: formal_root, concrete: concrete_root };
+            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, 1u64, 64u32)
+        }
+    }
+}
