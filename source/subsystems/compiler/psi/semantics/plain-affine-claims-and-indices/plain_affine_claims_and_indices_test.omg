@@ -331,3 +331,44 @@ public machine test_csr_block_edge_facts_bucketing()
     assert_true(bucketed[2u64].fact_id == 10u32 && bucketed[2u64].truth);
     assert_true(bucketed[3u64].fact_id == 12u32 && !bucketed[3u64].truth);
 }
+
+public machine test_flat_sorted_place_claims_index()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    let empty_slot: |csb|::PlaceClaimSlot = |csb|::PlaceClaimSlot { place_slot: 0u32, claim_slot: 0u32 };
+    mutable place_claims: [|csb|::PlaceClaimSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
+    let live_count1: u64 = |csb|::insert_place_claim_sorted(@mutable place_claims[..], 0u64, |csb|::PlaceClaimSlot { place_slot: 2u32, claim_slot: 5u32 });
+    let live_count2: u64 = |csb|::insert_place_claim_sorted(
+        @mutable place_claims[..],
+        live_count1,
+        |csb|::PlaceClaimSlot { place_slot: 0u32, claim_slot: 1u32 }
+    );
+    let live_count3: u64 = |csb|::insert_place_claim_sorted(
+        @mutable place_claims[..],
+        live_count2,
+        |csb|::PlaceClaimSlot { place_slot: 2u32, claim_slot: 3u32 }
+    );
+    let live_count4: u64 = |csb|::insert_place_claim_sorted(
+        @mutable place_claims[..],
+        live_count3,
+        |csb|::PlaceClaimSlot { place_slot: 3u32, claim_slot: 7u32 }
+    );
+    assert_true(live_count4 == 4u64);
+    assert_true(place_claims[0u64].place_slot == 0u32 && place_claims[0u64].claim_slot == 1u32);
+    assert_true(place_claims[1u64].place_slot == 2u32 && place_claims[1u64].claim_slot == 3u32);
+    assert_true(place_claims[2u64].place_slot == 2u32 && place_claims[2u64].claim_slot == 5u32);
+    assert_true(place_claims[3u64].place_slot == 3u32 && place_claims[3u64].claim_slot == 7u32);
+
+    let span_place2: |csb|::PlaceClaimSpan = |csb|::place_claim_range(@place_claims[..], live_count4, 2u32);
+    assert_true(span_place2.start_index == 1u64 && span_place2.end_index == 3u64);
+    let span_missing: |csb|::PlaceClaimSpan = |csb|::place_claim_range(@place_claims[..], live_count4, 1u32);
+    assert_true(span_missing.start_index == span_missing.end_index);
+
+    let after_remove: u64 = |csb|::remove_place_claim_entry(@mutable place_claims[..], live_count4, 2u32, 3u32);
+    assert_true(after_remove == 3u64);
+    let span_place2_after: |csb|::PlaceClaimSpan = |csb|::place_claim_range(@place_claims[..], after_remove, 2u32);
+    assert_true(span_place2_after.start_index == 1u64 && span_place2_after.end_index == 2u64);
+    assert_true(place_claims[1u64].claim_slot == 5u32);
+    assert_true(place_claims[2u64].place_slot == 3u32 && place_claims[2u64].claim_slot == 7u32);
+}
