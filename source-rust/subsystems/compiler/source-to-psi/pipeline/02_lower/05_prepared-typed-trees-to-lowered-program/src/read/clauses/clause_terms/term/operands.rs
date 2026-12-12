@@ -34,11 +34,8 @@ impl Program<'_> {
                 if !path.static_application.is_valid()
                     && !path.reserved_result_of.is_valid()
                     && table.name_path_members(path.members).len() == 1
-                    && self.universal_binder(path.symbol).is_some() =>
+                    && let Some((place, value_type)) = self.universal_binder(path.symbol) =>
             {
-                let (place, value_type) = self
-                    .universal_binder(path.symbol)
-                    .expect("the guard found the binder");
                 if expected.is_some_and(|expected| expected != value_type) {
                     return Err(violation(
                         "for-every binder differs from the written carrier",
@@ -54,11 +51,9 @@ impl Program<'_> {
             // a function of the signature. The clause applies it by its
             // declaration; the kernel unfolds it, never this reader.
             (ExpressionNode::Call(call), _)
-                if self.mathematical && self.mathematical_function(call).is_some() =>
+                if self.mathematical
+                    && let Some(target) = self.mathematical_function(call) =>
             {
-                let target = self
-                    .mathematical_function(call)
-                    .expect("the guard found the machine");
                 let applied = self.open_mathematical_callee(id, expression, call, target)?;
                 let (result, parameters) = if let Some(selected) = applied {
                     let selected = self.machine_signature(selected)?;
@@ -100,7 +95,12 @@ impl Program<'_> {
                         ),
                     ));
                 }
-                let mut arguments = Vec::with_capacity(actuals.len());
+                let extra_machine_args = if applied.is_none() {
+                    call.machine_arguments.len()
+                } else {
+                    0
+                };
+                let mut arguments = Vec::with_capacity(actuals.len() + extra_machine_args);
                 // A machine argument is a function passed whole: a
                 // machine parameter or a concrete mathematical machine
                 // (`machine_argument`). Machine arguments come before
@@ -313,7 +313,7 @@ impl Program<'_> {
                                 "called value machine in a clause returns data through a float meaning",
                             ));
                         }
-                        let rebound = Self::rebind_clause_proposition(
+                        let mut rebound = Self::rebind_clause_proposition(
                             id,
                             &Proposition::DeclarationIdentity(
                                 semantic_vocabulary::ClauseIdentity {
@@ -324,10 +324,10 @@ impl Program<'_> {
                             ),
                             actual_places,
                         )?;
-                        let Proposition::DeclarationIdentity(rebound) = &rebound else {
+                        let Proposition::DeclarationIdentity(rebound) = &mut rebound else {
                             return Err(identity("clause operand lost its Identity table"));
                         };
-                        values.extend(rebound.values.iter().cloned());
+                        values.extend(std::mem::take(&mut rebound.values));
                         Ok((position, false))
                     },
                 )?;
@@ -404,7 +404,12 @@ impl Program<'_> {
                         call.authored_call_binding,
                     )?;
                 }
-                let receiver = table.name_path_node(call.receiver).map(|name| name.symbol);
+                let receiver = call
+                    .receiver
+                    .is_valid()
+                    .then(|| table.name_path_node(call.receiver))
+                    .flatten()
+                    .map(|name| name.symbol);
                 if call.receiver.is_valid() && receiver.is_none() {
                     return Err(unavailable(
                         "clause application has no selected static receiver",
@@ -849,9 +854,9 @@ impl Program<'_> {
             // A value enters a quotient by `as`: its class is the
             // quotient's declaration applied to it.
             (ExpressionNode::Cast(cast), Some(expected))
-                if self.mathematical && self.quotient_of(expected).is_some() =>
+                if self.mathematical
+                    && let Some(quotient) = self.quotient_of(expected) =>
             {
-                let quotient = self.quotient_of(expected).expect("the guard found it");
                 let (declaration, carrier) =
                     (quotient.declaration, ValueType::record(quotient.carrier));
                 if self.value_type(id, cast.target_type)? != expected {
@@ -1019,11 +1024,9 @@ impl Program<'_> {
             // the quotient, equal to another class only by what the
             // checker proves (`QuotientSoundness`).
             (ExpressionNode::Cast(cast), Some(expected))
-                if !self.mathematical && self.executable_quotient_of(expected).is_some() =>
+                if !self.mathematical
+                    && let Some(quotient) = self.executable_quotient_of(expected) =>
             {
-                let quotient = self
-                    .executable_quotient_of(expected)
-                    .expect("the guard found it");
                 let (declaration, carrier) = (quotient.declaration, quotient.carrier);
                 if self.value_type(id, cast.target_type)? != expected {
                     return Err(violation(
@@ -1073,35 +1076,24 @@ impl Program<'_> {
                     return Err(unavailable("clause constructor of data with erased fields"));
                 }
                 let opened = crate::read::authority::Opened::constructing(record);
-                let (case, declared): (Option<usize>, Vec<ValueType>) =
+                let (case, case_id, declared): (Option<usize>, Option<_>, Vec<ValueType>) =
                     match literal.case_symbol.filter(|symbol| symbol.is_valid()) {
                         Some(symbol) => {
                             let case = self.case_position(id, opened, symbol)?;
-                            let fields = data
+                            let entry = data
                                 .cases()
                                 .get(case)
-                                .ok_or_else(|| identity("clause constructor lost its case"))?
-                                .fields
-                                .iter()
-                                .map(|field| field.value_type)
-                                .collect();
-                            (Some(case), fields)
+                                .ok_or_else(|| identity("clause constructor lost its case"))?;
+                            let fields =
+                                entry.fields.iter().map(|field| field.value_type).collect();
+                            (Some(case), Some(entry.id), fields)
                         }
                         None => (
+                            None,
                             None,
                             data.fields().iter().map(|field| field.value_type).collect(),
                         ),
                     };
-                let case_id = match case {
-                    Some(case) => Some(
-                        self.data_type(id, record)?
-                            .cases()
-                            .get(case)
-                            .ok_or_else(|| identity("clause constructor lost its case"))?
-                            .id,
-                    ),
-                    None => None,
-                };
                 let mut fields = vec![None; declared.len()];
                 for authored in typed.expression_table.struct_fields(literal.fields) {
                     let position = match (self.member_of(id, opened, authored.field_symbol)?, case)
@@ -1176,17 +1168,26 @@ impl Program<'_> {
                 .static_contracts
                 .record_binding_mut(symbols::SymbolHandle::from_parts(index, generation))
         {
-            let applied = terminal_check_tables::mathematics::IdentityOperation {
-                declaration: *declaration,
-                domains: arguments
-                    .iter()
-                    .filter_map(|&argument| values.get(argument as usize))
-                    .map(|argument| argument.carrier)
-                    .collect(),
-                result: carrier,
-            };
-            if !binding.account.applied.contains(&applied) {
-                binding.account.applied.push(applied);
+            let already_recorded = binding.account.applied.iter().any(|existing| {
+                existing.declaration == *declaration
+                    && existing.result == carrier
+                    && existing.domains.iter().copied().eq(arguments
+                        .iter()
+                        .filter_map(|&argument| values.get(argument as usize))
+                        .map(|argument| argument.carrier))
+            });
+            if !already_recorded {
+                binding.account.applied.push(
+                    terminal_check_tables::mathematics::IdentityOperation {
+                        declaration: *declaration,
+                        domains: arguments
+                            .iter()
+                            .filter_map(|&argument| values.get(argument as usize))
+                            .map(|argument| argument.carrier)
+                            .collect(),
+                        result: carrier,
+                    },
+                );
             }
         }
         values.push(ClauseValue { carrier, operand });
