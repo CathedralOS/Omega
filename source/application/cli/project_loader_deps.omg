@@ -2409,7 +2409,7 @@ public machine materialize_stream_stubs_for_file_ex(
     ) -> u64
         terminates?
     {
-        let head: u64 = sidx.buckets[want_hash & 8191] as u64;
+        let head: u64 = sidx.buckets[want_hash & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
         walk_sh(sidx, want_hash, head, 0)
         machine walk_sh(
             sidx: @|pops|::StreamDeclIndex,
@@ -2419,7 +2419,7 @@ public machine materialize_stream_stubs_for_file_ex(
         ) -> u64
             terminates?
         {
-            transition slot > 0 && slot < 8192 && steps < 64 {
+            transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
                 true -> step_sh(sidx, want_hash, slot, steps),
                 _ -> 0
             }
@@ -2430,7 +2430,7 @@ public machine materialize_stream_stubs_for_file_ex(
             slot: u64,
             steps: u64
         ) -> u64
-            requires slot < 8192, steps < 64
+            requires slot < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
             terminates?
         {
             let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
@@ -2465,7 +2465,7 @@ public machine materialize_stream_stubs_for_file_ex(
             terminates?
         {
             let slot: u64 = find_sidx_data_by_hash(sidx, want_hash);
-            transition slot > 0 && slot < 8192 && prog.decl_count < |arena|::MAX_DECLS - 1 {
+            transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS && prog.decl_count < |arena|::MAX_DECLS - 1 {
                 true -> do_mat(src, prog, sidx, cur_fid, want_hash, slot),
                 _ -> 0
             }
@@ -2478,7 +2478,7 @@ public machine materialize_stream_stubs_for_file_ex(
             want_hash: u64,
             slot: u64
         ) -> u64
-            requires slot < 8192, prog.decl_count < |arena|::MAX_DECLS - 1
+            requires slot < |arena|::MAX_STREAM_DECLS, prog.decl_count < |arena|::MAX_DECLS - 1
             terminates?
         {
             let before: u64 = prog.decl_count;
@@ -2525,7 +2525,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 _ -> 0
             };
             transition {
-                slot > 0 && slot < 8192 && target_fid > 0 && target_fid < |arena|::MAX_FILES && prog.decl_count < |arena|::MAX_DECLS - 1 ->
+                slot > 0 && slot < |arena|::MAX_STREAM_DECLS && target_fid > 0 && target_fid < |arena|::MAX_FILES && prog.decl_count < |arena|::MAX_DECLS - 1 ->
                     mat_into(src, prog, sidx, target_fid, want_hash, slot),
                 !require_target -> find_or_mat_data_by_hash(src, prog, sidx, cur_fid, want_hash),
                 _ -> 0
@@ -2560,7 +2560,7 @@ public machine materialize_stream_stubs_for_file_ex(
             want_hash: u64,
             slot: u64
         ) -> u64
-            requires slot < 8192, target_fid > 0, target_fid < |arena|::MAX_FILES, prog.decl_count < |arena|::MAX_DECLS - 1
+            requires slot < |arena|::MAX_STREAM_DECLS, target_fid > 0, target_fid < |arena|::MAX_FILES, prog.decl_count < |arena|::MAX_DECLS - 1
             terminates?
         {
             let before: u64 = prog.decl_count;
@@ -3366,7 +3366,7 @@ public machine materialize_stream_stubs_for_file_ex(
             true -> |arena|::stream_decl_lookup(sidx, cur_pkg, cur_fhash, nh, 0, false),
             _ -> 0
         };
-        match slot > 0 && slot < 8192 {
+        match slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
             true -> {
                 let already: u64 = |arena|::lookup_decl_scoped(src, prog, 0, cur_fid, 0, false, ns, nl);
                 match already == 0 {
@@ -3479,7 +3479,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, 0, tgt_pkg != cur_pkg),
                 _ -> 0
             };
-            transition slot > 0 && slot < 8192 {
+            transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
                 true -> {
                     let tfid: u64 = ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l);
                     match tfid > 0 && tfid < |arena|::MAX_FILES {
@@ -3551,10 +3551,20 @@ public machine materialize_stream_stubs_for_file_ex(
             let dom_nh: u64 = |arena|::fnv1a_span(src, dom_s, dom_l);
             let car_nh: u64 = |arena|::fnv1a_span(src, car_s, car_l);
             let slot: u64 = match tgt_pkg != |arena|::PKG_INVALID && dom_nh != 0 {
-                true -> find_dom_sidx_slot(sidx, tgt_pkg, fhash, dom_nh, car_nh, tgt_pkg != cur_pkg, sidx.buckets[dom_nh & 8191] as u64, 0),
+                true ->
+                    find_dom_sidx_slot(
+                        sidx,
+                        tgt_pkg,
+                        fhash,
+                        dom_nh,
+                        car_nh,
+                        tgt_pkg != cur_pkg,
+                        sidx.buckets[dom_nh & |arena|::STREAM_DECL_BUCKETS_MASK] as u64,
+                        0
+                    ),
                 _ -> 0
             };
-            transition slot > 0 && slot < 8192 {
+            transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
                 true -> add_dom_entry(src, prog, tgt_pkg, rel_s, rel_l, car_s, car_l, dom_s, dom_l, dom_nh, sidx.entries[slot]),
                 _ -> {
                 }
@@ -3572,7 +3582,7 @@ public machine materialize_stream_stubs_for_file_ex(
         ) -> u64
             terminates?
         {
-            transition cur > 0 && cur < 8192 && steps < 64 {
+            transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
                 true -> chk_slot(sidx, tgt_pkg, fhash, dom_nh, car_nh, req_pub, cur, steps),
                 _ -> 0
             }
@@ -3586,7 +3596,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 cur: u64,
                 steps: u64
             ) -> u64
-                requires cur < 8192, steps < 64
+                requires cur < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
                 terminates?
             {
                 let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
@@ -3824,7 +3834,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, bnd_nh, |arena|::DECL_BOUNDARY, tgt_pkg != cur_pkg),
                 _ -> 0
             };
-            transition slot > 0 && slot < 8192 {
+            transition slot > 0 && slot < |arena|::MAX_STREAM_DECLS {
                 true -> find_and_push_op(src, prog, sidx, bnd_did, sidx.entries[slot], bnd_s, bnd_l, op_s, op_l),
                 _ -> {
                 }

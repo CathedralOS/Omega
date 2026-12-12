@@ -2024,6 +2024,10 @@ public machine finish_indexed_stream_file_batch(
         true -> |arena|::MAX_STREAM_DECLS,
         false -> 0
     };
+    let bucket_end: u64 = match declarations.active != 0 {
+        true -> |arena|::STREAM_DECL_BUCKETS,
+        false -> 0
+    };
     finish_stream_file_batch_scoped(
         src,
         fid,
@@ -2032,7 +2036,7 @@ public machine finish_indexed_stream_file_batch(
         do_term,
         !index_complete,
         @declarations.entries[0..table_end],
-        @declarations.buckets[0..table_end],
+        @declarations.buckets[0..bucket_end],
         @declarations.next_chain[0..table_end]
     )
 }

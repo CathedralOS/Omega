@@ -5921,7 +5921,7 @@ public machine validate_stream_sat_sidx(
             true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash2, nh, |arena|::DECL_BOUNDARY, false),
             _ -> b_eslot0
         };
-        transition eslot > 0 && eslot < 8192 {
+        transition eslot > 0 && eslot < |arena|::MAX_STREAM_DECLS {
             true -> chk_entry(src, prog, sidx, sat_did, eslot, sp.args_s, sp.args_l),
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, sd.name_start)
         }
@@ -5936,7 +5936,7 @@ public machine validate_stream_sat_sidx(
         t_as: u64,
         t_al: u64
     ) -> bool
-        requires sat_did < |arena|::MAX_DECLS, eslot < 8192
+        requires sat_did < |arena|::MAX_DECLS, eslot < |arena|::MAX_STREAM_DECLS
     {
         let te: |ptab|::StreamDeclSummary = sidx.entries[eslot];
         let sat_pos: u64 = prog.decls[sat_did].name_start;

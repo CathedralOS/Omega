@@ -2877,7 +2877,7 @@ public machine pol_any_sidx_file_matches_use(
 ) -> bool
     terminates?
 {
-    transition i <= sidx.count && i < 8192 {
+    transition i <= sidx.count && i < |arena|::MAX_STREAM_DECLS {
         true -> step_af(bsrc, u, sidx, i),
         _ -> false
     }
@@ -2887,7 +2887,7 @@ public machine pol_any_sidx_file_matches_use(
         sidx: @|pops|::StreamDeclIndex,
         i: u64
     ) -> bool
-        requires i < 8192
+        requires i < |arena|::MAX_STREAM_DECLS
         terminates?
     {
         let e: |ptab|::StreamDeclSummary = sidx.entries[i];
@@ -2913,7 +2913,7 @@ public machine pol_count_sidx_slot_matches(
     transition ok_s {
         true -> {
             let nh: u64 = |arena|::fnv1a_span(bsrc, ns, nl);
-            let head: u64 = sidx.buckets[nh & 8191] as u64;
+            let head: u64 = sidx.buckets[nh & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
             walk(bsrc, cfg, al0, use_idx, nh, sidx, head, 0, 0)
         },
         _ -> 0
@@ -2931,7 +2931,7 @@ public machine pol_count_sidx_slot_matches(
     ) -> u64
         terminates?
     {
-        transition cur > 0 && cur < 8192 && steps < 128 {
+        transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps, cnt),
             _ -> cnt
         }
@@ -2947,7 +2947,7 @@ public machine pol_count_sidx_slot_matches(
         steps: u64,
         cnt: u64
     ) -> u64
-        requires cur < 8192, steps < 128
+        requires cur < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
         terminates?
     {
         let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
@@ -2976,7 +2976,7 @@ public machine pol_count_sidx_sat_matches(
     transition ok_s {
         true -> {
             let nh: u64 = |arena|::fnv1a_span(bsrc, ns, nl);
-            let head: u64 = sidx.buckets[nh & 8191] as u64;
+            let head: u64 = sidx.buckets[nh & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
             walk(bsrc, cfg, al0, use_idx, nh, sidx, head, 0, 0)
         },
         _ -> 0
@@ -2994,7 +2994,7 @@ public machine pol_count_sidx_sat_matches(
     ) -> u64
         terminates?
     {
-        transition cur > 0 && cur < 8192 && steps < 128 {
+        transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps, cnt),
             _ -> cnt
         }
@@ -3010,7 +3010,7 @@ public machine pol_count_sidx_sat_matches(
         steps: u64,
         cnt: u64
     ) -> u64
-        requires cur < 8192, steps < 128
+        requires cur < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
         terminates?
     {
         let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
@@ -3284,7 +3284,7 @@ public machine pol_count_sidx_bnd_matches(
     transition ok_s {
         true -> {
             let nh: u64 = |arena|::fnv1a_span(bsrc, ns, nl);
-            let head: u64 = sidx.buckets[nh & 8191] as u64;
+            let head: u64 = sidx.buckets[nh & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
             walk(bsrc, cfg, al0, use_idx, nh, sidx, head, 0, 0)
         },
         _ -> 0
@@ -3302,7 +3302,7 @@ public machine pol_count_sidx_bnd_matches(
     ) -> u64
         terminates?
     {
-        transition cur > 0 && cur < 8192 && steps < 128 {
+        transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps, cnt),
             _ -> cnt
         }
@@ -3318,7 +3318,7 @@ public machine pol_count_sidx_bnd_matches(
         steps: u64,
         cnt: u64
     ) -> u64
-        requires cur < 8192, steps < 128
+        requires cur < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
         terminates?
     {
         let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
@@ -3346,7 +3346,7 @@ public machine pol_find_unique_sidx_bnd(
     transition ok_s {
         true -> {
             let nh: u64 = |arena|::fnv1a_span(bsrc, ns, nl);
-            let head: u64 = sidx.buckets[nh & 8191] as u64;
+            let head: u64 = sidx.buckets[nh & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
             walk(bsrc, cfg, al0, use_idx, nh, sidx, head, 0)
         },
         _ -> 0
@@ -3363,7 +3363,7 @@ public machine pol_find_unique_sidx_bnd(
     ) -> u64
         terminates?
     {
-        transition cur > 0 && cur < 8192 && steps < 128 {
+        transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps),
             _ -> 0
         }
@@ -3378,7 +3378,7 @@ public machine pol_find_unique_sidx_bnd(
         cur: u64,
         steps: u64
     ) -> u64
-        requires cur < 8192, steps < 128
+        requires cur < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
         terminates?
     {
         let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
@@ -3405,7 +3405,7 @@ public machine pol_has_sidx_non_bnd_match(
     transition ok_s {
         true -> {
             let nh: u64 = |arena|::fnv1a_span(bsrc, ns, nl);
-            let head: u64 = sidx.buckets[nh & 8191] as u64;
+            let head: u64 = sidx.buckets[nh & |arena|::STREAM_DECL_BUCKETS_MASK] as u64;
             walk(bsrc, cfg, al0, use_idx, nh, sidx, head, 0)
         },
         _ -> false
@@ -3422,7 +3422,7 @@ public machine pol_has_sidx_non_bnd_match(
     ) -> bool
         terminates?
     {
-        transition cur > 0 && cur < 8192 && steps < 128 {
+        transition cur > 0 && cur < |arena|::MAX_STREAM_DECLS && steps < |arena|::MAX_STREAM_DECLS {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps),
             _ -> false
         }
@@ -3437,7 +3437,7 @@ public machine pol_has_sidx_non_bnd_match(
         cur: u64,
         steps: u64
     ) -> bool
-        requires cur < 8192, steps < 128
+        requires cur < |arena|::MAX_STREAM_DECLS, steps < |arena|::MAX_STREAM_DECLS
         terminates?
     {
         let e: |ptab|::StreamDeclSummary = sidx.entries[cur];

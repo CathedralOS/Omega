@@ -3018,7 +3018,7 @@ public machine ledger_intern_ref(
         let fp_pkg: u16 = prog.mods.file_pkg_id[fid];
         let fp_hash: u32 = |arena|::fnv1a_span32(src, sf.path_start, sf.path_len);
         let slot1: u64 = |arena|::stream_decl_lookup(sidx, fp_pkg, fp_hash, nh, |arena|::DECL_MACHINE, false);
-        transition slot1 > 0 && slot1 < 8192 {
+        transition slot1 > 0 && slot1 < |arena|::MAX_STREAM_DECLS {
             true -> intern_sl(sidx, slot1, ph, l),
             _ -> excl_ledger_intern(l, fp_pkg, fp_hash, ph, nh)
         }
@@ -3029,7 +3029,7 @@ public machine ledger_intern_ref(
         ph: u64,
         l: @mutable |lr_hlp|::StreamExclLedger
     ) -> u64
-        requires slot < 8192
+        requires slot < |arena|::MAX_STREAM_DECLS
         terminates?
     {
         let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
