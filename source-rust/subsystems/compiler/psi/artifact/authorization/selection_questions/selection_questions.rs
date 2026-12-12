@@ -70,28 +70,37 @@ impl ProductSchemaCustody {
             if let Ok(identity) = request.declaration.as_ref()
                 && let Some(name) = module.identities.text(*identity)
             {
-                match requests.binary_search_by_key(&name, |(existing, _)| *existing) {
-                    Ok(index) => requests[index].1.calling_policy = true,
-                    Err(index) => {
-                        let mut declaration = SchemaDeclaration::new(*identity);
-                        declaration.calling_policy = true;
-                        requests.insert(index, (name, declaration));
-                    }
-                }
+                let mut declaration = SchemaDeclaration::new(*identity);
+                declaration.calling_policy = true;
+                requests.push((name, declaration));
             }
         }
         for contract in entry_contracts {
             let identity = contract.schema_declaration;
             if let Some(name) = module.identities.text(identity) {
-                match requests.binary_search_by_key(&name, |(existing, _)| *existing) {
-                    Ok(index) => requests[index].1.entry = true,
-                    Err(index) => {
-                        let mut declaration = SchemaDeclaration::new(identity);
-                        declaration.entry = true;
-                        requests.insert(index, (name, declaration));
+                let mut declaration = SchemaDeclaration::new(identity);
+                declaration.entry = true;
+                requests.push((name, declaration));
+            }
+        }
+        if requests.len() > 1 {
+            if !requests.is_sorted_by_key(|(name, _)| *name) {
+                // Stable sort preserves the first-seen `identity` per `name`.
+                requests.sort_by_key(|(name, _)| *name);
+            }
+            let mut write = 0usize;
+            for read in 1..requests.len() {
+                if requests[write].0 == requests[read].0 {
+                    requests[write].1.calling_policy |= requests[read].1.calling_policy;
+                    requests[write].1.entry |= requests[read].1.entry;
+                } else {
+                    write += 1;
+                    if write != read {
+                        requests.swap(write, read);
                     }
                 }
             }
+            requests.truncate(write + 1);
         }
         if !requests.is_empty() {
             for (_, row) in questions.declarations.iter() {
@@ -277,7 +286,9 @@ fn generated_accessor_boundaries(
         }
     }
     if boundaries.len() > 1 {
-        boundaries.sort_unstable();
+        if !boundaries.is_sorted() {
+            boundaries.sort_unstable();
+        }
         boundaries.dedup();
     }
     boundaries
@@ -385,6 +396,24 @@ fn lookup_index<Key: Ord + Copy, Value>(rows: &[(Key, Value)], key: Key) -> Opti
 
 fn lookup<Key: Ord + Copy, Value>(rows: &[(Key, Value)], key: Key) -> Option<&Value> {
     lookup_index(rows, key).map(|index| &rows[index].1)
+}
+
+fn lookup_boundary_origin(
+    rows: &[(
+        semantic_vocabulary::BoundaryMachineId,
+        SelectionDeclarationId,
+    )],
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> Option<&SelectionDeclarationId> {
+    if let Some(dense_idx) = usize::try_from(boundary.get())
+        .ok()
+        .and_then(|raw| raw.checked_sub(1))
+        && let Some((candidate, decl)) = rows.get(dense_idx)
+        && *candidate == boundary
+    {
+        return Some(decl);
+    }
+    lookup(rows, boundary)
 }
 
 type MachineOrigin = (
@@ -660,12 +689,20 @@ pub fn validate_selection_questions(
     // each machine of the cycle, a machine's own declaration starts both at its
     // entry, where outside callers arrive, and at its folded head, where edges
     // inside the cycle arrive. Any other repeated origin is refused.
+    let mut last_machine_entry: Option<(MachineId, semantic_vocabulary::BlockId)> = None;
     for rows in origins.chunk_by(|left, right| left.0 == right.0) {
         let ((machine, _), _) = rows[0];
-        let entry = module
-            .machine(machine)
-            .map(|body| body.entry)
-            .ok_or("source selection origin has no emitted machine")?;
+        let entry = match last_machine_entry {
+            Some((cached_machine, cached_entry)) if cached_machine == machine => cached_entry,
+            _ => {
+                let resolved = module
+                    .machine(machine)
+                    .map(|body| body.entry)
+                    .ok_or("source selection origin has no emitted machine")?;
+                last_machine_entry = Some((machine, resolved));
+                resolved
+            }
+        };
         let repeated = match rows {
             [_] => false,
             [(_, first), (_, second)] => first == second || (*first != entry && *second != entry),
@@ -711,7 +748,7 @@ pub fn validate_selection_questions(
     }
     if module.interfaces.boundary_machines.iter().any(|row| {
         !is_generated_accessor(&generated_accessors, row.id)
-            && lookup(&boundary_origins, row.id).is_none()
+            && lookup_boundary_origin(&boundary_origins, row.id).is_none()
     }) {
         return Err("published boundary has no source selection origin".into());
     }
@@ -760,7 +797,7 @@ pub fn validate_selection_questions(
                             origin(&origins, *target, *selected).is_some()
                         }
                         SelectionCallTarget::Declared(TargetMachineCallable::Boundary(target)) => {
-                            lookup(&boundary_origins, *target) == Some(selected)
+                            lookup_boundary_origin(&boundary_origins, *target) == Some(selected)
                         }
                         SelectionCallTarget::Selected { contract, .. } => module
                             .execution
@@ -903,8 +940,11 @@ pub fn validate_selection_questions(
             "published descriptor construction lacks its exact source selection question".into(),
         );
     }
-    if joined_questions.len() > 1 && !joined_questions.windows(2).all(|rows| rows[0] <= rows[1]) {
-        joined_questions.sort_unstable();
+    if joined_questions.len() > 1 {
+        if !joined_questions.is_sorted() {
+            joined_questions.sort_unstable();
+        }
+        joined_questions.dedup();
     }
     for (id, row) in packet.questions.iter() {
         if row.form != SelectionForm::Published {
