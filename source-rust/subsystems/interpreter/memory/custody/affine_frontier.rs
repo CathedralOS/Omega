@@ -70,11 +70,24 @@ pub(crate) fn remove_affine_root(
     frontier: &mut crate::SortedIdSet<StructuralAffineDiscard>,
     place: PlaceId,
 ) -> bool {
-    let pos = frontier
-        .as_slice()
-        .partition_point(|entry| entry.place < place);
-    if frontier
-        .as_slice()
+    let entries = frontier.as_slice();
+    let Some(first) = entries.first() else {
+        return false;
+    };
+    let pos = if first.place >= place {
+        0
+    } else {
+        let last_index = entries.len() - 1;
+        if entries[last_index].place < place {
+            return false;
+        }
+        if last_index <= 1 {
+            1
+        } else {
+            1 + entries[1..last_index].partition_point(|entry| entry.place < place)
+        }
+    };
+    if entries
         .get(pos)
         .is_some_and(|entry| entry.place == place && entry.path.is_empty())
     {
@@ -181,21 +194,26 @@ fn contains_sorted_place(roots: &[PlaceId], target: PlaceId) -> bool {
     if target == first {
         return true;
     }
-    let Some(&last) = roots.last() else {
+    let last_index = roots.len() - 1;
+    if last_index == 0 {
         return false;
-    };
+    }
+    let last = roots[last_index];
     if target > last {
         return false;
     }
     if target == last {
         return true;
     }
+    if last_index <= 1 {
+        return false;
+    }
     if let Ok(offset) = usize::try_from(target.get() - first.get())
         && roots.get(offset) == Some(&target)
     {
         return true;
     }
-    roots.binary_search(&target).is_ok()
+    roots[1..last_index].binary_search(&target).is_ok()
 }
 
 /// The constructor has a storage slot for each member. Only occupied slots

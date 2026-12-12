@@ -161,7 +161,24 @@ public machine lower_bound_place_loop(
 ) -> u64
     requires hi <= MAX_FRONTIER && lo <= hi
 {
-    lower_bound_place_inner(entries, hi, lo, hi - lo, place)
+    match lo == hi {
+        true -> lo,
+        false ->
+            match entries[lo].place >= place {
+                true -> lo,
+                false -> {
+                    let last_index: u64 = hi - 1u64;
+                    match entries[last_index].place < place {
+                        true -> hi,
+                        false ->
+                            match last_index <= lo + 1u64 {
+                                true -> lo + 1u64,
+                                false -> lower_bound_place_inner(entries, last_index, lo + 1u64, last_index - (lo + 1u64), place)
+                            }
+                    }
+                }
+            }
+    }
 }
 
 machine shift_left_loop(

@@ -62,6 +62,9 @@ fn lookup_transported_claim(
         return Some(0);
     }
     let last_index = transported.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
     let last = &transported[last_index];
     if claim > last.0 {
         return None;
@@ -69,13 +72,19 @@ fn lookup_transported_claim(
     if claim == last.0 {
         return Some(last_index);
     }
+    if last_index <= 1 {
+        return None;
+    }
     if let Ok(offset) = usize::try_from(claim.get() - first.0.get())
         && let Some(candidate) = transported.get(offset)
         && candidate.0 == claim
     {
         return Some(offset);
     }
-    transported.binary_search_by_key(&claim, |(id, _)| *id).ok()
+    transported[1..last_index]
+        .binary_search_by_key(&claim, |(id, _)| *id)
+        .ok()
+        .map(|offset| offset + 1)
 }
 
 fn bind_constructor_claims(

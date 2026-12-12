@@ -1159,14 +1159,19 @@ fn contains_sorted_entry_claim(entries: &[EntryClaim], claim: ClaimId) -> bool {
     if claim == first.claim {
         return true;
     }
-    let Some(last) = entries.last() else {
+    let last_index = entries.len() - 1;
+    if last_index == 0 {
         return false;
-    };
+    }
+    let last = &entries[last_index];
     if claim > last.claim {
         return false;
     }
     if claim == last.claim {
         return true;
+    }
+    if last_index <= 1 {
+        return false;
     }
     if let Ok(offset) = usize::try_from(claim.get() - first.claim.get())
         && let Some(candidate) = entries.get(offset)
@@ -1174,7 +1179,7 @@ fn contains_sorted_entry_claim(entries: &[EntryClaim], claim: ClaimId) -> bool {
     {
         return true;
     }
-    entries
+    entries[1..last_index]
         .binary_search_by_key(&claim, |entry| entry.claim)
         .is_ok()
 }
