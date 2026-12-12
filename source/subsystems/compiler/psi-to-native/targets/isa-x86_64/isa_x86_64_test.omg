@@ -18,6 +18,7 @@ use ieee_float_arithmetic_and_calls.omg as ifac;
 use system_registers.omg as sr;
 use packed_simd.omg as ps;
 use packed_width_changes.omg as pwc;
+use packed_planar_u8.omg as ppu;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -989,4 +990,53 @@ machine test_packed_width_changes(
     assert_true(!|pwc|::encode_unary_reg_simd(|pwc|::UnaryRegSimdKind::ShiftLeftU64x2, 1u8, 2u8, 64u8, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|pwc|::encode_unary_reg_simd(|pwc|::UnaryRegSimdKind::ShiftLeftI16x8, 1u8, 2u8, 16u8, @mutable bufs.sel_buf[..]).ok);
     assert_true(!|pwc|::encode_unary_reg_simd(|pwc|::UnaryRegSimdKind::ShiftLeftU32x4, 1u8, 2u8, 32u8, @mutable bufs.sel_buf[..]).ok);
+}
+
+machine test_packed_planar_u8(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    // Concat u8x8: 4 VEX instructions (vmovq, vmovq, vpunpcklqdq, vmovdqu).
+    let cat: |sfe|::AppendResult = |ppu|::encode_concat_u8x8(7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(cat.ok && cat.next_len == 16u64 && bufs.sel_buf[2u64] == 126u8 && bufs.sel_buf[14u64] == 127u8);
+
+    // WidenAdd u8x8 (6 insns), low u8x16 (6 insns), high u8x16 (8 insns).
+    let wa_u8x8: |sfe|::AppendResult = |ppu|::encode_widen_add_u8_to_i16x8(|ppu|::WidenAddU8Variant::U8x8, 7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(wa_u8x8.ok && wa_u8x8.next_len == 26u64);
+    let wa_high: |sfe|::AppendResult = |ppu|::encode_widen_add_u8_to_i16x8(|ppu|::WidenAddU8Variant::HighU8x16, 7u8, 6u8, 2u8, @mutable bufs.sel_buf[..]);
+    assert_true(wa_high.ok && wa_high.next_len == 34u64);
+
+    // Constant loader via scratch GPR (movabs 10B + vmovq 5B + movabs 10B + vpinsrq 6B = 31B).
+    let c_load: |sfe|::AppendResult = |ppu|::encode_load_xmm_const_via_gpr(
+        0u8,
+        3u8,
+        |ppu|::DEINTERLEAVE3_SHUF_LO,
+        |ppu|::DEINTERLEAVE3_SHUF_HI,
+        @mutable bufs.sel_buf[..],
+        0u64
+    );
+    assert_true(c_load.ok && c_load.next_len == 31u64 && bufs.sel_buf[0u64] == 72u8 && bufs.sel_buf[1u64] == 184u8);
+
+    // 3-channel RGB deinterleave3_channels (23 VEX instructions).
+    let d3: |sfe|::AppendResult = |ppu|::encode_deinterleave3_channels(0u8, 1u8, 2u8, 4u8, 6u8, 7u8, 5u8, @mutable bufs.sel_buf[..], 0u64);
+    assert_true(d3.ok && d3.next_len == 109u64);
+
+    // 3-channel RGB interleave3_chunk (middle chunk [5,5,6] emits 6 VEX insns; last chunk [10,11,11] emits 4 VEX insns).
+    let i3_mid: |sfe|::AppendResult = |ppu|::encode_interleave3_chunk(1u8, 2u8, 0u8, 5u8, 5u8, 6u8, 3u8, 7u8, 5u8, @mutable bufs.sel_buf[..], 0u64);
+    assert_true(i3_mid.ok && i3_mid.next_len == 32u64);
+    let i3_last: |sfe|::AppendResult = |ppu|::encode_interleave3_chunk(2u8, 0u8, 1u8, 10u8, 11u8, 11u8, 3u8, 4u8, 5u8, @mutable bufs.sel_buf[..], 0u64);
+    assert_true(i3_last.ok && i3_last.next_len == 22u64);
+
+    // 4-channel RGBA deinterleave4_mem_to_regs: rejects aliased outputs, encodes distinct outputs (22 insns).
+    assert_true(!|ppu|::encode_deinterleave4_mem_to_regs(7u8, 0u8, 1u8, 2u8, 2u8, @mutable bufs.sel_buf[..]).ok);
+    let d4: |sfe|::AppendResult = |ppu|::encode_deinterleave4_mem_to_regs(7u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(d4.ok && d4.next_len == 91u64);
+
+    // 4-channel RGBA interleave4_regs_to_mem: u8x8 (6 insns) vs u8x16 (12 insns).
+    let i4_8: |sfe|::AppendResult = |ppu|::encode_interleave4_regs_to_mem(true, 7u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(i4_8.ok && i4_8.next_len == 25u64);
+    let i4_16: |sfe|::AppendResult = |ppu|::encode_interleave4_regs_to_mem(false, 7u8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
+    assert_true(i4_16.ok && i4_16.next_len == 51u64);
 }

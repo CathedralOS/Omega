@@ -283,7 +283,11 @@ pub(super) fn spec(
             };
             let [left, right, dst] =
                 byte_loop_registers::<3>(physical, alternative, family, operands, 3)?;
-            let mut insns = Vec::with_capacity(8);
+            let mut insns = Vec::with_capacity(if kind == Kind::PackedWidenAddHighU8x16ToI16x8 {
+                8
+            } else {
+                6
+            });
             match kind {
                 Kind::PackedWidenAddU8x8ToI16x8 => {
                     insns.push(Insn::VmovqLoad {
@@ -608,10 +612,10 @@ pub(super) fn spec(
                 resolve_xmm(physical, o2_id)?,
                 resolve_xmm(physical, o3_id)?,
             ];
-            if (0..4).any(|i| outs[i + 1..].contains(&outs[i])) {
+            let [o0, o1, o2, o3] = outs;
+            if o0 == o1 || o0 == o2 || o0 == o3 || o1 == o2 || o1 == o3 || o2 == o3 {
                 return Err(Error::EncodedFormMismatch);
             }
-            let [o0, o1, o2, o3] = outs;
             let mut scratches = (0_u8..6).filter(|r| !outs.contains(r));
             let t0 = scratches.next().expect("six minus four leaves two");
             let t1 = scratches.next().expect("two scratches");
@@ -894,7 +898,8 @@ pub(super) fn spec(
             let t0 = scratches.next().expect("seven minus four leaves three");
             let t1 = scratches.next().expect("three scratches");
             let t2 = scratches.next().expect("three scratches");
-            let mut insns = vec![
+            let mut insns = Vec::with_capacity(if is_u8x8 { 6 } else { 12 });
+            insns.extend([
                 Insn::Vpunpcklbw {
                     destination_xmm: t0,
                     left_xmm: r,
@@ -925,7 +930,7 @@ pub(super) fn spec(
                     disp: 16,
                     source_xmm: t2,
                 },
-            ];
+            ]);
             if !is_u8x8 {
                 insns.extend([
                     Insn::Vpunpckhbw {
