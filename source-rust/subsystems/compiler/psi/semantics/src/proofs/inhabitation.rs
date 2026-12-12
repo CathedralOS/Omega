@@ -322,7 +322,7 @@ struct Case {
 #[derive(Debug)]
 struct Type {
     empty: bool,
-    cases_left: Option<usize>,
+    cases_left: usize,
     first_case: usize,
 }
 
@@ -443,14 +443,12 @@ impl Inhabitation {
 
         self.types.reserve(total - start);
         for index in start..total {
-            let count = contracts.cases(index);
+            let count = contracts.cases(index).unwrap_or_default();
             let first_case = self.cases.len();
-            if let Some(count) = count {
-                self.cases.extend((0..count).map(|_| Case {
-                    owner: index,
-                    empty: false,
-                }));
-            }
+            self.cases.extend((0..count).map(|_| Case {
+                owner: index,
+                empty: false,
+            }));
             self.types.push(Type {
                 empty: false,
                 cases_left: count,
@@ -460,7 +458,7 @@ impl Inhabitation {
             if !requires.is_empty() {
                 if predicates_are_false(requires) {
                     self.exclude(index);
-                } else if let Some(count) = count {
+                } else if count != 0 {
                     let subject_root = crate::theorems::data_subjects::invariant_self();
                     for case in 0..count {
                         if let Some(case_id) = contracts.case_id(index, case)
@@ -474,14 +472,12 @@ impl Inhabitation {
         }
 
         for index in start..total {
-            let cases = contracts.cases(index);
+            let cases = self.case_range(index);
             let mut error = None;
             contracts.visit_owned_fields(index, |case, child| {
                 let dependent = match case {
                     None => Dependent::Type(index),
-                    Some(case) if cases.is_some_and(|count| case < count) => {
-                        Dependent::Case(self.types[index].first_case + case)
-                    }
+                    Some(case) if case < cases.len() => Dependent::Case(cases.start + case),
                     Some(case) => {
                         error = Some(Error::InvalidCase {
                             owner: self.ids[index],
@@ -535,21 +531,26 @@ impl Inhabitation {
         }
     }
 
-    /// A case position belongs to one prepared type, not to a global case
-    /// namespace. Validate it before using even an empty owner's contract.
+    // The adjacent offsets delimit the declared roster even when the last
+    // case has been excluded. Records and zero-case sums both own empty ranges.
+    fn case_range(&self, owner: usize) -> std::ops::Range<usize> {
+        let end = self
+            .types
+            .get(owner + 1)
+            .map_or(self.cases.len(), |next| next.first_case);
+        self.types[owner].first_case..end
+    }
+
+    /// Validate the owner's declared range before using its emptiness proof.
     pub fn case_status(&self, owner: StructuralTypeId, case: usize) -> Status {
         let Some(index) = self.find_index(owner) else {
             return Status::Unknown;
         };
-        let row = &self.types[index];
-        let end = self
-            .types
-            .get(index + 1)
-            .map_or(self.cases.len(), |next| next.first_case);
-        if row.cases_left.is_none() || case >= end - row.first_case {
+        let cases = self.case_range(index);
+        if case >= cases.len() {
             return Status::Unknown;
         }
-        if row.empty || self.cases[row.first_case + case].empty {
+        if self.types[index].empty || self.cases[cases.start + case].empty {
             Status::ProvedEmpty
         } else {
             Status::Unknown
@@ -676,11 +677,9 @@ impl Inhabitation {
             Dependent::Case(index) if !self.cases[index].empty => {
                 self.cases[index].empty = true;
                 let owner = self.cases[index].owner;
-                if let Some(left) = &mut self.types[owner].cases_left {
-                    *left -= 1;
-                    if *left == 0 {
-                        self.exclude(owner);
-                    }
+                self.types[owner].cases_left -= 1;
+                if self.types[owner].cases_left == 0 {
+                    self.exclude(owner);
                 }
             }
             Dependent::Case(_) => {}
@@ -939,6 +938,30 @@ mod tests {
             ),
             Ok(false)
         );
+    }
+
+    #[test]
+    fn exhausted_cases_stay_distinct_from_adjacent_empty_ranges() {
+        let declarations = [
+            empty(1),
+            declaration(2, sum(&[&[1]])),
+            declaration(3, sum(&[])),
+            declaration(4, sum(&[&[1], &[]])),
+        ];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::new(&declarations[..2]))
+            .unwrap();
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        query
+            .extend(&TerminalContracts::new(&declarations))
+            .unwrap();
+        assert_eq!(query.case_status(id(1), 0), Status::Unknown);
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(2), usize::MAX), Status::Unknown);
+        assert_eq!(query.case_status(id(3), 0), Status::Unknown);
+        assert_eq!(query.case_status(id(4), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(4), 1), Status::Unknown);
     }
 
     #[test]
@@ -1251,7 +1274,8 @@ mod tests {
     fn appending_completed_contracts_only_visits_the_new_family_rows() {
         struct Counted<'a> {
             inner: TerminalContracts<'a>,
-            visits: std::cell::Cell<usize>,
+            case_reads: std::cell::Cell<usize>,
+            field_visits: std::cell::Cell<usize>,
         }
         impl TypeContracts for Counted<'_> {
             fn len(&self) -> usize {
@@ -1264,6 +1288,7 @@ mod tests {
                 self.inner.requires(index)
             }
             fn cases(&self, index: usize) -> Option<usize> {
+                self.case_reads.set(self.case_reads.get() + 1);
                 self.inner.cases(index)
             }
             fn visit_owned_fields(
@@ -1271,7 +1296,7 @@ mod tests {
                 index: usize,
                 visit: impl FnMut(Option<usize>, StructuralTypeId),
             ) {
-                self.visits.set(self.visits.get() + 1);
+                self.field_visits.set(self.field_visits.get() + 1);
                 self.inner.visit_owned_fields(index, visit);
             }
         }
@@ -1284,11 +1309,13 @@ mod tests {
         let mut query = Inhabitation::prepare(&first).unwrap();
         let rest = Counted {
             inner: TerminalContracts::new(&declarations),
-            visits: Default::default(),
+            case_reads: Default::default(),
+            field_visits: Default::default(),
         };
         query.extend(&rest).unwrap();
         query.extend(&rest).unwrap();
-        assert_eq!(rest.visits.get(), 2);
+        assert_eq!(rest.case_reads.get(), 2);
+        assert_eq!(rest.field_visits.get(), 2);
         assert_eq!(query.status(id(3)), Status::ProvedEmpty);
         assert_eq!(query.extend(&first), Err(Error::ChangedFamily));
         assert_eq!(query.status(id(3)), Status::ProvedEmpty);

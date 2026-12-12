@@ -371,7 +371,6 @@ machine check_reverse_link_chain(
 
     mutable ids: [u64; 6];
     mutable type_empty: [bool; 6];
-    mutable type_has_cases: [bool; 6];
     mutable type_cases_left: [u32; 6];
     mutable type_first_case: [u32; 6];
     mutable type_first_link: [u32; 6];
@@ -390,7 +389,6 @@ machine check_reverse_link_chain(
         4u64,
         @mutable ids[..],
         @mutable type_empty[..],
-        @mutable type_has_cases[..],
         @mutable type_cases_left[..],
         @mutable type_first_case[..],
         @mutable type_first_link[..],
@@ -412,6 +410,10 @@ machine check_reverse_link_chain(
             require_true(type_first_link[0] == 0u32 && link_next[0] == 0u32);
             require_true(type_empty[0] && type_empty[1] && type_empty[2] && case_empty[0]);
             require_true(type_empty[3] && type_empty[4] && !type_empty[5]);
+            require_true(|inh|::query_case_status(graph, @ids[..], @type_empty[..], @type_first_case[..], @case_empty[..], 1u64, 0u64) == |inh|::STATUS_UNKNOWN);
+            require_true(|inh|::query_case_status(graph, @ids[..], @type_empty[..], @type_first_case[..], @case_empty[..], 2u64, 0u64) == |inh|::STATUS_PROVED_EMPTY);
+            require_true(|inh|::query_case_status(graph, @ids[..], @type_empty[..], @type_first_case[..], @case_empty[..], 2u64, 18446744073709551615u64) == |inh|::STATUS_UNKNOWN);
+            require_true(|inh|::query_case_status(graph, @ids[..], @type_empty[..], @type_first_case[..], @case_empty[..], 5u64, 0u64) == |inh|::STATUS_UNKNOWN);
         }
     }
 }
@@ -518,7 +520,6 @@ public machine test_inhabitation_incremental_cycles_and_errors()
 
     mutable ids: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable type_empty: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable type_has_cases: [bool; 8] = [false, false, false, false, false, false, false, false];
     mutable type_cases_left: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable type_first_case: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable type_first_link: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
@@ -588,7 +589,6 @@ public machine test_inhabitation_incremental_cycles_and_errors()
         3u64,
         @mutable ids[..],
         @mutable type_empty[..],
-        @mutable type_has_cases[..],
         @mutable type_cases_left[..],
         @mutable type_first_case[..],
         @mutable type_first_link[..],
@@ -608,9 +608,9 @@ public machine test_inhabitation_incremental_cycles_and_errors()
     require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 5u64) == 0u8);
     require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 6u64) == 0u8);
     require_true(|inh|::query_type_status(m1, @ids[..], @type_empty[..], 7u64) == 0u8);
-    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_has_cases[..], @type_first_case[..], @case_empty[..], 3u64, 0u64) == 1u8);
-    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_has_cases[..], @type_first_case[..], @case_empty[..], 3u64, 1u64) == 1u8);
-    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_has_cases[..], @type_first_case[..], @case_empty[..], 3u64, 2u64) == 0u8);
+    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_first_case[..], @case_empty[..], 3u64, 0u64) == 1u8);
+    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_first_case[..], @case_empty[..], 3u64, 1u64) == 1u8);
+    require_true(|inh|::query_case_status(m1, @ids[..], @type_empty[..], @type_first_case[..], @case_empty[..], 3u64, 2u64) == 0u8);
     require_true(|inh|::excludes_result(m1, @ids[..], @type_empty[..], true, 4u64));
     require_true(!|inh|::excludes_result(m1, @ids[..], @type_empty[..], false, 4u64));
 
@@ -635,7 +635,6 @@ public machine test_inhabitation_incremental_cycles_and_errors()
         4u64,
         @mutable ids[..],
         @mutable type_empty[..],
-        @mutable type_has_cases[..],
         @mutable type_cases_left[..],
         @mutable type_first_case[..],
         @mutable type_first_link[..],
@@ -657,7 +656,6 @@ public machine test_inhabitation_incremental_cycles_and_errors()
         4u64,
         @mutable ids[..],
         @mutable type_empty[..],
-        @mutable type_has_cases[..],
         @mutable type_cases_left[..],
         @mutable type_first_case[..],
         @mutable type_first_link[..],
