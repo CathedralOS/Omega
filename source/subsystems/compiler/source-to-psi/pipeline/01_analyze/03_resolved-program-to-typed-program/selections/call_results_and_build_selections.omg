@@ -524,3 +524,87 @@ public machine check_replaced_prelude_operation(
             }
     }
 }
+
+public data MachineEquationRow [copy] {
+    machine_symbol: u32;
+    has_structural_type_equations: bool;
+}
+
+public data MachineEquationCheck [copy] {
+    has_structural_equations: bool;
+    used_unique_index_fast_path: bool;
+}
+
+machine fallback_check_machine_equations(
+    machines: @[MachineEquationRow],
+    owner_machine_symbol: u32,
+    machine_cursor: u64
+) -> MachineEquationCheck
+    requires machine_cursor <= machines.length
+    terminates by machines.length - machine_cursor
+{
+    transition machine_cursor < machines.length {
+        true -> {
+            let machine_row: MachineEquationRow = machines[machine_cursor];
+            match machine_row.machine_symbol == owner_machine_symbol && machine_row.has_structural_type_equations {
+                true -> MachineEquationCheck {
+                        has_structural_equations: true,
+                        used_unique_index_fast_path: false
+                    },
+                false -> fallback_check_machine_equations(machines, owner_machine_symbol, machine_cursor + 1u64)
+            }
+        },
+        false -> MachineEquationCheck {
+                has_structural_equations: false,
+                used_unique_index_fast_path: false
+            }
+    }
+}
+
+// Mirrors `lowerer.rs` late-selected receiver method equation check:
+// O(1) unique machine index lookup with absent short-circuit and duplicate fallback.
+public machine check_late_selected_receiver_equations(
+    symbol_positions: @[AttachedMachinePosition],
+    machines: @[MachineEquationRow],
+    owner_machine_symbol: u32
+) -> MachineEquationCheck {
+    let symbol_slot: u64 = owner_machine_symbol as u64;
+    match symbol_slot < symbol_positions.length {
+        true -> {
+            let entry: AttachedMachinePosition = symbol_positions[symbol_slot];
+            match !entry.present {
+                true -> MachineEquationCheck {
+                        has_structural_equations: false,
+                        used_unique_index_fast_path: true
+                    },
+                false -> {
+                    let machine_slot: u64 = entry.machine_index as u64;
+                    match !entry.has_duplicate && machine_slot < machines.length {
+                        true ->
+                            MachineEquationCheck {
+                                has_structural_equations: machines[machine_slot].has_structural_type_equations,
+                                used_unique_index_fast_path: true
+                            },
+                        false -> fallback_check_machine_equations(machines, owner_machine_symbol, 0u64)
+                    }
+                }
+            }
+        },
+        false -> MachineEquationCheck {
+                has_structural_equations: false,
+                used_unique_index_fast_path: true
+            }
+    }
+}
+
+// Mirrors `product_queries::operation` prelude fast-reject before namespace resolution.
+public machine product_query_prelude_fast_check(
+    declaration_is_build_prelude: bool,
+    qualifier_matches_namespace: bool,
+    namespace_is_build_prelude_module: bool
+) -> bool {
+    match !declaration_is_build_prelude {
+        true -> false,
+        false -> qualifier_matches_namespace && namespace_is_build_prelude_module
+    }
+}

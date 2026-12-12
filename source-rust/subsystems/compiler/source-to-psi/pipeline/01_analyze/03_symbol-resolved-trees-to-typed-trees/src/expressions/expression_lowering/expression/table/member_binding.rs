@@ -587,13 +587,28 @@ fn refined_member_return(
     program: &resolved::SymbolResolvedTrees,
     target: SymbolHandle,
 ) -> Option<(&TypeReference, &resolved::trait_definition::TraitDefinition)> {
-    let (definition, clause) = program.traits.iter().find_map(|definition| {
-        definition
-            .refinement_clauses
-            .iter()
-            .find(|clause| clause.signature.symbol == target)
-            .map(|clause| (definition, clause))
-    })?;
+    let parent = target
+        .is_valid()
+        .then(|| program.symbols.get(target).parent)
+        .filter(|parent| parent.is_valid());
+    let (definition, clause) = parent
+        .and_then(|parent| program.trait_definition(parent))
+        .and_then(|definition| {
+            definition
+                .refinement_clauses
+                .iter()
+                .find(|clause| clause.signature.symbol == target)
+                .map(|clause| (definition, clause))
+        })
+        .or_else(|| {
+            program.traits.iter().find_map(|definition| {
+                definition
+                    .refinement_clauses
+                    .iter()
+                    .find(|clause| clause.signature.symbol == target)
+                    .map(|clause| (definition, clause))
+            })
+        })?;
     if let Some(returned) = &clause.signature.return_type {
         return Some((returned, definition));
     }
