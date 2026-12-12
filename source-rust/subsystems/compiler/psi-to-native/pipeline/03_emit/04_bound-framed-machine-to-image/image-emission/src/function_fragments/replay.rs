@@ -70,7 +70,9 @@ impl crate::ObjectArtifact {
 
 impl PartialEq for FragmentReplay {
     fn eq(&self, other: &Self) -> bool {
-        self.object.object() == other.object.object() && self.object.same_text(&other.object)
+        Arc::ptr_eq(&self.object, &other.object)
+            || (self.object.object() == other.object.object()
+                && self.object.same_text(&other.object))
     }
 }
 
