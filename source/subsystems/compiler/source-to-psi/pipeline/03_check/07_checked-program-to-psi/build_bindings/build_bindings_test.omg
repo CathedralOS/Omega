@@ -1,0 +1,123 @@
+// Parity and behavioral tests for `stage07_build_bindings`.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/build/bindings.rs`.
+
+use bindings.omg as bnd;
+
+public data Trap {}
+
+public trait Stage07BuildBindingsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_custody_and_operation_classification()
+    satisfies Stage07BuildBindingsTests::run
+    crashes? Trap
+{
+    let owner: |bnd|::CustodyIdentity = |bnd|::CustodyIdentity { lo: 11u64, hi: 22u64 };
+    let same: |bnd|::CustodyIdentity = |bnd|::CustodyIdentity { lo: 11u64, hi: 22u64 };
+    let other: |bnd|::CustodyIdentity = |bnd|::CustodyIdentity { lo: 11u64, hi: 23u64 };
+    require_true(|bnd|::custody_matches(owner, same));
+    require_true(!|bnd|::custody_matches(owner, other));
+
+    require_true(|bnd|::query_requires_named_source(|bnd|::QUERY_PARAMETER));
+    require_true(|bnd|::query_requires_named_source(|bnd|::QUERY_FIELD));
+    require_true(|bnd|::query_requires_named_source(|bnd|::QUERY_CASE));
+    require_true(!|bnd|::query_requires_named_source(|bnd|::QUERY_ENTRY));
+    require_true(!|bnd|::query_requires_named_source(|bnd|::QUERY_PROVIDER));
+    require_true(|bnd|::query_declaration_operation(|bnd|::QUERY_FIELD) == |bnd|::DECL_OP_FIELD_DESCRIPTION);
+
+    require_true(|bnd|::request_configures_test_group(|bnd|::REQ_CONFIGURE_TEST_FIXTURE));
+    require_true(|bnd|::request_configures_test_group(|bnd|::REQ_CONFIGURE_TEST_ENGINE));
+    require_true(|bnd|::request_configures_test_group(|bnd|::REQ_CONFIGURE_TEST_TAG));
+    require_true(!|bnd|::request_configures_test_group(|bnd|::REQ_LAUNCH_PROGRAM));
+    require_true(!|bnd|::request_configures_test_group(|bnd|::REQ_SANDBOX_WRITE));
+}
+
+public machine test_provider_declaration_and_distribution_match()
+    satisfies Stage07BuildBindingsTests::run
+    crashes? Trap
+{
+    let decl: |bnd|::BuildProviderDeclaration = |bnd|::BuildProviderDeclaration {
+        package_lo: 100u64,
+        package_hi: 200u64,
+        path_hash: 300u64,
+        identity_hash: 400u64
+    };
+    let matching_provider: |bnd|::ProducedBuildProvider = |bnd|::ProducedBuildProvider {
+        has_artifact: true,
+        package_lo: 100u64,
+        package_hi: 200u64,
+        path_hash: 300u64,
+        declaration_hash: 400u64,
+        requirement_hash: 500u64,
+        application_hash: 600u64
+    };
+    let wrong_decl: |bnd|::ProducedBuildProvider = |bnd|::ProducedBuildProvider {
+        has_artifact: true,
+        package_lo: 100u64,
+        package_hi: 200u64,
+        path_hash: 300u64,
+        declaration_hash: 401u64,
+        requirement_hash: 500u64,
+        application_hash: 600u64
+    };
+    require_true(|bnd|::provider_declaration_matches(decl, matching_provider));
+    require_true(!|bnd|::provider_declaration_matches(decl, wrong_decl));
+
+    let candidates: [u64; 3] = [10u64, 400u64, 900u64];
+    require_true(|bnd|::distribution_supplies_declaration(@candidates[..], 3u64, 400u64));
+    require_true(!|bnd|::distribution_supplies_declaration(@candidates[..], 3u64, 401u64));
+}
+
+public machine test_validate_companion_sites_accepts_unsorted_valid()
+    satisfies Stage07BuildBindingsTests::run
+    crashes? Trap
+{
+    mutable emitted: [|bnd|::BuildCallSite; 3] = [
+        |bnd|::BuildCallSite { machine_id: 2u64, operation_id: 5u64, boundary_id: 10u64 },
+        |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 2u64, boundary_id: 8u64 },
+        |bnd|::BuildCallSite { machine_id: 2u64, operation_id: 1u64, boundary_id: 9u64 }
+    ];
+    mutable sites: [|bnd|::BuildCallSite; 2] = [
+        |bnd|::BuildCallSite { machine_id: 2u64, operation_id: 5u64, boundary_id: 10u64 },
+        |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 2u64, boundary_id: 8u64 }
+    ];
+    require_true(|bnd|::validate_companion_sites(@mutable emitted[..], 3u64, @mutable sites[..], 2u64) == |bnd|::VALIDATE_OK);
+    require_true(|bnd|::validate_companion_sites(@mutable emitted[..], 3u64, @mutable sites[..], 0u64) == |bnd|::VALIDATE_OK);
+}
+
+public machine test_validate_companion_sites_refuses_duplicate_and_missing()
+    satisfies Stage07BuildBindingsTests::run
+    crashes? Trap
+{
+    mutable emitted: [|bnd|::BuildCallSite; 2] = [
+        |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 2u64, boundary_id: 8u64 },
+        |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 3u64, boundary_id: 9u64 }
+    ];
+    mutable duplicate_sites: [|bnd|::BuildCallSite; 2] = [
+        |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 2u64, boundary_id: 8u64 },
+        |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 2u64, boundary_id: 9u64 }
+    ];
+    require_true(|bnd|::validate_companion_sites(@mutable emitted[..], 2u64, @mutable duplicate_sites[..], 2u64) == |bnd|::VALIDATE_ERR_DUPLICATE_COMPANION);
+
+    mutable missing_sites: [|bnd|::BuildCallSite; 2] = [
+        |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 2u64, boundary_id: 8u64 },
+        |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 3u64, boundary_id: 99u64 }
+    ];
+    require_true(|bnd|::validate_companion_sites(@mutable emitted[..], 2u64, @mutable missing_sites[..], 2u64) == |bnd|::VALIDATE_ERR_MISSING_EMITTED_CALL);
+}

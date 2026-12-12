@@ -1,0 +1,361 @@
+// Stage 07 (`07_checked-program-to-psi`) Build companion bindings, custody gates,
+// operation classification, and emitted boundary-site validation.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/build/bindings.rs`.
+//
+// Adopts guarded insertion sorting, duplicate `(machine_id, operation_id)` detection,
+// and an O(M + S) two-pointer sorted merge scan against emitted boundary calls.
+
+public const ORDER_LESS: u64 = 0u64;
+public const ORDER_EQUAL: u64 = 1u64;
+public const ORDER_GREATER: u64 = 2u64;
+
+public const VALIDATE_OK: u64 = 0u64;
+public const VALIDATE_ERR_UNDECLARED_BOUNDARY: u64 = 1u64;
+public const VALIDATE_ERR_DUPLICATE_COMPANION: u64 = 2u64;
+public const VALIDATE_ERR_MISSING_EMITTED_CALL: u64 = 3u64;
+
+public const QUERY_ENTRY: u64 = 0u64;
+public const QUERY_SCHEMA: u64 = 1u64;
+public const QUERY_PROVIDER: u64 = 2u64;
+public const QUERY_SCHEMA_PATH: u64 = 3u64;
+public const QUERY_PROVIDER_PATH: u64 = 4u64;
+public const QUERY_PARAMETER: u64 = 5u64;
+public const QUERY_FIELD: u64 = 6u64;
+public const QUERY_CASE: u64 = 7u64;
+
+public const DECL_OP_NONE: u64 = 0u64;
+public const DECL_OP_PARAMETER_DESCRIPTION: u64 = 1u64;
+public const DECL_OP_FIELD_DESCRIPTION: u64 = 2u64;
+public const DECL_OP_CASE_DESCRIPTION: u64 = 3u64;
+
+public const REQ_SEND_DATAGRAM: u64 = 0u64;
+public const REQ_RECEIVE_DATAGRAM: u64 = 1u64;
+public const REQ_LAUNCH_PROGRAM: u64 = 2u64;
+public const REQ_CONFIGURE_TEST_FIXTURE: u64 = 19u64;
+public const REQ_CONFIGURE_TEST_ENGINE: u64 = 20u64;
+public const REQ_CONFIGURE_TEST_TAG: u64 = 21u64;
+public const REQ_SANDBOX_WRITE: u64 = 22u64;
+
+public data CustodyIdentity [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+public data BuildCallSite [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+}
+
+public data BuildProviderDeclaration [copy] {
+    package_lo: u64;
+    package_hi: u64;
+    path_hash: u64;
+    identity_hash: u64;
+}
+
+public data ProducedBuildProvider [copy] {
+    has_artifact: bool;
+    package_lo: u64;
+    package_hi: u64;
+    path_hash: u64;
+    declaration_hash: u64;
+    requirement_hash: u64;
+    application_hash: u64;
+}
+
+public machine custody_matches(
+    owner_identity: CustodyIdentity,
+    artifact_identity: CustodyIdentity
+) -> bool {
+    owner_identity.lo == artifact_identity.lo && owner_identity.hi == artifact_identity.hi
+}
+
+public machine query_declaration_operation(
+    query_operation: u64
+) -> u64 {
+    match query_operation == QUERY_PARAMETER {
+        true -> DECL_OP_PARAMETER_DESCRIPTION,
+        false ->
+            match query_operation == QUERY_FIELD {
+                true -> DECL_OP_FIELD_DESCRIPTION,
+                false ->
+                    match query_operation == QUERY_CASE {
+                        true -> DECL_OP_CASE_DESCRIPTION,
+                        false -> DECL_OP_NONE
+                    }
+            }
+    }
+}
+
+public machine query_requires_named_source(
+    query_operation: u64
+) -> bool {
+    query_declaration_operation(query_operation) != DECL_OP_NONE
+}
+
+public machine request_configures_test_group(
+    request_operation: u64
+) -> bool {
+    request_operation == REQ_CONFIGURE_TEST_FIXTURE || request_operation == REQ_CONFIGURE_TEST_ENGINE || request_operation == REQ_CONFIGURE_TEST_TAG
+}
+
+public machine provider_declaration_matches(
+    declaration: BuildProviderDeclaration,
+    provider: ProducedBuildProvider
+) -> bool {
+    declaration.package_lo == provider.package_lo && declaration.package_hi == provider.package_hi && declaration.path_hash == provider.path_hash
+        && declaration.identity_hash == provider.declaration_hash
+}
+
+machine distribution_contains_declaration_loop(
+    candidate_declaration_hashes: @[u64],
+    candidate_count: u64,
+    candidate_index: u64,
+    expected_declaration_hash: u64
+) -> bool
+    requires candidate_count <= candidate_declaration_hashes.length
+    requires candidate_index <= candidate_count
+    terminates by candidate_count - candidate_index
+{
+    match candidate_index < candidate_count {
+        false -> false,
+        true ->
+            match candidate_declaration_hashes[candidate_index] == expected_declaration_hash {
+                true -> true,
+                false ->
+                    distribution_contains_declaration_loop(candidate_declaration_hashes, candidate_count, candidate_index + 1u64, expected_declaration_hash)
+            }
+    }
+}
+
+public machine distribution_supplies_declaration(
+    candidate_declaration_hashes: @[u64],
+    candidate_count: u64,
+    expected_declaration_hash: u64
+) -> bool
+    requires candidate_count <= candidate_declaration_hashes.length
+{
+    distribution_contains_declaration_loop(candidate_declaration_hashes, candidate_count, 0u64, expected_declaration_hash)
+}
+
+public machine compare_call_site(
+    left: BuildCallSite,
+    right: BuildCallSite
+) -> u64 {
+    match left.machine_id < right.machine_id {
+        true -> ORDER_LESS,
+        false ->
+            match left.machine_id > right.machine_id {
+                true -> ORDER_GREATER,
+                false ->
+                    match left.operation_id < right.operation_id {
+                        true -> ORDER_LESS,
+                        false ->
+                            match left.operation_id > right.operation_id {
+                                true -> ORDER_GREATER,
+                                false ->
+                                    match left.boundary_id < right.boundary_id {
+                                        true -> ORDER_LESS,
+                                        false ->
+                                            match left.boundary_id > right.boundary_id {
+                                                true -> ORDER_GREATER,
+                                                false -> ORDER_EQUAL
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine shift_call_site_right(
+    sites: @mutable [BuildCallSite],
+    insert_position: u64,
+    site_value: BuildCallSite
+)
+    requires insert_position < sites.length
+    terminates by insert_position
+{
+    match insert_position == 0u64 {
+        true -> {
+            sites[0u64] = site_value;
+        },
+        false -> {
+            let previous_index: u64 = insert_position - 1u64;
+            let previous_site: BuildCallSite = sites[previous_index];
+            match compare_call_site(previous_site, site_value) == ORDER_GREATER {
+                true -> {
+                    sites[insert_position] = previous_site;
+                    shift_call_site_right(sites, previous_index, site_value)
+                },
+                false -> {
+                    sites[insert_position] = site_value;
+                }
+            }
+        }
+    }
+}
+
+machine sort_call_sites_loop(
+    sites: @mutable [BuildCallSite],
+    site_count: u64,
+    current_index: u64
+)
+    requires site_count <= sites.length
+    requires current_index <= site_count
+    terminates by site_count - current_index
+{
+    match current_index < site_count {
+        false -> {
+        },
+        true -> {
+            let current_site: BuildCallSite = sites[current_index];
+            shift_call_site_right(sites, current_index, current_site);
+            sort_call_sites_loop(sites, site_count, current_index + 1u64)
+        }
+    }
+}
+
+machine is_sorted_call_sites_loop(
+    sites: @[BuildCallSite],
+    site_count: u64,
+    current_index: u64
+) -> bool
+    requires site_count <= sites.length
+    requires current_index > 0u64
+    requires current_index <= site_count
+    terminates by site_count - current_index
+{
+    match current_index < site_count {
+        false -> true,
+        true ->
+            match compare_call_site(sites[current_index - 1u64], sites[current_index]) == ORDER_GREATER {
+                true -> false,
+                false -> is_sorted_call_sites_loop(sites, site_count, current_index + 1u64)
+            }
+    }
+}
+
+machine sort_call_sites_guarded(
+    sites: @mutable [BuildCallSite],
+    site_count: u64
+)
+    requires site_count <= sites.length
+{
+    match site_count <= 1u64 {
+        true -> {
+        },
+        false ->
+            match is_sorted_call_sites_loop(sites, site_count, 1u64) {
+                true -> {
+                },
+                false -> sort_call_sites_loop(sites, site_count, 1u64)
+            }
+    }
+}
+
+machine has_duplicate_machine_op_loop(
+    sorted_sites: @[BuildCallSite],
+    site_count: u64,
+    current_index: u64
+) -> bool
+    requires site_count <= sorted_sites.length
+    requires current_index > 0u64
+    requires current_index <= site_count
+    terminates by site_count - current_index
+{
+    match current_index < site_count {
+        false -> false,
+        true -> {
+            let previous_site: BuildCallSite = sorted_sites[current_index - 1u64];
+            let current_site: BuildCallSite = sorted_sites[current_index];
+            match previous_site.machine_id == current_site.machine_id && previous_site.operation_id == current_site.operation_id {
+                true -> true,
+                false -> has_duplicate_machine_op_loop(sorted_sites, site_count, current_index + 1u64)
+            }
+        }
+    }
+}
+
+machine advance_emitted_to_site_loop(
+    sorted_emitted: @[BuildCallSite],
+    emitted_count: u64,
+    emitted_index: u64,
+    target_site: BuildCallSite
+) -> u64
+    requires emitted_count <= sorted_emitted.length
+    requires emitted_index <= emitted_count
+    ensures result <= emitted_count
+    terminates by emitted_count - emitted_index
+{
+    match emitted_index < emitted_count {
+        false -> emitted_index,
+        true ->
+            match compare_call_site(sorted_emitted[emitted_index], target_site) == ORDER_LESS {
+                true -> advance_emitted_to_site_loop(sorted_emitted, emitted_count, emitted_index + 1u64, target_site),
+                false -> emitted_index
+            }
+    }
+}
+
+machine merge_verify_sites_loop(
+    sorted_emitted: @[BuildCallSite],
+    emitted_count: u64,
+    emitted_index: u64,
+    sorted_sites: @[BuildCallSite],
+    site_count: u64,
+    site_index: u64
+) -> bool
+    requires emitted_count <= sorted_emitted.length
+    requires emitted_index <= emitted_count
+    requires site_count <= sorted_sites.length
+    requires site_index <= site_count
+    terminates by site_count - site_index
+{
+    match site_index < site_count {
+        false -> true,
+        true -> {
+            let target_site: BuildCallSite = sorted_sites[site_index];
+            let next_emitted: u64 = advance_emitted_to_site_loop(sorted_emitted, emitted_count, emitted_index, target_site);
+            match next_emitted < emitted_count {
+                false -> false,
+                true ->
+                    match compare_call_site(sorted_emitted[next_emitted], target_site) == ORDER_EQUAL {
+                        true -> merge_verify_sites_loop(sorted_emitted, emitted_count, next_emitted, sorted_sites, site_count, site_index + 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_companion_sites(
+    emitted: @mutable [BuildCallSite],
+    emitted_count: u64,
+    sites: @mutable [BuildCallSite],
+    site_count: u64
+) -> u64
+    requires emitted_count <= emitted.length
+    requires site_count <= sites.length
+{
+    match site_count == 0u64 {
+        true -> VALIDATE_OK,
+        false -> {
+            sort_call_sites_guarded(emitted, emitted_count);
+            sort_call_sites_guarded(sites, site_count);
+            let has_duplicate: bool = match site_count <= 1u64 {
+                true -> false,
+                false -> has_duplicate_machine_op_loop(sites, site_count, 1u64)
+            };
+            match has_duplicate {
+                true -> VALIDATE_ERR_DUPLICATE_COMPANION,
+                false ->
+                    match merge_verify_sites_loop(emitted, emitted_count, 0u64, sites, site_count, 0u64) {
+                        true -> VALIDATE_OK,
+                        false -> VALIDATE_ERR_MISSING_EMITTED_CALL
+                    }
+            }
+        }
+    }
+}
