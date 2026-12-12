@@ -42,6 +42,9 @@ impl LegalizedScalarFunction {
     }
 
     pub fn block_index(&self, block: BlockId) -> Option<usize> {
+        if self.blocks.is_empty() {
+            return None;
+        }
         let probe = block.get().saturating_sub(1) as usize;
         if self.blocks.get(probe).is_some_and(|row| row.id == block) {
             return Some(probe);
@@ -186,28 +189,47 @@ pub struct LegalizedScalarInstruction {
 
 impl LegalizedScalarInstruction {
     pub fn references_value(&self, value: ValueId) -> bool {
-        let mut found = false;
-        self.visit_scalar_operands(|operand| found |= operand == value);
-        found
+        self.try_visit_scalar_operands(|operand| {
+            if operand == value {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        })
+        .is_break()
     }
 
     pub fn visit_scalar_operands(&self, mut visit: impl FnMut(ValueId)) {
+        let _ = self.try_visit_scalar_operands(|operand| {
+            visit(operand);
+            std::ops::ControlFlow::Continue(())
+        });
+    }
+
+    pub fn try_visit_scalar_operands(
+        &self,
+        mut visit: impl FnMut(ValueId) -> std::ops::ControlFlow<()>,
+    ) -> std::ops::ControlFlow<()> {
         match &self.kind {
             LegalizedScalarInstructionKind::InstallStaticInterrupt { indices, .. } => {
                 for operand in indices.iter().flatten() {
-                    visit(operand.operand.value);
+                    visit(operand.operand.value)?;
                 }
             }
             LegalizedScalarInstructionKind::StaticInterrupt { indices, .. }
             | LegalizedScalarInstructionKind::AccessLifecycle { indices, .. } => {
-                indices.iter().for_each(|index| visit(index.operand.value));
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
             }
             LegalizedScalarInstructionKind::EstablishActivationClaim { committed, .. }
             | LegalizedScalarInstructionKind::SplitActivationClaim {
                 committed_at: committed,
                 ..
             }
-            | LegalizedScalarInstructionKind::SplitRun { cut: committed, .. } => visit(*committed),
+            | LegalizedScalarInstructionKind::SplitRun { cut: committed, .. } => {
+                visit(*committed)?;
+            }
             LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
             | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
             | LegalizedScalarInstructionKind::MergeRun { .. }
@@ -217,11 +239,13 @@ impl LegalizedScalarInstruction {
                 right,
                 ..
             } => {
-                visit(left.length());
-                visit(right.length());
+                visit(left.length())?;
+                visit(right.length())?;
             }
             LegalizedScalarInstructionKind::EstablishScalarArray { elements, .. } => {
-                elements.iter().copied().for_each(visit)
+                for &element in elements {
+                    visit(element)?;
+                }
             }
             LegalizedScalarInstructionKind::EstablishRecord { fields, .. }
             | LegalizedScalarInstructionKind::EstablishCase { fields, .. } => {
@@ -229,39 +253,40 @@ impl LegalizedScalarInstruction {
                     if let terminal_psi::RecordFieldValue::Scalar { value, .. }
                     | terminal_psi::RecordFieldValue::PendingScalar { value } = &field.value
                     {
-                        visit(*value);
+                        visit(*value)?;
                     }
                 }
             }
-            LegalizedScalarInstructionKind::HostedWriteByteI32 { source, .. } => visit(*source),
+            LegalizedScalarInstructionKind::HostedWriteByteI32 { source, .. } => {
+                visit(*source)?;
+            }
             LegalizedScalarInstructionKind::StructuralScalarFieldStore {
                 value, indices, ..
             }
             | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { value, indices, .. } => {
-                indices
-                    .iter()
-                    .map(|index| index.operand.value)
-                    .chain([value.value])
-                    .for_each(visit)
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
+                visit(value.value)?;
             }
             LegalizedScalarInstructionKind::EstablishPrimitiveLocal { value, .. }
             | LegalizedScalarInstructionKind::PrimitiveLocalStore { value, .. } => {
-                visit(value.value)
+                visit(value.value)?;
             }
             LegalizedScalarInstructionKind::ActivateTaskRegister {
                 selector, indices, ..
             } => {
-                visit(*selector);
+                visit(*selector)?;
                 for index in indices.iter().flatten() {
-                    visit(index.operand.value);
+                    visit(index.operand.value)?;
                 }
             }
             LegalizedScalarInstructionKind::ReloadSegmentDescriptors {
                 selector, indices, ..
             } => {
-                visit(*selector);
+                visit(*selector)?;
                 for index in indices.iter().flatten() {
-                    visit(index.operand.value);
+                    visit(index.operand.value)?;
                 }
             }
             LegalizedScalarInstructionKind::ReadTaskRegister { .. }
@@ -276,14 +301,17 @@ impl LegalizedScalarInstruction {
                 indices, ..
             }
             | LegalizedScalarInstructionKind::StructuralByteViewFieldStore { indices, .. } => {
-                indices.iter().for_each(|index| visit(index.operand.value))
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
             }
             LegalizedScalarInstructionKind::ByteSequencePredicate { operand, .. } => {
-                visit(operand.length())
+                visit(operand.length())?;
             }
-            LegalizedScalarInstructionKind::ByteSequenceEqual { left, right, .. } => [left, right]
-                .into_iter()
-                .for_each(|operand| visit(operand.length())),
+            LegalizedScalarInstructionKind::ByteSequenceEqual { left, right, .. } => {
+                visit(left.length())?;
+                visit(right.length())?;
+            }
             LegalizedScalarInstructionKind::ByteSequenceSubslice {
                 start,
                 end,
@@ -298,12 +326,16 @@ impl LegalizedScalarInstruction {
                 indices,
                 ..
             } => {
-                indices.iter().for_each(|index| visit(index.operand.value));
-                [*start, *end, *length].into_iter().for_each(visit);
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
+                visit(*start)?;
+                visit(*end)?;
+                visit(*length)?;
             }
             LegalizedScalarInstructionKind::ByteSequenceStore { length, .. }
             | LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore { length, .. } => {
-                visit(*length)
+                visit(*length)?;
             }
             LegalizedScalarInstructionKind::ByteSequenceWrite {
                 index,
@@ -316,7 +348,11 @@ impl LegalizedScalarInstruction {
                 value,
                 length,
                 ..
-            } => [*index, *value, *length].into_iter().for_each(visit),
+            } => {
+                visit(*index)?;
+                visit(*value)?;
+                visit(*length)?;
+            }
             LegalizedScalarInstructionKind::ElementViewWrite {
                 index,
                 value,
@@ -324,35 +360,47 @@ impl LegalizedScalarInstruction {
                 indices,
                 ..
             } => {
-                indices.iter().for_each(|index| visit(index.operand.value));
-                [*index, *value, *length].into_iter().for_each(visit);
+                for runtime_index in indices {
+                    visit(runtime_index.operand.value)?;
+                }
+                visit(*index)?;
+                visit(*value)?;
+                visit(*length)?;
             }
             LegalizedScalarInstructionKind::ByteSequenceRead { index, length, .. } => {
-                [*index, *length].into_iter().for_each(visit)
+                visit(*index)?;
+                visit(*length)?;
             }
             LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead {
                 indices,
                 index,
                 length,
                 ..
-            } => indices
-                .iter()
-                .map(|index| index.operand.value)
-                .chain([*index, *length])
-                .for_each(visit),
+            } => {
+                for runtime_index in indices {
+                    visit(runtime_index.operand.value)?;
+                }
+                visit(*index)?;
+                visit(*length)?;
+            }
             LegalizedScalarInstructionKind::ElementViewRead {
                 index,
                 length,
                 indices,
                 ..
-            } => [*index, *length]
-                .into_iter()
-                .chain(indices.iter().map(|element| element.operand.value))
-                .for_each(visit),
+            } => {
+                visit(*index)?;
+                visit(*length)?;
+                for element in indices {
+                    visit(element.operand.value)?;
+                }
+            }
             LegalizedScalarInstructionKind::StructuralLeafCopy { indices, .. }
             | LegalizedScalarInstructionKind::StructuralCaseMembership { indices, .. }
             | LegalizedScalarInstructionKind::StoreStructuralField { indices, .. } => {
-                indices.iter().for_each(|index| visit(index.operand.value))
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
             }
             LegalizedScalarInstructionKind::ProgramImageAddress { .. }
             | LegalizedScalarInstructionKind::MachineAddress { .. }
@@ -379,46 +427,54 @@ impl LegalizedScalarInstruction {
                 element_count,
                 ..
             } => {
-                visit(*address);
+                visit(*address)?;
                 if let Some(count) = element_count {
-                    visit(*count);
+                    visit(*count)?;
                 }
             }
             LegalizedScalarInstructionKind::EstablishAccessReference { indices, .. }
             | LegalizedScalarInstructionKind::UpgradeMutability { indices, .. } => {
-                indices.iter().for_each(|index| visit(index.operand.value));
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
             }
             LegalizedScalarInstructionKind::ElementViewFixedArray {
                 indices, length, ..
             } => {
-                indices.iter().for_each(|index| visit(index.operand.value));
-                visit(*length);
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
+                visit(*length)?;
             }
             LegalizedScalarInstructionKind::EstablishReference {
                 indices, storage, ..
             } => {
-                indices.iter().for_each(|index| visit(index.operand.value));
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
                 if let Some(storage) = storage {
-                    visit(storage.byte_offset);
+                    visit(storage.byte_offset)?;
                     if let Some((end, _)) = storage.window_end {
-                        visit(end);
+                        visit(end)?;
                     }
                 }
             }
             LegalizedScalarInstructionKind::EstablishElementView {
                 region, indices, ..
             } => {
-                indices.iter().for_each(|index| visit(index.operand.value));
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
                 match region {
                     terminal_psi::ElementViewRegion::WholeCollection => {}
                     terminal_psi::ElementViewRegion::WholeRepresentation {
                         source_length, ..
                     } => {
-                        visit(*source_length);
+                        visit(*source_length)?;
                     }
                     terminal_psi::ElementViewRegion::RepresentationBytes { start, end, .. } => {
-                        visit(*start);
-                        visit(*end);
+                        visit(*start)?;
+                        visit(*end)?;
                     }
                 }
             }
@@ -428,35 +484,40 @@ impl LegalizedScalarInstruction {
                 match transfer {
                     target_vocabulary::storage::AccessorTransfer::Scalar {
                         replacement: Some(value),
-                    } => visit(*value),
+                    } => visit(*value)?,
                     target_vocabulary::storage::AccessorTransfer::Structural {
                         replacement: Some((_, selectors)),
                         ..
                     } => {
-                        selectors
-                            .iter()
-                            .for_each(|index| visit(index.operand.value));
+                        for index in selectors {
+                            visit(index.operand.value)?;
+                        }
                     }
                     _ => {}
                 }
-                indices.iter().for_each(|index| visit(index.operand.value));
+                for index in indices {
+                    visit(index.operand.value)?;
+                }
             }
             LegalizedScalarInstructionKind::PortWrite { .. }
             | LegalizedScalarInstructionKind::AtomicFence { .. } => {}
             LegalizedScalarInstructionKind::RegisterAccess { event, .. } => {
-                event.inputs().copied().for_each(visit);
+                for &input in event.inputs() {
+                    visit(input)?;
+                }
             }
             LegalizedScalarInstructionKind::AtomicAccess { event, .. } => {
-                event.operands().into_iter().for_each(visit);
+                for operand in event.operands() {
+                    visit(operand)?;
+                }
             }
             LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
-                call.scalar_arguments
-                    .iter()
-                    .for_each(|argument| visit(argument.source.source_value()));
-                call.structural_indices
-                    .iter()
-                    .flatten()
-                    .for_each(|index| visit(index.operand.value));
+                for argument in &call.scalar_arguments {
+                    visit(argument.source.source_value())?;
+                }
+                for index in call.structural_indices.iter().flatten() {
+                    visit(index.operand.value)?;
+                }
             }
             LegalizedScalarInstructionKind::BooleanNot { operand }
             | LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
@@ -464,17 +525,23 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::BitOp { operand, .. }
             | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. }
             | LegalizedScalarInstructionKind::ScalarRepresentationView { operand, .. }
-            | LegalizedScalarInstructionKind::TrappingConvert { operand, .. } => visit(*operand),
+            | LegalizedScalarInstructionKind::TrappingConvert { operand, .. } => {
+                visit(*operand)?;
+            }
             LegalizedScalarInstructionKind::Call(call) => {
                 if let Some(selector) = call.target.selector() {
-                    visit(selector);
+                    visit(selector)?;
                 }
-                call.arguments.iter().for_each(|argument| match argument {
-                    LegalizedScalarArgument::Scalar { source, .. } => visit(source.value),
-                    LegalizedScalarArgument::Structural { indices, .. } => {
-                        indices.iter().for_each(|index| visit(index.operand.value))
+                for argument in &call.arguments {
+                    match argument {
+                        LegalizedScalarArgument::Scalar { source, .. } => visit(source.value)?,
+                        LegalizedScalarArgument::Structural { indices, .. } => {
+                            for index in indices {
+                                visit(index.operand.value)?;
+                            }
+                        }
                     }
-                })
+                }
             }
             LegalizedScalarInstructionKind::SaturatingBinary { left, right, .. }
             | LegalizedScalarInstructionKind::TrappingBinary { left, right, .. }
@@ -507,18 +574,26 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::BitwiseXor { left, right }
             | LegalizedScalarInstructionKind::Compare { left, right, .. }
             | LegalizedScalarInstructionKind::IeeeFloatCompare { left, right, .. } => {
-                [*left, *right].into_iter().for_each(visit)
+                visit(*left)?;
+                visit(*right)?;
             }
-            LegalizedScalarInstructionKind::IeeeFloatClassify { argument, .. } => visit(*argument),
+            LegalizedScalarInstructionKind::IeeeFloatClassify { argument, .. } => {
+                visit(*argument)?;
+            }
             LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { arguments, .. } => {
-                arguments.iter().copied().for_each(visit)
+                for &argument in arguments {
+                    visit(argument)?;
+                }
             }
             LegalizedScalarInstructionKind::FloatResultPolicy { policy, .. } => {
-                policy.operands().into_iter().for_each(visit)
+                for operand in policy.operands() {
+                    visit(operand)?;
+                }
             }
             LegalizedScalarInstructionKind::InitializeByteRun { .. }
             | LegalizedScalarInstructionKind::EstablishRunSlice { .. } => {}
         }
+        std::ops::ControlFlow::Continue(())
     }
 }
 

@@ -1,0 +1,531 @@
+/*
+scalar_graph.omg:
+1:1 Omega port of core legalized scalar-CFG queries from `control_flow/scalar_graph.rs`:
+- `LegalizedScalarFunction::block_index`: O(1) dense 1-based BlockId probe with binary-search fallback
+- `LegalizedScalarInstruction::{visit_scalar_operands, references_value}`: exact evaluation-order
+  operand collection and short-circuit value reference checks
+- `LegalizedScalarInstructionKind::get_structural_result`: structural result presence classification
+- `LegalizedStructuralCaseSource::{place, structural_type}`
+- `LegalizedScalarTerminator::{references_value, cleanup_calls}` and `LegalizedScalarFunction::references_value`
+
+Zero `terminates?`: every lookup and traversal carries a proved `terminates by` bound.
+*/
+
+public data ScalarBlockHeader [copy] {
+    block_id: u64;
+    instructions_start: u32;
+    instructions_length: u32;
+    terminator_index: u32;
+}
+
+public data ScalarBlockLookup [copy] {
+    found: bool;
+    block_index: u64;
+}
+
+// Mirrors `LegalizedScalarFunction::block_index`:
+// O(1) probe at `block_id - 1` before binary search over strictly increasing BlockIds.
+public machine find_scalar_block_index(
+    blocks: @[ScalarBlockHeader],
+    target_block_id: u64
+) -> ScalarBlockLookup {
+    transition blocks.length == 0u64 {
+        true -> ScalarBlockLookup { found: false, block_index: 0u64 },
+        false -> {
+            let probe_index: u64 = match target_block_id > 0u64 {
+                true -> target_block_id - 1u64,
+                false -> 0u64
+            };
+            transition probe_index < blocks.length {
+                true ->
+                    match blocks[probe_index].block_id == target_block_id {
+                        true -> ScalarBlockLookup { found: true, block_index: probe_index },
+                        false -> binary_search_block(blocks, target_block_id, 0u64, blocks.length, blocks.length)
+                    },
+                false -> binary_search_block(blocks, target_block_id, 0u64, blocks.length, blocks.length)
+            }
+        }
+    }
+
+    machine binary_search_block(
+        blocks: @[ScalarBlockHeader],
+        target_block_id: u64,
+        low: u64,
+        high: u64,
+        remaining_steps: u64
+    ) -> ScalarBlockLookup
+        requires low <= high
+        requires high <=
+        blocks.length
+        terminates by remaining_steps
+    {
+        transition low < high && remaining_steps > 0u64 {
+            false -> ScalarBlockLookup { found: false, block_index: 0u64 },
+            true -> {
+                let middle: u64 = low + (high - low) / 2u64;
+                let entry_id: u64 = blocks[middle].block_id;
+                match entry_id == target_block_id {
+                    true -> ScalarBlockLookup { found: true, block_index: middle },
+                    false ->
+                        match entry_id < target_block_id {
+                            true -> binary_search_block(blocks, target_block_id, middle + 1u64, high, remaining_steps - 1u64),
+                            false -> binary_search_block(blocks, target_block_id, low, middle, remaining_steps - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public data ScalarOperandShape [copy] {
+    case NoScalarOperands;
+    case UnaryOperand;
+    case BinaryOperands;
+    case TripleOperands;
+    case RuntimeIndicesOnly;
+    case IndicesThenSingleValue;
+    case SelectorThenIndices;
+    case IndicesThenRangeTriple;
+    case PairThenIndices;
+    case OptionalSecondary;
+}
+
+public data StructuralResultMode [copy] {
+    case AlwaysStructural;
+    case AccessorStructural;
+    case OptionalStructural;
+    case NoStructuralResult;
+}
+
+public data ScalarInstructionDescriptor [copy] {
+    operation_id: u32;
+    operand_shape: ScalarOperandShape;
+    primary_value_id: u32;
+    secondary_value_id: u32;
+    tertiary_value_id: u32;
+    has_optional_value: bool;
+    indices_start: u32;
+    indices_length: u32;
+    structural_result_mode: StructuralResultMode;
+    has_optional_structural_result: bool;
+    structural_result_place_id: u32;
+}
+
+public data StructuralResultLookup [copy] {
+    has_result: bool;
+    place_id: u32;
+}
+
+// Mirrors `LegalizedScalarInstructionKind::get_structural_result`.
+public machine instruction_structural_result(
+    instruction: ScalarInstructionDescriptor
+) -> StructuralResultLookup {
+    let mode: StructuralResultMode = instruction.structural_result_mode;
+    match mode {
+        StructuralResultMode::AlwaysStructural -> StructuralResultLookup {
+                has_result: true,
+                place_id: instruction.structural_result_place_id
+            },
+        StructuralResultMode::AccessorStructural ->
+            match instruction.has_optional_structural_result {
+                true -> StructuralResultLookup {
+                        has_result: true,
+                        place_id: instruction.structural_result_place_id
+                    },
+                false -> StructuralResultLookup { has_result: false, place_id: 0u32 }
+            },
+        StructuralResultMode::OptionalStructural ->
+            match instruction.has_optional_structural_result {
+                true -> StructuralResultLookup {
+                        has_result: true,
+                        place_id: instruction.structural_result_place_id
+                    },
+                false -> StructuralResultLookup { has_result: false, place_id: 0u32 }
+            },
+        StructuralResultMode::NoStructuralResult -> StructuralResultLookup { has_result: false, place_id: 0u32 }
+    }
+}
+
+machine slice_contains_value(
+    values: @[u32],
+    start_position: u64,
+    end_position: u64,
+    target_value_id: u32
+) -> bool
+    requires start_position <= end_position
+    requires end_position <= values.length
+    terminates by end_position - start_position
+{
+    transition start_position < end_position {
+        false -> false,
+        true ->
+            match values[start_position] == target_value_id {
+                true -> true,
+                false -> slice_contains_value(values, start_position + 1u64, end_position, target_value_id)
+            }
+    }
+}
+
+machine checked_span_contains_value(
+    values: @[u32],
+    start_position: u64,
+    span_length: u64,
+    target_value_id: u32
+) -> bool {
+    transition start_position <= values.length && span_length <= values.length - start_position {
+        false -> false,
+        true -> slice_contains_value(values, start_position, start_position + span_length, target_value_id)
+    }
+}
+
+machine append_value(
+    output: @mutable [u32],
+    written_count: u64,
+    value_id: u32
+) -> u64
+    requires written_count <= output.length
+    ensures result <= output.length
+{
+    transition written_count < output.length {
+        false -> written_count,
+        true -> {
+            output[written_count] = value_id;
+            written_count + 1u64
+        }
+    }
+}
+
+machine append_checked_span(
+    values: @[u32],
+    start_position: u64,
+    span_length: u64,
+    output: @mutable [u32],
+    written_count: u64
+) -> u64
+    requires written_count <= output.length
+    ensures result <= output.length
+{
+    transition start_position <= values.length && span_length <= values.length - start_position {
+        false -> written_count,
+        true -> copy_span(values, start_position, start_position + span_length, output, written_count)
+    }
+
+    machine copy_span(
+        values: @[u32],
+        cursor: u64,
+        end_position: u64,
+        output: @mutable [u32],
+        written_count: u64
+    ) -> u64
+        requires cursor <= end_position
+        requires end_position <= values.length
+        requires written_count <= output.length
+        ensures result <= output.length
+        terminates by end_position - cursor
+    {
+        transition cursor < end_position {
+            false -> written_count,
+            true -> {
+                let next_count: u64 = append_value(output, written_count, values[cursor]);
+                copy_span(values, cursor + 1u64, end_position, output, next_count)
+            }
+        }
+    }
+}
+
+// Mirrors `LegalizedScalarInstruction::visit_scalar_operands` exact evaluation order:
+// indexed stores visit indices before stored value; selector calls visit selector before indices;
+// ElementViewRead visits (index, length) before runtime indices.
+public machine collect_instruction_scalar_operands(
+    instruction: ScalarInstructionDescriptor,
+    index_operand_pool: @[u32],
+    operands_out: @mutable [u32]
+) -> u64 {
+    let shape: ScalarOperandShape = instruction.operand_shape;
+    let indices_start: u64 = instruction.indices_start as u64;
+    let indices_length: u64 = instruction.indices_length as u64;
+    match shape {
+        ScalarOperandShape::NoScalarOperands -> 0u64,
+        ScalarOperandShape::UnaryOperand -> append_value(operands_out, 0u64, instruction.primary_value_id),
+        ScalarOperandShape::BinaryOperands -> {
+            let count1: u64 = append_value(operands_out, 0u64, instruction.primary_value_id);
+            append_value(operands_out, count1, instruction.secondary_value_id)
+        },
+        ScalarOperandShape::TripleOperands -> {
+            let count1: u64 = append_value(operands_out, 0u64, instruction.primary_value_id);
+            let count2: u64 = append_value(operands_out, count1, instruction.secondary_value_id);
+            append_value(operands_out, count2, instruction.tertiary_value_id)
+        },
+        ScalarOperandShape::RuntimeIndicesOnly -> append_checked_span(index_operand_pool, indices_start, indices_length, operands_out, 0u64),
+        ScalarOperandShape::IndicesThenSingleValue -> {
+            let count1: u64 = append_checked_span(index_operand_pool, indices_start, indices_length, operands_out, 0u64);
+            append_value(operands_out, count1, instruction.primary_value_id)
+        },
+        ScalarOperandShape::SelectorThenIndices -> {
+            let count1: u64 = match instruction.has_optional_value {
+                true -> append_value(operands_out, 0u64, instruction.primary_value_id),
+                false -> 0u64
+            };
+            append_checked_span(index_operand_pool, indices_start, indices_length, operands_out, count1)
+        },
+        ScalarOperandShape::IndicesThenRangeTriple -> {
+            let count1: u64 = append_checked_span(index_operand_pool, indices_start, indices_length, operands_out, 0u64);
+            let count2: u64 = append_value(operands_out, count1, instruction.primary_value_id);
+            let count3: u64 = append_value(operands_out, count2, instruction.secondary_value_id);
+            append_value(operands_out, count3, instruction.tertiary_value_id)
+        },
+        ScalarOperandShape::PairThenIndices -> {
+            let count1: u64 = append_value(operands_out, 0u64, instruction.primary_value_id);
+            let count2: u64 = append_value(operands_out, count1, instruction.secondary_value_id);
+            append_checked_span(index_operand_pool, indices_start, indices_length, operands_out, count2)
+        },
+        ScalarOperandShape::OptionalSecondary -> {
+            let count1: u64 = append_value(operands_out, 0u64, instruction.primary_value_id);
+            match instruction.has_optional_value {
+                true -> append_value(operands_out, count1, instruction.secondary_value_id),
+                false -> count1
+            }
+        }
+    }
+}
+
+// Short-circuiting mirror of `LegalizedScalarInstruction::references_value`.
+public machine instruction_references_value(
+    instruction: ScalarInstructionDescriptor,
+    index_operand_pool: @[u32],
+    target_value_id: u32
+) -> bool {
+    let shape: ScalarOperandShape = instruction.operand_shape;
+    let indices_start: u64 = instruction.indices_start as u64;
+    let indices_length: u64 = instruction.indices_length as u64;
+    match shape {
+        ScalarOperandShape::NoScalarOperands -> false,
+        ScalarOperandShape::UnaryOperand -> instruction.primary_value_id == target_value_id,
+        ScalarOperandShape::BinaryOperands -> instruction.primary_value_id == target_value_id || instruction.secondary_value_id == target_value_id,
+        ScalarOperandShape::TripleOperands ->
+            instruction.primary_value_id == target_value_id || instruction.secondary_value_id == target_value_id || instruction.tertiary_value_id == target_value_id,
+        ScalarOperandShape::RuntimeIndicesOnly -> checked_span_contains_value(index_operand_pool, indices_start, indices_length, target_value_id),
+        ScalarOperandShape::IndicesThenSingleValue ->
+            match instruction.primary_value_id == target_value_id {
+                true -> true,
+                false -> checked_span_contains_value(index_operand_pool, indices_start, indices_length, target_value_id)
+            },
+        ScalarOperandShape::SelectorThenIndices ->
+            match instruction.has_optional_value && instruction.primary_value_id == target_value_id {
+                true -> true,
+                false -> checked_span_contains_value(index_operand_pool, indices_start, indices_length, target_value_id)
+            },
+        ScalarOperandShape::IndicesThenRangeTriple ->
+            match instruction.primary_value_id == target_value_id || instruction.secondary_value_id == target_value_id || instruction.tertiary_value_id == target_value_id {
+                true -> true,
+                false -> checked_span_contains_value(index_operand_pool, indices_start, indices_length, target_value_id)
+            },
+        ScalarOperandShape::PairThenIndices ->
+            match instruction.primary_value_id == target_value_id || instruction.secondary_value_id == target_value_id {
+                true -> true,
+                false -> checked_span_contains_value(index_operand_pool, indices_start, indices_length, target_value_id)
+            },
+        ScalarOperandShape::OptionalSecondary ->
+            instruction.primary_value_id == target_value_id || (instruction.has_optional_value && instruction.secondary_value_id == target_value_id)
+    }
+}
+
+public data StructuralCaseSourceKind [copy] {
+    case OperationResult;
+    case BlockParameter;
+    case Parameter;
+    case BorrowedParameter;
+}
+
+public data StructuralCaseSourceDescriptor [copy] {
+    kind: StructuralCaseSourceKind;
+    place_id: u32;
+    structural_type_id: u32;
+}
+
+public machine structural_case_source_place(
+    source: StructuralCaseSourceDescriptor
+) -> u32 {
+    source.place_id
+}
+
+public machine structural_case_source_type(
+    source: StructuralCaseSourceDescriptor
+) -> u32 {
+    source.structural_type_id
+}
+
+public data ScalarTerminatorKind [copy] {
+    case Crash;
+    case ReturnUnit;
+    case ReturnValue;
+    case ReturnCleanupValue;
+    case Jump;
+    case Conditional;
+    case StructuralCase;
+    case InvokeNoNormal;
+    case ExternalCompletion;
+    case EliminateEmpty;
+    case PrivilegeExit;
+}
+
+public data ScalarTerminatorDescriptor [copy] {
+    kind: ScalarTerminatorKind;
+    direct_value_id: u32;
+    operand_span_start: u32;
+    operand_span_length: u32;
+    secondary_span_start: u32;
+    secondary_span_length: u32;
+    direct_cleanup_count: u32;
+    alternative_cleanup_count: u32;
+}
+
+// Mirrors `LegalizedScalarTerminator::references_value`.
+public machine terminator_references_value(
+    terminator: ScalarTerminatorDescriptor,
+    value_pool: @[u32],
+    target_value_id: u32
+) -> bool {
+    let kind: ScalarTerminatorKind = terminator.kind;
+    let primary_start: u64 = terminator.operand_span_start as u64;
+    let primary_length: u64 = terminator.operand_span_length as u64;
+    let secondary_start: u64 = terminator.secondary_span_start as u64;
+    let secondary_length: u64 = terminator.secondary_span_length as u64;
+    match kind {
+        ScalarTerminatorKind::Crash -> false,
+        ScalarTerminatorKind::ReturnUnit -> false,
+        ScalarTerminatorKind::ReturnValue -> terminator.direct_value_id == target_value_id,
+        ScalarTerminatorKind::ReturnCleanupValue -> terminator.direct_value_id == target_value_id,
+        ScalarTerminatorKind::Jump -> checked_span_contains_value(value_pool, primary_start, primary_length, target_value_id),
+        ScalarTerminatorKind::Conditional ->
+            match terminator.direct_value_id == target_value_id {
+                true -> true,
+                false ->
+                    match checked_span_contains_value(value_pool, primary_start, primary_length, target_value_id) {
+                        true -> true,
+                        false -> checked_span_contains_value(value_pool, secondary_start, secondary_length, target_value_id)
+                    }
+            },
+        ScalarTerminatorKind::StructuralCase ->
+            match checked_span_contains_value(value_pool, primary_start, primary_length, target_value_id) {
+                true -> true,
+                false -> checked_span_contains_value(value_pool, secondary_start, secondary_length, target_value_id)
+            },
+        ScalarTerminatorKind::InvokeNoNormal -> checked_span_contains_value(value_pool, primary_start, primary_length, target_value_id),
+        ScalarTerminatorKind::ExternalCompletion -> checked_span_contains_value(value_pool, primary_start, primary_length, target_value_id),
+        ScalarTerminatorKind::EliminateEmpty -> checked_span_contains_value(value_pool, primary_start, primary_length, target_value_id),
+        ScalarTerminatorKind::PrivilegeExit ->
+            match checked_span_contains_value(value_pool, primary_start, primary_length, target_value_id) {
+                true -> true,
+                false -> checked_span_contains_value(value_pool, secondary_start, secondary_length, target_value_id)
+            }
+    }
+}
+
+// Mirrors `LegalizedScalarTerminator::cleanup_calls` total count across arms.
+public machine count_terminator_cleanup_calls(
+    terminator: ScalarTerminatorDescriptor
+) -> u64 {
+    let kind: ScalarTerminatorKind = terminator.kind;
+    match kind {
+        ScalarTerminatorKind::ReturnCleanupValue -> terminator.direct_cleanup_count as u64,
+        ScalarTerminatorKind::Jump -> terminator.direct_cleanup_count as u64,
+        ScalarTerminatorKind::Conditional -> (terminator.direct_cleanup_count as u64) + (terminator.alternative_cleanup_count as u64),
+        ScalarTerminatorKind::StructuralCase -> terminator.direct_cleanup_count as u64,
+        ScalarTerminatorKind::Crash -> 0u64,
+        ScalarTerminatorKind::ReturnUnit -> 0u64,
+        ScalarTerminatorKind::ReturnValue -> 0u64,
+        ScalarTerminatorKind::InvokeNoNormal -> 0u64,
+        ScalarTerminatorKind::ExternalCompletion -> 0u64,
+        ScalarTerminatorKind::EliminateEmpty -> 0u64,
+        ScalarTerminatorKind::PrivilegeExit -> 0u64
+    }
+}
+
+// Mirrors `LegalizedScalarFunction::references_value`.
+public machine function_references_value(
+    blocks: @[ScalarBlockHeader],
+    instructions: @[ScalarInstructionDescriptor],
+    terminators: @[ScalarTerminatorDescriptor],
+    value_pool: @[u32],
+    target_value_id: u32
+) -> bool {
+    scan_blocks(blocks, instructions, terminators, value_pool, target_value_id, 0u64)
+
+    machine scan_block_instructions(
+        instructions: @[ScalarInstructionDescriptor],
+        value_pool: @[u32],
+        target_value_id: u32,
+        cursor: u64,
+        end_position: u64
+    ) -> bool
+        requires cursor <= end_position
+        requires end_position <= instructions.length
+        terminates by end_position - cursor
+    {
+        transition cursor < end_position {
+            false -> false,
+            true ->
+                match instruction_references_value(instructions[cursor], value_pool, target_value_id) {
+                    true -> true,
+                    false -> scan_block_instructions(instructions, value_pool, target_value_id, cursor + 1u64, end_position)
+                }
+        }
+    }
+
+    machine block_instructions_reference(
+        block: ScalarBlockHeader,
+        instructions: @[ScalarInstructionDescriptor],
+        value_pool: @[u32],
+        target_value_id: u32
+    ) -> bool {
+        let start_position: u64 = block.instructions_start as u64;
+        let span_length: u64 = block.instructions_length as u64;
+        transition start_position <= instructions.length && span_length <= instructions.length - start_position {
+            false -> false,
+            true -> scan_block_instructions(instructions, value_pool, target_value_id, start_position, start_position + span_length)
+        }
+    }
+
+    machine block_terminator_references(
+        block: ScalarBlockHeader,
+        terminators: @[ScalarTerminatorDescriptor],
+        value_pool: @[u32],
+        target_value_id: u32
+    ) -> bool {
+        let terminator_position: u64 = block.terminator_index as u64;
+        transition terminator_position < terminators.length {
+            false -> false,
+            true -> terminator_references_value(terminators[terminator_position], value_pool, target_value_id)
+        }
+    }
+
+    machine scan_blocks(
+        blocks: @[ScalarBlockHeader],
+        instructions: @[ScalarInstructionDescriptor],
+        terminators: @[ScalarTerminatorDescriptor],
+        value_pool: @[u32],
+        target_value_id: u32,
+        block_index: u64
+    ) -> bool
+        requires block_index <=
+        blocks.length
+        terminates by
+        blocks.length - block_index
+    {
+        transition block_index < blocks.length {
+            false -> false,
+            true -> {
+                let block: ScalarBlockHeader = blocks[block_index];
+                match block_instructions_reference(block, instructions, value_pool, target_value_id) {
+                    true -> true,
+                    false ->
+                        match block_terminator_references(block, terminators, value_pool, target_value_id) {
+                            true -> true,
+                            false -> scan_blocks(blocks, instructions, terminators, value_pool, target_value_id, block_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
