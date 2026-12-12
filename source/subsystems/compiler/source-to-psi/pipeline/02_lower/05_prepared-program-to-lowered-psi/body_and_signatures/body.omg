@@ -1,0 +1,491 @@
+// Stage 05 closed body value types, inline sorted DomainSet, Qualification,
+// arithmetic Policy, and StorageShape length-operation dispatch. Mirrors `body/body.rs`.
+
+public machine cmp_eq(
+) -> u64 {
+    0u64
+}
+
+public machine cmp_lt(
+) -> u64 {
+    1u64
+}
+
+public machine cmp_gt(
+) -> u64 {
+    2u64
+}
+
+public data DomainKey [copy] {
+    index: u64;
+    generation: u64;
+    identity: u64;
+}
+
+public machine domain_key_zero(
+) -> DomainKey {
+    DomainKey { index: 0u64, generation: 0u64, identity: 0u64 }
+}
+
+public machine domain_key_cmp(
+    left: DomainKey,
+    right: DomainKey
+) -> u64 {
+    match left.index < right.index {
+        true -> cmp_lt(),
+        false ->
+            match left.index > right.index {
+                true -> cmp_gt(),
+                false ->
+                    match left.generation < right.generation {
+                        true -> cmp_lt(),
+                        false ->
+                            match left.generation > right.generation {
+                                true -> cmp_gt(),
+                                false ->
+                                    match left.identity < right.identity {
+                                        true -> cmp_lt(),
+                                        false ->
+                                            match left.identity > right.identity {
+                                                true -> cmp_gt(),
+                                                false -> cmp_eq()
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public data DomainSet [copy] {
+    len: u64;
+    m0: DomainKey;
+    m1: DomainKey;
+    m2: DomainKey;
+    m3: DomainKey;
+}
+
+public machine domain_set_empty(
+) -> DomainSet {
+    let z: DomainKey = domain_key_zero();
+    DomainSet { len: 0u64, m0: z, m1: z, m2: z, m3: z }
+}
+
+public machine domain_set_get(
+    set: DomainSet,
+    idx: u64
+) -> DomainKey {
+    match idx {
+        0u64 -> set.m0,
+        1u64 -> set.m1,
+        2u64 -> set.m2,
+        _ -> set.m3
+    }
+}
+
+machine domain_set_set(
+    set: DomainSet,
+    idx: u64,
+    key: DomainKey
+) -> DomainSet {
+    match idx {
+        0u64 -> DomainSet { len: set.len, m0: key, m1: set.m1, m2: set.m2, m3: set.m3 },
+        1u64 -> DomainSet { len: set.len, m0: set.m0, m1: key, m2: set.m2, m3: set.m3 },
+        2u64 -> DomainSet { len: set.len, m0: set.m0, m1: set.m1, m2: key, m3: set.m3 },
+        _ -> DomainSet { len: set.len, m0: set.m0, m1: set.m1, m2: set.m2, m3: key }
+    }
+}
+
+public data DomainSearch [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine domain_set_search_loop(
+    set: DomainSet,
+    key: DomainKey,
+    pos: u64
+) -> DomainSearch
+    terminates?
+{
+    match (pos < set.len) && (pos < 4u64) {
+        false -> DomainSearch { found: false, position: pos },
+        true -> {
+            let order: u64 = domain_key_cmp(domain_set_get(set, pos), key);
+            match order == cmp_eq() {
+                true -> DomainSearch { found: true, position: pos },
+                false ->
+                    match order == cmp_gt() {
+                        true -> DomainSearch { found: false, position: pos },
+                        false -> domain_set_search_loop(set, key, pos + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine domain_set_contains(
+    set: DomainSet,
+    key: DomainKey
+) -> bool
+    terminates?
+{
+    match set.len == 0u64 {
+        true -> false,
+        false -> domain_set_search_loop(set, key, 0u64).found
+    }
+}
+
+machine domain_set_subset_loop(
+    left: DomainSet,
+    right: DomainSet,
+    pos: u64
+) -> bool
+    terminates?
+{
+    match (pos < left.len) && (pos < 4u64) {
+        false -> true,
+        true ->
+            match domain_set_contains(right, domain_set_get(left, pos)) {
+                false -> false,
+                true -> domain_set_subset_loop(left, right, pos + 1u64)
+            }
+    }
+}
+
+public machine domain_set_is_subset_of(
+    left: DomainSet,
+    right: DomainSet
+) -> bool
+    terminates?
+{
+    match left.len > right.len {
+        true -> false,
+        false ->
+            match left.len == 0u64 {
+                true -> true,
+                false -> domain_set_subset_loop(left, right, 0u64)
+            }
+    }
+}
+
+public machine domain_set_eq(
+    left: DomainSet,
+    right: DomainSet
+) -> bool
+    terminates?
+{
+    (left.len == right.len) && domain_set_is_subset_of(left, right)
+}
+
+public data DomainSetUpdate [copy] {
+    ok: bool;
+    set: DomainSet;
+}
+
+machine shift_right_from(
+    set: DomainSet,
+    target_pos: u64,
+    cursor: u64
+) -> DomainSet
+    terminates?
+{
+    match (cursor > target_pos) && (cursor < 4u64) {
+        false -> set,
+        true -> {
+            let prev: DomainKey = domain_set_get(set, cursor - 1u64);
+            let updated: DomainSet = domain_set_set(set, cursor, prev);
+            shift_right_from(updated, target_pos, cursor - 1u64)
+        }
+    }
+}
+
+public machine domain_set_with(
+    set: DomainSet,
+    key: DomainKey
+) -> DomainSetUpdate
+    terminates?
+{
+    match set.len >= 4u64 {
+        true -> DomainSetUpdate { ok: false, set: set },
+        false -> {
+            let search: DomainSearch = domain_set_search_loop(set, key, 0u64);
+            match search.found {
+                true -> DomainSetUpdate { ok: false, set: set },
+                false -> {
+                    let shifted: DomainSet = shift_right_from(set, search.position, set.len);
+                    let inserted: DomainSet = domain_set_set(shifted, search.position, key);
+                    DomainSetUpdate {
+                        ok: true,
+                        set: DomainSet {
+                            len: set.len + 1u64,
+                            m0: inserted.m0,
+                            m1: inserted.m1,
+                            m2: inserted.m2,
+                            m3: inserted.m3
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_left_from(
+    set: DomainSet,
+    pos: u64,
+    count: u64
+) -> DomainSet
+    terminates?
+{
+    match (pos < 3u64) && ((pos + 1u64) < count) {
+        false -> set,
+        true -> {
+            let next_val: DomainKey = domain_set_get(set, pos + 1u64);
+            let updated: DomainSet = domain_set_set(set, pos, next_val);
+            shift_left_from(updated, pos + 1u64, count)
+        }
+    }
+}
+
+public machine domain_set_without(
+    set: DomainSet,
+    key: DomainKey
+) -> DomainSetUpdate
+    terminates?
+{
+    match set.len == 0u64 {
+        true -> DomainSetUpdate { ok: false, set: set },
+        false -> {
+            let search: DomainSearch = domain_set_search_loop(set, key, 0u64);
+            match !search.found {
+                true -> DomainSetUpdate { ok: false, set: set },
+                false -> {
+                    let shifted: DomainSet = shift_left_from(set, search.position, set.len);
+                    let new_len: u64 = set.len - 1u64;
+                    let cleared: DomainSet = domain_set_set(shifted, new_len, domain_key_zero());
+                    DomainSetUpdate {
+                        ok: true,
+                        set: DomainSet {
+                            len: new_len,
+                            m0: cleared.m0,
+                            m1: cleared.m1,
+                            m2: cleared.m2,
+                            m3: cleared.m3
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine policy_none(
+) -> u64 {
+    0u64
+}
+
+public machine policy_wrapping(
+) -> u64 {
+    1u64
+}
+
+public machine policy_saturating(
+) -> u64 {
+    2u64
+}
+
+public machine policy_trapping(
+) -> u64 {
+    3u64
+}
+
+public data Qualification [copy] {
+    policy: u64;
+    domains: DomainSet;
+}
+
+public machine qualification_none(
+) -> Qualification {
+    Qualification { policy: policy_none(), domains: domain_set_empty() }
+}
+
+public machine qualification_of_policy(
+    policy: u64
+) -> Qualification {
+    Qualification { policy: policy, domains: domain_set_empty() }
+}
+
+public machine qualification_is_none(
+    q: Qualification
+) -> bool {
+    (q.policy == policy_none()) && (q.domains.len == 0u64)
+}
+
+public machine vtype_scalar(
+) -> u64 {
+    1u64
+}
+
+public machine vtype_record(
+) -> u64 {
+    2u64
+}
+
+public machine vtype_rigid(
+) -> u64 {
+    3u64
+}
+
+public data ValueType [copy] {
+    kind: u64;
+    carrier_id: u64;
+    qualification: Qualification;
+    regions: u64;
+}
+
+public machine value_type_plain(
+    scalar_id: u64
+) -> ValueType {
+    ValueType {
+        kind: vtype_scalar(),
+        carrier_id: scalar_id,
+        qualification: qualification_none(),
+        regions: 0u64
+    }
+}
+
+public machine value_type_record(
+    record_id: u64,
+    regions: u64
+) -> ValueType {
+    ValueType {
+        kind: vtype_record(),
+        carrier_id: record_id,
+        qualification: qualification_none(),
+        regions: regions
+    }
+}
+
+public machine value_type_rigid(
+    rigid_id: u64
+) -> ValueType {
+    ValueType {
+        kind: vtype_rigid(),
+        carrier_id: rigid_id,
+        qualification: qualification_none(),
+        regions: 0u64
+    }
+}
+
+public machine value_type_erased(
+    vt: ValueType
+) -> ValueType {
+    match vt.kind == vtype_record() {
+        true -> ValueType {
+                kind: vt.kind,
+                carrier_id: vt.carrier_id,
+                qualification: vt.qualification,
+                regions: 0u64
+            },
+        false -> vt
+    }
+}
+
+public data QualifiedResult [copy] {
+    ok: bool;
+    vt: ValueType;
+}
+
+public machine value_type_qualified(
+    vt: ValueType,
+    q: Qualification
+) -> QualifiedResult {
+    match vt.kind == vtype_rigid() {
+        true -> QualifiedResult { ok: false, vt: vt },
+        false -> QualifiedResult {
+                ok: true,
+                vt: ValueType {
+                    kind: vt.kind,
+                    carrier_id: vt.carrier_id,
+                    qualification: q,
+                    regions: vt.regions
+                }
+            }
+    }
+}
+
+public machine shape_other(
+) -> u64 {
+    0u64
+}
+
+public machine shape_fixed_array(
+) -> u64 {
+    1u64
+}
+
+public machine shape_byte_borrowed_view(
+) -> u64 {
+    2u64
+}
+
+public machine shape_element_view(
+) -> u64 {
+    3u64
+}
+
+public machine access_none_or_readable(
+) -> u64 {
+    1u64
+}
+
+public machine access_write_only(
+) -> u64 {
+    2u64
+}
+
+public machine len_op_none(
+) -> u64 {
+    0u64
+}
+
+public machine len_op_fixed_array(
+) -> u64 {
+    1u64
+}
+
+public machine len_op_byte_sequence(
+) -> u64 {
+    2u64
+}
+
+public machine len_op_element_view(
+) -> u64 {
+    3u64
+}
+
+public machine shape_descriptor_length_op(
+    shape_kind: u64,
+    access_kind: u64
+) -> u64 {
+    match access_kind == access_none_or_readable() {
+        false -> len_op_none(),
+        true ->
+            match shape_kind {
+                2u64 -> len_op_byte_sequence(),
+                3u64 -> len_op_element_view(),
+                _ -> len_op_none()
+            }
+    }
+}
+
+public machine shape_length_op(
+    shape_kind: u64,
+    access_kind: u64
+) -> u64 {
+    match shape_kind == shape_fixed_array() {
+        true -> len_op_fixed_array(),
+        false -> shape_descriptor_length_op(shape_kind, access_kind)
+    }
+}

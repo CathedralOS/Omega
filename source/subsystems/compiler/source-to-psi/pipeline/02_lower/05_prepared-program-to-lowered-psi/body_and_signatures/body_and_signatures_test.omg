@@ -1,0 +1,185 @@
+use body.omg as b;
+use signatures.omg as s;
+
+public trait Stage05BodyAndSignaturesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_domain_set_sorted_insert_remove_and_subsets()
+    satisfies Stage05BodyAndSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    let km: |b|::DomainKey = |b|::DomainKey { index: 7u64, generation: 0u64, identity: 7u64 };
+    let positive: |b|::DomainKey = |b|::DomainKey { index: 3u64, generation: 0u64, identity: 3u64 };
+    let other_app: |b|::DomainKey = |b|::DomainKey { index: 7u64, generation: 0u64, identity: 71u64 };
+
+    // Insert in both orders -> identical sorted canonical DomainSet.
+    let f1: |b|::DomainSetUpdate = |b|::domain_set_with(|b|::domain_set_empty(), km);
+    assert_true(f1.ok);
+    let fwd: |b|::DomainSetUpdate = |b|::domain_set_with(f1.set, positive);
+    assert_true(fwd.ok);
+
+    let b1: |b|::DomainSetUpdate = |b|::domain_set_with(|b|::domain_set_empty(), positive);
+    assert_true(b1.ok);
+    let bwd: |b|::DomainSetUpdate = |b|::domain_set_with(b1.set, km);
+    assert_true(bwd.ok);
+
+    assert_true(|b|::domain_set_eq(fwd.set, bwd.set));
+    assert_true(|b|::domain_set_get(fwd.set, 0u64).index == 3u64);
+    assert_true(|b|::domain_set_get(fwd.set, 1u64).index == 7u64);
+
+    // Duplicate refused; subset checks; different application identity kept distinct.
+    assert_true(!|b|::domain_set_with(fwd.set, km).ok);
+    assert_true(|b|::domain_set_is_subset_of(f1.set, fwd.set));
+    assert_true(!|b|::domain_set_is_subset_of(fwd.set, f1.set));
+    assert_true(!|b|::domain_set_contains(f1.set, other_app));
+    let app2: |b|::DomainSetUpdate = |b|::domain_set_with(f1.set, other_app);
+    assert_true(app2.ok && (app2.set.len == 2u64));
+
+    // Capacity 4 limit + without removal.
+    let c3: |b|::DomainSetUpdate = |b|::domain_set_with(fwd.set, |b|::DomainKey { index: 20u64, generation: 0u64, identity: 20u64 });
+    let c4: |b|::DomainSetUpdate = |b|::domain_set_with(c3.set, |b|::DomainKey { index: 21u64, generation: 0u64, identity: 21u64 });
+    assert_true(c4.ok && (c4.set.len == 4u64));
+    assert_true(!|b|::domain_set_with(c4.set, |b|::DomainKey { index: 22u64, generation: 0u64, identity: 22u64 }).ok);
+
+    let removed: |b|::DomainSetUpdate = |b|::domain_set_without(fwd.set, positive);
+    assert_true(removed.ok && (removed.set.len == 1u64) && |b|::domain_set_eq(removed.set, f1.set));
+    assert_true(!|b|::domain_set_without(removed.set, positive).ok);
+}
+
+public machine test_value_type_qualification_and_storage_length_ops()
+    satisfies Stage05BodyAndSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    let q_none: |b|::Qualification = |b|::qualification_none();
+    assert_true(|b|::qualification_is_none(q_none));
+    let q_wrap: |b|::Qualification = |b|::qualification_of_policy(|b|::policy_wrapping());
+    assert_true(!|b|::qualification_is_none(q_wrap));
+
+    // Record regions erased on value_type_erased; rigid refuses qualification.
+    let rec: |b|::ValueType = |b|::value_type_record(42u64, 9u64);
+    let er: |b|::ValueType = |b|::value_type_erased(rec);
+    assert_true((er.regions == 0u64) && (er.carrier_id == 42u64));
+
+    let rig: |b|::ValueType = |b|::value_type_rigid(7u64);
+    assert_true(!|b|::value_type_qualified(rig, q_wrap).ok);
+    let scal: |b|::ValueType = |b|::value_type_plain(1u64);
+    let q_scal: |b|::QualifiedResult = |b|::value_type_qualified(scal, q_wrap);
+    assert_true(q_scal.ok && (q_scal.vt.qualification.policy == |b|::policy_wrapping()));
+
+    // StorageShape length operations.
+    assert_true(|b|::shape_length_op(|b|::shape_fixed_array(), |b|::access_write_only()) == |b|::len_op_fixed_array());
+    assert_true(|b|::shape_length_op(|b|::shape_byte_borrowed_view(), |b|::access_none_or_readable()) == |b|::len_op_byte_sequence());
+    assert_true(|b|::shape_length_op(|b|::shape_element_view(), |b|::access_none_or_readable()) == |b|::len_op_element_view());
+    assert_true(|b|::shape_length_op(|b|::shape_element_view(), |b|::access_write_only()) == |b|::len_op_none());
+}
+
+public machine test_signature_erased_borrowed_and_parameter_positions()
+    satisfies Stage05BodyAndSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable erased: [u64; 8];
+    // Fast path: 0 erased formals.
+    let r0: |s|::PositionResult = |s|::sig_runtime_parameter_position(4u64, @erased, 0u64, 2u64);
+    assert_true(r0.found && (r0.position == 2u64));
+    let s0: |s|::PositionResult = |s|::sig_source_parameter_position(4u64, @erased, 0u64, 3u64);
+    assert_true(s0.found && (s0.position == 3u64));
+
+    // Erased formals at [1, 3] out of 5 params:
+    // Source 0 -> runtime 0; Source 1 -> none; Source 2 -> runtime 1; Source 3 -> none; Source 4 -> runtime 2.
+    erased[0u64] = 1u64;
+    erased[1u64] = 3u64;
+    assert_true(|s|::sig_is_erased(@erased, 2u64, 1u64));
+    assert_true(!|s|::sig_is_erased(@erased, 2u64, 2u64));
+
+    let rt2: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased, 2u64, 2u64);
+    assert_true(rt2.found && (rt2.position == 1u64));
+    let rt3: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased, 2u64, 3u64);
+    assert_true(!rt3.found);
+    let rt4: |s|::PositionResult = |s|::sig_runtime_parameter_position(5u64, @erased, 2u64, 4u64);
+    assert_true(rt4.found && (rt4.position == 2u64));
+
+    let src2: |s|::PositionResult = |s|::sig_source_parameter_position(5u64, @erased, 2u64, 2u64);
+    assert_true(src2.found && (src2.position == 4u64));
+
+    // Operational ceilings publication.
+    let ceil: |s|::OperationalCeilings = |s|::OperationalCeilings {
+        has_suspension: true,
+        suspension: false,
+        has_blocking: false,
+        blocking: false,
+        must_suspend: false,
+        must_block: false,
+        must_crash: false
+    };
+    let pub_op: |s|::OperationalPair = |s|::operational_published(ceil, true, true);
+    assert_true(!pub_op.suspends && pub_op.blocks);
+}
+
+public machine test_formal_positions_result_place_and_crash_relaxation()
+    satisfies Stage05BodyAndSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 4 params:
+    // 0: scalar (not erased, not borrowed) -> col 0..1
+    // 1: erased record (no borrow) -> col 1..1 (width 0, aggregate proof!)
+    // 2: erased borrowed record with 3 proof fields -> col 1..4 (width 3)
+    // 3: runtime record -> col 4..5 (place 1!)
+    mutable is_rec: [bool; 16];
+    is_rec[1u64] = true;
+    is_rec[2u64] = true;
+    is_rec[3u64] = true;
+
+    mutable erased: [u64; 8];
+    erased[0u64] = 1u64;
+    erased[1u64] = 2u64;
+
+    mutable borrowed: [|s|::BorrowedSlot; 8];
+    borrowed[0u64] = |s|::BorrowedSlot { position: 2u64, proof_field_count: 3u64 };
+
+    mutable spans: [|s|::FormalSpan; 16];
+    let total: u64 = |s|::compute_formal_positions(@is_rec, 4u64, @erased, 2u64, @borrowed, 1u64, @mutable spans);
+    assert_true(total == 5u64);
+    assert_true((spans[0u64].start == 0u64) && (spans[0u64].end == 1u64));
+    assert_true((spans[1u64].start == 1u64) && (spans[1u64].end == 1u64));
+    assert_true((spans[2u64].start == 1u64) && (spans[2u64].end == 4u64));
+    assert_true((spans[3u64].start == 4u64) && (spans[3u64].end == 5u64));
+
+    // Only param 3 is a structural place (param 1 & 2 are erased) -> record result gets PlaceId 2.
+    let res_p: |s|::PositionResult = |s|::sig_structural_result_place(true, @is_rec, 4u64, @erased, 2u64, @borrowed, 1u64);
+    assert_true(res_p.found && (res_p.position == 2u64));
+
+    // Crash route relaxation fast paths & filtering.
+    mutable causes: [u64; 8];
+    causes[0u64] = |s|::cause_trap();
+    causes[1u64] = |s|::cause_abort();
+
+    let r_empty: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes, 0u64, true, true, true, false, false);
+    assert_true((r_empty.kept_count == 0u64) && r_empty.fast_path);
+
+    let r_noop: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes, 2u64, true, false, false, false, false);
+    assert_true((r_noop.kept_count == 2u64) && r_noop.fast_path);
+
+    let r_filt: |s|::CrashRelaxResult = |s|::relax_crash_routes(@causes, 2u64, true, true, false, false, false);
+    assert_true((r_filt.kept_count == 1u64) && !r_filt.fast_path);
+}
