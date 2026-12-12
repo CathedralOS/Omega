@@ -152,57 +152,57 @@ machine dfs_cycle_loop(
     colors: @mutable [u8],
     stack: @mutable [DfsFrame],
     sp: u64,
-    fuel: u64
+    unvisited: u64
 ) -> u8
-    terminates by fuel
+    requires sp <= stack.length && stack.length <= 1000000u64 && unvisited <= 1000000u64
+    terminates by 1000001u64 * unvisited + sp
 {
     match sp == 0u64 {
         true -> DAG_OK,
-        false ->
-            match fuel == 0u64 {
-                true -> DAG_ERR_CAPACITY,
-                false -> {
-                    let top_idx: u64 = sp - 1u64;
-                    match top_idx < stack.length {
-                        false -> DAG_ERR_CAPACITY,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let frame: DfsFrame = stack[top_idx];
+            match frame.pos < services.length && frame.pos < colors.length {
+                false -> DAG_ERR_CAPACITY,
+                true ->
+                    match frame.leaving {
                         true -> {
-                            let frame: DfsFrame = stack[top_idx];
-                            match frame.pos < services.length && frame.pos < colors.length {
-                                false -> DAG_ERR_CAPACITY,
-                                true ->
-                                    match frame.leaving {
-                                        true -> {
-                                            colors[frame.pos] = 2u8;
-                                            dfs_cycle_loop(services, parent_pool, colors, stack, top_idx, fuel - 1u64)
-                                        },
-                                        false -> {
-                                            let c: u8 = colors[frame.pos];
-                                            match c == 1u8 {
-                                                true -> DAG_ERR_CYCLE,
-                                                false ->
-                                                    match c == 2u8 {
-                                                        true -> dfs_cycle_loop(services, parent_pool, colors, stack, top_idx, fuel - 1u64),
-                                                        false -> {
-                                                            colors[frame.pos] = 1u8;
-                                                            stack[top_idx] = DfsFrame { pos: frame.pos, leaving: true };
-                                                            let node: ServiceNode = services[frame.pos];
-                                                            let p_start: u64 = node.parent_start;
-                                                            let p_len: u64 = node.parent_len;
-                                                            let next_sp: u64 = match p_start <= parent_pool.length && p_len <= parent_pool.length - p_start {
-                                                                true -> push_parents_rev(parent_pool, p_start, p_start + p_len, stack, sp),
-                                                                false -> sp
-                                                            };
-                                                            dfs_cycle_loop(services, parent_pool, colors, stack, next_sp, fuel - 1u64)
-                                                        }
+                            colors[frame.pos] = 2u8;
+                            dfs_cycle_loop(services, parent_pool, colors, stack, top_idx, unvisited)
+                        },
+                        false -> {
+                            let c: u8 = colors[frame.pos];
+                            match c == 1u8 {
+                                true -> DAG_ERR_CYCLE,
+                                false ->
+                                    match c == 2u8 {
+                                        true -> dfs_cycle_loop(services, parent_pool, colors, stack, top_idx, unvisited),
+                                        false ->
+                                            match unvisited > 0u64 {
+                                                false -> DAG_ERR_CAPACITY,
+                                                true -> {
+                                                    colors[frame.pos] = 1u8;
+                                                    stack[top_idx] = DfsFrame { pos: frame.pos, leaving: true };
+                                                    let node: ServiceNode = services[frame.pos];
+                                                    let p_start: u64 = node.parent_start;
+                                                    let p_len: u64 = node.parent_len;
+                                                    let next_sp: u64 = match p_start <= parent_pool.length && p_len <= parent_pool.length - p_start {
+                                                        true -> push_parents_rev(parent_pool, p_start, p_start + p_len, stack, sp),
+                                                        false -> sp
+                                                    };
+                                                    let next_u: u64 = unvisited - 1u64;
+                                                    match next_sp <= stack.length && 1000001u64 * next_u + next_sp < 1000001u64 * unvisited + sp {
+                                                        true -> dfs_cycle_loop(services, parent_pool, colors, stack, next_sp, next_u),
+                                                        false -> DAG_ERR_CAPACITY
                                                     }
+                                                }
                                             }
-                                        }
                                     }
                             }
                         }
                     }
-                }
             }
+        }
     }
 }
 
@@ -245,14 +245,18 @@ machine check_dag_roots(
                 true ->
                     match colors[root] != 0u8 {
                         true -> check_dag_roots(services, parent_pool, colors, stack, root + 1u64),
-                        false -> {
-                            stack[0u64] = DfsFrame { pos: root, leaving: false };
-                            let err: u8 = dfs_cycle_loop(services, parent_pool, colors, stack, 1u64, 256u64);
-                            match err != DAG_OK {
-                                true -> err,
-                                false -> check_dag_roots(services, parent_pool, colors, stack, root + 1u64)
+                        false ->
+                            match services.length <= 1000000u64 && stack.length <= 1000000u64 {
+                                false -> DAG_ERR_CAPACITY,
+                                true -> {
+                                    stack[0u64] = DfsFrame { pos: root, leaving: false };
+                                    let err: u8 = dfs_cycle_loop(services, parent_pool, colors, stack, 1u64, services.length);
+                                    match err != DAG_OK {
+                                        true -> err,
+                                        false -> check_dag_roots(services, parent_pool, colors, stack, root + 1u64)
+                                    }
+                                }
                             }
-                        }
                     }
             }
     }
@@ -280,23 +284,31 @@ machine bsearch_u64_loop(
     items: @[u64],
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> bool
     requires lo <= hi && hi <= items.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match lo == hi || fuel == 0u64 {
+    match lo == hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let v: u64 = items[mid];
-            match v == target {
-                true -> true,
-                false ->
-                    match v < target {
-                        true -> bsearch_u64_loop(items, target, mid + 1u64, hi, fuel - 1u64),
-                        false -> bsearch_u64_loop(items, target, lo, mid, fuel - 1u64)
+            match lo <= mid && mid < hi {
+                false -> false,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> false,
+                        true -> {
+                            let v: u64 = items[mid];
+                            match v == target {
+                                true -> true,
+                                false ->
+                                    match v < target {
+                                        true -> bsearch_u64_loop(items, target, mid + 1u64, hi),
+                                        false -> bsearch_u64_loop(items, target, lo, mid)
+                                    }
+                            }
+                        }
                     }
             }
         }
@@ -307,23 +319,31 @@ machine find_service_pos(
     services: @[ServiceNode],
     target_id: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi && hi <= services.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match lo == hi || fuel == 0u64 {
+    match lo == hi {
         true -> services.length,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let v: u64 = services[mid].id;
-            match v == target_id {
-                true -> mid,
-                false ->
-                    match v < target_id {
-                        true -> find_service_pos(services, target_id, mid + 1u64, hi, fuel - 1u64),
-                        false -> find_service_pos(services, target_id, lo, mid, fuel - 1u64)
+            match lo <= mid && mid < hi {
+                false -> services.length,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> services.length,
+                        true -> {
+                            let v: u64 = services[mid].id;
+                            match v == target_id {
+                                true -> mid,
+                                false ->
+                                    match v < target_id {
+                                        true -> find_service_pos(services, target_id, mid + 1u64, hi),
+                                        false -> find_service_pos(services, target_id, lo, mid)
+                                    }
+                            }
+                        }
                     }
             }
         }
@@ -352,7 +372,7 @@ machine check_row_parents_present(
                         false -> false,
                         true -> {
                             let parent_id: u64 = services[parent_pos].id;
-                            match bsearch_u64_loop(row, parent_id, 0u64, row.length, 64u64) {
+                            match bsearch_u64_loop(row, parent_id, 0u64, row.length) {
                                 false -> false,
                                 true -> check_row_parents_present(services, parent_pool, row, start, len, offset + 1u64)
                             }
@@ -383,7 +403,7 @@ machine validate_row_loop(
             match !order_ok {
                 true -> ROW_ERR_NOT_CANONICAL,
                 false -> {
-                    let pos: u64 = find_service_pos(services, cur_id, 0u64, services.length, 64u64);
+                    let pos: u64 = find_service_pos(services, cur_id, 0u64, services.length);
                     match pos < services.length {
                         false -> ROW_ERR_ABSENT_SERVICE,
                         true -> {
@@ -443,24 +463,25 @@ machine expand_closure_loop(
     pending: @mutable [u64],
     sp: u64,
     mask: u64,
-    fuel: u64
+    unvisited: u64
 ) -> u64
-    terminates by fuel
+    requires sp <= pending.length && pending.length <= 1000000u64 && unvisited <= 1000000u64
+    terminates by 1000001u64 * unvisited + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> mask,
         false -> {
             let next_sp: u64 = sp - 1u64;
-            match next_sp < pending.length {
-                false -> mask,
-                true -> {
-                    let pos: u64 = pending[next_sp];
-                    match pos < services.length && pos < marks.length {
-                        false -> expand_closure_loop(services, parent_pool, marks, stamp, pending, next_sp, mask, fuel - 1u64),
-                        true ->
-                            match marks[pos] == stamp {
-                                true -> expand_closure_loop(services, parent_pool, marks, stamp, pending, next_sp, mask, fuel - 1u64),
-                                false -> {
+            let pos: u64 = pending[next_sp];
+            match pos < services.length && pos < marks.length {
+                false -> expand_closure_loop(services, parent_pool, marks, stamp, pending, next_sp, mask, unvisited),
+                true ->
+                    match marks[pos] == stamp {
+                        true -> expand_closure_loop(services, parent_pool, marks, stamp, pending, next_sp, mask, unvisited),
+                        false ->
+                            match unvisited > 0u64 {
+                                false -> mask,
+                                true -> {
                                     marks[pos] = stamp;
                                     let next_mask: u64 = match pos < 64u64 {
                                         true -> mask | (1u64 << pos),
@@ -468,11 +489,14 @@ machine expand_closure_loop(
                                     };
                                     let node: ServiceNode = services[pos];
                                     let pushed_sp: u64 = push_parent_indices(parent_pool, node.parent_start, node.parent_len, 0u64, pending, next_sp);
-                                    expand_closure_loop(services, parent_pool, marks, stamp, pending, pushed_sp, next_mask, fuel - 1u64)
+                                    let next_u: u64 = unvisited - 1u64;
+                                    match pushed_sp <= pending.length && 1000001u64 * next_u + pushed_sp < 1000001u64 * unvisited + sp {
+                                        true -> expand_closure_loop(services, parent_pool, marks, stamp, pending, pushed_sp, next_mask, next_u),
+                                        false -> next_mask
+                                    }
                                 }
                             }
                     }
-                }
             }
         }
     }
@@ -486,11 +510,11 @@ public machine expand_service_closure_mask(
     stamp: u64,
     pending: @mutable [u64]
 ) -> u64 {
-    match start_pos < services.length && pending.length > 0u64 {
+    match start_pos < services.length && pending.length > 0u64 && services.length <= 1000000u64 && pending.length <= 1000000u64 {
         false -> 0u64,
         true -> {
             pending[0u64] = start_pos;
-            expand_closure_loop(services, parent_pool, marks, stamp, pending, 1u64, 0u64, 128u64)
+            expand_closure_loop(services, parent_pool, marks, stamp, pending, 1u64, 0u64, services.length)
         }
     }
 }
@@ -582,41 +606,26 @@ machine propagate_loop(
     queue: @mutable [u64],
     q_head: u64,
     q_tail: u64,
-    queued: @mutable [bool],
-    fuel: u64
+    queued: @mutable [bool]
 ) -> u64
-    terminates by fuel
+    requires q_head <= queue.length
+    terminates by queue.length - q_head
 {
-    match q_head >= q_tail || fuel == 0u64 {
-        true -> 0u64,
-        false ->
-            match q_head < queue.length {
-                false -> 0u64,
+    match q_head < q_tail && q_head < queue.length {
+        false -> 0u64,
+        true -> {
+            let callee: u64 = queue[q_head];
+            match callee < preds.length && callee < rows.length && callee < queued.length {
+                false -> propagate_loop(preds, pred_pool, rows, queue, q_head + 1u64, q_tail, queued),
                 true -> {
-                    let callee: u64 = queue[q_head];
-                    match callee < preds.length && callee < rows.length && callee < queued.length {
-                        false -> propagate_loop(preds, pred_pool, rows, queue, q_head + 1u64, q_tail, queued, fuel - 1u64),
-                        true -> {
-                            queued[callee] = false;
-                            let callee_mask: u64 = rows[callee];
-                            let pnode: PredNode = preds[callee];
-                            let next_tail: u64 = relax_callers(
-                                pred_pool,
-                                pnode.pred_start,
-                                pnode.pred_len,
-                                0u64,
-                                callee,
-                                callee_mask,
-                                rows,
-                                queue,
-                                q_tail,
-                                queued
-                            );
-                            propagate_loop(preds, pred_pool, rows, queue, q_head + 1u64, next_tail, queued, fuel - 1u64)
-                        }
-                    }
+                    queued[callee] = false;
+                    let callee_mask: u64 = rows[callee];
+                    let pnode: PredNode = preds[callee];
+                    let next_tail: u64 = relax_callers(pred_pool, pnode.pred_start, pnode.pred_len, 0u64, callee, callee_mask, rows, queue, q_tail, queued);
+                    propagate_loop(preds, pred_pool, rows, queue, q_head + 1u64, next_tail, queued)
                 }
             }
+        }
     }
 }
 
@@ -628,7 +637,7 @@ public machine propagate_body_service_reaches(
     queued: @mutable [bool]
 ) -> u64 {
     let q_tail: u64 = seed_worklist(@rows[..], 0u64, queue, 0u64, queued);
-    propagate_loop(preds, pred_pool, rows, queue, 0u64, q_tail, queued, 256u64)
+    propagate_loop(preds, pred_pool, rows, queue, 0u64, q_tail, queued)
 }
 
 // Mirrors domain_issuance.rs: closed_conformance_authorizes, issuer_route_authorizes, excludes_machine.
