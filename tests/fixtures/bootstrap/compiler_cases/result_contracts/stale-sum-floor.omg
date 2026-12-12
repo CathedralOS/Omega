@@ -4,9 +4,9 @@ machine run(base: u64) -> u64 requires base < 4 ensures result > base {
         true -> {
             let sum: u64 = base + step;
             step = 1;
-            match step == 1 { true -> sum, _ -> base + 1 }
+            match step == 1 { true -> sum, _ -> { base + 1 } }
         },
-        _ -> base + 1
+        _ -> { base + 1 }
     }
 }
 
