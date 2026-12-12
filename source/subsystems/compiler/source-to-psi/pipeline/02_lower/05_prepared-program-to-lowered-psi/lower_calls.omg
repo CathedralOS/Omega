@@ -1017,7 +1017,7 @@ public machine lower_inline_record_lit_by_did(
             true -> |ro|::emit_record_zero_init(ty, pid, pos, ir),
             _ -> o_scan.ok
         };
-        transition pid > 0 && zii_ok && (expected_ty == |psi|::TY_NONE || exp_base == ty || exp_base == |psi|::TY_DATA_BASE || exp_ls_match) {
+        transition pid > 0 && zii_ok && (expected_ty == |psi|::TY_NONE || exp_base == ty || exp_base == |psi|::TY_DATA_BASE) {
             true -> walk_f(src, prog, mono, prov, ts, f_i, pid, did, ty, d.copy_kind, |psi|::TY_NONE, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         }

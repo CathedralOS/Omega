@@ -2610,13 +2610,110 @@ machine trait_matches_or_inherits(
         requires head < 8
         terminates?
     {
-        let empty_s: |mcor|::TypeSubst = |mcor|::empty_subst();
+        let owner: u64 = anc.argument_owner[head];
+        mutable applied: |mcor|::TypeSubst = |mcor|::empty_subst();
+        let bound: bool = anc.did[head] == want_trait && owner < head && bind_trait_path(src, prog, mono, anc, owner, act_subst, depth, @mutable applied);
         transition {
-            anc.did[head] == want_trait && head == 0 && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst, depth) ->
+            anc.did[head] == want_trait && owner == 8 && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst, depth) ->
                 true,
-            anc.did[head] == want_trait && head != 0 && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @empty_s, depth) ->
-                true,
+            bound && compare_trait_arg_lists(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], @applied, depth) -> true,
             _ -> walk(src, prog, mono, act_subst, want_trait, exp_s, exp_l, exp_subst, depth, anc, head + 1)
+        }
+    }
+}
+
+// Parent arguments are expressions in the child's scope. Follow the selected
+// path back to the implementation, then instantiate each owner in order.
+machine bind_trait_path(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ancestors: @|ptab|::TraitAncestorList,
+    owner: u64,
+    enclosing: @|mcor|::TypeSubst,
+    depth: u64,
+    result_substitution: @mutable |mcor|::TypeSubst
+) -> bool
+    terminates?
+{
+    mutable path: [u64; 8];
+    let length: u64 = collect(ancestors, owner, @mutable path, 0);
+    transition length > 0 && length <= 8 {
+        true -> apply(src, prog, mono, ancestors, @path, length, $enclosing, depth, result_substitution),
+        _ -> false
+    }
+    machine collect(
+        ancestors: @|ptab|::TraitAncestorList,
+        slot: u64,
+        path: @mutable [u64; 8],
+        count: u64
+    ) -> u64
+        terminates?
+    {
+        transition slot < 8 && count < 8 {
+            true -> {
+                path[count] = slot;
+                let owner: u64 = ancestors.argument_owner[slot];
+                transition {
+                    owner == 8 -> (count + 1),
+                    owner < slot -> collect(ancestors, owner, path, count + 1),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+    machine apply(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        ancestors: @|ptab|::TraitAncestorList,
+        path: @[u64; 8],
+        remaining: u64,
+        enclosing: |mcor|::TypeSubst,
+        depth: u64,
+        result_substitution: @mutable |mcor|::TypeSubst
+    ) -> bool
+        requires remaining > 0, remaining <= 8
+        terminates?
+    {
+        let slot: u64 = path[remaining - 1];
+        transition slot < 8 {
+            true -> {
+                let template: u64 = ancestors.did[slot];
+                let start: u64 = ancestors.a_s[slot];
+                let length: u64 = ancestors.a_l[slot];
+                let count: u64 = |mcor|::count_non_lt_gparams(prog, template);
+                transition template > 0 && template < |arena|::MAX_DECLS && count <= 16 && start <= src.length && length <= src.length - start {
+                    true -> {
+                        mutable arguments: |mcor|::TypeSubst = |mcor|::empty_subst();
+                        arguments.template_decl = template;
+                        arguments.arg_count = count as u8;
+                        let ok: bool = count == 0 || bind_closed_arguments(
+                            src,
+                            prog,
+                            mono,
+                            template,
+                            start,
+                            start + length,
+                            @enclosing,
+                            depth,
+                            count,
+                            @mutable arguments
+                        );
+                        transition {
+                            !ok -> false,
+                            remaining > 1 -> apply(src, prog, mono, ancestors, path, remaining - 1, arguments, depth, result_substitution),
+                            _ -> {
+                                $result_substitution = arguments;
+                                true
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
 }
@@ -2713,20 +2810,14 @@ machine trait_matches_or_inherits_tws(
 {
     mutable anc: |ptab|::TraitAncestorList;
     |arena|::collect_trait_ancestors(prog, start_trait, start_as, start_al, @mutable anc);
-    mutable super_sub: |mcor|::TypeSubst = |mcor|::empty_subst();
-    let has_start_args: bool = start_al > 0 && start_as <= src.length && start_al <= src.length - start_as;
-    match has_start_args {
-        true -> |mcor|::fill_sat_impl_subst(src, prog, start_trait, true, start_as, start_as + start_al, act_subst, @mutable super_sub),
-        _ -> {
-        }
-    };
-    walk(src, prog, mono, act_subst, @super_sub, want_trait, exp_s, exp_l, exp_subst, @anc, 0)
+    mutable environments: [|mcor|::TypeSubst; 8];
+    walk(src, prog, mono, act_subst, @mutable environments, want_trait, exp_s, exp_l, exp_subst, @anc, 0)
     machine walk(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @|mcor|::MonoTable,
         act_subst: @|mcor|::TypeSubst,
-        super_subst: @|mcor|::TypeSubst,
+        environments: @mutable [|mcor|::TypeSubst; 8],
         want_trait: u64,
         exp_s: u64,
         exp_l: u64,
@@ -2737,7 +2828,7 @@ machine trait_matches_or_inherits_tws(
         terminates?
     {
         transition head < anc.count && head < 8 {
-            true -> step(src, prog, mono, act_subst, super_subst, want_trait, exp_s, exp_l, exp_subst, anc, head),
+            true -> step(src, prog, mono, act_subst, environments, want_trait, exp_s, exp_l, exp_subst, anc, head),
             _ -> false
         }
     }
@@ -2746,7 +2837,7 @@ machine trait_matches_or_inherits_tws(
         prog: @mutable |pops|::ProgramArena,
         mono: @|mcor|::MonoTable,
         act_subst: @|mcor|::TypeSubst,
-        super_subst: @|mcor|::TypeSubst,
+        environments: @mutable [|mcor|::TypeSubst; 8],
         want_trait: u64,
         exp_s: u64,
         exp_l: u64,
@@ -2757,12 +2848,22 @@ machine trait_matches_or_inherits_tws(
         requires head < 8
         terminates?
     {
+        let owner: u64 = anc.argument_owner[head];
+        let enclosing: |mcor|::TypeSubst = match owner < head && owner < 8 {
+            true -> environments[owner],
+            _ -> $act_subst
+        };
+        let start: u64 = anc.a_s[head];
+        let length: u64 = anc.a_l[head];
         transition {
-            anc.did[head] == want_trait && head == 0 && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], act_subst) ->
-                true,
-            anc.did[head] == want_trait && head != 0 && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, anc.a_s[head], anc.a_l[head], super_subst) ->
-                true,
-            _ -> walk(src, prog, mono, act_subst, super_subst, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
+            anc.did[head] == want_trait && compare_trait_arg_lists_tws(src, prog, mono, exp_s, exp_l, exp_subst, start, length, @enclosing) -> true,
+            head + 1 < anc.count && start <= src.length && length <= src.length - start -> {
+                mutable arguments: |mcor|::TypeSubst = |mcor|::empty_subst();
+                |mcor|::fill_sat_impl_subst(src, prog, anc.did[head], length > 0, start, start + length, @enclosing, @mutable arguments);
+                environments[head] = arguments;
+                walk(src, prog, mono, act_subst, environments, want_trait, exp_s, exp_l, exp_subst, anc, head + 1)
+            },
+            _ -> false
         }
     }
 }
@@ -3892,7 +3993,7 @@ machine instantiate_callable_application(
         mutable sub: |mcor|::TypeSubst = |mcor|::empty_subst();
         sub.template_decl = template;
         sub.arg_count = count as u8;
-        let ok: bool = walk(src, prog, mono, template, args_s, args_e, enclosing, depth, 0, count, @mutable sub);
+        let ok: bool = bind_closed_arguments(src, prog, mono, template, args_s, args_e, enclosing, depth, count, @mutable sub);
         let did: u64 = match ok {
             true -> instantiate_decl(src, prog, mono, template, @sub, depth + 1),
             _ -> 0
@@ -3963,7 +4064,7 @@ machine instantiate_callable_application(
         expected_substitution.arg_count = argument_count as u8;
         let saved_file: u64 = prog.mods.active_fid;
         prog.mods.active_fid = prog.decls[expected_arguments.template_decl].file_id;
-        let bound: bool = walk(
+        let bound: bool = bind_closed_arguments(
             src,
             prog,
             mono,
@@ -3972,7 +4073,6 @@ machine instantiate_callable_application(
             argument_end,
             expected_arguments,
             depth,
-            0,
             argument_count,
             @mutable expected_substitution
         );
@@ -3991,6 +4091,27 @@ machine instantiate_callable_application(
             _ -> 0
         }
     }
+}
+
+// Bind a closed type or scalar argument list in the enclosing application's
+// scope. A callable alias and a trait parent use the same substitution rules.
+machine bind_closed_arguments(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    template: u64,
+    start: u64,
+    end: u64,
+    enclosing: @|mcor|::TypeSubst,
+    depth: u64,
+    count: u64,
+    sub: @mutable |mcor|::TypeSubst
+) -> bool
+    requires template < |arena|::MAX_DECLS, end <= src.length, count <= 16
+    terminates?
+{
+    walk(src, prog, mono, template, start, end, enclosing, depth, 0, count, sub)
+
     machine walk(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,

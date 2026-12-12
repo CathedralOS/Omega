@@ -1007,6 +1007,7 @@ public machine collect_trait_ancestors(
     out.a_s = [0, 0, 0, 0, 0, 0, 0, 0];
     out.a_l = [0, 0, 0, 0, 0, 0, 0, 0];
     out.did[0] = start_trait;
+    out.argument_owner[0] = 8;
     out.a_s[0] = start_as;
     out.a_l[0] = start_al;
     out.count = match start_trait > 0 {
@@ -1038,10 +1039,7 @@ public machine collect_trait_ancestors(
         requires head < 8
         terminates by 2 * (8 - head)
     {
-        let tdid: u64 = out.did[head];
-        let tas: u64 = out.a_s[head];
-        let tal: u64 = out.a_l[head];
-        |pops|::append_direct_parents(prog, tdid, tas, tal, out);
+        |pops|::append_direct_parents(prog, head, out);
         transition {
             _ -> walk(prog, out, head + 1)
         }
