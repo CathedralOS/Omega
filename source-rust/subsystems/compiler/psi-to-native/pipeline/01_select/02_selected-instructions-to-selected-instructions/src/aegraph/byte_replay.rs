@@ -1,6 +1,7 @@
 //! Replay only checked-in test logic. The ordinary compiler never searches
 //! or aggregates these graphs. The raw records are also standalone witnesses.
 use super::byte_oracle::{Choice, Graph, solve, verify};
+use super::byte_placement::{CopyBytes, vector_result};
 use super::byte_report::Report;
 use std::io::{BufRead, BufReader};
 
@@ -64,10 +65,10 @@ fn lexer_placements_need_live_copies_and_one_unavoidable_save() {
         ),
     ] {
         let mut region = graph(key);
-        charge_outputs(&mut region, 3, "x86_64");
+        let prices = charge_outputs(&mut region, 3, "x86_64");
         let answer = solve(&region, 100).unwrap();
         let (placed, placement) =
-            super::byte_placement::minimum(&region, &answer, cutoffs, 3, 100, 100_000)
+            super::byte_placement::minimum(&region, &answer, cutoffs, prices, 100, 100_000)
                 .unwrap()
                 .unwrap();
         assert_eq!(placed.bytes, minimum);
@@ -76,7 +77,7 @@ fn lexer_placements_need_live_copies_and_one_unavoidable_save() {
         // The original fallback is an exclusive ceiling, even when it
         // costs exactly as much as the best legal graph placement.
         assert!(
-            super::byte_placement::minimum(&region, &answer, cutoffs, 3, minimum, 100_000,)
+            super::byte_placement::minimum(&region, &answer, cutoffs, prices, minimum, 100_000,)
                 .unwrap()
                 .is_none()
         );
@@ -117,17 +118,95 @@ fn overlapping_destinations_price_the_complete_plan() {
         ),
     ] {
         let mut region = graph(key);
-        charge_outputs(&mut region, 3, "x86_64");
+        let prices = charge_outputs(&mut region, 3, "x86_64");
         let relaxed = solve(&region, 100).unwrap();
-        let (solution, proof) = minimum(&region, &relaxed, cutoffs, 3, 100, 1_000)
+        let (solution, proof) = minimum(&region, &relaxed, cutoffs, prices, 100, 1_000)
             .unwrap()
             .unwrap();
         assert_eq!((solution.bytes, proof.saved.len()), (bytes, saves), "{key}");
         assert!(
-            minimum(&region, &relaxed, cutoffs, 3, bytes, 1_000)
+            minimum(&region, &relaxed, cutoffs, prices, bytes, 1_000)
                 .unwrap()
                 .is_none(),
             "{key}"
+        );
+    }
+}
+
+#[cfg(feature = "dag-bytes")]
+#[test]
+fn scalar_and_vector_homes_only_interfere_with_their_own_bank() {
+    use super::byte_placement::minimum;
+    for (arch, scalar) in [("x86_64", 3u32), ("arm64", 4)] {
+        let vector = vector_copy_bytes(arch).unwrap();
+        assert_eq!(vector, 4);
+        for (key, cutoffs, scalar_copies, vector_copies, saves) in [
+            ("0,1 input~0@0|vector~0@0", ",0,0", 1, 1, 0),
+            ("0,1 vector~0@0|vector~0@0", ",0,0", 0, 3, 1),
+            (
+                "0,1,2,3 vector~0@0|input~0@0|vector~0@0|input~0@0",
+                ",0,0,0,0",
+                3,
+                3,
+                2,
+            ),
+        ] {
+            let mut region = graph(key);
+            let prices = charge_outputs(&mut region, scalar, arch);
+            let relaxed = solve(&region, 100).unwrap();
+            let expected = u64::from(scalar * scalar_copies + vector * vector_copies);
+            let (answer, placement) = minimum(&region, &relaxed, cutoffs, prices, 100, 1000)
+                .unwrap()
+                .unwrap();
+            assert_eq!(answer.bytes, expected, "{arch} {key}");
+            assert_eq!(placement.saved.len(), saves, "{arch} {key}");
+            assert_eq!(
+                minimum(&region, &relaxed, cutoffs, prices, expected, 1000),
+                Ok(None)
+            );
+        }
+    }
+}
+
+#[cfg(feature = "dag-bytes")]
+#[test]
+fn windows_compiler_scalar_cycle_with_an_independent_zero_vector() {
+    use super::byte_placement::minimum;
+    // Two visits in the compiler. The first and eighth inputs both expire
+    // at the first output. One save is unavoidable, and one suffices.
+    let mut region = graph(concat!(
+        "0,1,2,3,4,5,6,7,8,9,10,11 ",
+        "input~0@0|input~0@0|input~0@0|input~0@0|input~0@0|input~0@0|",
+        "input~0@0|input~0@0|input~0@0|input~0@0|input~0@0|VecZero~1@4"
+    ));
+    let prices = charge_outputs(&mut region, 3, "x86_64");
+    let relaxed = solve(&region, 1000).unwrap();
+    assert_eq!(relaxed.bytes, 37);
+    let cutoffs = ",0,1,2,3,4,5,6,0,8,9,10";
+    let (answer, proof) = minimum(&region, &relaxed, cutoffs, prices, 41, 1000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(proof.saved.len(), 1);
+    assert_eq!(answer.bytes, 40);
+    assert_eq!(
+        minimum(&region, &relaxed, cutoffs, prices, 40, 1000),
+        Ok(None)
+    );
+}
+
+#[test]
+fn inconsistent_bank_or_missing_scratch_price_cannot_certify_a_placement() {
+    use super::byte_placement::minimum;
+    let prices = CopyBytes {
+        scalar: 3,
+        vector: None,
+    };
+    for key in ["0,1 vector~0@0|vector~0@0", "0 input~0@0;vector~0@0"] {
+        let region = graph(key);
+        let relaxed = solve(&region, 100).unwrap();
+        assert_eq!(
+            minimum(&region, &relaxed, ",0,0", prices, 100, 1000),
+            Err("placement_unproved")
         );
     }
 }
@@ -136,27 +215,24 @@ fn overlapping_destinations_price_the_complete_plan() {
 fn missing_lifetimes_and_exhausted_search_do_not_certify_the_original() {
     use super::byte_placement::minimum;
     let mut region = graph("0,1 input~0@0|input~0@0;Const(7)~1@5");
-    charge_outputs(&mut region, 3, "x86_64");
+    let prices = charge_outputs(&mut region, 3, "x86_64");
     let relaxed = solve(&region, 100).unwrap();
     for cutoffs in ["", ",0", ",0,3", ",0,0,0"] {
         assert_eq!(
-            minimum(&region, &relaxed, cutoffs, 3, 10, 100),
+            minimum(&region, &relaxed, cutoffs, prices, 10, 100),
             Err("placement_unproved")
         );
     }
     // Two trials suffice for an incumbent costing nine. A cheaper
     // alternative is still pending, so exhaustion must discard that answer.
     assert_eq!(
-        minimum(&region, &relaxed, ",0,0", 3, 10, 2),
+        minimum(&region, &relaxed, ",0,0", prices, 10, 2),
         Err("placement_unproved")
     );
 }
 
 #[test]
 fn every_three_input_assignment_matches_explicit_write_permutations() {
-    let mut region = graph("0,1,2 input~0@0|input~0@0|input~0@0");
-    charge_outputs(&mut region, 4, "arm64");
-    let relaxed = solve(&region, 100).unwrap();
     let permutations = [
         [0, 1, 2],
         [0, 2, 1],
@@ -165,31 +241,51 @@ fn every_three_input_assignment_matches_explicit_write_permutations() {
         [2, 0, 1],
         [2, 1, 0],
     ];
-    for code in 0..64usize {
-        let limits = [code % 4, code / 4 % 4, code / 16];
-        let cutoffs = format!(",{},{},{}", limits[0], limits[1], limits[2]);
-        // In any given order an input needs a save precisely when a
-        // preceding write could have overwritten it.
-        let saves = permutations
-            .iter()
-            .map(|order| {
-                order
+    // All bank assignments, including the original all-scalar Arm case.
+    for banks in 0..8u8 {
+        let vector = [1, 2, 4].map(|bit| banks & bit != 0);
+        let sources = vector.map(|packed| if packed { "vector~0@0" } else { "input~0@0" });
+        for scalar in [3u32, 4] {
+            let mut region = graph(&format!("0,1,2 {}", sources.join("|")));
+            let prices = CopyBytes {
+                scalar,
+                vector: Some(4),
+            };
+            let costs = vector.map(|packed| if packed { 4 } else { scalar });
+            price_destinations(&mut region, prices);
+            let relaxed = solve(&region, 100).unwrap();
+            for code in 0..64usize {
+                let limits = [code % 4, code / 4 % 4, code / 16];
+                let cutoffs = format!(",{},{},{}", limits[0], limits[1], limits[2]);
+                // In any given order an input needs a save precisely when a
+                // preceding write could have overwritten it.
+                let extra = permutations
                     .iter()
-                    .enumerate()
-                    .filter(|&(position, &reader)| {
-                        order[..position]
+                    .map(|order| {
+                        order
                             .iter()
-                            .any(|&writer| writer >= limits[reader])
+                            .enumerate()
+                            .filter(|&(position, &reader)| {
+                                order[..position].iter().any(|&writer| {
+                                    vector[writer] == vector[reader] && writer >= limits[reader]
+                                })
+                            })
+                            .map(|(_, &reader)| costs[reader])
+                            .sum::<u32>()
                     })
-                    .count()
-            })
-            .min()
-            .unwrap();
-        let (solution, _) =
-            super::byte_placement::minimum(&region, &relaxed, &cutoffs, 4, 100, 100)
-                .unwrap()
-                .unwrap();
-        assert_eq!(solution.bytes, 12 + 4 * saves as u64, "{cutoffs}");
+                    .min()
+                    .unwrap();
+                let (solution, _) =
+                    super::byte_placement::minimum(&region, &relaxed, &cutoffs, prices, 100, 100)
+                        .unwrap()
+                        .unwrap();
+                assert_eq!(
+                    solution.bytes,
+                    u64::from(costs.iter().sum::<u32>() + extra),
+                    "{banks} {scalar} {cutoffs}"
+                );
+            }
+        }
     }
 }
 
@@ -198,10 +294,10 @@ fn a_consumer_can_read_an_input_before_the_equivalent_literal_output() {
     for (arch, copy, literal, select) in [("x86_64", 3, 5, 7), ("arm64", 4, 4, 4)] {
         let key = format!("0,1 Const(1)~1@{literal};input~0@0|Select~2@{select},0,2|input~0@0");
         let mut region = graph(&key);
-        charge_outputs(&mut region, copy, arch);
+        let prices = charge_outputs(&mut region, copy, arch);
         let relaxed = solve(&region, 100).unwrap();
         let (solution, placement) =
-            super::byte_placement::minimum(&region, &relaxed, ",0,0", copy, 100, 100)
+            super::byte_placement::minimum(&region, &relaxed, ",0,0", prices, 100, 100)
                 .unwrap()
                 .unwrap();
         assert_eq!(solution.bytes, literal + select);
@@ -218,10 +314,10 @@ fn consumers_on_opposite_sides_of_a_write_can_use_different_homes() {
     // Materializing the literal afterwards supplies the second add.
     let mut region =
         graph("0,1,2 Const(7)~1@5;input~0@0|Add(_,_)~1@4,0,3|Add(_,_)~1@4,1,0|input~0@0");
-    charge_outputs(&mut region, 3, "x86_64");
+    let prices = charge_outputs(&mut region, 3, "x86_64");
     let relaxed = solve(&region, 100).unwrap();
     let (solution, placement) =
-        super::byte_placement::minimum(&region, &relaxed, ",0,0", 3, 14, 100)
+        super::byte_placement::minimum(&region, &relaxed, ",0,0", prices, 14, 100)
             .unwrap()
             .unwrap();
     assert_eq!(solution.bytes, 13);
@@ -252,7 +348,22 @@ fn latency(graph: &Graph, choices: &[Option<usize>]) -> u64 {
 // Prices pinned by the target encoder tests. A distinct virtual output
 // needs one copy when it names an external input or repeats a previous
 // output. This is a cost model with freely placeable virtual destinations.
-fn charge_outputs(graph: &mut Graph, copy: u32, arch: &str) {
+fn charge_outputs(graph: &mut Graph, copy: u32, arch: &str) -> CopyBytes {
+    let prices = CopyBytes {
+        scalar: copy,
+        vector: graph
+            .classes
+            .iter()
+            .flatten()
+            .any(vector_result)
+            .then(|| vector_copy_bytes(arch))
+            .flatten(),
+    };
+    price_destinations(graph, prices);
+    prices
+}
+
+fn price_destinations(graph: &mut Graph, prices: CopyBytes) {
     let mut multiplicities = vec![0u32; graph.classes.len()];
     for &root in &graph.roots {
         multiplicities[root] += 1;
@@ -267,11 +378,7 @@ fn charge_outputs(graph: &mut Graph, copy: u32, arch: &str) {
                 if copies == 0 {
                     return Some(bytes);
                 }
-                let copy = if choice.name.starts_with("vector~") || choice.name.starts_with("Vec") {
-                    vector_copy_bytes(arch)?
-                } else {
-                    copy
-                };
+                let copy = prices.for_class(vector_result(choice))?;
                 bytes.checked_add(copies.checked_mul(copy)?)
             });
         }
@@ -328,7 +435,7 @@ fn compare_retained(
     visits: &[Visit],
     copy: u32,
 ) {
-    charge_outputs(graph, copy, arch);
+    let prices = charge_outputs(graph, copy, arch);
     let best = solve(graph, 100_000);
     if let Ok(answer) = &best {
         assert_eq!(verify(graph, &answer.plan), Ok(answer.bytes));
@@ -359,7 +466,7 @@ fn compare_retained(
                     graph,
                     answer,
                     &visit.cutoffs,
-                    copy,
+                    prices,
                     before,
                     1_000_000,
                 ) {

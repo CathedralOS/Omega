@@ -1,8 +1,30 @@
-//! Independent proof over recorded scalar alternatives. The oracle chooses
+//! Independent proof over recorded scalar and SIMD alternatives. The oracle chooses
 //! one definition for each demanded class. It pays for each extra destination
 //! in advance. Placement can also save an input or defer a result for one copy.
 
-use super::byte_oracle::{Graph, Solution, search, verify};
+use super::byte_oracle::{Choice, Graph, Solution, search, verify};
+
+/// Trace names distinguish raw vector inputs and vector-producing operations.
+pub(super) fn vector_result(choice: &Choice) -> bool {
+    choice.name.starts_with("vector~") || choice.name.starts_with("Vec")
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CopyBytes {
+    pub scalar: u32,
+    pub vector: Option<u32>,
+}
+
+impl CopyBytes {
+    pub(super) fn for_class(self, vector: bool) -> Option<u32> {
+        if vector {
+            self.vector
+        } else {
+            Some(self.scalar)
+        }
+        .filter(|&price| price != 0)
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Placement {
@@ -15,6 +37,7 @@ pub(super) struct Placement {
 }
 
 struct Lifetimes {
+    vectors: u64,
     first: Vec<Option<usize>>,
     limits: Vec<Vec<Option<usize>>>,
 }
@@ -35,7 +58,15 @@ impl Lifetimes {
         // The trace carries a cutoff for each alternative, including
         // different external homes for the same proven value.
         let mut limits = Vec::new();
-        for choices in &graph.classes {
+        let mut vectors = 0u64;
+        for (class, choices) in graph.classes.iter().enumerate() {
+            let vector = choices.first().is_some_and(vector_result);
+            if choices.iter().any(|choice| vector_result(choice) != vector) {
+                return None;
+            }
+            if vector {
+                vectors |= 1 << class;
+            }
             let mut row = Vec::new();
             for choice in choices {
                 if choice.name.starts_with("input~") || choice.name.starts_with("vector~") {
@@ -50,7 +81,15 @@ impl Lifetimes {
             }
             limits.push(row);
         }
-        fields.next().is_none().then_some(Self { first, limits })
+        fields.next().is_none().then_some(Self {
+            vectors,
+            first,
+            limits,
+        })
+    }
+
+    fn vector(&self, class: usize) -> bool {
+        self.vectors & (1 << class) != 0
     }
 
     fn input(&self, plan: &[Option<usize>], class: usize) -> Option<usize> {
@@ -141,10 +180,11 @@ impl Actions {
             if let Some(position) = times.first[class] {
                 actions.candidates |= bit;
                 for source in 0..plan.len() {
-                    if times
-                        .input(plan, source)
-                        .or_else(|| actions.literals[source].map(|(_, cutoff)| cutoff))
-                        .is_some_and(|limit| limit <= position)
+                    if times.vector(source) == times.vector(class)
+                        && times
+                            .input(plan, source)
+                            .or_else(|| actions.literals[source].map(|(_, cutoff)| cutoff))
+                            .is_some_and(|limit| limit <= position)
                     {
                         actions.threatened[class] |= 1 << source;
                         actions.candidates |= 1 << source;
@@ -192,20 +232,28 @@ impl Actions {
     }
 }
 
-// Consider every subset in increasing cost. A preserved input can always be
+// Consider every subset by cardinality. A preserved input can always be
 // saved at entry, and all scratch-to-output copies can wait until the end.
 // These transformations do not increase cost or extend any raw input read.
 fn cheapest(
     mut actions: Actions,
-    copy: u32,
-    ceiling: u64,
+    vectors: u64,
+    copy: CopyBytes,
+    mut ceiling: u64,
     remaining: &mut usize,
 ) -> Result<Option<(u64, Placement)>, &'static str> {
     let candidates = members(actions.candidates).collect::<Vec<_>>();
     let mut order = Vec::with_capacity(actions.dependencies.len());
+    // Equal numbers of saves can have different prices across banks.
+    // Only stop when no unseen subset can beat the best legal order.
+    let mut best = None;
+    let cheapest_copy = members(actions.candidates)
+        .map(|class| copy.for_class(vectors & (1 << class) != 0).unwrap_or(1))
+        .min()
+        .unwrap_or(1);
     for count in 0..=candidates.len() {
-        let premium = count as u64 * u64::from(copy);
-        if premium >= ceiling {
+        let floor = count as u64 * u64::from(cheapest_copy);
+        if floor >= ceiling {
             break;
         }
         let mut positions = (0..count).collect::<Vec<_>>();
@@ -213,8 +261,17 @@ fn cheapest(
             let saved = positions
                 .iter()
                 .fold(0u64, |mask, &index| mask | (1 << candidates[index]));
+            let premium = members(saved)
+                .try_fold(0u64, |total, class| {
+                    let price = copy.for_class(vectors & (1 << class) != 0)?;
+                    Some(total + u64::from(price))
+                })
+                .ok_or("placement_unproved")?;
             loop {
                 *remaining = remaining.checked_sub(1).ok_or("placement_unproved")?;
+                if premium >= ceiling {
+                    break;
+                }
                 if actions.order(saved, &mut order) {
                     let raw = actions
                         .literals
@@ -224,14 +281,25 @@ fn cheapest(
                             (actions.readers[class] != 0).then_some((class, source?.0))
                         })
                         .collect();
-                    return Ok(Some((
+                    best = Some((
                         premium,
                         Placement {
                             saved: members(saved).collect(),
                             raw,
-                            order,
+                            order: std::mem::take(&mut order),
                         },
-                    )));
+                    ));
+                    if premium == floor {
+                        return Ok(best);
+                    }
+                    ceiling = premium;
+                    // A witness can end the binary counter partway through.
+                    // Restore literal dependencies for the next subset.
+                    for &(consumer, source) in &actions.optional_reads {
+                        actions.dependencies[consumer] |= 1 << source;
+                        actions.readers[source] &= !(1 << consumer);
+                    }
+                    break;
                 }
                 if !actions.next_reads() {
                     break;
@@ -249,7 +317,7 @@ fn cheapest(
             }
         }
     }
-    Ok(None)
+    Ok(best)
 }
 
 /// Replay a proposed order as a stream of actual reads and writes. This
@@ -258,7 +326,7 @@ fn cheapest(
 fn check(
     graph: &Graph,
     times: &Lifetimes,
-    copy: u32,
+    copy: CopyBytes,
     answer: &Solution,
     placement: &Placement,
 ) -> bool {
@@ -266,9 +334,7 @@ fn check(
     let Ok(bytes) = verify(graph, plan) else {
         return false;
     };
-    if bytes + placement.saved.len() as u64 * u64::from(copy) != answer.bytes {
-        return false;
-    }
+    let mut actual = bytes;
     let mut written = vec![false; plan.len()];
     let mut saved = vec![false; plan.len()];
     let mut raw = (0..plan.len())
@@ -298,11 +364,18 @@ fn check(
         {
             return false;
         }
+        let Some(price) = copy.for_class(times.vector(class)) else {
+            return false;
+        };
+        actual += u64::from(price);
         if times.input(plan, class).is_some() {
             written[class] = true;
         } else if times.first[class].is_none() {
             return false;
         }
+    }
+    if actual != answer.bytes {
+        return false;
     }
     for &class in &placement.order {
         let Some(&Some(index)) = plan.get(class) else {
@@ -326,9 +399,11 @@ fn check(
         if !saved[class]
             && let Some(position) = times.first[class]
         {
-            for source in &mut raw {
-                if source.is_some_and(|cutoff| cutoff <= position) {
-                    *source = None;
+            for (source, cutoff) in raw.iter_mut().enumerate() {
+                if times.vector(source) == times.vector(class)
+                    && cutoff.is_some_and(|limit| limit <= position)
+                {
+                    *cutoff = None;
                 }
             }
         }
@@ -347,19 +422,18 @@ pub(super) fn minimum(
     graph: &Graph,
     relaxed: &Solution,
     cutoffs: &str,
-    copy: u32,
+    copy: CopyBytes,
     original: u64,
     mut remaining: usize,
 ) -> Result<Option<(Solution, Placement)>, &'static str> {
     let times = Lifetimes::read(graph, cutoffs).ok_or("placement_unproved")?;
-    if copy == 0 || verify(graph, &relaxed.plan)? != relaxed.bytes {
+    if copy.scalar == 0 || verify(graph, &relaxed.plan)? != relaxed.bytes {
         return Err("invalid_plan");
     }
     if relaxed.bytes >= original {
         return Ok(None);
     }
-    // If no saves are required even treating all register banks as one,
-    // the relaxed lower bound is attained. Extra saves need known bank costs.
+    // A legal order without saves attains the relaxed lower bound.
     let mut order = Vec::new();
     if Actions::new(graph, &relaxed.plan, &times).order(0, &mut order) {
         let placement = Placement {
@@ -370,17 +444,10 @@ pub(super) fn minimum(
         assert!(check(graph, &times, copy, relaxed, &placement));
         return Ok(Some((relaxed.clone(), placement)));
     }
-    if graph
-        .classes
-        .iter()
-        .flatten()
-        .any(|choice| choice.name.starts_with("vector~") || choice.name.starts_with("Vec"))
-    {
-        return Err("placement_unproved");
-    }
     let answer = search(graph, 100_000, original, |plan, ceiling| {
         cheapest(
             Actions::new(graph, plan, &times),
+            times.vectors,
             copy,
             ceiling,
             &mut remaining,
@@ -413,18 +480,22 @@ fn computed_outputs_still_need_their_producers_when_deferred() {
         .collect(),
     };
     let relaxed = solve(&graph, 10).unwrap();
-    let (answer, mut placement) = minimum(&graph, &relaxed, ",0", 3, 20, 100)
+    let copy = CopyBytes {
+        scalar: 3,
+        vector: None,
+    };
+    let (answer, mut placement) = minimum(&graph, &relaxed, ",0", copy, 20, 100)
         .unwrap()
         .unwrap();
     assert_eq!(answer.bytes, 12);
     let times = Lifetimes::read(&graph, ",0").unwrap();
     // Defer the producer until after its consumer reads the raw input.
     placement.saved = vec![0];
-    assert!(check(&graph, &times, 3, &answer, &placement));
+    assert!(check(&graph, &times, copy, &answer, &placement));
     placement.order.reverse();
-    assert!(!check(&graph, &times, 3, &answer, &placement));
+    assert!(!check(&graph, &times, copy, &answer, &placement));
     placement.order.reverse();
     // Deferring the consumer instead loses the input at the first write.
     placement.saved = vec![1];
-    assert!(!check(&graph, &times, 3, &answer, &placement));
+    assert!(!check(&graph, &times, copy, &answer, &placement));
 }
