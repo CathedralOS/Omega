@@ -61,25 +61,29 @@ machine binary_search_u64_loop(
     sorted: @[u64],
     lo: u64,
     hi: u64,
-    target: u64,
-    fuel: u64
+    target: u64
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: u64 = sorted[mid];
-            match value == target {
-                true -> true,
-                false ->
-                    match value < target {
-                        true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> binary_search_u64_loop(sorted, lo, mid, target, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let value: u64 = sorted[mid];
+                    match value == target {
+                        true -> true,
+                        false ->
+                            match value < target {
+                                true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target),
+                                false -> binary_search_u64_loop(sorted, lo, mid, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -112,26 +116,30 @@ machine binary_search_generic_decl_loop(
     decls: @[GenericCallableDeclRow],
     lo: u64,
     hi: u64,
-    target_machine: u64,
-    fuel: u64
+    target_machine: u64
 ) -> bool
     requires lo <= hi
     requires hi <= decls.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: u64 = decls[mid].
-            machine;
-            match value == target_machine {
-                true -> true,
-                false ->
-                    match value < target_machine {
-                        true -> binary_search_generic_decl_loop(decls, mid + 1u64, hi, target_machine, fuel - 1u64),
-                        false -> binary_search_generic_decl_loop(decls, lo, mid, target_machine, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let value: u64 = decls[mid].
+                    machine;
+                    match value == target_machine {
+                        true -> true,
+                        false ->
+                            match value < target_machine {
+                                true -> binary_search_generic_decl_loop(decls, mid + 1u64, hi, target_machine),
+                                false -> binary_search_generic_decl_loop(decls, lo, mid, target_machine)
+                            }
                     }
+                }
             }
         }
     }
@@ -141,25 +149,29 @@ machine find_machine_meta_bsearch_loop(
     machines: @[MachineMetaRow],
     lo: u64,
     hi: u64,
-    target_id: u64,
-    fuel: u64
+    target_id: u64
 ) -> u64
     requires lo <= hi
     requires hi <= machines.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> machines.length,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: u64 = machines[mid].id;
-            match value == target_id {
-                true -> mid,
-                false ->
-                    match value < target_id {
-                        true -> find_machine_meta_bsearch_loop(machines, mid + 1u64, hi, target_id, fuel - 1u64),
-                        false -> find_machine_meta_bsearch_loop(machines, lo, mid, target_id, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> machines.length,
+                true -> {
+                    let value: u64 = machines[mid].id;
+                    match value == target_id {
+                        true -> mid,
+                        false ->
+                            match value < target_id {
+                                true -> find_machine_meta_bsearch_loop(machines, mid + 1u64, hi, target_id),
+                                false -> find_machine_meta_bsearch_loop(machines, lo, mid, target_id)
+                            }
                     }
+                }
             }
         }
     }
@@ -180,7 +192,7 @@ machine find_machine_meta(
     match dense_hit {
         true -> target_id - 1u64,
         false -> {
-            let found: u64 = find_machine_meta_bsearch_loop(machines, 0u64, machine_count, target_id, 64u64);
+            let found: u64 = find_machine_meta_bsearch_loop(machines, 0u64, machine_count, target_id);
             match found < machine_count {
                 true -> found,
                 false -> machine_count
@@ -214,13 +226,8 @@ machine check_generic_binder_coverage_loop(
             let covered: bool = match m.has_declaration {
                 true -> true,
                 false ->
-                    binary_search_u64_loop(sorted_requirements, 0u64, req_count, m.id, 64u64) || binary_search_u64_loop(
-                        sorted_undeclared,
-                        0u64,
-                        undecl_count,
-                        m.id,
-                        64u64
-                    ) || binary_search_generic_decl_loop(generic_decls, 0u64, generic_decl_count, m.id, 64u64)
+                    binary_search_u64_loop(sorted_requirements, 0u64, req_count, m.id) || binary_search_u64_loop(sorted_undeclared, 0u64, undecl_count, m.id)
+                        || binary_search_generic_decl_loop(generic_decls, 0u64, generic_decl_count, m.id)
             };
             match covered {
                 false -> STATIC_REACH_LOST_SOURCE_CONTRACT,
@@ -351,6 +358,23 @@ machine check_app_arg_refinement(
     }
 }
 
+machine zero_app_visited(
+    bm: @mutable [u64; 16],
+    idx: u64
+)
+    requires idx <= 16u64
+    terminates by 16u64 - idx
+{
+    match idx == 16u64 {
+        true -> {
+        },
+        false -> {
+            bm[idx] = 0u64;
+            zero_app_visited(bm, idx + 1u64)
+        }
+    }
+}
+
 machine validate_app_stack_loop(
     args: @[StaticAppArgRow],
     arg_count: u64,
@@ -359,35 +383,81 @@ machine validate_app_stack_loop(
     params: @[StaticReachParamRow],
     param_count: u64,
     pending: @mutable [u64],
-    sp: u64,
-    fuel: u64
+    visited: @mutable [u64; 16],
+    rem_unvisited: u64,
+    sp: u64
 ) -> u64
     requires arg_count <= args.length
     requires conformance_count <= conformances.length
     requires param_count <= params.length
+    requires pending.length <= 1048576u64
     requires sp <= pending.length
-    terminates by fuel
+    requires rem_unvisited <= 1024u64
+    terminates by 1048577u64 * rem_unvisited + sp
 {
-    match fuel == 0u64 || sp == 0u64 {
+    match sp == 0u64 {
         true -> STATIC_REACH_OK,
         false -> {
             let top: u64 = sp - 1u64;
             let idx: u64 = pending[top];
             match idx < arg_count {
                 false -> STATIC_REACH_REFINEMENT_MISMATCH,
-                true -> {
-                    let arg: StaticAppArgRow = args[idx];
-                    match check_app_arg_refinement(arg, conformances, conformance_count, params, param_count) {
-                        false -> STATIC_REACH_REFINEMENT_MISMATCH,
-                        true -> {
-                            let next_sp: u64 = match arg.child_start <= 1048576u64 && arg.child_count <= 1048576u64 {
-                                true -> push_app_children_loop(arg.child_start, arg.child_count, 0u64, arg_count, pending, top),
-                                false -> top
+                true ->
+                    match idx >= 1024u64 {
+                        true -> STATIC_REACH_OK,
+                        false -> {
+                            let raw_word: u64 = idx >> 6u64;
+                            let word_idx: u64 = match raw_word < 16u64 {
+                                true -> raw_word,
+                                false -> 0u64
                             };
-                            validate_app_stack_loop(args, arg_count, conformances, conformance_count, params, param_count, pending, next_sp, fuel - 1u64)
+                            let bit_mask: u64 = 1u64 << (idx & 63u64);
+                            match (visited[word_idx] & bit_mask) != 0u64 {
+                                true ->
+                                    validate_app_stack_loop(
+                                        args,
+                                        arg_count,
+                                        conformances,
+                                        conformance_count,
+                                        params,
+                                        param_count,
+                                        pending,
+                                        visited,
+                                        rem_unvisited,
+                                        top
+                                    ),
+                                false -> {
+                                    visited[word_idx] = visited[word_idx] | bit_mask;
+                                    let arg: StaticAppArgRow = args[idx];
+                                    match check_app_arg_refinement(arg, conformances, conformance_count, params, param_count) {
+                                        false -> STATIC_REACH_REFINEMENT_MISMATCH,
+                                        true -> {
+                                            let next_sp: u64 = match arg.child_start <= 1048576u64 && arg.child_count <= 1048576u64 {
+                                                true -> push_app_children_loop(arg.child_start, arg.child_count, 0u64, arg_count, pending, top),
+                                                false -> top
+                                            };
+                                            match rem_unvisited > 0u64 && next_sp <= pending.length && 1048577u64 * (rem_unvisited - 1u64) + next_sp < 1048577u64 * rem_unvisited + sp {
+                                                true ->
+                                                    validate_app_stack_loop(
+                                                        args,
+                                                        arg_count,
+                                                        conformances,
+                                                        conformance_count,
+                                                        params,
+                                                        param_count,
+                                                        pending,
+                                                        visited,
+                                                        rem_unvisited - 1u64,
+                                                        next_sp
+                                                    ),
+                                                false -> STATIC_REACH_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                }
             }
         }
     }
@@ -415,15 +485,14 @@ machine validate_root_apps_loop(
 {
     match index < root_count {
         false -> STATIC_REACH_OK,
-        true -> {
-            pending[0u64] = root_indices[index];
-            let status: u64 = validate_app_stack_loop(args, arg_count, conformances, conformance_count, params, param_count, pending, 1u64, 256u64);
-            match status != STATIC_REACH_OK {
-                true -> status,
-                false ->
-                    validate_root_apps_loop(
-                        root_indices,
-                        root_count,
+        true ->
+            match pending.length <= 1048576u64 {
+                false -> STATIC_REACH_OK,
+                true -> {
+                    mutable visited: [u64; 16];
+                    zero_app_visited(@mutable visited, 0u64);
+                    pending[0u64] = root_indices[index];
+                    let status: u64 = validate_app_stack_loop(
                         args,
                         arg_count,
                         conformances,
@@ -431,10 +500,28 @@ machine validate_root_apps_loop(
                         params,
                         param_count,
                         pending,
-                        index + 1u64
-                    )
+                        @mutable visited,
+                        1024u64,
+                        1u64
+                    );
+                    match status != STATIC_REACH_OK {
+                        true -> status,
+                        false ->
+                            validate_root_apps_loop(
+                                root_indices,
+                                root_count,
+                                args,
+                                arg_count,
+                                conformances,
+                                conformance_count,
+                                params,
+                                param_count,
+                                pending,
+                                index + 1u64
+                            )
+                    }
+                }
             }
-        }
     }
 }
 
@@ -467,8 +554,7 @@ machine validate_generic_decls_loop(
                         sorted_requirements,
                         0u64,
                         req_count,
-                        decl.machine,
-                        64u64
+                        decl.machine
                     ) || decl.has_specialization || m.has_runtime_envelope;
                     match overlaps {
                         true -> STATIC_REACH_OVERLAPPING_AUTHORITY,

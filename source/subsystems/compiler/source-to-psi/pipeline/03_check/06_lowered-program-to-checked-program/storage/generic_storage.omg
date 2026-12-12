@@ -174,25 +174,29 @@ machine binary_search_u64_loop(
     sorted: @[u64],
     lo: u64,
     hi: u64,
-    target: u64,
-    fuel: u64
+    target: u64
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: u64 = sorted[mid];
-            match value == target {
-                true -> true,
-                false ->
-                    match value < target {
-                        true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
-                        false -> binary_search_u64_loop(sorted, lo, mid, target, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> false,
+                true -> {
+                    let value: u64 = sorted[mid];
+                    match value == target {
+                        true -> true,
+                        false ->
+                            match value < target {
+                                true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target),
+                                false -> binary_search_u64_loop(sorted, lo, mid, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -202,25 +206,29 @@ machine find_type_bsearch_loop(
     types: @[StructuralTypeMeta],
     lo: u64,
     hi: u64,
-    target_id: u64,
-    fuel: u64
+    target_id: u64
 ) -> u64
     requires lo <= hi
     requires hi <= types.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match fuel == 0u64 || lo >= hi {
+    match lo >= hi {
         true -> types.length,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let value: u64 = types[mid].id;
-            match value == target_id {
-                true -> mid,
-                false ->
-                    match value < target_id {
-                        true -> find_type_bsearch_loop(types, mid + 1u64, hi, target_id, fuel - 1u64),
-                        false -> find_type_bsearch_loop(types, lo, mid, target_id, fuel - 1u64)
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                false -> types.length,
+                true -> {
+                    let value: u64 = types[mid].id;
+                    match value == target_id {
+                        true -> mid,
+                        false ->
+                            match value < target_id {
+                                true -> find_type_bsearch_loop(types, mid + 1u64, hi, target_id),
+                                false -> find_type_bsearch_loop(types, lo, mid, target_id)
+                            }
                     }
+                }
             }
         }
     }
@@ -241,7 +249,7 @@ machine find_type_meta(
     match dense_hit {
         true -> target_id - 1u64,
         false -> {
-            let found: u64 = find_type_bsearch_loop(types, 0u64, type_count, target_id, 64u64);
+            let found: u64 = find_type_bsearch_loop(types, 0u64, type_count, target_id);
             match found < type_count {
                 true -> found,
                 false -> type_count
@@ -314,7 +322,7 @@ machine check_all_type_params_covered_loop(
             let row: StructuralTypeMeta = types[index];
             let covered: bool = match row.is_type_parameter {
                 false -> true,
-                true -> binary_search_u64_loop(sorted_declared, 0u64, declared_count, row.id, 64u64)
+                true -> binary_search_u64_loop(sorted_declared, 0u64, declared_count, row.id)
             };
             match covered {
                 false -> false,
