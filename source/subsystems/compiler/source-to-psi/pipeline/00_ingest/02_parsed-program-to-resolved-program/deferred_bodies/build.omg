@@ -1,0 +1,8 @@
+use deferred_bodies_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_deferred_bodies" };
+    _ = builder.tests.group::<|deferred_bodies_test|::Stage02DeferredBodiesTests::run>();
+}

@@ -1,0 +1,341 @@
+// Stage 02 deferred body frontier indexing, lexical callable-type demand
+// propagation, scope/conformance inclusion policies, and transactional batch
+// partitioning.
+
+public const PENDING_NOT_FOUND: u32 = 4294967295u32;
+
+public const SCOPE_ALL: u8 = 0u8;
+public const SCOPE_BUILD_AND_TOOLCHAIN: u8 = 1u8;
+public const SCOPE_BUILD_ONLY: u8 = 2u8;
+public const SCOPE_SELECTED_FILES: u8 = 3u8;
+
+public const PARTITION_OK: u8 = 0u8;
+public const PARTITION_MISSING_PENDING: u8 = 1u8;
+
+public data PendingSlotEntry [copy] {
+    sym_idx: u32;
+    sym_gen: u32;
+    position: u32;
+}
+
+public data MachineCallableNode [copy] {
+    symbol_id: u32;
+    has_parent: bool;
+    parent_symbol_id: u32;
+    has_pending_param: bool;
+}
+
+public data ConformanceInclusionInput [copy] {
+    in_subject: bool;
+    is_selected_provider: bool;
+    is_demanded_type: bool;
+    is_calling_policy: bool;
+    is_policy_trait_for_demanded_type: bool;
+    trait_demanded: bool;
+    has_type_params: bool;
+    trait_has_selected_provider: bool;
+}
+
+public data PartitionSummary [copy] {
+    status: u8;
+    taken_count: u32;
+    remaining_count: u32;
+}
+
+machine cmp_sym_key(
+    a_idx: u32,
+    a_gen: u32,
+    b_idx: u32,
+    b_gen: u32
+) -> i8 {
+    match a_idx < b_idx {
+        true -> -1i8,
+        false ->
+            match a_idx > b_idx {
+                true -> 1i8,
+                false ->
+                    match a_gen < b_gen {
+                        true -> -1i8,
+                        false ->
+                            match a_gen > b_gen {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+machine binary_search_pending_loop(
+    entries: @[PendingSlotEntry],
+    sym_idx: u32,
+    sym_gen: u32,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> u32
+    requires lo <= hi
+    requires hi <= entries.length
+    terminates by budget
+{
+    match budget == 0u64 || lo >= hi {
+        true -> PENDING_NOT_FOUND,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match mid < hi {
+                false -> PENDING_NOT_FOUND,
+                true -> {
+                    let entry: PendingSlotEntry = entries[mid];
+                    let order: i8 = cmp_sym_key(entry.sym_idx, entry.sym_gen, sym_idx, sym_gen);
+                    match order == 0i8 {
+                        true -> entry.position,
+                        false ->
+                            match order < 0i8 {
+                                true -> binary_search_pending_loop(entries, sym_idx, sym_gen, mid + 1u64, hi, budget - 1u64),
+                                false -> binary_search_pending_loop(entries, sym_idx, sym_gen, lo, mid, budget - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_pending_position(
+    sorted_entries: @[PendingSlotEntry],
+    sym_idx: u32,
+    sym_gen: u32
+) -> u32 {
+    binary_search_pending_loop(sorted_entries, sym_idx, sym_gen, 0u64, sorted_entries.length, 65u64)
+}
+
+machine clear_u8_slice(
+    buf: @mutable [u8],
+    index: u64
+) -> u64
+    requires index <= buf.length
+    terminates by buf.length - index
+{
+    match index < buf.length {
+        false -> index,
+        true -> {
+            buf[index] = 0u8;
+            clear_u8_slice(buf, index + 1u64)
+        }
+    }
+}
+
+machine write_u8_at(
+    buf: @mutable [u8],
+    index: u64,
+    value: u8
+) {
+    transition index < buf.length {
+        true -> {
+            buf[index] = value;
+        },
+        false -> {
+        }
+    }
+}
+
+machine write_u32_at(
+    buf: @mutable [u32],
+    index: u64,
+    value: u32
+) {
+    transition index < buf.length {
+        true -> {
+            buf[index] = value;
+        },
+        false -> {
+        }
+    }
+}
+
+machine propagate_callable_loop(
+    machines: @[MachineCallableNode],
+    by_symbol_demanded: @mutable [u8],
+    out_demanded: @mutable [u8],
+    index: u64,
+    count: u32
+) -> u32
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    match index < machines.length {
+        false -> count,
+        true -> {
+            let node: MachineCallableNode = machines[index];
+            let parent_slot: u64 = node.parent_symbol_id as u64;
+            let inherited: bool = match node.has_parent && parent_slot < by_symbol_demanded.length {
+                true -> by_symbol_demanded[parent_slot] != 0u8,
+                false -> false
+            };
+            let demand: bool = inherited || node.has_pending_param;
+            let flag: u8 = match demand {
+                true -> 1u8,
+                false -> 0u8
+            };
+            write_u8_at(out_demanded, index, flag);
+            write_u8_at(by_symbol_demanded, node.symbol_id as u64, flag);
+            let next_count: u32 = match demand {
+                true -> count +% 1u32,
+                false -> count
+            };
+            propagate_callable_loop(machines, by_symbol_demanded, out_demanded, index + 1u64, next_count)
+        }
+    }
+}
+
+// Lowering stores lexical parents before their nested declarations; propagate
+// callable-type demand in a single linear pass using O(1) dense symbol slots.
+public machine propagate_callable_type_demand(
+    machines: @[MachineCallableNode],
+    by_symbol_demanded: @mutable [u8],
+    out_demanded: @mutable [u8]
+) -> u32 {
+    _ = clear_u8_slice(by_symbol_demanded, 0u64);
+    _ = clear_u8_slice(out_demanded, 0u64);
+    propagate_callable_loop(machines, by_symbol_demanded, out_demanded, 0u64, 0u32)
+}
+
+public machine machine_matches_deferred_scope(
+    scope: u8,
+    is_toolchain: bool,
+    is_build_dep: bool,
+    is_selected_file: bool
+) -> bool {
+    match scope == SCOPE_ALL {
+        true -> true,
+        false ->
+            match scope == SCOPE_BUILD_AND_TOOLCHAIN {
+                true -> is_toolchain || is_build_dep,
+                false ->
+                    match scope == SCOPE_BUILD_ONLY {
+                        true -> is_build_dep,
+                        false ->
+                            match scope == SCOPE_SELECTED_FILES {
+                                true -> is_selected_file,
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+public machine should_include_conformance_in_demand(
+    input: ConformanceInclusionInput
+) -> bool {
+    input.in_subject || input.is_selected_provider || input.is_demanded_type || input.is_calling_policy || input.is_policy_trait_for_demanded_type
+        || (input.trait_demanded && !input.has_type_params && !input.trait_has_selected_provider)
+}
+
+machine find_symbol_in_pending(
+    pending_symbols: @[u32],
+    target: u32,
+    index: u64
+) -> u64
+    requires index <= pending_symbols.length
+    terminates by pending_symbols.length - index
+{
+    match index < pending_symbols.length {
+        false -> pending_symbols.length,
+        true ->
+            match pending_symbols[index] == target {
+                true -> index,
+                false -> find_symbol_in_pending(pending_symbols, target, index + 1u64)
+            }
+    }
+}
+
+data MarkSelectedResult [copy] {
+    ok: bool;
+    taken_count: u32;
+}
+
+machine mark_selected_pending_loop(
+    pending_symbols: @[u32],
+    selected_symbols: @[u32],
+    taken_flags: @mutable [u8],
+    out_taken: @mutable [u32],
+    index: u64,
+    taken_count: u32
+) -> MarkSelectedResult
+    requires index <= selected_symbols.length
+    terminates by selected_symbols.length - index
+{
+    match index < selected_symbols.length {
+        false -> MarkSelectedResult { ok: true, taken_count: taken_count },
+        true -> {
+            let sym: u32 = selected_symbols[index];
+            let pos: u64 = find_symbol_in_pending(pending_symbols, sym, 0u64);
+            match pos < pending_symbols.length && pos < taken_flags.length {
+                false -> MarkSelectedResult { ok: false, taken_count: 0u32 },
+                true ->
+                    match taken_flags[pos] != 0u8 {
+                        true -> mark_selected_pending_loop(pending_symbols, selected_symbols, taken_flags, out_taken, index + 1u64, taken_count),
+                        false -> {
+                            taken_flags[pos] = 1u8;
+                            write_u32_at(out_taken, taken_count as u64, sym);
+                            mark_selected_pending_loop(pending_symbols, selected_symbols, taken_flags, out_taken, index + 1u64, taken_count +% 1u32)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine collect_remaining_pending_loop(
+    pending_symbols: @[u32],
+    taken_flags: @[u8],
+    out_remaining: @mutable [u32],
+    index: u64,
+    written: u32
+) -> u32
+    requires index <= pending_symbols.length
+    terminates by pending_symbols.length - index
+{
+    match index < pending_symbols.length {
+        false -> written,
+        true -> {
+            let is_taken: bool = match index < taken_flags.length {
+                true -> taken_flags[index] != 0u8,
+                false -> false
+            };
+            match is_taken {
+                true -> collect_remaining_pending_loop(pending_symbols, taken_flags, out_remaining, index + 1u64, written),
+                false -> {
+                    write_u32_at(out_remaining, written as u64, pending_symbols[index]);
+                    collect_remaining_pending_loop(pending_symbols, taken_flags, out_remaining, index + 1u64, written +% 1u32)
+                }
+            }
+        }
+    }
+}
+
+public machine partition_pending_batch(
+    pending_symbols: @[u32],
+    selected_symbols: @[u32],
+    taken_flags: @mutable [u8],
+    out_taken: @mutable [u32],
+    out_remaining: @mutable [u32]
+) -> PartitionSummary {
+    _ = clear_u8_slice(taken_flags, 0u64);
+    let marked: MarkSelectedResult = mark_selected_pending_loop(pending_symbols, selected_symbols, taken_flags, out_taken, 0u64, 0u32);
+    match marked.ok {
+        false -> PartitionSummary {
+                status: PARTITION_MISSING_PENDING,
+                taken_count: 0u32,
+                remaining_count: 0u32
+            },
+        true -> {
+            let remaining: u32 = collect_remaining_pending_loop(pending_symbols, taken_flags, out_remaining, 0u64, 0u32);
+            PartitionSummary {
+                status: PARTITION_OK,
+                taken_count: marked.taken_count,
+                remaining_count: remaining
+            }
+        }
+    }
+}
