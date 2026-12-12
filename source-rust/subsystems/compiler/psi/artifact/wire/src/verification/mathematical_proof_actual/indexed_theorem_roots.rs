@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use mathematical_kernel::{
     Budget, proof_evidence_assumption_closure, verify_mathematical_proof_evidence_batch,
 };
@@ -40,7 +38,7 @@ fn theorem_lookup_key<'a>(
 pub fn verify_indexed_theorem_roots(
     module: &TerminalModule,
     expected: &TerminalModule,
-    mut grants: impl FnMut(&TerminalIndexedTheorem) -> Result<BTreeSet<u32>, Error>,
+    mut grants: impl FnMut(&TerminalIndexedTheorem) -> Result<Vec<u32>, Error>,
     budget: &mut Budget,
 ) -> Result<(), Error> {
     if module.proofs.indexed_theorems.len() != expected.proofs.indexed_theorems.len() {
@@ -118,11 +116,15 @@ pub fn verify_indexed_theorem_roots(
         if closure != actual.assumption_closure {
             return Err(Error::KernelCarrierMismatch);
         }
-        if !closure.iter().all(|id| granted.contains(id)) {
+        let sorted = granted.is_sorted();
+        if !closure
+            .iter()
+            .all(|&id| super::grant_contains(granted, sorted, id))
+        {
             let ungranted = closure
                 .into_iter()
-                .filter(|id| !granted.contains(id))
-                .collect::<BTreeSet<_>>();
+                .filter(|&id| !super::grant_contains(granted, sorted, id))
+                .collect::<Vec<_>>();
             return Err(Error::UngrantedAssumptions(ungranted));
         }
     }

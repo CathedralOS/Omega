@@ -7,8 +7,6 @@ check their used assumptions against the receiver's grants.
 pub(crate) mod applications;
 pub(crate) mod slots;
 
-use std::collections::BTreeSet;
-
 use mathematical_kernel::{
     Budget, CoreError, MathematicalProofEvidence, MathematicalProofEvidenceBatchError, TermArena,
     proof_evidence_assumption_closure, verify_mathematical_proof_evidence,
@@ -24,7 +22,7 @@ pub enum MathematicalProofActualError {
     SourceCarrierMismatch,
     KernelCarrierMismatch,
     OpenContext,
-    UngrantedAssumptions(BTreeSet<u32>),
+    UngrantedAssumptions(Vec<u32>),
     Wire(CodecError),
     Kernel(CoreError),
     KernelBatch(MathematicalProofEvidenceBatchError),
@@ -73,7 +71,7 @@ pub fn verify_mathematical_proof_actual(
     actual: &ProofTerm,
     expected_source_identity: &str,
     expected_carrier_key: &[u8],
-    granted_assumptions: &BTreeSet<u32>,
+    granted_assumptions: &[u32],
     budget: &mut Budget,
 ) -> Result<(), MathematicalProofActualError> {
     let mut decoded =
@@ -112,18 +110,30 @@ fn prepare_mathematical_proof_actual(
     Ok(decoded)
 }
 
+pub(crate) fn grant_contains(granted: &[u32], sorted: bool, id: u32) -> bool {
+    if sorted {
+        granted.binary_search(&id).is_ok()
+    } else {
+        granted.contains(&id)
+    }
+}
+
 fn check_grants(
     decoded: &crate::DecodedMathematicalProofEvidence,
-    granted_assumptions: &BTreeSet<u32>,
+    granted_assumptions: &[u32],
 ) -> Result<(), MathematicalProofActualError> {
     let closure = proof_evidence_assumption_closure(&decoded.arena, &decoded.proof_evidence);
-    if closure.iter().all(|id| granted_assumptions.contains(id)) {
+    let sorted = granted_assumptions.is_sorted();
+    if closure
+        .iter()
+        .all(|&id| grant_contains(granted_assumptions, sorted, id))
+    {
         return Ok(());
     }
     let ungranted = closure
         .into_iter()
-        .filter(|id| !granted_assumptions.contains(id))
-        .collect::<BTreeSet<_>>();
+        .filter(|&id| !grant_contains(granted_assumptions, sorted, id))
+        .collect::<Vec<_>>();
     Err(MathematicalProofActualError::UngrantedAssumptions(
         ungranted,
     ))
@@ -249,7 +259,7 @@ pub fn verify_module_mathematical_actuals(
     expected: &terminal_psi::TerminalModule,
     mut grants: impl FnMut(
         &terminal_psi::TerminalMathematicalCarrier,
-    ) -> Result<BTreeSet<u32>, MathematicalProofActualError>,
+    ) -> Result<Vec<u32>, MathematicalProofActualError>,
     budget: &mut Budget,
 ) -> Result<(), MathematicalProofActualError> {
     use MathematicalProofActualError as Error;

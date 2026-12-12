@@ -43,7 +43,7 @@ fn theorem_type_identity_and_assumption_grants_use_their_own_signatures() {
     };
     let source_carrier = theorem_grant_carrier(&actual, "required-P", &declared).unwrap();
     assert_eq!(source_carrier.carrier_key, authorized_key);
-    let trusted_grants = BTreeSet::from([0, 1]);
+    let trusted_grants = [0, 1];
     verify_mathematical_proof_actual(
         &actual,
         "required-P",
@@ -71,9 +71,9 @@ fn theorem_type_identity_and_assumption_grants_use_their_own_signatures() {
     ));
     assert!(matches!(
         verify_mathematical_proof_actual(
-            &actual, "required-P", &authorized_key, &BTreeSet::from([0]), &mut Budget::default(),
+            &actual, "required-P", &authorized_key, &[0], &mut Budget::default(),
         ),
-        Err(MathematicalProofActualError::UngrantedAssumptions(missing)) if missing == BTreeSet::from([1])
+        Err(MathematicalProofActualError::UngrantedAssumptions(missing)) if missing == vec![1]
     ));
 }
 
