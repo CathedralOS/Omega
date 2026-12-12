@@ -1268,6 +1268,89 @@ fn run_pillar_prism(
 // Pillar 4: Omega-Tensor vs Rust (-C target-cpu=native)
 // ---------------------------------------------------------------------------
 
+fn copy_omg_tree(source_dir: &Path, destination_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination_dir)
+        .map_err(|error| format!("mkdir {}: {error}", destination_dir.display()))?;
+    for entry in fs::read_dir(source_dir)
+        .map_err(|error| format!("read_dir {}: {error}", source_dir.display()))?
+    {
+        let entry =
+            entry.map_err(|error| format!("dir entry {}: {error}", source_dir.display()))?;
+        let source_path = entry.path();
+        let file_name = entry.file_name();
+        let destination_path = destination_dir.join(&file_name);
+        if source_path.is_dir() {
+            copy_omg_tree(&source_path, &destination_path)?;
+        } else if source_path
+            .extension()
+            .is_some_and(|extension| extension == "omg")
+        {
+            fs::copy(&source_path, &destination_path).map_err(|error| {
+                format!(
+                    "copy {} -> {}: {error}",
+                    source_path.display(),
+                    destination_path.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn stage_tensor_cli_with_cpu_features(
+    app_root: &Path,
+    stage_dir: &Path,
+) -> Result<PathBuf, String> {
+    let original_build_cli = app_root.join("build_cli.omg");
+    let source_text = fs::read_to_string(&original_build_cli)
+        .map_err(|error| format!("read {}: {error}", original_build_cli.display()))?;
+    if source_text.contains("cpu_features") {
+        return Ok(original_build_cli);
+    }
+
+    let cli_stage_dir = stage_dir.join("cli_src");
+    fs::create_dir_all(&cli_stage_dir)
+        .map_err(|error| format!("mkdir {}: {error}", cli_stage_dir.display()))?;
+    for root_file in ["build.omg", "omega.lock"] {
+        let source_file = app_root.join(root_file);
+        if source_file.exists() {
+            fs::copy(&source_file, cli_stage_dir.join(root_file))
+                .map_err(|error| format!("copy {}: {error}", source_file.display()))?;
+        }
+    }
+    for subdir in ["src", "examples", "tests"] {
+        let source_subdir = app_root.join(subdir);
+        if source_subdir.is_dir() {
+            copy_omg_tree(&source_subdir, &cli_stage_dir.join(subdir))?;
+        }
+    }
+
+    let x86_import = "use {omega}/language/core/hardware/x86_64.omg as x86_hw;\n";
+    let cpu_policy_block = "\n    builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86_hw|::Feature>::Set {\n        feature: |x86_hw|::Feature::Avx2,\n        policy: CpuFeaturePolicy::Guaranteed\n    };\n    builder.cpu_features.windows_x86_64[1] = CpuFeatureSetting::<|x86_hw|::Feature>::Set {\n        feature: |x86_hw|::Feature::Fma,\n        policy: CpuFeaturePolicy::Guaranteed\n    };\n    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86_hw|::Feature>::Set {\n        feature: |x86_hw|::Feature::Avx2,\n        policy: CpuFeaturePolicy::Guaranteed\n    };\n    builder.cpu_features.linux_x86_64[1] = CpuFeatureSetting::<|x86_hw|::Feature>::Set {\n        feature: |x86_hw|::Feature::Fma,\n        policy: CpuFeaturePolicy::Guaranteed\n    };\n    builder.cpu_features.macos_x86_64[0] = CpuFeatureSetting::<|x86_hw|::Feature>::Set {\n        feature: |x86_hw|::Feature::Avx2,\n        policy: CpuFeaturePolicy::Guaranteed\n    };\n    builder.cpu_features.macos_x86_64[1] = CpuFeatureSetting::<|x86_hw|::Feature>::Set {\n        feature: |x86_hw|::Feature::Fma,\n        policy: CpuFeaturePolicy::Guaranteed\n    };";
+
+    let product_anchor = "builder.product = BuildProduct::Application { name: \"stories15m\" };";
+    let patched_text = if source_text.contains(product_anchor) {
+        format!(
+            "{x86_import}{}",
+            source_text.replacen(
+                product_anchor,
+                &format!("{product_anchor}{cpu_policy_block}"),
+                1
+            )
+        )
+    } else {
+        return Err(format!(
+            "cannot inject x86_64 cpu_features into {}: missing `{product_anchor}`",
+            original_build_cli.display()
+        ));
+    };
+
+    let staged_build_cli = cli_stage_dir.join("build_cli.omg");
+    fs::write(&staged_build_cli, patched_text)
+        .map_err(|error| format!("write {}: {error}", staged_build_cli.display()))?;
+    Ok(staged_build_cli)
+}
+
 fn run_pillar_tensor(
     root: &Path,
     omega: &Path,
@@ -1284,13 +1367,12 @@ fn run_pillar_tensor(
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| format!("mkdir {}: {e}", stage.display()))?;
 
-    // 1. Build unmodified omega-tensor stories15m CLI.
-    let (cli_build_s, cli_exe) = run_omega_build_emit(
-        root,
-        omega,
-        &app_root.join("build_cli.omg"),
-        &stage.join("cli_out"),
-    )?;
+    // 1. Build omega-tensor stories15m CLI. Stage a copy with x86-64 AVX2/FMA
+    //    Guaranteed policies if the pinned build_cli.omg predates #13017 so the
+    //    cached upstream checkout stays untouched.
+    let cli_build_omg = stage_tensor_cli_with_cpu_features(&app_root, &stage)?;
+    let (cli_build_s, cli_exe) =
+        run_omega_build_emit(root, omega, &cli_build_omg, &stage.join("cli_out"))?;
     let cli_bin_kib = file_kib(&cli_exe);
     println!(
         "  omega stories15m build: {:.1} s ({} KiB)",
