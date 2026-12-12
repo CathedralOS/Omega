@@ -106,8 +106,7 @@ public machine target_set_extend(
         terminates by end
     {
         transition {
-            end == prior || remaining == 0u64 -> {
-            },
+            end == prior || remaining == 0u64 -> {},
             prior > 0u64 && target_key_lt(incoming[remaining - 1u64], targets[prior - 1u64]) -> {
                 targets[end - 1u64] = targets[prior - 1u64];
                 merge(targets, incoming, prior - 1u64, remaining, end - 1u64)
@@ -172,7 +171,6 @@ public data ReplacementLookup [copy] {
 public data ReplacementEdit [copy] {
     case None;
     case Remove;
-    case OmitRedundant(installed: ReplacementValue);
     case Overwrite(value: ReplacementValue);
     case Merge(value: ReplacementValue);
 }
@@ -267,8 +265,66 @@ machine redundant(
     }
 }
 
-// Pass OmitRedundant only after matching the source and destination of a
-// value transfer. An unknown or empty set never proves a redundant write.
+// Nonzero handles identify exact paths in the same location table.
+// The derivation slice is ordered by source and then destination.
+public data TransferPair [copy] {
+    source: u64;
+    destination: u64;
+}
+
+public machine omit_redundant_replacement(
+    entries: @mutable [PayloadReplacementEntry],
+    count: u64,
+    transfer: TransferPair,
+    derivations: @[TransferPair],
+    installed: ReplacementValue
+) -> ReplacementWrite {
+    transition {
+        count > entries.length -> ReplacementWrite::InsufficientSpace,
+        count == 0u64 || transfer.source == 0u64 || transfer.destination == 0u64 -> ReplacementWrite::Unchanged,
+        derived(derivations, transfer, 0u64, derivations.length) -> {
+            let target: PayloadTargetKey = live_storage_key(transfer.destination);
+            let position: u64 = replacement_position(entries[..count], target);
+            transition position < count && target_key_eq(entries[position].target, target) && redundant(entries[position].value, installed) {
+                true -> remove_replacement(entries, position, count - 1u64),
+                false -> ReplacementWrite::Unchanged
+            }
+        },
+        _ -> ReplacementWrite::Unchanged
+    }
+
+    machine derived(
+        derivations: @[TransferPair],
+        transfer: TransferPair,
+        start: u64,
+        span: u64
+    ) -> bool
+        requires start <= derivations.length && span <= derivations.length - start
+        terminates by span
+    {
+        transition span == 0u64 {
+            true -> false,
+            false -> {
+                let remaining: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= remaining && half < derivations.length - start {
+                    true -> {
+                        let middle: u64 = start + half;
+                        let pair: TransferPair = derivations[middle];
+                        transition {
+                            pair.source == transfer.source && pair.destination == transfer.destination -> true,
+                            pair.source < transfer.source || (pair.source == transfer.source && pair.destination < transfer.destination) ->
+                                derived(derivations, transfer, middle + 1u64, remaining - half),
+                            _ -> derived(derivations, transfer, start, half)
+                        }
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 public machine replacement_map_edit(
     entries: @mutable [PayloadReplacementEntry],
     count: u64,
@@ -284,13 +340,7 @@ public machine replacement_map_edit(
                     let previous: ReplacementValue = entries[position].value;
                     match edit {
                         ReplacementEdit::None -> ReplacementWrite::Unchanged,
-                        ReplacementEdit::Remove -> remove(entries, position, count - 1u64),
-                        ReplacementEdit::OmitRedundant { installed as installed } -> {
-                            transition target.kind == 0u64 && target.completed_cut == 0u64 && redundant(previous, installed) {
-                                true -> remove(entries, position, count - 1u64),
-                                false -> ReplacementWrite::Unchanged
-                            }
-                        },
+                        ReplacementEdit::Remove -> remove_replacement(entries, position, count - 1u64),
                         ReplacementEdit::Overwrite { value as incoming } -> {
                             entries[position].value = incoming;
                             ReplacementWrite::Written { count: count }
@@ -305,7 +355,6 @@ public machine replacement_map_edit(
                     match edit {
                         ReplacementEdit::None -> ReplacementWrite::Unchanged,
                         ReplacementEdit::Remove -> ReplacementWrite::Unchanged,
-                        ReplacementEdit::OmitRedundant { installed as installed } -> ReplacementWrite::Unchanged,
                         ReplacementEdit::Overwrite { value as incoming } -> insert(entries, position, count, target, incoming),
                         ReplacementEdit::Merge { value as incoming } -> insert(entries, position, count, target, incoming)
                     }
@@ -345,26 +394,25 @@ public machine replacement_map_edit(
                 entries[cursor] = entries[cursor - 1u64];
                 shift_right(entries, position, cursor - 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
+}
 
-    machine remove(
-        entries: @mutable [PayloadReplacementEntry],
-        cursor: u64,
-        last: u64
-    ) -> ReplacementWrite
-        requires cursor <= last && last < entries.length
-        terminates by last - cursor
-    {
-        transition cursor < last {
-            true -> {
-                entries[cursor] = entries[cursor + 1u64];
-                remove(entries, cursor + 1u64, last)
-            },
-            false -> ReplacementWrite::Written { count: last }
-        }
+machine remove_replacement(
+    entries: @mutable [PayloadReplacementEntry],
+    cursor: u64,
+    last: u64
+) -> ReplacementWrite
+    requires cursor <= last && last < entries.length
+    terminates by last - cursor
+{
+    transition cursor < last {
+        true -> {
+            entries[cursor] = entries[cursor + 1u64];
+            remove_replacement(entries, cursor + 1u64, last)
+        },
+        false -> ReplacementWrite::Written { count: last }
     }
 }
 

@@ -570,23 +570,39 @@ public machine test_flat_payload_replacement_map()
     assert_true(has_origins(|fptr|::replacement_map_get(@rows[..1u64], incoming), 4u64));
 }
 
+machine transfer_pair(
+    source: u64,
+    destination: u64
+) -> |fptr|::TransferPair {
+    |fptr|::TransferPair { source: source, destination: destination }
+}
+
 public machine test_omit_only_matching_nonempty_replacements()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap
 {
     mutable rows: [|fptr|::PayloadReplacementEntry; 1];
     let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(1u64);
-    let empty: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::OmitRedundant { installed: known(0u64) };
-    let matching: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::OmitRedundant { installed: known(4u64) };
-    let unknown: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::OmitRedundant { installed: |fptr|::ReplacementValue::Unknown };
+    let transfer: |fptr|::TransferPair = transfer_pair(3u64, 1u64);
+    let pairs: [|fptr|::TransferPair; 5] = [
+        transfer_pair(0u64, 1u64),
+        transfer_pair(2u64, 1u64),
+        transfer_pair(3u64, 2u64),
+        transfer_pair(4u64, 1u64),
+        transfer_pair(4u64, 1u64)
+    ];
     assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 0u64, live, merge_known(0u64)), 1u64));
-    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, empty)));
+    assert_true(unchanged(|fptr|::omit_redundant_replacement(@mutable rows[..], 1u64, pairs[1u64], @pairs[..], known(0u64))));
     assert_true(has_origins(|fptr|::replacement_map_get(@rows[..], live), 0u64));
     assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, merge_known(4u64)), 1u64));
-    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, unknown)));
-    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, empty)));
-    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 1u64, live, matching), 0u64));
-    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 0u64, live, matching)));
+    assert_true(unchanged(|fptr|::omit_redundant_replacement(@mutable rows[..], 1u64, transfer, @pairs[..], known(4u64))));
+    assert_true(unchanged(|fptr|::omit_redundant_replacement(@mutable rows[..], 1u64, pairs[0u64], @pairs[..], known(4u64))));
+    assert_true(unchanged(|fptr|::omit_redundant_replacement(@mutable rows[..], 1u64, pairs[1u64], @pairs[..], |fptr|::ReplacementValue::Unknown)));
+    assert_true(unchanged(|fptr|::omit_redundant_replacement(@mutable rows[..], 1u64, pairs[1u64], @pairs[..], known(8u64))));
+    assert_true(wrote_replacements(|fptr|::omit_redundant_replacement(@mutable rows[..], 1u64, pairs[1u64], @pairs[..], known(4u64)), 0u64));
+    assert_true(unchanged(|fptr|::omit_redundant_replacement(@mutable rows[..], 0u64, pairs[1u64], @pairs[..], known(4u64))));
+    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 0u64, live, merge_known(4u64)), 1u64));
+    assert_true(wrote_replacements(|fptr|::omit_redundant_replacement(@mutable rows[..], 1u64, pairs[4u64], @pairs[..], known(4u64)), 0u64));
 }
 
 public machine test_replacements_beyond_sixteen()
@@ -598,12 +614,12 @@ public machine test_replacements_beyond_sixteen()
     assert_true(prepared(|fptr|::prepare_contents_installation(@mutable rows[..17u64]), 17u64, 17u64, false));
     let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(8u64);
     let frozen: |fptr|::PayloadTargetKey = |fptr|::frozen_storage_key(8u64, 1u64);
-    let matching: |fptr|::ReplacementEdit = |fptr|::ReplacementEdit::OmitRedundant { installed: known(8u64) };
+    let pairs: [|fptr|::TransferPair; 1] = [transfer_pair(3u64, 8u64)];
     mutable no_edit: |fptr|::ReplacementEdit;
     assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 17u64, live, no_edit)));
     assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 17u64, frozen, merge_known(8u64)), 18u64));
-    assert_true(unchanged(|fptr|::replacement_map_edit(@mutable rows[..], 18u64, frozen, matching)));
-    assert_true(wrote_replacements(|fptr|::replacement_map_edit(@mutable rows[..], 18u64, live, matching), 17u64));
+    assert_true(wrote_replacements(|fptr|::omit_redundant_replacement(@mutable rows[..], 18u64, pairs[0u64], @pairs[..], known(8u64)), 17u64));
+    assert_true(unchanged(|fptr|::omit_redundant_replacement(@mutable rows[..], 17u64, pairs[0u64], @pairs[..], known(8u64))));
     assert_true(has_origins(|fptr|::replacement_map_get(@rows[..17u64], frozen), 8u64));
     assert_true(has_origins(|fptr|::replacement_map_get(@rows[..17u64], |fptr|::live_storage_key(17u64)), 17u64));
     assert_true(

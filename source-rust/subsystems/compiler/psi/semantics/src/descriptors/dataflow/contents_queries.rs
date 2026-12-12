@@ -683,19 +683,17 @@ fn extend_sorted_targets(destination: &mut PayloadTargetSet, mut incoming: Paylo
 
 // Keep the usual ascending writes and repeated updates to the last target
 // constant time. The insertion point is also valid for an empty table.
-fn replacement_position(
+fn replacement_position_by(
     replacements: &[(DescriptorPayloadTarget, Value)],
-    target: &DescriptorPayloadTarget,
+    compare: impl Fn(&DescriptorPayloadTarget) -> std::cmp::Ordering,
 ) -> Result<usize, usize> {
     let Some(((last, _), earlier)) = replacements.split_last() else {
         return Err(0);
     };
-    match last.cmp(target) {
+    match compare(last) {
         std::cmp::Ordering::Less => Err(replacements.len()),
         std::cmp::Ordering::Equal => Ok(earlier.len()),
-        std::cmp::Ordering::Greater => {
-            earlier.binary_search_by(|(existing, _)| existing.cmp(target))
-        }
+        std::cmp::Ordering::Greater => earlier.binary_search_by(|(existing, _)| compare(existing)),
     }
 }
 
@@ -704,7 +702,7 @@ pub(crate) fn insert_replacement(
     target: DescriptorPayloadTarget,
     value: Value,
 ) {
-    match replacement_position(replacements, &target) {
+    match replacement_position_by(replacements, |existing| existing.cmp(&target)) {
         Ok(position) => replacements[position].1 = value,
         Err(position) => replacements.insert(position, (target, value)),
     }
@@ -715,7 +713,7 @@ pub(crate) fn merge_replacement(
     target: DescriptorPayloadTarget,
     value: Value,
 ) {
-    match replacement_position(replacements, &target) {
+    match replacement_position_by(replacements, |existing| existing.cmp(&target)) {
         Err(position) => replacements.insert(position, (target, value)),
         Ok(position) => {
             let previous = &mut replacements[position].1;
@@ -821,6 +819,23 @@ fn merge_target_replacements(
     Some(())
 }
 
+// Compare in DescriptorLocation order without building a path for the query.
+// An element step sorts after every address and can never compare equal.
+fn compare_transfer_location(
+    location: &DescriptorLocation,
+    query: &DescriptorContentsQuery,
+) -> std::cmp::Ordering {
+    location.root.cmp(&query.root).then_with(|| {
+        for (segment, step) in location.path.iter().zip(&query.steps) {
+            let order = DescriptorContentsStep::Address(*segment).cmp(step);
+            if !order.is_eq() {
+                return order;
+            }
+        }
+        location.path.len().cmp(&query.steps.len())
+    })
+}
+
 // A matching value transfer already installed the root and its descendants.
 // Reinstalling the root would erase those facts. Only a known, nonempty
 // replacement equal to the installed value can be omitted.
@@ -830,7 +845,7 @@ fn omit_redundant_replacements(
     transfers: &[DescriptorContentsTransfer],
     derivations: &[(DescriptorLocation, DescriptorLocation)],
 ) {
-    if replacements.is_empty() || derivations.is_empty() {
+    if replacements.is_empty() || transfers.is_empty() || derivations.is_empty() {
         return;
     }
     let sorted_references = (!derivations.is_sorted()).then(|| {
@@ -839,33 +854,42 @@ fn omit_redundant_replacements(
         ordered
     });
     for transfer in transfers {
-        let (Some(source), Some(destination)) = (
-            transfer.source.exact_location(),
-            transfer.destination.exact_location(),
-        ) else {
+        let compare = |(source, destination): &(DescriptorLocation, DescriptorLocation)| {
+            compare_transfer_location(source, &transfer.source)
+                .then_with(|| compare_transfer_location(destination, &transfer.destination))
+        };
+        let matched = match &sorted_references {
+            Some(ordered) => ordered
+                .binary_search_by(|pair| compare(pair))
+                .ok()
+                .map(|index| ordered[index]),
+            None => derivations
+                .binary_search_by(compare)
+                .ok()
+                .map(|index| &derivations[index]),
+        };
+        let Some((_, destination)) = matched else {
             continue;
         };
-        let pair = (source, destination);
-        let derived = match &sorted_references {
-            Some(ordered) => ordered.binary_search(&&pair).is_ok(),
-            None => derivations.binary_search(&pair).is_ok(),
-        };
-        if !derived {
-            continue;
-        }
-        let target = DescriptorPayloadTarget::current(pair.1);
-        let Ok(position) = replacement_position(replacements, &target) else {
+        let Ok(position) = replacement_position_by(replacements, |target| match target {
+            DescriptorPayloadTarget::Storage {
+                location,
+                completed,
+            } => location.cmp(destination).then_with(|| completed.cmp(&None)),
+            DescriptorPayloadTarget::Incoming(_) => std::cmp::Ordering::Greater,
+        }) else {
             continue;
         };
-        let (DescriptorPayloadTarget::Storage { location, .. }, Some(incoming)) =
-            &replacements[position]
-        else {
+        let Some(incoming) = &replacements[position].1 else {
             continue;
         };
         if !incoming.is_empty()
-            && after.slots.get(location).and_then(Option::as_ref) == Some(incoming)
+            && after.slots.get(destination).and_then(Option::as_ref) == Some(incoming)
         {
             replacements.remove(position);
+            if replacements.is_empty() {
+                return;
+            }
         }
     }
 }
@@ -2583,8 +2607,50 @@ mod tests {
     }
 
     #[test]
+    fn transfer_path_order_matches_owned_locations_and_excludes_selectors() {
+        let root = PlaceId::new(1).unwrap();
+        let locations = [
+            DescriptorLocation::whole(root),
+            DescriptorLocation {
+                root,
+                path: vec![DescriptorPathSegment::FixedIndex(2)],
+            },
+            DescriptorLocation {
+                root,
+                path: vec![
+                    DescriptorPathSegment::FixedIndex(2),
+                    DescriptorPathSegment::FixedIndex(3),
+                ],
+            },
+            DescriptorLocation {
+                root,
+                path: vec![DescriptorPathSegment::FixedIndex(4)],
+            },
+            DescriptorLocation::whole(PlaceId::new(2).unwrap()),
+        ];
+        for expected in &locations {
+            let mut query = DescriptorContentsQuery::from_location(expected);
+            for location in &locations {
+                assert_eq!(
+                    compare_transfer_location(location, &query),
+                    location.cmp(expected)
+                );
+            }
+            query.steps.push(DescriptorContentsStep::any_element(
+                StructuralTypeId::new(1).unwrap(),
+            ));
+            for location in &locations {
+                assert!(!compare_transfer_location(location, &query).is_eq());
+            }
+        }
+    }
+
+    #[test]
     fn only_matching_nonempty_derived_replacements_are_redundant() {
-        let source = DescriptorLocation::whole(PlaceId::new(1).unwrap());
+        let source = DescriptorLocation {
+            root: PlaceId::new(1).unwrap(),
+            path: vec![DescriptorPathSegment::FixedIndex(2)],
+        };
         let destination = DescriptorLocation {
             root: PlaceId::new(2).unwrap(),
             path: vec![DescriptorPathSegment::FixedIndex(3)],
@@ -2617,6 +2683,27 @@ mod tests {
             assert_eq!(replacements.len(), 1);
             omit_redundant_replacements(&mut replacements, &after, &transfers, &derivations);
             assert!(replacements.is_empty());
+            let protected = [
+                (
+                    DescriptorPayloadTarget::Storage {
+                        location: destination.clone(),
+                        completed: Some((
+                            MachineId::new(1).unwrap(),
+                            (BlockId::new(1).unwrap(), 1),
+                        )),
+                    },
+                    installed.clone(),
+                ),
+                (
+                    DescriptorPayloadTarget::Incoming(DescriptorContentsQuery::from_location(
+                        &destination,
+                    )),
+                    installed.clone(),
+                ),
+            ];
+            let mut replacements = protected.to_vec();
+            omit_redundant_replacements(&mut replacements, &after, &transfers, &derivations);
+            assert_eq!(replacements, protected);
             for value in [
                 None,
                 Some(OriginSet::new()),
