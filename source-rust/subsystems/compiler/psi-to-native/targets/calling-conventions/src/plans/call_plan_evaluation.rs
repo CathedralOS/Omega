@@ -441,8 +441,9 @@ fn validate_value_placement(
             "borrowed value {value_index} must retain one direct pointer to its caller-owned carrier"
         )));
     }
-    let mut ranges = Vec::with_capacity(placement.locations.len());
-    for location in &placement.locations {
+    let mut contiguous_end: Option<u32> = Some(0);
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for (location_index, location) in placement.locations.iter().enumerate() {
         let (value_byte_offset, byte_size) = match *location {
             ValueLocation::Register {
                 register,
@@ -531,9 +532,31 @@ fn validate_value_placement(
                 "value {value_index} placement exceeds its declared shape"
             )));
         }
-        ranges.push((value_byte_offset, end));
+        if contiguous_end == Some(value_byte_offset) {
+            contiguous_end = Some(end);
+        } else {
+            if let Some(prefix_end) = contiguous_end.take() {
+                ranges.reserve(
+                    placement.locations.len() - location_index + usize::from(prefix_end > 0),
+                );
+                if prefix_end > 0 {
+                    ranges.push((0, prefix_end));
+                }
+            }
+            ranges.push((value_byte_offset, end));
+        }
     }
-    ranges.sort_unstable();
+    if let Some(covered_end) = contiguous_end {
+        if covered_end != placement.shape.byte_size {
+            return Err(PlanDiagnostic(format!(
+                "value {value_index} placement does not cover every source byte"
+            )));
+        }
+        return Ok(());
+    }
+    if ranges.len() > 1 && !ranges.is_sorted() {
+        ranges.sort_unstable();
+    }
     let mut covered_end = 0;
     for (start, end) in ranges {
         if start < covered_end {

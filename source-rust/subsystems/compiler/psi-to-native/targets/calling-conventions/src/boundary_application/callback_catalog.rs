@@ -149,23 +149,28 @@ impl BoundaryCallbackLayout {
         let mut offset = 0u64;
         let mut path_matches = field_path.len() == inline_fields.len() + 1;
         if !inline_fields.is_empty() {
-            let mut seen_vec: Vec<&str> = Vec::new();
-            let mut seen_set: std::collections::HashSet<&str> = std::collections::HashSet::new();
-            let use_hash_set = inline_fields.len() > 8;
-            if use_hash_set {
-                seen_set.reserve(inline_fields.len() + 1);
-                seen_set.insert(parent.identity.as_str());
-            } else {
-                seen_vec.reserve(inline_fields.len() + 1);
-                seen_vec.push(parent.identity.as_str());
-            }
+            let mut seen: Vec<&str> = Vec::with_capacity(inline_fields.len() + 1);
+            let use_binary_search = inline_fields.len() > 8;
+            seen.push(parent.identity.as_str());
             for (field_index, field) in inline_fields.iter().enumerate() {
-                let duplicate_identity = if use_hash_set {
-                    !seen_set.insert(field.child.identity.as_str())
-                } else if seen_vec.contains(&field.child.identity.as_str()) {
+                let child_identity = field.child.identity.as_str();
+                let duplicate_identity = if use_binary_search {
+                    if seen.last().is_none_or(|last| *last < child_identity) {
+                        seen.push(child_identity);
+                        false
+                    } else {
+                        match seen.binary_search(&child_identity) {
+                            Ok(_) => true,
+                            Err(insert_index) => {
+                                seen.insert(insert_index, child_identity);
+                                false
+                            }
+                        }
+                    }
+                } else if seen.contains(&child_identity) {
                     true
                 } else {
-                    seen_vec.push(field.child.identity.as_str());
+                    seen.push(child_identity);
                     false
                 };
                 if field.identity.is_empty()

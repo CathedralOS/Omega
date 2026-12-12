@@ -485,14 +485,20 @@ public machine canonicalize_locations_slice(
         locs: @mutable [|voc|::ValueLocation],
         location_index: u64
     )
-        requires location_index <= locs.length
+        requires location_index >= 1u64 && location_index <= locs.length
         terminates by locs.length - location_index
     {
         transition location_index < locs.length {
             true -> {
                 let key: |voc|::ValueLocation = locs[location_index];
-                sort_insert(locs, key, loc_sort_key(key), location_index);
-                sort_outer(locs, location_index + 1u64)
+                let key_offset: u32 = loc_sort_key(key);
+                match loc_sort_key(locs[location_index - 1u64]) <= key_offset {
+                    true -> sort_outer(locs, location_index + 1u64),
+                    _ -> {
+                        sort_insert(locs, key, key_offset, location_index);
+                        sort_outer(locs, location_index + 1u64)
+                    }
+                }
             },
             _ -> done()
         }
@@ -542,14 +548,19 @@ public machine canonicalize_callback_rows(
         rows: @mutable [|pi|::CallbackMatRef],
         row_index: u64
     )
-        requires row_index <= rows.length
+        requires row_index >= 1u64 && row_index <= rows.length
         terminates by rows.length - row_index
     {
         transition row_index < rows.length {
             true -> {
                 let key: |pi|::CallbackMatRef = rows[row_index];
-                sort_insert(rows, key, row_index);
-                sort_outer(rows, row_index + 1u64)
+                match rows[row_index - 1u64].binder <= key.binder {
+                    true -> sort_outer(rows, row_index + 1u64),
+                    _ -> {
+                        sort_insert(rows, key, row_index);
+                        sort_outer(rows, row_index + 1u64)
+                    }
+                }
             },
             _ -> done()
         }
