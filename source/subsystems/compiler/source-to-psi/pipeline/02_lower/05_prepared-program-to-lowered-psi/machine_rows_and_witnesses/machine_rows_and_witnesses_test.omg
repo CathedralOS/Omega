@@ -3,8 +3,7 @@ use witnesses.omg as wt;
 
 public trait Stage05MachineRowsAndWitnessesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -24,7 +23,6 @@ machine require_ok(
 public machine test_row_reserve_complete_and_abandon()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
-    terminates?
 {
     mutable table: |rw|::RowTable = |rw|::empty_row_table();
     require_ok(|rw|::next_identity(@table) == 1u64);
@@ -49,7 +47,6 @@ public machine test_row_reserve_complete_and_abandon()
 public machine test_machine_lookup_and_reading_modes()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
-    terminates?
 {
     mutable table: |rw|::RowTable = |rw|::empty_row_table();
     let r1: |rw|::ReserveResult = |rw|::reserve_row(@mutable table, 7u64);
@@ -128,7 +125,6 @@ public machine test_machine_lookup_and_reading_modes()
 public machine test_witness_selection_and_signature_fast_path()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
-    terminates?
 {
     let by_ref_generic: |wt|::WitnessSelectionInput = |wt|::WitnessSelectionInput {
         rigid: false,
@@ -185,7 +181,6 @@ public machine test_witness_selection_and_signature_fast_path()
 public machine test_applied_service_and_requirement_header_cache()
     satisfies Stage05MachineRowsAndWitnessesTests::run
     crashes? Trap
-    terminates?
 {
     let ok_call: |wt|::AppliedServiceInput = |wt|::AppliedServiceInput {
         is_trait_method: true,

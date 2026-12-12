@@ -52,7 +52,7 @@ machine find_slot_rev(
     remaining: u64
 ) -> SlotLookupResult
     requires remaining <= slots.length
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> SlotLookupResult { status: EXPR_FOREIGN, slot_index: 0u64 },
@@ -75,9 +75,7 @@ public machine lookup_slot_reverse(
     resolved_symbol: u64,
     member_count: u64,
     missing_sym_class: u64
-) -> SlotLookupResult
-    terminates?
-{
+) -> SlotLookupResult {
     match reserved_result_valid {
         true -> SlotLookupResult { status: EXPR_REJECT, slot_index: 0u64 },
         false ->
@@ -136,7 +134,7 @@ machine push_term_args(
     requires remaining <= arg_indices.length - start
     requires sp <= stack.length
     ensures result <= stack.length
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> sp,
@@ -144,8 +142,14 @@ machine push_term_args(
             match sp < stack.length {
                 false -> sp,
                 true -> {
-                    stack[sp] = arg_indices[start + (remaining - 1u64)];
-                    push_term_args(arg_indices, start, remaining - 1u64, stack, sp + 1u64)
+                    let arg_index: u64 = start + (remaining - 1u64);
+                    match arg_index < arg_indices.length {
+                        true -> {
+                            stack[sp] = arg_indices[arg_index];
+                            push_term_args(arg_indices, start, remaining - 1u64, stack, sp + 1u64)
+                        },
+                        false -> sp
+                    }
                 }
             }
     }
@@ -155,39 +159,44 @@ machine check_formed_loop(
     terms: @[ScalarTermNode],
     arg_indices: @[u64],
     stack: @mutable [u64],
-    sp: u64
+    sp: u64,
+    remaining_steps: u64
 ) -> bool
     requires stack.length <= 64u64
     requires sp <= stack.length
-    terminates?
+    terminates by remaining_steps
 {
     match sp == 0u64 {
         true -> true,
-        false -> {
-            let top: u64 = sp - 1u64;
-            let cur: u64 = stack[top];
-            match cur < terms.length {
-                false -> false,
-                true -> {
-                    let n: ScalarTermNode = terms[cur];
-                    match is_leaf_formed(n.kind) {
-                        true -> check_formed_loop(terms, arg_indices, stack, top),
-                        false ->
-                            match n.kind == TERM_DECL_APP {
-                                false -> false,
-                                true ->
-                                    match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start {
+        false ->
+            match remaining_steps == 0u64 {
+                true -> false,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let cur: u64 = stack[top];
+                    match cur < terms.length {
+                        false -> false,
+                        true -> {
+                            let n: ScalarTermNode = terms[cur];
+                            match is_leaf_formed(n.kind) {
+                                true -> check_formed_loop(terms, arg_indices, stack, top, remaining_steps - 1u64),
+                                false ->
+                                    match n.kind == TERM_DECL_APP {
                                         false -> false,
-                                        true -> {
-                                            let next_sp: u64 = push_term_args(arg_indices, n.args_start, n.args_len, stack, top);
-                                            check_formed_loop(terms, arg_indices, stack, next_sp)
-                                        }
+                                        true ->
+                                            match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start {
+                                                false -> false,
+                                                true -> {
+                                                    let next_sp: u64 = push_term_args(arg_indices, n.args_start, n.args_len, stack, top);
+                                                    check_formed_loop(terms, arg_indices, stack, next_sp, remaining_steps - 1u64)
+                                                }
+                                            }
                                     }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -199,7 +208,6 @@ public machine erased_term_operands_formed(
     stack: @mutable [u64]
 ) -> FormationCheckResult
     requires stack.length <= 64u64
-    terminates?
 {
     match root < terms.length {
         false -> FormationCheckResult { formed: false, used_stack: false },
@@ -218,7 +226,7 @@ public machine erased_term_operands_formed(
                                         false -> FormationCheckResult { formed: false, used_stack: false },
                                         true -> {
                                             let sp0: u64 = push_term_args(arg_indices, n.args_start, n.args_len, stack, 0u64);
-                                            let ok: bool = check_formed_loop(terms, arg_indices, stack, sp0);
+                                            let ok: bool = check_formed_loop(terms, arg_indices, stack, sp0, 1024u64);
                                             FormationCheckResult { formed: ok, used_stack: true }
                                         }
                                     }

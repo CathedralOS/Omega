@@ -55,7 +55,7 @@ machine extract_static_loop(
 ) -> StaticPathResult
     requires idx <= path.length && path.length <= out.length
     ensures result.count <= out.length
-    terminates?
+    terminates by path.length - idx
 {
     match idx >= path.length {
         true -> StaticPathResult {
@@ -82,7 +82,6 @@ public machine extract_static_read_path(
     out: @mutable [ReadProjStep]
 ) -> StaticPathResult
     ensures result.count <= out.length
-    terminates?
 {
     match path.length == 0u64 {
         true -> StaticPathResult { is_static: true, count: 0u64, used_empty_fast_path: true },

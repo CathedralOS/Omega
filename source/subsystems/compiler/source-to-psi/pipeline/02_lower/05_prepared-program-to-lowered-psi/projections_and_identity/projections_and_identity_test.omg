@@ -3,8 +3,7 @@ use identity.omg as id;
 
 public trait Stage05ProjectionsAndIdentityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -24,7 +23,6 @@ machine require_ok(
 public machine test_static_read_path_and_region_peel()
     satisfies Stage05ProjectionsAndIdentityTests::run
     crashes? Trap
-    terminates?
 {
     let empty_in: [|pr|::ReadProjStep; 0] = [];
     mutable out: [|pr|::ReadProjStep; 4] = [
@@ -59,7 +57,6 @@ public machine test_static_read_path_and_region_peel()
 public machine test_stored_shared_referent_and_alignment()
     satisfies Stage05ProjectionsAndIdentityTests::run
     crashes? Trap
-    terminates?
 {
     let sh_res: |pr|::StoredRefResult = |pr|::check_stored_shared_referent(true, |pr|::ACCESS_SHARED, 77u64);
     require_ok(sh_res.status == |pr|::STATUS_OK && sh_res.has_referent && sh_res.referent_id == 77u64);
@@ -87,7 +84,6 @@ public machine test_stored_shared_referent_and_alignment()
 public machine test_identity_inputs_and_copied_req_gating()
     satisfies Stage05ProjectionsAndIdentityTests::run
     crashes? Trap
-    terminates?
 {
     // Ordinary in-call Identity::<T>(a, b) skips copied_requirement scan!
     let ordinary: |id|::IdentityInputsCheck = |id|::IdentityInputsCheck {
@@ -143,7 +139,6 @@ public machine test_identity_inputs_and_copied_req_gating()
 public machine test_wrapped_identity_binder_elision()
     satisfies Stage05ProjectionsAndIdentityTests::run
     crashes? Trap
-    terminates?
 {
     let binders: [u64; 3] = [|id|::BINDER_LEVEL, |id|::BINDER_LEVEL, |id|::BINDER_TYPE];
     // Eliding both leading level binders selects argument 0 for binder position 2.

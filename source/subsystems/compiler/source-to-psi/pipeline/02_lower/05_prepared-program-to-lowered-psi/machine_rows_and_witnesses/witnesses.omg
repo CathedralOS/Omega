@@ -208,7 +208,7 @@ machine find_req_header_loop(
     source_scope_hash: u64
 ) -> u64
     requires idx <= headers.length
-    terminates?
+    terminates by headers.length - idx
 {
     match idx >= headers.length {
         true -> 0u64,
@@ -245,8 +245,6 @@ public machine find_cached_requirement_header(
     value_parameters: u64,
     scope_hash: u64,
     source_scope_hash: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     find_req_header_loop(headers, 0u64, origin_kind, origin_symbol, receiver_key, value_args_hash, value_parameters, scope_hash, source_scope_hash)
 }

@@ -3,8 +3,7 @@ use read.omg as rd;
 
 public trait Stage05BodyExpressionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -40,7 +39,6 @@ machine fixed_int(
 public machine test_binary_hints_and_address_arithmetic()
     satisfies Stage05BodyExpressionsTests::run
     crashes? Trap
-    terminates?
 {
     let addr: |bin|::ScalarDesc = |bin|::scalar_addr();
     let u64t: |bin|::ScalarDesc = |bin|::scalar_u64();
@@ -70,7 +68,6 @@ public machine test_binary_hints_and_address_arithmetic()
 public machine test_binary_selection_policies_and_comparisons()
     satisfies Stage05BodyExpressionsTests::run
     crashes? Trap
-    terminates?
 {
     let u32_plain: |bin|::ScalarDesc = fixed_int(32u64, false, |bin|::pol_none());
     let u32_wrap: |bin|::ScalarDesc = fixed_int(32u64, false, |bin|::pol_wrapping());
@@ -112,7 +109,6 @@ public machine test_binary_selection_policies_and_comparisons()
 public machine test_core_shift_and_binary_read_dispatch()
     satisfies Stage05BodyExpressionsTests::run
     crashes? Trap
-    terminates?
 {
     let u32_plain: |bin|::ScalarDesc = fixed_int(32u64, false, |bin|::pol_none());
     let u8_domain: |bin|::ScalarDesc = |bin|::ScalarDesc {
@@ -185,7 +181,6 @@ public machine test_core_shift_and_binary_read_dispatch()
 public machine test_name_unary_and_saved_subject_dispatch()
     satisfies Stage05BodyExpressionsTests::run
     crashes? Trap
-    terminates?
 {
     let base_name: |rd|::NameReadInput = |rd|::NameReadInput {
         is_deferred_scalar_const: false,

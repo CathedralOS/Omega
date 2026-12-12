@@ -3,8 +3,7 @@ use transitions.omg as trans;
 
 public trait Stage05StatementsAndTransitionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_type_const_checks_unary_peel_and_generic_walk()
     satisfies Stage05StatementsAndTransitionsTests::run
     crashes? Trap
-    terminates?
 {
     // Nodes:
     // 0: Named (u64)
@@ -160,7 +158,6 @@ public machine test_type_const_checks_unary_peel_and_generic_walk()
 public machine test_cite_theorem_whole_replacement_and_write_refusal()
     satisfies Stage05StatementsAndTransitionsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|stmts|::can_cite_theorem(false, true, false, false, false, false, false, false, true));
     assert_true(!|stmts|::can_cite_theorem(true, true, false, false, false, false, false, false, true));
@@ -178,7 +175,6 @@ public machine test_cite_theorem_whole_replacement_and_write_refusal()
 public machine test_transition_arm_labels_and_header_validation()
     satisfies Stage05StatementsAndTransitionsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|trans|::transition_arm_label(false, 0u64, false, false) == |trans|::LABEL_WILDCARD);
     assert_true(|trans|::transition_arm_label(true, 1u64, true, true) == |trans|::LABEL_TRUE);
@@ -193,7 +189,6 @@ public machine test_transition_arm_labels_and_header_validation()
 public machine test_transition_condition_plan_and_case_arm_dispatch()
     satisfies Stage05StatementsAndTransitionsTests::run
     crashes? Trap
-    terminates?
 {
     let all_none: [bool; 2] = [false, false];
     let mixed: [bool; 3] = [true, false, true];

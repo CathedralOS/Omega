@@ -3,8 +3,7 @@ use expressions.omg as expr;
 
 public trait Stage05ExpressionBinaryAndErasedTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_binary_selection_policies_and_comparisons()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
     crashes? Trap
-    terminates?
 {
     let u32_plain: |bin|::OperandType = |bin|::OperandType {
         present: true,
@@ -88,7 +86,6 @@ public machine test_binary_selection_policies_and_comparisons()
 public machine test_address_arithmetic_and_operand_hints()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|bin|::arithmetic_operand_hint(|bin|::OP_ADD, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, true) == |bin|::SCALAR_U64);
     assert_true(|bin|::arithmetic_operand_hint(|bin|::OP_SUB, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, false) == |bin|::SCALAR_ADDR);
@@ -120,7 +117,6 @@ public machine test_address_arithmetic_and_operand_hints()
 public machine test_slot_lookup_reverse_and_missing_classification()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
     crashes? Trap
-    terminates?
 {
     // Shadowed symbol 10 at indices 0 and 2 -> reverse lookup finds index 2.
     let slots: [|expr|::ExprSlot; 3] = [
@@ -170,7 +166,6 @@ public machine test_slot_lookup_reverse_and_missing_classification()
 public machine test_erased_term_formation_and_single_anonymous_dispatch()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
     crashes? Trap
-    terminates?
 {
     // Terms: 0=Value, 1=IntLit, 2=PartialOp, 3=DeclApp(0, 1), 4=DeclApp(3, 2).
     let terms: [|expr|::ScalarTermNode; 5] = [
