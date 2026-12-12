@@ -136,28 +136,126 @@ public machine test_view_element_descriptor_prefix()
     );
 }
 
+public machine test_compact_location_coverage()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap
+{
+    let segments: [u64; 8] = [1u64, 3u64, 7u64, 2u64, 5u64, 1u64, 3u64, 9u64];
+    let whole: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 0u64 };
+    let covered: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 5u64 };
+    let container: |sir|::LocationKey = |sir|::LocationKey { root: 2u64, start: 0u64, end: 2u64 };
+    let parent: |sir|::LocationKey = |sir|::LocationKey { root: 2u64, start: 0u64, end: 3u64 };
+    let child: |sir|::LocationKey = |sir|::LocationKey { root: 2u64, start: 0u64, end: 4u64 };
+    let leaf: |sir|::LocationKey = |sir|::LocationKey { root: 2u64, start: 0u64, end: 5u64 };
+    let sibling: |sir|::LocationKey = |sir|::LocationKey { root: 2u64, start: 5u64, end: 8u64 };
+    let last: |sir|::LocationKey = |sir|::LocationKey { root: 4u64, start: 0u64, end: 0u64 };
+    let invalid: |sir|::LocationKey = |sir|::LocationKey { root: 0u64, start: 0u64, end: 0u64 };
+    let outside: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 8u64, end: 9u64 };
+    mutable rows: [|sir|::LocationKey; 8] = [whole, covered, parent, parent, child, leaf, last, last];
+    let result: |sir|::LocationCoverage = |sir|::compact_sorted_locations(@mutable rows[..], @segments[..]);
+    assert_true(
+        match result {
+            |sir|::LocationCoverage::Ready { count } -> count == 3u64,
+            _ -> false
+        }
+    );
+    assert_true(|sir|::location_covered(@rows[..3u64], @segments[..], covered, false));
+    assert_true(|sir|::location_covered(@rows[..3u64], @segments[..], parent, false));
+    assert_true(|sir|::location_covered(@rows[..3u64], @segments[..], leaf, false));
+    assert_true(|sir|::location_covered(@rows[..3u64], @segments[..], last, false));
+    assert_true(!|sir|::location_covered(@rows[..3u64], @segments[..], container, false));
+    assert_true(|sir|::location_covered(@rows[..3u64], @segments[..], container, true));
+    assert_true(!|sir|::location_covered(@rows[..3u64], @segments[..], sibling, true));
+    assert_true(!|sir|::location_covered(@rows[..3u64], @segments[..], invalid, true));
+    assert_true(!|sir|::location_covered(@rows[..3u64], @segments[..], outside, true));
+    assert_true(!|sir|::location_covered(@rows[..0u64], @segments[..], whole, true));
+}
+
+public machine test_disjoint_location_paths()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap
+{
+    let segments: [u64; 12] = [
+        0u64,
+        2u64,
+        4u64,
+        6u64,
+        8u64,
+        10u64,
+        0u64,
+        2u64,
+        4u64,
+        6u64,
+        8u64,
+        11u64
+    ];
+    let left: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 6u64 };
+    let right: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 6u64, end: 12u64 };
+    let parent: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 6u64, end: 11u64 };
+    let last: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 5u64, end: 6u64 };
+    mutable rows: [|sir|::LocationKey; 7] = [
+        left,
+        right,
+        |sir|::LocationKey { root: 1u64, start: 1u64, end: 2u64 },
+        |sir|::LocationKey { root: 1u64, start: 2u64, end: 3u64 },
+        |sir|::LocationKey { root: 1u64, start: 3u64, end: 4u64 },
+        |sir|::LocationKey { root: 1u64, start: 4u64, end: 5u64 },
+        last
+    ];
+    assert_true(
+        match |sir|::compact_sorted_locations(@mutable rows[..], @segments[..]) {
+            |sir|::LocationCoverage::Ready { count } -> count == rows.length,
+            _ -> false
+        }
+    );
+    assert_true(|sir|::location_covered(@rows[..], @segments[..], left, false));
+    assert_true(|sir|::location_covered(@rows[..], @segments[..], right, false));
+    assert_true(|sir|::location_covered(@rows[..], @segments[..], last, false));
+    assert_true(!|sir|::location_covered(@rows[1u64..], @segments[..], left, true));
+    assert_true(!|sir|::location_covered(@rows[..], @segments[..], parent, false));
+    assert_true(|sir|::location_covered(@rows[..], @segments[..], parent, true));
+}
+
+public machine test_invalid_location_coverage()
+    satisfies DescriptorLifetimesIndexTests::run
+    crashes? Trap
+{
+    let segments: [u64; 2] = [1u64, 2u64];
+    let whole: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 0u64 };
+    let first: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 0u64, end: 1u64 };
+    let second: |sir|::LocationKey = |sir|::LocationKey { root: 1u64, start: 1u64, end: 2u64 };
+    mutable rows: [|sir|::LocationKey; 3] = [whole, second, first];
+    assert_true(
+        match |sir|::compact_sorted_locations(@mutable rows[..0u64], @segments[..]) {
+            |sir|::LocationCoverage::Ready { count } -> count == 0u64,
+            _ -> false
+        }
+    );
+    assert_true(rejected(|sir|::compact_sorted_locations(@mutable rows[..], @segments[..])));
+    rows[0u64] = second;
+    rows[1u64] = first;
+    assert_true(rejected(|sir|::compact_sorted_locations(@mutable rows[..2u64], @segments[..])));
+    rows[0u64] = |sir|::LocationKey { root: 0u64, start: 0u64, end: 0u64 };
+    assert_true(rejected(|sir|::compact_sorted_locations(@mutable rows[..1u64], @segments[..])));
+    rows[0u64] = |sir|::LocationKey { root: 1u64, start: 1u64, end: 0u64 };
+    assert_true(rejected(|sir|::compact_sorted_locations(@mutable rows[..1u64], @segments[..])));
+    rows[0u64] = |sir|::LocationKey { root: 1u64, start: 0u64, end: 3u64 };
+    assert_true(rejected(|sir|::compact_sorted_locations(@mutable rows[..1u64], @segments[..])));
+
+    machine rejected(
+        result: |sir|::LocationCoverage
+    ) -> bool {
+        match result {
+            |sir|::LocationCoverage::Invalid -> true,
+            _ -> false
+        }
+    }
+}
+
 public machine test_step_index_and_final_view_reborrow()
     satisfies DescriptorLifetimesIndexTests::run
     crashes? Trap
 {
-    // Sorted keys: (1, whole), (2, field 3), (2, field 7), (4, whole)
-    let tbl: |sir|::SortedLocTable4 = |sir|::SortedLocTable4 {
-        len: 4u64,
-        k0: |sir|::SortedLocKey { root: 1u64, path_len: 0u64, seg0: 0u64 },
-        k1: |sir|::SortedLocKey { root: 2u64, path_len: 1u64, seg0: 3u64 },
-        k2: |sir|::SortedLocKey { root: 2u64, path_len: 1u64, seg0: 7u64 },
-        k3: |sir|::SortedLocKey { root: 4u64, path_len: 0u64, seg0: 0u64 }
-    };
-    let p1_f5: |sir|::SortedLocKey = |sir|::SortedLocKey { root: 1u64, path_len: 1u64, seg0: 5u64 };
-    let p2_whole: |sir|::SortedLocKey = |sir|::SortedLocKey { root: 2u64, path_len: 0u64, seg0: 0u64 };
-    let p2_f4: |sir|::SortedLocKey = |sir|::SortedLocKey { root: 2u64, path_len: 1u64, seg0: 4u64 };
-    let p3_whole: |sir|::SortedLocKey = |sir|::SortedLocKey { root: 3u64, path_len: 0u64, seg0: 0u64 };
-
-    assert_true(|sir|::any_sorted_contains(tbl, p1_f5));
-    assert_true(!|sir|::any_sorted_contains(tbl, p2_f4));
-    assert_true(|sir|::any_sorted_contained_by(tbl, p2_whole));
-    assert_true(!|sir|::any_sorted_contained_by(tbl, p3_whole));
-
     assert_true(!|sir|::should_build_step_index(7u64, 7u64, 7u64, 7u64));
     assert_true(|sir|::should_build_step_index(0u64, 8u64, 0u64, 0u64));
     assert_true(|sir|::borrowed_successor_valid(1u64, true, 1u64));

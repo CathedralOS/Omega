@@ -1,59 +1,111 @@
-// 1:1 port of StepIndex sorted prefix/descendant lookup, borrowed_successor,
-// is_fresh_definition, and final_view_reborrow eligibility from
-// descriptors/descriptor_lifetimes/lifetimes.rs
-// Sorted 2-segment location key: (root, path_len, seg0).
-// path_len == 0 means whole place; path_len == 1 means single field/index seg0.
-public data SortedLocKey [copy] {
+// Each root names a place. Path spans share one ordered segment pool.
+// Empty spans denote whole places. The zero root is invalid.
+public data LocationKey [copy] {
     root: u64;
-    path_len: u64;
-    seg0: u64;
+    start: u64;
+    end: u64;
 }
 
-public data SortedLocTable4 [copy] {
-    len: u64;
-    k0: SortedLocKey;
-    k1: SortedLocKey;
-    k2: SortedLocKey;
-    k3: SortedLocKey;
+data LocationOrder [copy] {
+    case Invalid;
+    case Before;
+    case Ancestor;
+    case Same;
+    case Descendant;
+    case After;
 }
 
-machine key_at(
-    tbl: SortedLocTable4,
-    idx: u64
-) -> SortedLocKey
-    requires idx < 4u64
-{
-    transition (idx) {
-        0u64 -> tbl.k0,
-        1u64 -> tbl.k1,
-        2u64 -> tbl.k2,
-        _ -> tbl.k3
+machine valid_location(
+    key: LocationKey,
+    segments: @[u64]
+) -> bool {
+    key.root != 0u64 && key.start <= key.end && key.end <= segments.length
+}
+
+machine compare_locations(
+    left: LocationKey,
+    right: LocationKey,
+    segments: @[u64]
+) -> LocationOrder {
+    transition {
+        left.start > segments.length || !valid_location(left, segments) || !valid_location(right, segments) -> LocationOrder::Invalid,
+        left.root < right.root -> LocationOrder::Before,
+        left.root > right.root -> LocationOrder::After,
+        _ -> compare_paths(segments, left.start, left.end, right.start, right.end)
+    }
+
+    machine compare_paths(
+        segments: @[u64],
+        left: u64,
+        left_end: u64,
+        right: u64,
+        right_end: u64
+    ) -> LocationOrder
+        terminates by segments.length - left
+        requires left <= segments.length
+    {
+        transition {
+            left >= left_end && right >= right_end -> LocationOrder::Same,
+            left >= left_end -> LocationOrder::Ancestor,
+            right >= right_end -> LocationOrder::Descendant,
+            left >= segments.length || right >= segments.length -> LocationOrder::Invalid,
+            segments[left] < segments[right] -> LocationOrder::Before,
+            segments[left] > segments[right] -> LocationOrder::After,
+            _ -> compare_paths(segments, left + 1u64, left_end, right + 1u64, right_end)
+        }
     }
 }
 
-public machine key_eq(
-    a: SortedLocKey,
-    b: SortedLocKey
-) -> bool {
-    a.root == b.root && a.path_len == b.path_len && (a.path_len == 0u64 || a.seg0 == b.seg0)
+public data LocationCoverage [copy] {
+    case Invalid;
+    case Ready(count: u64);
 }
 
-public machine key_lt(
-    a: SortedLocKey,
-    b: SortedLocKey
+machine out_of_order(
+    previous: LocationKey,
+    current: LocationKey,
+    segments: @[u64]
 ) -> bool {
-    transition (a.root != b.root) {
-        true -> {
-            a.root < b.root
-        },
-        false -> {
-            transition (a.path_len == 0u64 && b.path_len > 0u64) {
-                true -> true,
-                false -> {
-                    transition (a.path_len > 0u64 && b.path_len == 0u64) {
-                        true -> false,
-                        false -> {
-                            a.path_len > 0u64 && a.seg0 < b.seg0
+    let order: LocationOrder = compare_locations(previous, current, segments);
+    order == LocationOrder::After || order == LocationOrder::Descendant || order == LocationOrder::Invalid
+}
+
+// A sorted parent precedes all of its descendants. Keep only the parent
+// for containment and overlap queries. Derivation pairs need every row.
+// Discard the partially compacted rows on invalid input.
+public machine compact_sorted_locations(
+    rows: @mutable [LocationKey],
+    segments: @[u64]
+) -> LocationCoverage {
+    scan(rows, segments, 0u64, 0u64)
+
+    machine scan(
+        rows: @mutable [LocationKey],
+        segments: @[u64],
+        position: u64,
+        kept: u64
+    ) -> LocationCoverage
+        requires kept <= position && position <= rows.length
+        terminates by rows.length - position
+    {
+        transition position == rows.length {
+            true -> LocationCoverage::Ready { count: kept },
+            false -> {
+                let current: LocationKey = rows[position];
+                transition {
+                    !valid_location(current, segments) -> LocationCoverage::Invalid,
+                    kept == 0u64 -> scan(rows, segments, position + 1u64, 1u64),
+                    // When a row was dropped, check the previous input as well as the last retained row.
+                    kept < position && out_of_order(rows[position - 1u64], current, segments) -> LocationCoverage::Invalid,
+                    _ -> {
+                        let order: LocationOrder = compare_locations(rows[kept - 1u64], current, segments);
+                        transition {
+                            order == LocationOrder::Same || order == LocationOrder::Ancestor -> scan(rows, segments, position + 1u64, kept),
+                            order == LocationOrder::Before && kept < rows.length -> {
+                                rows[kept] = current;
+                                scan(rows, segments, position + 1u64, kept + 1u64)
+                            },
+                            _ -> LocationCoverage::Invalid
                         }
                     }
                 }
@@ -62,110 +114,49 @@ public machine key_lt(
     }
 }
 
-public machine key_contains(
-    container: SortedLocKey,
-    target: SortedLocKey
+// Search the prefix returned by compact_sorted_locations. No two retained
+// rows overlap, so a match at any depth resolves the query immediately.
+public machine location_covered(
+    rows: @[LocationKey],
+    segments: @[u64],
+    target: LocationKey,
+    include_descendants: bool
 ) -> bool {
-    container.root == target.root && (container.path_len == 0u64 || (target.path_len > 0u64 && container.seg0 == target.seg0))
-}
+    search(rows, segments, target, include_descendants, 0u64, rows.length)
 
-machine bsearch_key_loop(
-    tbl: SortedLocTable4,
-    lo: u64,
-    span: u64,
-    target: SortedLocKey
-) -> bool
-    requires tbl.len <= 4u64
-    requires lo <= tbl.len
-    requires span <= tbl.len - lo
-    terminates by span
-{
-    transition (span == 0u64) {
-        true -> false,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            transition (half <= span_m1 && half < tbl.len - lo) {
-                false -> false,
-                true -> {
-                    let mid: u64 = lo + half;
-                    let cur: SortedLocKey = key_at(tbl, mid);
-                    transition (key_eq(cur, target)) {
-                        true -> true,
-                        false -> {
-                            transition (key_lt(cur, target)) {
-                                true -> bsearch_key_loop(tbl, mid + 1u64, span_m1 - half, target),
-                                false -> bsearch_key_loop(tbl, lo, half, target)
-                            }
+    machine search(
+        rows: @[LocationKey],
+        segments: @[u64],
+        target: LocationKey,
+        include_descendants: bool,
+        start: u64,
+        count: u64
+    ) -> bool
+        requires start <= rows.length
+        requires count <= rows.length - start
+        terminates by count
+    {
+        transition count == 0u64 {
+            true -> false,
+            false -> {
+                let remaining: u64 = count - 1u64;
+                let half: u64 = count / 2u64;
+                transition half <= remaining && half < rows.length - start {
+                    false -> false,
+                    true -> {
+                        let middle: u64 = start + half;
+                        let order: LocationOrder = compare_locations(rows[middle], target, segments);
+                        transition {
+                            order == LocationOrder::Same || order == LocationOrder::Ancestor -> true,
+                            order == LocationOrder::Descendant -> include_descendants,
+                            order == LocationOrder::Before -> search(rows, segments, target, include_descendants, middle + 1u64, remaining - half),
+                            order == LocationOrder::After -> search(rows, segments, target, include_descendants, start, half),
+                            _ -> false
                         }
                     }
                 }
             }
         }
-    }
-}
-
-// Mirrors any_sorted_contains: checks prefix_len 0 (whole) and full target.
-public machine any_sorted_contains(
-    tbl: SortedLocTable4,
-    target: SortedLocKey
-) -> bool
-    requires tbl.len <= 4u64
-{
-    let whole: SortedLocKey = SortedLocKey { root: target.root, path_len: 0u64, seg0: 0u64 };
-    transition (bsearch_key_loop(tbl, 0u64, tbl.len, whole)) {
-        true -> true,
-        false -> {
-            transition (target.path_len == 0u64) {
-                true -> false,
-                false -> bsearch_key_loop(tbl, 0u64, tbl.len, target)
-            }
-        }
-    }
-}
-
-machine partition_point_loop(
-    tbl: SortedLocTable4,
-    lo: u64,
-    span: u64,
-    target: SortedLocKey
-) -> u64
-    requires tbl.len <= 4u64
-    requires lo <= tbl.len
-    requires span <= tbl.len - lo
-    terminates by span
-{
-    transition (span == 0u64) {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            transition (half <= span_m1 && half < tbl.len - lo) {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    let cur: SortedLocKey = key_at(tbl, mid);
-                    transition (key_lt(cur, target)) {
-                        true -> partition_point_loop(tbl, mid + 1u64, span_m1 - half, target),
-                        false -> partition_point_loop(tbl, lo, half, target)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors any_sorted_contained_by: checks the first entry >= target.
-public machine any_sorted_contained_by(
-    tbl: SortedLocTable4,
-    target: SortedLocKey
-) -> bool
-    requires tbl.len <= 4u64
-{
-    let pos: u64 = partition_point_loop(tbl, 0u64, tbl.len, target);
-    transition (pos >= tbl.len) {
-        true -> false,
-        false -> key_contains(target, key_at(tbl, pos))
     }
 }
 
