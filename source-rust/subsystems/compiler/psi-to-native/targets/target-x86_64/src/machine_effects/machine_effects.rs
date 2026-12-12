@@ -1396,10 +1396,12 @@ fn size(semantic: Semantic) -> Size {
             crate::encoder_resolved(4, Some(7))
         }
         Semantic::RotateRightI32Immediate => crate::encoder_resolved(2, Some(7)),
-        Semantic::BitwiseAndI64Mask
-        | Semantic::BitwiseAndI64Immediate
-        | Semantic::BitwiseOrI64Immediate
-        | Semantic::BitwiseXorI64Immediate => crate::encoder_resolved(4, Some(10)),
+        Semantic::BitwiseAndI64Mask | Semantic::BitwiseAndI64Immediate => {
+            crate::encoder_resolved(3, Some(10))
+        }
+        Semantic::BitwiseOrI64Immediate | Semantic::BitwiseXorI64Immediate => {
+            crate::encoder_resolved(4, Some(10))
+        }
         Semantic::ConditionalBranchNonZero
         | Semantic::ConditionalBranchZero
         | Semantic::ConditionalBranchU64LessThan

@@ -327,6 +327,19 @@ fn partially_priced_plans_keep_all_legal_choices() {
 }
 
 #[test]
+fn low_masks_charge_for_the_zero_extending_copy_and_immediate() {
+    for (width, expected) in [(1, 5), (7, 5), (9, 8), (15, 8), (17, 8), (31, 8)] {
+        let (before, after, _) = optimize(
+            NativeTarget::linux_x64(),
+            &[(ENode::AndMask(EClassId(0), width), 2)],
+            [1, 0, 1],
+            [None; 3],
+        );
+        assert_eq!((before, after), (expected, expected), "width {width}");
+    }
+}
+
+#[test]
 fn equal_cycle_masks_can_use_shorter_extensions() {
     for width in [8, 16] {
         let (before, after, output) = optimize(
@@ -335,10 +348,12 @@ fn equal_cycle_masks_can_use_shorter_extensions() {
             [1, 0, 1],
             [None; 3],
         );
-        assert_eq!((before, after), (10, 3));
-        assert!(matches!(
-            output[0].kind,
-            SelectedInstructionKind::ZeroExtendU8 | SelectedInstructionKind::ZeroExtendU16
-        ));
+        assert_eq!((before, after), (8, 3));
+        let extension = if width == 8 {
+            SelectedInstructionKind::ZeroExtendU8
+        } else {
+            SelectedInstructionKind::ZeroExtendU16
+        };
+        assert_eq!(output[0].kind, extension);
     }
 }
