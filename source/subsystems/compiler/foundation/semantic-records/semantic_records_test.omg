@@ -894,6 +894,45 @@ public machine test_proof_terms_and_clause_identity(
     require_true(|ci|::clause_validate(@case_clause[..], 3u64, 1u32, 2u32) == |ci|::CLAUSE_OK);
     require_true(!|ci|::clause_is_portable(@case_clause[..], 3u64));
 
+    // Integer subjects eligibility accepts matching non-address integer scalars and rejects addresses.
+    let int_carrier: |ci|::ClauseCarrier = |ci|::ClauseCarrier { kind: |ci|::CARRIER_SCALAR_INT, id_or_format: 32u32 };
+    let addr_carrier: |ci|::ClauseCarrier = |ci|::ClauseCarrier { kind: |ci|::CARRIER_SCALAR_ADDRESS, id_or_format: 64u32 };
+    let v_int_scalar: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: int_carrier,
+        operand_kind: |ci|::OPERAND_SCALAR,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 0u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: false,
+        float_bits: 0u64
+    };
+    let v_addr_scalar: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
+        carrier: addr_carrier,
+        operand_kind: |ci|::OPERAND_SCALAR,
+        decl_kind: |ci|::DECL_SELECTED,
+        scalar_matches_carrier: true,
+        projected_has_index: false,
+        projected_has_extent_or_align: false,
+        projected_indices_valid: true,
+        arg_count: 0u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        subject: 0u32,
+        is_float_literal: false,
+        float_bits: 0u64
+    };
+    let int_clause: [|ci|::ClauseValueEntry; 2] = [v_int_scalar, v_int_scalar];
+    let addr_clause: [|ci|::ClauseValueEntry; 2] = [v_addr_scalar, v_addr_scalar];
+    require_true(|ci|::clause_has_integer_subjects(@int_clause[..], 2u64, 0u32, 1u32));
+    require_true(|ci|::clause_is_portable(@addr_clause[..], 2u64));
+    require_true(!|ci|::clause_has_integer_subjects(@addr_clause[..], 2u64, 0u32, 1u32));
+
     // Raw float literal identity distinguishes +0.0 from -0.0 and matches identical NaN payloads.
     let v_pos_zero: |ci|::ClauseValueEntry = |ci|::ClauseValueEntry {
         carrier: f64_carrier,
@@ -1613,20 +1652,39 @@ machine check_prop_arena_and_context(
     bufs.props.nodes[4u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 0u16, 2u16);
     bufs.props.nodes[5u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 2u16, 2u16);
     bufs.props.nodes[6u64] = mk_prop_bin(|pr|::PROP_PORT_WRITTEN, 4u16, 2u16);
-    bufs.props.len = 7u64;
+    bufs.props.nodes[7u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 4u16, 3u16);
+    bufs.props.nodes[8u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 7u16, 2u16);
+    bufs.props.len = 9u64;
     bufs.props.children[0u64] = 0u16;
     bufs.props.children[1u64] = 1u16;
     bufs.props.children[2u64] = 1u16;
     bufs.props.children[3u64] = 0u16;
-    bufs.props.child_len = 4u64;
+    bufs.props.children[4u64] = 0u16;
+    bufs.props.children[5u64] = 0u16;
+    bufs.props.children[6u64] = 1u16;
+    bufs.props.children[7u64] = 0u16;
+    bufs.props.children[8u64] = 2u16;
+    bufs.props.child_len = 9u64;
 
+    require_true(|pr|::prop_is_atomic(|pr|::PROP_EQUAL));
+    require_true(!|pr|::prop_is_atomic(|pr|::PROP_CONJUNCTION));
+    require_true(!|pr|::prop_is_atomic(|pr|::PROP_UNIVERSAL));
+    require_true(|pr|::prop_kind_rank(|pr|::PROP_TRUTH) == 0u8);
+    require_true(|pr|::prop_kind_rank(|pr|::PROP_CONJUNCTION) == 12u8);
+    require_true(|pr|::prop_kind_rank(|pr|::PROP_MSR_WRITTEN) == 25u8);
+    require_true(|pr|::prop_kind_rank(99u8) == 255u8);
     require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 0u64) == |pr|::PROP_OK);
     require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 2u64) == |pr|::PROP_ERR_ORDERED_REQUIRES_INT);
     require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 3u64) == |pr|::PROP_ERR_ARITY);
     require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 4u64) == |pr|::PROP_OK);
     require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 6u64) == |pr|::PROP_OK);
+    require_true(|pr|::prop_same_commutative(@bufs.props, 0u64, 0u64));
     require_true(|pr|::prop_same_commutative(@bufs.props, 0u64, 1u64));
     require_true(|pr|::prop_same_commutative(@bufs.props, 4u64, 5u64));
+    require_true(|pr|::prop_same_commutative(@bufs.props, 4u64, 7u64));
+    require_true(|pr|::prop_same_commutative(@bufs.props, 7u64, 4u64));
+    require_true(!|pr|::prop_same_commutative(@bufs.props, 4u64, 8u64));
+    require_true(!|pr|::prop_same_commutative(@bufs.props, 8u64, 4u64));
 
     // Context insertion, duplicate-consistent acceptance, conflict refusal, and value check.
     bufs.prop_ctx.value_len = 0u64;

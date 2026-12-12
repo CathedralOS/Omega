@@ -654,277 +654,435 @@ const fn proposition_rank(proposition: &Proposition) -> u8 {
     }
 }
 
+fn cmp_atomic(left: &Proposition, right: &Proposition) -> std::cmp::Ordering {
+    use Proposition::*;
+    use std::cmp::Ordering;
+    match (left, right) {
+        (Truth, Truth) | (Falsehood, Falsehood) => Ordering::Equal,
+        (CpuSupports(a), CpuSupports(b)) => a.cmp(b),
+        (Atom(a), Atom(b)) => a.cmp(b),
+        (Equal(a1, b1), Equal(a2, b2))
+        | (LessThan(a1, b1), LessThan(a2, b2))
+        | (LessOrEqual(a1, b1), LessOrEqual(a2, b2)) => a1.cmp(a2).then_with(|| b1.cmp(b2)),
+        (IntegerMathEqual(a1, b1), IntegerMathEqual(a2, b2))
+        | (IntegerMathLessThan(a1, b1), IntegerMathLessThan(a2, b2))
+        | (IntegerMathLessOrEqual(a1, b1), IntegerMathLessOrEqual(a2, b2)) => {
+            a1.cmp(a2).then_with(|| b1.cmp(b2))
+        }
+        (
+            IeeeFloatComparison {
+                kind: k1,
+                format: f1,
+                left: l1,
+                right: r1,
+            },
+            IeeeFloatComparison {
+                kind: k2,
+                format: f2,
+                left: l2,
+                right: r2,
+            },
+        ) => k1
+            .cmp(k2)
+            .then_with(|| f1.cmp(f2))
+            .then_with(|| l1.cmp(l2))
+            .then_with(|| r1.cmp(r2)),
+        (
+            ScalarIeeeFloatComparison {
+                kind: k1,
+                format: f1,
+                left: l1,
+                right: r1,
+            },
+            ScalarIeeeFloatComparison {
+                kind: k2,
+                format: f2,
+                left: l2,
+                right: r2,
+            },
+        ) => k1
+            .cmp(k2)
+            .then_with(|| f1.cmp(f2))
+            .then_with(|| l1.cmp(l2))
+            .then_with(|| r1.cmp(r2)),
+        (
+            StructuralCaseMembership {
+                subject: s1,
+                case: c1,
+            },
+            StructuralCaseMembership {
+                subject: s2,
+                case: c2,
+            },
+        ) => s1.cmp(s2).then_with(|| c1.cmp(c2)),
+        (ContentConservation(a), ContentConservation(b)) => a.cmp(b),
+        (FloatIntegerConversion(a), FloatIntegerConversion(b)) => a.cmp(b),
+        (
+            IeeeFloatIntegerExact {
+                source: s1,
+                target: t1,
+            },
+            IeeeFloatIntegerExact {
+                source: s2,
+                target: t2,
+            },
+        ) => s1.cmp(s2).then_with(|| t1.cmp(t2)),
+        (
+            IntegerIeeeFloatExact {
+                source: s1,
+                target: t1,
+            },
+            IntegerIeeeFloatExact {
+                source: s2,
+                target: t2,
+            },
+        ) => s1.cmp(s2).then_with(|| t1.cmp(t2)),
+        (DeclarationIdentity(a), DeclarationIdentity(b)) => a.cmp(b),
+        (PortWritten { port: p1, byte: b1 }, PortWritten { port: p2, byte: b2 }) => {
+            p1.cmp(p2).then_with(|| b1.cmp(b2))
+        }
+        (
+            ModelSpecificWritten {
+                index: i1,
+                value: v1,
+            },
+            ModelSpecificWritten {
+                index: i2,
+                value: v2,
+            },
+        ) => i1.cmp(i2).then_with(|| v1.cmp(v2)),
+        _ => unreachable!("matching ranks have identical variants"),
+    }
+}
+
+fn cmp_proposition_bounded(
+    left: &Proposition,
+    right: &Proposition,
+    depth: u8,
+) -> std::cmp::Ordering {
+    use Proposition::*;
+    use std::cmp::Ordering;
+    if std::ptr::eq(left, right) {
+        return Ordering::Equal;
+    }
+    if depth == 0 {
+        return cmp_proposition_iterative(left, right);
+    }
+    let rank = proposition_rank(left).cmp(&proposition_rank(right));
+    if rank != Ordering::Equal {
+        return rank;
+    }
+    match (left, right) {
+        (Conjunction(a), Conjunction(b)) | (Disjunction(a), Disjunction(b)) => {
+            for (left_child, right_child) in a.iter().zip(b) {
+                let order = cmp_proposition_bounded(left_child, right_child, depth - 1);
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            a.len().cmp(&b.len())
+        }
+        (
+            Implication {
+                premise: p1,
+                conclusion: c1,
+            },
+            Implication {
+                premise: p2,
+                conclusion: c2,
+            },
+        ) => {
+            let order = cmp_proposition_bounded(p1.as_ref(), p2.as_ref(), depth - 1);
+            if order != Ordering::Equal {
+                return order;
+            }
+            cmp_proposition_bounded(c1.as_ref(), c2.as_ref(), depth - 1)
+        }
+        (IsMere(a), IsMere(b)) | (Squash(a), Squash(b)) | (Boxed(a), Boxed(b)) => {
+            cmp_proposition_bounded(a.as_ref(), b.as_ref(), depth - 1)
+        }
+        (
+            Universal {
+                carrier: c1,
+                binder: b1,
+                body: body1,
+            },
+            Universal {
+                carrier: c2,
+                binder: b2,
+                body: body2,
+            },
+        ) => c1
+            .cmp(c2)
+            .then_with(|| b1.cmp(b2))
+            .then_with(|| cmp_proposition_bounded(body1.as_ref(), body2.as_ref(), depth - 1)),
+        _ => cmp_atomic(left, right),
+    }
+}
+
+#[cold]
+fn cmp_proposition_iterative(left: &Proposition, right: &Proposition) -> std::cmp::Ordering {
+    use Proposition::*;
+    use std::cmp::Ordering;
+    let mut pending = Vec::new();
+    let mut current = PropCmpStep::Prop(left, right);
+    loop {
+        let (left, right) = match current {
+            PropCmpStep::Order(Ordering::Equal) => match pending.pop() {
+                Some(next) => {
+                    current = next;
+                    continue;
+                }
+                None => return Ordering::Equal,
+            },
+            PropCmpStep::Order(order) => return order,
+            PropCmpStep::Prop(left, right) => (left, right),
+        };
+        if std::ptr::eq(left, right) {
+            match pending.pop() {
+                Some(next) => {
+                    current = next;
+                    continue;
+                }
+                None => return Ordering::Equal,
+            }
+        }
+        let rank = proposition_rank(left).cmp(&proposition_rank(right));
+        if rank != Ordering::Equal {
+            return rank;
+        }
+        let order = match (left, right) {
+            (Conjunction(a), Conjunction(b)) | (Disjunction(a), Disjunction(b)) => {
+                pending.push(PropCmpStep::Order(a.len().cmp(&b.len())));
+                pending.extend(a.iter().zip(b).rev().map(|(x, y)| PropCmpStep::Prop(x, y)));
+                Ordering::Equal
+            }
+            (
+                Implication {
+                    premise: p1,
+                    conclusion: c1,
+                },
+                Implication {
+                    premise: p2,
+                    conclusion: c2,
+                },
+            ) => {
+                pending.push(PropCmpStep::Prop(c1.as_ref(), c2.as_ref()));
+                current = PropCmpStep::Prop(p1.as_ref(), p2.as_ref());
+                continue;
+            }
+            (IsMere(a), IsMere(b)) | (Squash(a), Squash(b)) | (Boxed(a), Boxed(b)) => {
+                current = PropCmpStep::Prop(a.as_ref(), b.as_ref());
+                continue;
+            }
+            (
+                Universal {
+                    carrier: c1,
+                    binder: b1,
+                    body: body1,
+                },
+                Universal {
+                    carrier: c2,
+                    binder: b2,
+                    body: body2,
+                },
+            ) => {
+                let head = c1.cmp(c2).then_with(|| b1.cmp(b2));
+                if head != Ordering::Equal {
+                    head
+                } else {
+                    current = PropCmpStep::Prop(body1.as_ref(), body2.as_ref());
+                    continue;
+                }
+            }
+            _ => cmp_atomic(left, right),
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+        match pending.pop() {
+            Some(next) => current = next,
+            None => return Ordering::Equal,
+        }
+    }
+}
+
 impl PartialOrd for Proposition {
+    #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl Ord for Proposition {
+    #[inline]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        use Proposition::*;
-        use std::cmp::Ordering;
-        let mut pending = Vec::new();
-        let mut current = PropCmpStep::Prop(self, other);
-        loop {
-            let (left, right) = match current {
-                PropCmpStep::Order(Ordering::Equal) => match pending.pop() {
-                    Some(next) => {
-                        current = next;
-                        continue;
-                    }
-                    None => return Ordering::Equal,
-                },
-                PropCmpStep::Order(order) => return order,
-                PropCmpStep::Prop(left, right) => (left, right),
-            };
-            let rank = proposition_rank(left).cmp(&proposition_rank(right));
-            if rank != Ordering::Equal {
-                return rank;
+        cmp_proposition_bounded(self, other, INLINE_PROP_DEPTH)
+    }
+}
+
+fn hash_atomic<H: std::hash::Hasher>(proposition: &Proposition, state: &mut H) {
+    use Proposition::*;
+    use std::hash::Hash;
+    match proposition {
+        Truth | Falsehood => {}
+        CpuSupports(feature) => feature.hash(state),
+        Atom(identity) => identity.hash(state),
+        DeclarationIdentity(clause) => clause.hash(state),
+        FloatIntegerConversion(clause) => clause.hash(state),
+        IeeeFloatIntegerExact { source, target } => {
+            source.hash(state);
+            target.hash(state);
+        }
+        IntegerIeeeFloatExact { source, target } => {
+            source.hash(state);
+            target.hash(state);
+        }
+        Equal(left, right) | LessThan(left, right) | LessOrEqual(left, right) => {
+            left.hash(state);
+            right.hash(state);
+        }
+        IntegerMathEqual(left, right)
+        | IntegerMathLessThan(left, right)
+        | IntegerMathLessOrEqual(left, right) => {
+            left.hash(state);
+            right.hash(state);
+        }
+        IeeeFloatComparison {
+            kind,
+            format,
+            left,
+            right,
+        } => {
+            kind.hash(state);
+            format.hash(state);
+            left.hash(state);
+            right.hash(state);
+        }
+        ScalarIeeeFloatComparison {
+            kind,
+            format,
+            left,
+            right,
+        } => {
+            kind.hash(state);
+            format.hash(state);
+            left.hash(state);
+            right.hash(state);
+        }
+        StructuralCaseMembership { subject, case } => {
+            subject.hash(state);
+            case.hash(state);
+        }
+        ContentConservation(conservation) => conservation.hash(state),
+        PortWritten { port, byte } => {
+            port.hash(state);
+            byte.hash(state);
+        }
+        ModelSpecificWritten { index, value } => {
+            index.hash(state);
+            value.hash(state);
+        }
+        Conjunction(_)
+        | Disjunction(_)
+        | Implication { .. }
+        | IsMere(_)
+        | Squash(_)
+        | Boxed(_)
+        | Universal { .. } => unreachable!("recursive variants handled by caller"),
+    }
+}
+
+fn hash_proposition_bounded<H: std::hash::Hasher>(
+    proposition: &Proposition,
+    depth: u8,
+    state: &mut H,
+) {
+    use Proposition::*;
+    use std::hash::Hash;
+    if depth == 0 {
+        hash_proposition_iterative(proposition, state);
+        return;
+    }
+    std::mem::discriminant(proposition).hash(state);
+    match proposition {
+        IsMere(inner) | Squash(inner) | Boxed(inner) => {
+            hash_proposition_bounded(inner.as_ref(), depth - 1, state);
+        }
+        Universal {
+            carrier,
+            binder,
+            body,
+        } => {
+            carrier.hash(state);
+            binder.hash(state);
+            hash_proposition_bounded(body.as_ref(), depth - 1, state);
+        }
+        Conjunction(children) | Disjunction(children) => {
+            hash_member_count(children.len(), state);
+            for child in children {
+                hash_proposition_bounded(child, depth - 1, state);
             }
-            let order = match (left, right) {
-                (Truth, Truth) | (Falsehood, Falsehood) => Ordering::Equal,
-                (CpuSupports(a), CpuSupports(b)) => a.cmp(b),
-                (Atom(a), Atom(b)) => a.cmp(b),
-                (Equal(a1, b1), Equal(a2, b2))
-                | (LessThan(a1, b1), LessThan(a2, b2))
-                | (LessOrEqual(a1, b1), LessOrEqual(a2, b2)) => a1.cmp(a2).then_with(|| b1.cmp(b2)),
-                (IntegerMathEqual(a1, b1), IntegerMathEqual(a2, b2))
-                | (IntegerMathLessThan(a1, b1), IntegerMathLessThan(a2, b2))
-                | (IntegerMathLessOrEqual(a1, b1), IntegerMathLessOrEqual(a2, b2)) => {
-                    a1.cmp(a2).then_with(|| b1.cmp(b2))
-                }
-                (
-                    IeeeFloatComparison {
-                        kind: k1,
-                        format: f1,
-                        left: l1,
-                        right: r1,
-                    },
-                    IeeeFloatComparison {
-                        kind: k2,
-                        format: f2,
-                        left: l2,
-                        right: r2,
-                    },
-                ) => k1
-                    .cmp(k2)
-                    .then_with(|| f1.cmp(f2))
-                    .then_with(|| l1.cmp(l2))
-                    .then_with(|| r1.cmp(r2)),
-                (
-                    ScalarIeeeFloatComparison {
-                        kind: k1,
-                        format: f1,
-                        left: l1,
-                        right: r1,
-                    },
-                    ScalarIeeeFloatComparison {
-                        kind: k2,
-                        format: f2,
-                        left: l2,
-                        right: r2,
-                    },
-                ) => k1
-                    .cmp(k2)
-                    .then_with(|| f1.cmp(f2))
-                    .then_with(|| l1.cmp(l2))
-                    .then_with(|| r1.cmp(r2)),
-                (
-                    StructuralCaseMembership {
-                        subject: s1,
-                        case: c1,
-                    },
-                    StructuralCaseMembership {
-                        subject: s2,
-                        case: c2,
-                    },
-                ) => s1.cmp(s2).then_with(|| c1.cmp(c2)),
-                (Conjunction(a), Conjunction(b)) | (Disjunction(a), Disjunction(b)) => {
-                    pending.push(PropCmpStep::Order(a.len().cmp(&b.len())));
-                    pending.extend(a.iter().zip(b).rev().map(|(x, y)| PropCmpStep::Prop(x, y)));
-                    Ordering::Equal
-                }
-                (
-                    Implication {
-                        premise: p1,
-                        conclusion: c1,
-                    },
-                    Implication {
-                        premise: p2,
-                        conclusion: c2,
-                    },
-                ) => {
-                    pending.push(PropCmpStep::Prop(c1.as_ref(), c2.as_ref()));
-                    current = PropCmpStep::Prop(p1.as_ref(), p2.as_ref());
-                    continue;
-                }
-                (ContentConservation(a), ContentConservation(b)) => a.cmp(b),
-                (FloatIntegerConversion(a), FloatIntegerConversion(b)) => a.cmp(b),
-                (
-                    IeeeFloatIntegerExact {
-                        source: s1,
-                        target: t1,
-                    },
-                    IeeeFloatIntegerExact {
-                        source: s2,
-                        target: t2,
-                    },
-                ) => s1.cmp(s2).then_with(|| t1.cmp(t2)),
-                (
-                    IntegerIeeeFloatExact {
-                        source: s1,
-                        target: t1,
-                    },
-                    IntegerIeeeFloatExact {
-                        source: s2,
-                        target: t2,
-                    },
-                ) => s1.cmp(s2).then_with(|| t1.cmp(t2)),
-                (DeclarationIdentity(a), DeclarationIdentity(b)) => a.cmp(b),
-                (IsMere(a), IsMere(b)) | (Squash(a), Squash(b)) | (Boxed(a), Boxed(b)) => {
-                    current = PropCmpStep::Prop(a.as_ref(), b.as_ref());
-                    continue;
-                }
-                (
-                    Universal {
-                        carrier: c1,
-                        binder: b1,
-                        body: body1,
-                    },
-                    Universal {
-                        carrier: c2,
-                        binder: b2,
-                        body: body2,
-                    },
-                ) => {
-                    let head = c1.cmp(c2).then_with(|| b1.cmp(b2));
-                    if head != Ordering::Equal {
-                        head
-                    } else {
-                        current = PropCmpStep::Prop(body1.as_ref(), body2.as_ref());
-                        continue;
-                    }
-                }
-                (PortWritten { port: p1, byte: b1 }, PortWritten { port: p2, byte: b2 }) => {
-                    p1.cmp(p2).then_with(|| b1.cmp(b2))
-                }
-                (
-                    ModelSpecificWritten {
-                        index: i1,
-                        value: v1,
-                    },
-                    ModelSpecificWritten {
-                        index: i2,
-                        value: v2,
-                    },
-                ) => i1.cmp(i2).then_with(|| v1.cmp(v2)),
-                _ => unreachable!("matching ranks have identical variants"),
-            };
-            if order != Ordering::Equal {
-                return order;
+        }
+        Implication {
+            premise,
+            conclusion,
+        } => {
+            hash_proposition_bounded(premise.as_ref(), depth - 1, state);
+            hash_proposition_bounded(conclusion.as_ref(), depth - 1, state);
+        }
+        _ => hash_atomic(proposition, state),
+    }
+}
+
+#[cold]
+fn hash_proposition_iterative<H: std::hash::Hasher>(root: &Proposition, state: &mut H) {
+    use Proposition::*;
+    use std::hash::Hash;
+    let mut pending = Vec::new();
+    let mut current = root;
+    loop {
+        std::mem::discriminant(current).hash(state);
+        match current {
+            IsMere(inner) | Squash(inner) | Boxed(inner) => {
+                current = inner.as_ref();
+                continue;
             }
-            match pending.pop() {
-                Some(next) => current = next,
-                None => return Ordering::Equal,
+            Universal {
+                carrier,
+                binder,
+                body,
+            } => {
+                carrier.hash(state);
+                binder.hash(state);
+                current = body.as_ref();
+                continue;
             }
+            Conjunction(children) | Disjunction(children) => {
+                hash_member_count(children.len(), state);
+                pending.extend(children.iter().rev());
+            }
+            Implication {
+                premise,
+                conclusion,
+            } => {
+                pending.push(conclusion.as_ref());
+                current = premise.as_ref();
+                continue;
+            }
+            _ => hash_atomic(current, state),
+        }
+        match pending.pop() {
+            Some(next) => current = next,
+            None => return,
         }
     }
 }
 
 impl std::hash::Hash for Proposition {
+    #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        use Proposition::*;
-        let mut pending = Vec::new();
-        let mut current = self;
-        loop {
-            std::mem::discriminant(current).hash(state);
-            match current {
-                Truth | Falsehood => {}
-                CpuSupports(feature) => feature.hash(state),
-                Atom(identity) => identity.hash(state),
-                DeclarationIdentity(clause) => clause.hash(state),
-                IsMere(inner) | Squash(inner) | Boxed(inner) => pending.push(inner.as_ref()),
-                Universal {
-                    carrier,
-                    binder,
-                    body,
-                } => {
-                    carrier.hash(state);
-                    binder.hash(state);
-                    pending.push(body.as_ref());
-                }
-                FloatIntegerConversion(clause) => clause.hash(state),
-                IeeeFloatIntegerExact { source, target } => {
-                    source.hash(state);
-                    target.hash(state);
-                }
-                IntegerIeeeFloatExact { source, target } => {
-                    source.hash(state);
-                    target.hash(state);
-                }
-                Equal(left, right) | LessThan(left, right) | LessOrEqual(left, right) => {
-                    left.hash(state);
-                    right.hash(state);
-                }
-                IntegerMathEqual(left, right)
-                | IntegerMathLessThan(left, right)
-                | IntegerMathLessOrEqual(left, right) => {
-                    left.hash(state);
-                    right.hash(state);
-                }
-                IeeeFloatComparison {
-                    kind,
-                    format,
-                    left,
-                    right,
-                } => {
-                    kind.hash(state);
-                    format.hash(state);
-                    left.hash(state);
-                    right.hash(state);
-                }
-                ScalarIeeeFloatComparison {
-                    kind,
-                    format,
-                    left,
-                    right,
-                } => {
-                    kind.hash(state);
-                    format.hash(state);
-                    left.hash(state);
-                    right.hash(state);
-                }
-                StructuralCaseMembership { subject, case } => {
-                    subject.hash(state);
-                    case.hash(state);
-                }
-                Conjunction(children) | Disjunction(children) => {
-                    hash_member_count(children.len(), state);
-                    pending.extend(children.iter().rev());
-                }
-                Implication {
-                    premise,
-                    conclusion,
-                } => {
-                    pending.push(conclusion.as_ref());
-                    pending.push(premise.as_ref());
-                }
-                ContentConservation(conservation) => conservation.hash(state),
-                PortWritten { port, byte } => {
-                    port.hash(state);
-                    byte.hash(state);
-                }
-                ModelSpecificWritten { index, value } => {
-                    index.hash(state);
-                    value.hash(state);
-                }
-            }
-            match pending.pop() {
-                Some(next) => current = next,
-                None => return,
-            }
-        }
+        hash_proposition_bounded(self, INLINE_PROP_DEPTH, state);
     }
 }
 

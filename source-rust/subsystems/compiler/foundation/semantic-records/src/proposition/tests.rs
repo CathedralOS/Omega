@@ -1988,3 +1988,206 @@ fn scalar_term_value_queries_shallow_and_deep_short_circuit() {
     };
     assert_eq!(eq_chain.boolean_value(), Some(true));
 }
+
+#[test]
+fn proposition_ord_hash_and_context_validation_handle_deep_trees_and_universal_shadowing() {
+    use crate::{PlaceId, StructuralPlaceKind, StructuralTypeId};
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let hash_of = |proposition: &Proposition| {
+        let mut hasher = DefaultHasher::new();
+        proposition.hash(&mut hasher);
+        hasher.finish()
+    };
+
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let v1 = ValueId::new(1).unwrap();
+    let binder = PlaceId::new(9).unwrap();
+    let carrier = StructuralTypeId::new(3).unwrap();
+
+    let leaf_a = Proposition::Equal(
+        ScalarTerm::value(v1, ScalarType::Integer(u32_ty)),
+        ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(1)).unwrap(),
+    );
+    let leaf_b = Proposition::Equal(
+        ScalarTerm::value(v1, ScalarType::Integer(u32_ty)),
+        ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(2)).unwrap(),
+    );
+
+    let mut deep_a = leaf_a.clone();
+    let mut deep_b = leaf_b.clone();
+    for depth_index in 0..48 {
+        match depth_index % 4 {
+            0 => {
+                deep_a = Proposition::Implication {
+                    premise: Box::new(Proposition::Truth),
+                    conclusion: Box::new(deep_a),
+                };
+                deep_b = Proposition::Implication {
+                    premise: Box::new(Proposition::Truth),
+                    conclusion: Box::new(deep_b),
+                };
+            }
+            1 => {
+                deep_a = Proposition::Conjunction(vec![Proposition::Truth, deep_a]);
+                deep_b = Proposition::Conjunction(vec![Proposition::Truth, deep_b]);
+            }
+            2 => {
+                deep_a = Proposition::Universal {
+                    carrier,
+                    binder,
+                    body: Box::new(deep_a),
+                };
+                deep_b = Proposition::Universal {
+                    carrier,
+                    binder,
+                    body: Box::new(deep_b),
+                };
+            }
+            _ => {
+                deep_a = Proposition::Boxed(Box::new(Proposition::Squash(Box::new(deep_a))));
+                deep_b = Proposition::Boxed(Box::new(Proposition::Squash(Box::new(deep_b))));
+            }
+        }
+    }
+
+    let deep_a_copy = deep_a.clone();
+    assert_eq!(deep_a.cmp(&deep_a), std::cmp::Ordering::Equal);
+    assert_eq!(deep_a.cmp(&deep_a_copy), std::cmp::Ordering::Equal);
+    assert_eq!(hash_of(&deep_a), hash_of(&deep_a_copy));
+    assert_eq!(deep_a.cmp(&deep_b), std::cmp::Ordering::Less);
+    assert_eq!(deep_b.cmp(&deep_a), std::cmp::Ordering::Greater);
+
+    let ctx = PropositionContext::from_value_types([(v1, ScalarType::Integer(u32_ty))]).unwrap();
+    assert_eq!(ctx.validate(&deep_a), Ok(()));
+
+    // Universal binder must not leak to sibling after exiting scope.
+    let binder_read = ScalarTerm::BooleanField {
+        version: crate::ContentPlaceVersion::Current,
+        root: binder,
+        path: Vec::new(),
+    };
+    let scoped = Proposition::Conjunction(vec![
+        Proposition::Universal {
+            carrier,
+            binder,
+            body: Box::new(Proposition::Equal(
+                binder_read.clone(),
+                ScalarTerm::Boolean(true),
+            )),
+        },
+        Proposition::Equal(binder_read, ScalarTerm::Boolean(true)),
+    ]);
+    assert_eq!(
+        ctx.validate(&scoped),
+        Err(PropositionError::UnknownStructuralPlace(binder))
+    );
+
+    // Outer place kind is restored when shadowed by a Universal binder.
+    let outer_ctx = PropositionContext::from_value_types_and_places(
+        [],
+        [(binder, StructuralPlaceKind::Result)],
+    )
+    .unwrap();
+    let entry_read = ScalarTerm::BooleanField {
+        version: crate::ContentPlaceVersion::Entry,
+        root: binder,
+        path: Vec::new(),
+    };
+    let shadowed = Proposition::Conjunction(vec![
+        Proposition::Universal {
+            carrier,
+            binder,
+            body: Box::new(Proposition::Equal(
+                entry_read.clone(),
+                ScalarTerm::Boolean(true),
+            )),
+        },
+        Proposition::Equal(entry_read, ScalarTerm::Boolean(true)),
+    ]);
+    assert_eq!(
+        outer_ctx.validate(&shadowed),
+        Err(PropositionError::EntryNonInputStructuralPlace(binder))
+    );
+}
+
+#[test]
+fn same_commutative_predicate_handles_self_and_duplicate_bitmask_edges() {
+    let (zero, one) = predicate_exchange_alternatives();
+    let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let subject = ScalarTerm::value(ValueId::FIRST, ScalarType::Integer(u8_type));
+    let two = Proposition::Equal(
+        subject,
+        ScalarTerm::integer(u8_type, IntegerValue::Unsigned(2)).unwrap(),
+    );
+
+    let left = Proposition::Conjunction(vec![zero.clone(), one.clone(), two.clone()]);
+    let permuted = Proposition::Conjunction(vec![two.clone(), zero.clone(), one.clone()]);
+    let missing_two = Proposition::Conjunction(vec![zero.clone(), one.clone(), zero.clone()]);
+    assert!(left.same_commutative_predicate(&left));
+    assert!(left.same_commutative_predicate(&permuted));
+    assert!(!left.same_commutative_predicate(&missing_two));
+    assert!(!missing_two.same_commutative_predicate(&left));
+}
+
+#[test]
+fn clause_identity_validate_checks_projected_input_path_and_bounds() {
+    use crate::{
+        ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, PlaceId, ProjectedClauseInput,
+        ScalarReadProjection, StructuralTypeId,
+    };
+
+    let structural = ClauseCarrier::Structural(StructuralTypeId::new(1).unwrap());
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let idx = Box::new(ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(0)).unwrap());
+    let root = PlaceId::new(1).unwrap();
+
+    let missing_index = ClauseIdentity {
+        values: vec![ClauseValue {
+            carrier: structural,
+            operand: ClauseOperand::ProjectedInput(ProjectedClauseInput {
+                root,
+                path: vec![ScalarReadProjection::Referent],
+            }),
+        }],
+        left: 0,
+        right: 0,
+    };
+    assert_eq!(
+        missing_index.validate(),
+        Err(PropositionError::InvalidClauseIdentity)
+    );
+
+    let with_extent = ClauseIdentity {
+        values: vec![ClauseValue {
+            carrier: structural,
+            operand: ClauseOperand::ProjectedInput(ProjectedClauseInput {
+                root,
+                path: vec![
+                    ScalarReadProjection::Index(idx.clone()),
+                    ScalarReadProjection::Extent,
+                ],
+            }),
+        }],
+        left: 0,
+        right: 0,
+    };
+    assert_eq!(
+        with_extent.validate(),
+        Err(PropositionError::InvalidClauseIdentity)
+    );
+
+    let valid_projected = ClauseIdentity {
+        values: vec![ClauseValue {
+            carrier: structural,
+            operand: ClauseOperand::ProjectedInput(ProjectedClauseInput {
+                root,
+                path: vec![ScalarReadProjection::Index(idx)],
+            }),
+        }],
+        left: 0,
+        right: 0,
+    };
+    assert_eq!(valid_projected.validate(), Ok(()));
+}

@@ -997,6 +997,38 @@ public machine prop_context_check_scalar_node(
     }
 }
 
+// Mirrors `is_atomic_proposition` in `propositions/value_operations.rs`.
+public machine prop_is_atomic(
+    kind: u8
+) -> bool {
+    kind != PROP_CONJUNCTION && kind != PROP_DISJUNCTION && kind != PROP_IMPLICATION && kind != PROP_IS_MERE && kind != PROP_SQUASH && kind != PROP_BOXED
+        && kind != PROP_UNIVERSAL
+}
+
+// Mirrors `proposition_rank` in `propositions/value_operations.rs`.
+public machine prop_kind_rank(
+    kind: u8
+) -> u8 {
+    match kind {
+        0u8 -> 0u8,
+        1u8 -> 1u8,
+        2u8 -> 2u8,
+        3u8 -> 3u8,
+        4u8 -> 4u8,
+        5u8 -> 5u8,
+        6u8 -> 12u8,
+        7u8 -> 13u8,
+        8u8 -> 14u8,
+        9u8 -> 20u8,
+        10u8 -> 21u8,
+        11u8 -> 22u8,
+        12u8 -> 23u8,
+        13u8 -> 24u8,
+        14u8 -> 25u8,
+        _ -> 255u8
+    }
+}
+
 // Mirrors `Proposition::same_commutative_predicate` for atomic / symmetric Equal / Conjunction / Disjunction.
 machine prop_same_atomic_or_eq(
     props: @PropArena,
@@ -1005,7 +1037,11 @@ machine prop_same_atomic_or_eq(
 ) -> bool {
     match a >= props.len || b >= props.len || a >= MAX_PROP_NODES || b >= MAX_PROP_NODES {
         true -> false,
-        false -> cmp_flat(props, a, b)
+        false ->
+            match a == b {
+                true -> true,
+                false -> cmp_flat(props, a, b)
+            }
     }
 
     machine cmp_flat(
@@ -1033,6 +1069,11 @@ machine prop_same_atomic_or_eq(
     }
 }
 
+data CommutativeMaskResult [copy] {
+    matched: bool;
+    right_mask: u64;
+}
+
 public machine prop_same_commutative(
     props: @PropArena,
     a: u64,
@@ -1040,7 +1081,11 @@ public machine prop_same_commutative(
 ) -> bool {
     match a >= props.len || b >= props.len || a >= MAX_PROP_NODES || b >= MAX_PROP_NODES {
         true -> false,
-        false -> cmp_top(props, a, b)
+        false ->
+            match a == b {
+                true -> true,
+                false -> cmp_top(props, a, b)
+            }
     }
 
     machine cmp_top(
@@ -1057,74 +1102,143 @@ public machine prop_same_commutative(
             true ->
                 match ka == PROP_CONJUNCTION || ka == PROP_DISJUNCTION {
                     true ->
-                        all_in(
+                        same_child_sets(
                             props,
                             props.nodes[a].child_start as u64,
                             props.nodes[a].child_len as u64,
                             props.nodes[b].child_start as u64,
                             props.nodes[b].child_len as u64
-                        ) && all_in(
-                            props,
-                            props.nodes[b].child_start as u64,
-                            props.nodes[b].child_len as u64,
-                            props.nodes[a].child_start as u64,
-                            props.nodes[a].child_len as u64
                         ),
                     false -> prop_same_atomic_or_eq(props, a, b)
                 }
         }
     }
 
-    machine all_in(
+    machine same_child_sets(
         props: @PropArena,
-        s1: u64,
-        n1: u64,
-        s2: u64,
-        n2: u64
+        left_start: u64,
+        left_count: u64,
+        right_start: u64,
+        right_count: u64
     ) -> bool {
-        match s1 <= props.child_len && n1 <= props.child_len - s1 && s1 + n1 <= MAX_PROP_CHILDREN && s2 <= props.child_len && n2 <= props.child_len - s2
-                && s2 + n2 <= MAX_PROP_CHILDREN {
+        match left_start <= props.child_len && left_count <= props.child_len - left_start && left_start + left_count <= MAX_PROP_CHILDREN && right_start <= props.child_len
+                && right_count <= props.child_len - right_start && right_start + right_count <= MAX_PROP_CHILDREN {
             false -> false,
-            true -> loop_a(props, s1, s1 + n1, s2, s2 + n2)
+            true ->
+                match left_count == 0u64 || right_count == 0u64 {
+                    true -> left_count == 0u64 && right_count == 0u64,
+                    false ->
+                        match left_count == 1u64 && right_count == 1u64 {
+                            true -> prop_same_atomic_or_eq(props, props.children[left_start] as u64, props.children[right_start] as u64),
+                            false -> {
+                                let forward: CommutativeMaskResult = match_left_into_right(
+                                    props,
+                                    left_start,
+                                    left_start + left_count,
+                                    right_start,
+                                    right_start + right_count,
+                                    0u64
+                                );
+                                match forward.matched {
+                                    false -> false,
+                                    true -> {
+                                        let full_mask: u64 = (1u64 << right_count) - 1u64;
+                                        match forward.right_mask == full_mask {
+                                            true -> true,
+                                            false ->
+                                                verify_unmatched_right(
+                                                    props,
+                                                    right_start,
+                                                    right_start,
+                                                    right_start + right_count,
+                                                    left_start,
+                                                    left_start + left_count,
+                                                    forward.right_mask
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
         }
     }
 
-    machine loop_a(
+    machine match_left_into_right(
         props: @PropArena,
-        pos: u64,
-        end: u64,
-        s2: u64,
-        e2: u64
-    ) -> bool
-        requires pos <= end && end <= MAX_PROP_CHILDREN && s2 <= e2 && e2 <= MAX_PROP_CHILDREN
-        terminates by end - pos
+        left_position: u64,
+        left_end: u64,
+        right_start: u64,
+        right_end: u64,
+        matched_right_mask: u64
+    ) -> CommutativeMaskResult
+        requires left_position <= left_end && left_end <= MAX_PROP_CHILDREN && right_start <= right_end && right_end <= MAX_PROP_CHILDREN
+        terminates by left_end - left_position
     {
-        transition pos < end {
+        match left_position < left_end {
+            false -> CommutativeMaskResult { matched: true, right_mask: matched_right_mask },
+            true -> {
+                let found_offset: u64 = find_matching_offset(props, props.children[left_position] as u64, right_start, right_start, right_end);
+                match found_offset < right_end - right_start {
+                    false -> CommutativeMaskResult { matched: false, right_mask: 0u64 },
+                    true -> match_left_into_right(props, left_position + 1u64, left_end, right_start, right_end, matched_right_mask | (1u64 << found_offset))
+                }
+            }
+        }
+    }
+
+    machine find_matching_offset(
+        props: @PropArena,
+        target_node_index: u64,
+        base_start: u64,
+        scan_position: u64,
+        scan_end: u64
+    ) -> u64
+        requires base_start <= scan_position && scan_position <= scan_end && scan_end <= MAX_PROP_CHILDREN
+        terminates by scan_end - scan_position
+    {
+        match scan_position < scan_end {
+            false -> scan_end - base_start,
+            true ->
+                match prop_same_atomic_or_eq(props, target_node_index, props.children[scan_position] as u64) {
+                    true -> scan_position - base_start,
+                    false -> find_matching_offset(props, target_node_index, base_start, scan_position + 1u64, scan_end)
+                }
+        }
+    }
+
+    machine verify_unmatched_right(
+        props: @PropArena,
+        right_start: u64,
+        right_position: u64,
+        right_end: u64,
+        left_start: u64,
+        left_end: u64,
+        matched_right_mask: u64
+    ) -> bool
+        requires right_start <= right_position
+            && right_position <= right_end
+            && right_end <= MAX_PROP_CHILDREN
+            && left_start <= left_end
+            && left_end <= MAX_PROP_CHILDREN
+        terminates by right_end - right_position
+    {
+        match right_position < right_end {
             false -> true,
-            true ->
-                match any_in(props, props.children[pos] as u64, s2, e2) {
-                    true -> loop_a(props, pos + 1u64, end, s2, e2),
-                    false -> false
+            true -> {
+                let bit_offset: u64 = right_position - right_start;
+                let already_matched: bool = ((matched_right_mask >> bit_offset) & 1u64) != 0u64;
+                match already_matched {
+                    true -> verify_unmatched_right(props, right_start, right_position + 1u64, right_end, left_start, left_end, matched_right_mask),
+                    false -> {
+                        let found_left: u64 = find_matching_offset(props, props.children[right_position] as u64, left_start, left_start, left_end);
+                        match found_left < left_end - left_start {
+                            true -> verify_unmatched_right(props, right_start, right_position + 1u64, right_end, left_start, left_end, matched_right_mask),
+                            false -> false
+                        }
+                    }
                 }
-        }
-    }
-
-    machine any_in(
-        props: @PropArena,
-        target: u64,
-        pos: u64,
-        end: u64
-    ) -> bool
-        requires pos <= end && end <= MAX_PROP_CHILDREN
-        terminates by end - pos
-    {
-        transition pos < end {
-            false -> false,
-            true ->
-                match prop_same_atomic_or_eq(props, target, props.children[pos] as u64) {
-                    true -> true,
-                    false -> any_in(props, target, pos + 1u64, end)
-                }
+            }
         }
     }
 }
