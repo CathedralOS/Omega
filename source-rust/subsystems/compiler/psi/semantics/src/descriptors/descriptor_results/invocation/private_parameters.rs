@@ -30,8 +30,44 @@ pub struct PrivateStorage {
     /// `BorrowMutabilityUpgrade` and `RawMemoryWrite`. Defaults to `false`
     /// (fail-closed) when no contract ceiling was computed.
     pub(crate) no_native_write_reach: bool,
-    pub(crate) call_restorations:
-        std::collections::BTreeMap<DescriptorPosition, Vec<RestoredMutableArgument>>,
+    /// Sorted by position: mutable arguments whose contracts restore after each call.
+    pub(crate) call_restorations: Vec<(DescriptorPosition, Vec<RestoredMutableArgument>)>,
+}
+
+impl PrivateStorage {
+    pub(crate) fn call_restorations_at(
+        &self,
+        position: DescriptorPosition,
+    ) -> Option<&[RestoredMutableArgument]> {
+        self.call_restorations
+            .binary_search_by_key(&position, |(key, _)| *key)
+            .ok()
+            .map(|idx| self.call_restorations[idx].1.as_slice())
+    }
+
+    pub(crate) fn record_call_restorations(
+        &mut self,
+        position: DescriptorPosition,
+        rows: Vec<RestoredMutableArgument>,
+    ) {
+        if let Some((last_position, last_rows)) = self.call_restorations.last_mut() {
+            if *last_position == position {
+                last_rows.extend(rows);
+                return;
+            }
+            if *last_position < position {
+                self.call_restorations.push((position, rows));
+                return;
+            }
+        }
+        match self
+            .call_restorations
+            .binary_search_by_key(&position, |(key, _)| *key)
+        {
+            Ok(idx) => self.call_restorations[idx].1.extend(rows),
+            Err(idx) => self.call_restorations.insert(idx, (position, rows)),
+        }
+    }
 }
 
 impl super::DescriptorMachine {

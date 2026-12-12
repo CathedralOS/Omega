@@ -962,18 +962,22 @@ fn returns_with_previous_authority(
             pred_edges,
         }
     } else {
-        let mut visited = BTreeSet::new();
+        let mut positions: Vec<DescriptorPosition> = Vec::new();
         let mut pending = vec![birth];
         while let Some(position) = pending.pop() {
-            if !visited.insert(position) {
-                continue;
+            if positions.last().is_some_and(|&last| last < position) {
+                positions.push(position);
+            } else {
+                match positions.binary_search(&position) {
+                    Ok(_) => continue,
+                    Err(index) => positions.insert(index, position),
+                }
             }
             let step = steps.get(&position)?;
             for edge in &step.successors {
                 pending.push(edge.target);
             }
         }
-        let positions: Vec<DescriptorPosition> = visited.into_iter().collect();
         let step_refs: Vec<&DescriptorFlowStep> = positions.iter().map(|p| &steps[p]).collect();
         let root_masks: Vec<StepRootMasks> = step_refs
             .iter()

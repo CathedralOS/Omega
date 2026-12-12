@@ -760,10 +760,7 @@ impl FlowAdapter<'_> {
         if !rows.is_empty() {
             self.graph
                 .private_storage
-                .call_restorations
-                .entry(position)
-                .or_default()
-                .extend(rows);
+                .record_call_restorations(position, rows);
         }
     }
 

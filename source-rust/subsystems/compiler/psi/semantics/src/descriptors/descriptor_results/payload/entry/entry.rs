@@ -60,7 +60,7 @@ pub(crate) fn close(
             };
             let Ok(goal) = crate::substitution::substitute_proposition_structural_places(
                 &predicate.proposition,
-                &BTreeMap::from([(predicate.subject, (root, path.clone()))]),
+                &[(predicate.subject, (root, path.clone()))][..],
             ) else {
                 continue;
             };
