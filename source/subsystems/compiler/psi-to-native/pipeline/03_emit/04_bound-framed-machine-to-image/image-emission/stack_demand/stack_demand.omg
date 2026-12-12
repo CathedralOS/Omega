@@ -96,19 +96,23 @@ public machine derive_local_stack_extent(
                 false ->
                     match has_scalar_stack {
                         true -> LocalStackExtent { kind: EXTENT_FINITE, peak_bytes: scalar_peak_bytes },
-                        false -> {
-                            let scan: SettlementScan = scan_settlements_loop(
-                                machine_id,
-                                function_byte_count,
-                                settlements,
-                                0u64,
-                                SettlementScan { match_count: 0u64, stackless_ok: false }
-                            );
-                            match scan.match_count == 1u64 && scan.stackless_ok {
-                                true -> LocalStackExtent { kind: EXTENT_FINITE, peak_bytes: 0u64 },
-                                false -> LocalStackExtent { kind: EXTENT_UNACCOUNTED, peak_bytes: 0u64 }
+                        false ->
+                            match settlements.length == 0u64 {
+                                true -> LocalStackExtent { kind: EXTENT_UNACCOUNTED, peak_bytes: 0u64 },
+                                false -> {
+                                    let scan: SettlementScan = scan_settlements_loop(
+                                        machine_id,
+                                        function_byte_count,
+                                        settlements,
+                                        0u64,
+                                        SettlementScan { match_count: 0u64, stackless_ok: false }
+                                    );
+                                    match scan.match_count == 1u64 && scan.stackless_ok {
+                                        true -> LocalStackExtent { kind: EXTENT_FINITE, peak_bytes: 0u64 },
+                                        false -> LocalStackExtent { kind: EXTENT_UNACCOUNTED, peak_bytes: 0u64 }
+                                    }
+                                }
                             }
-                        }
                     }
             }
     }
@@ -123,11 +127,10 @@ machine call_le(
 
 machine calls_sorted_range_loop(
     calls: @[StackCallRow],
-    start: u64,
     end: u64,
     index: u64
 ) -> bool
-    requires start <= index
+    requires index >= 1u64
     requires index <= end
     requires end <= calls.length
     terminates by end - index
@@ -135,24 +138,19 @@ machine calls_sorted_range_loop(
     match index >= end {
         true -> true,
         false ->
-            match index == start {
-                true -> calls_sorted_range_loop(calls, start, end, index + 1u64),
-                false ->
-                    match call_le(calls[index - 1u64], calls[index]) {
-                        false -> false,
-                        true -> calls_sorted_range_loop(calls, start, end, index + 1u64)
-                    }
+            match call_le(calls[index - 1u64], calls[index]) {
+                false -> false,
+                true -> calls_sorted_range_loop(calls, end, index + 1u64)
             }
     }
 }
 
 machine foreign_sorted_range_loop(
     foreign_calls: @[ForeignStackCallRow],
-    start: u64,
     end: u64,
     index: u64
 ) -> bool
-    requires start <= index
+    requires index >= 1u64
     requires index <= end
     requires end <= foreign_calls.length
     terminates by end - index
@@ -160,13 +158,9 @@ machine foreign_sorted_range_loop(
     match index >= end {
         true -> true,
         false ->
-            match index == start {
-                true -> foreign_sorted_range_loop(foreign_calls, start, end, index + 1u64),
-                false ->
-                    match foreign_calls[index - 1u64].owner_id <= foreign_calls[index].owner_id {
-                        false -> false,
-                        true -> foreign_sorted_range_loop(foreign_calls, start, end, index + 1u64)
-                    }
+            match foreign_calls[index - 1u64].owner_id <= foreign_calls[index].owner_id {
+                false -> false,
+                true -> foreign_sorted_range_loop(foreign_calls, end, index + 1u64)
             }
     }
 }
@@ -202,16 +196,24 @@ machine functions_canonical_loop(
                             let f_end: u64 = f_start + f_len;
                             match c_end > calls.length || f_end > foreign_calls.length {
                                 true -> false,
-                                false ->
-                                    match calls_sorted_range_loop(calls, c_start, c_end, c_start) && foreign_sorted_range_loop(
-                                            foreign_calls,
-                                            f_start,
-                                            f_end,
-                                            f_start
-                                        ) {
+                                false -> {
+                                    let calls_ok: bool = match c_len <= 1u64 {
+                                        true -> true,
+                                        false -> calls_sorted_range_loop(calls, c_end, c_start + 1u64)
+                                    };
+                                    let foreign_ok: bool = match !calls_ok {
+                                        true -> false,
+                                        false ->
+                                            match f_len <= 1u64 {
+                                                true -> true,
+                                                false -> foreign_sorted_range_loop(foreign_calls, f_end, f_start + 1u64)
+                                            }
+                                    };
+                                    match foreign_ok {
                                         false -> false,
                                         true -> functions_canonical_loop(functions, calls, foreign_calls, index + 1u64)
                                     }
+                                }
                             }
                         }
                     }
