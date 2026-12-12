@@ -32,167 +32,93 @@ public data ClosureRowHeader [copy] {
     count: u64;
 }
 
-machine check_dense_ordinals_loop(
-    machine_ids: @[u64],
-    count: u64,
+machine has_dense_machine_ids(
+    machines: @[MachineClaimDirectInput],
     index: u64
 ) -> bool
-    requires count <= machine_ids.length
-    requires index <= count
-    terminates by count - index
+    requires index <= machines.length
+    terminates by machines.length - index
 {
-    match index < count {
-        false -> true,
-        true ->
-            match machine_ids[index] == index + 1u64 {
-                true -> check_dense_ordinals_loop(machine_ids, count, index + 1u64),
-                false -> false
-            }
+    transition {
+        index == machines.length -> true,
+        machines[index].machine_id != index + 1u64 -> false,
+        _ -> has_dense_machine_ids(machines, index + 1u64)
     }
 }
 
-machine fill_ordinals_loop(
-    machine_ids: @[u64],
-    count: u64,
-    index: u64,
-    out_index: @mutable [MachineOrdinalPair]
-)
-    requires count <= machine_ids.length
-    requires count <= out_index.length
-    requires index <= count
-    terminates by count - index
+machine insert_machine_ordinal(
+    pairs: @mutable [MachineOrdinalPair],
+    entry: MachineOrdinalPair,
+    position: u64
+) -> bool
+    requires position < pairs.length
+    terminates by position
 {
-    match index < count {
-        false -> {
+    transition {
+        position == 0u64 -> {
+            pairs[0u64] = entry;
+            true
         },
-        true -> {
-            out_index[index] = MachineOrdinalPair { machine_id: machine_ids[index], ordinal: index };
-            fill_ordinals_loop(machine_ids, count, index + 1u64, out_index)
-        }
-    }
-}
-
-machine insert_ordinal_pair_loop(
-    buf: @mutable [MachineOrdinalPair],
-    key: MachineOrdinalPair,
-    pos: u64
-)
-    requires pos < buf.length
-    terminates by pos
-{
-    match pos == 0u64 {
-        true -> {
-            buf[0u64] = key;
-        },
-        false -> {
-            let prev: MachineOrdinalPair = buf[pos - 1u64];
-            match prev.machine_id > key.machine_id {
-                true -> {
-                    buf[pos] = prev;
-                    insert_ordinal_pair_loop(buf, key, pos - 1u64)
+        _ -> {
+            let previous: MachineOrdinalPair = pairs[position - 1u64];
+            transition {
+                previous.machine_id == entry.machine_id -> false,
+                previous.machine_id < entry.machine_id -> {
+                    pairs[position] = entry;
+                    true
                 },
-                false -> {
-                    buf[pos] = key;
+                _ -> {
+                    pairs[position] = previous;
+                    insert_machine_ordinal(pairs, entry, position - 1u64)
                 }
             }
         }
     }
 }
 
-machine sort_ordinals_loop(
-    buf: @mutable [MachineOrdinalPair],
-    count: u64,
-    index: u64
-)
-    requires count <= buf.length
-    requires index <= count
-    terminates by count - index
-{
-    match index < count {
-        false -> {
-        },
-        true -> {
-            let key: MachineOrdinalPair = buf[index];
-            insert_ordinal_pair_loop(buf, key, index);
-            sort_ordinals_loop(buf, count, index + 1u64)
-        }
-    }
-}
-
-machine has_dup_ordinals_loop(
-    sorted: @[MachineOrdinalPair],
-    count: u64,
+machine build_sparse_ordinals(
+    machines: @[MachineClaimDirectInput],
+    pairs: @mutable [MachineOrdinalPair],
     index: u64
 ) -> bool
-    requires count <= sorted.length
-    requires index <= count
-    terminates by count - index
+    requires machines.length <= pairs.length && index <= machines.length
+    terminates by machines.length - index
 {
-    match count == 0u64 {
-        true -> false,
-        false ->
-            match index < count - 1u64 {
+    transition {
+        index == machines.length -> true,
+        machines[index].machine_id == 0u64 -> false,
+        _ -> {
+            let entry: MachineOrdinalPair = MachineOrdinalPair { machine_id: machines[index].machine_id, ordinal: index };
+            let unique: bool = insert_machine_ordinal(pairs, entry, index);
+            transition unique {
                 false -> false,
-                true ->
-                    match sorted[index].machine_id == sorted[index + 1u64].machine_id {
-                        true -> true,
-                        false -> has_dup_ordinals_loop(sorted, count, index + 1u64)
-                    }
+                true -> build_sparse_ordinals(machines, pairs, index + 1u64)
             }
-    }
-}
-
-// Build a sorted machine-id -> ordinal lookup table, returning false on duplicates.
-// Skips sorting when machine IDs are already dense `1..=count`.
-public machine build_machine_ordinal_index(
-    machine_ids: @[u64],
-    count: u64,
-    out_index: @mutable [MachineOrdinalPair]
-) -> bool
-    requires count <= machine_ids.length
-    requires count <= out_index.length
-{
-    fill_ordinals_loop(machine_ids, count, 0u64, out_index);
-    match check_dense_ordinals_loop(machine_ids, count, 0u64) {
-        true -> true,
-        false -> {
-            match count > 1u64 {
-                true -> {
-                    sort_ordinals_loop(out_index, count, 1u64);
-                },
-                false -> {
-                }
-            };
-            !has_dup_ordinals_loop(out_index, count, 0u64)
         }
     }
 }
 
-machine lookup_ordinal_bsearch_loop(
-    index: @[MachineOrdinalPair],
-    lo: u64,
-    hi: u64,
+machine search_machine_ordinal(
+    pairs: @[MachineOrdinalPair],
+    start: u64,
+    end: u64,
     target_id: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= index.length
-    terminates by hi - lo
+    requires start <= end && end <= pairs.length
+    terminates by end - start
 {
-    match lo >= hi {
-        true -> index.length,
-        false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                false -> index.length,
+    transition start < end {
+        false -> pairs.length,
+        true -> {
+            let middle: u64 = start + ((end - start) / 2u64);
+            transition middle >= start && middle < end && end - (middle + 1u64) < end - start && middle - start < end - start {
+                false -> pairs.length,
                 true -> {
-                    let row: MachineOrdinalPair = index[mid];
-                    match row.machine_id == target_id {
-                        true -> row.ordinal,
-                        false ->
-                            match row.machine_id < target_id {
-                                true -> lookup_ordinal_bsearch_loop(index, mid + 1u64, hi, target_id),
-                                false -> lookup_ordinal_bsearch_loop(index, lo, mid, target_id)
-                            }
+                    let entry: MachineOrdinalPair = pairs[middle];
+                    transition {
+                        entry.machine_id == target_id -> entry.ordinal,
+                        entry.machine_id < target_id -> search_machine_ordinal(pairs, middle + 1u64, end, target_id),
+                        _ -> search_machine_ordinal(pairs, start, middle, target_id)
                     }
                 }
             }
@@ -200,25 +126,29 @@ machine lookup_ordinal_bsearch_loop(
     }
 }
 
-public machine lookup_machine_ordinal(
-    index: @[MachineOrdinalPair],
+// An empty index represents verified dense IDs. The active stamp count
+// bounds both representations and is the missing ordinal.
+machine lookup_machine_ordinal(
+    pairs: @[MachineOrdinalPair],
     count: u64,
     target_id: u64
-) -> u64
-    requires count <= index.length
-{
-    // O(1) dense probe before binary search.
-    let dense_hit: bool = match target_id > 0u64 && target_id <= count {
-        true -> index[target_id - 1u64].machine_id == target_id,
-        false -> false
-    };
-    match dense_hit {
-        true -> index[target_id - 1u64].ordinal,
-        false -> {
-            let found: u64 = lookup_ordinal_bsearch_loop(index, 0u64, count, target_id);
-            match found < count {
-                true -> found,
+) -> u64 {
+    transition {
+        target_id == 0u64 -> count,
+        pairs.length == 0u64 ->
+            match target_id <= count {
+                true -> target_id - 1u64,
                 false -> count
+            },
+        count > pairs.length -> count,
+        _ -> {
+            let direct: bool = match target_id <= count {
+                true -> pairs[target_id - 1u64].machine_id == target_id,
+                false -> false
+            };
+            transition direct {
+                true -> pairs[target_id - 1u64].ordinal,
+                false -> search_machine_ordinal(pairs, 0u64, count, target_id)
             }
         }
     }
@@ -319,8 +249,8 @@ machine record_direct_target(
     requires written <= targets.length
     ensures result.written <= targets.length
 {
-    let ordinal: u64 = lookup_machine_ordinal(ordinals, ordinals.length, target_id);
-    transition target_id > 0u64 && ordinal < ordinals.length {
+    let ordinal: u64 = lookup_machine_ordinal(ordinals, stamps.length, target_id);
+    transition ordinal < stamps.length {
         true -> append_unique_ordinal(ordinal, stamps, stamp, targets, written),
         false -> ClaimProgress { ok: false, written: written }
     }
@@ -390,6 +320,7 @@ machine walk_cleanup_types(
     }
 }
 
+// Pass an empty ordinal slice only for verified dense IDs.
 // Start with cleared type slots and target stamps. Share a nonzero stamp across the place roots of one machine. On failure
 // discard the incomplete row and use a fresh stamp for another traversal.
 public machine collect_type_cleanup_machines(
@@ -406,16 +337,26 @@ public machine collect_type_cleanup_machines(
     written: u64
 ) -> ClaimProgress
     requires type_count <= types.length
-    requires machine_count <= ordinals.length
     requires written <= out_targets.length
     ensures result.written <= out_targets.length
 {
-    transition stamp > 0u64 && type_count <= slots.length && machine_count <= target_stamps.length {
+    transition (ordinals.length == 0u64 || machine_count <= ordinals.length) && stamp > 0u64 && type_count <= slots.length && machine_count <= target_stamps.length {
         false -> ClaimProgress { ok: false, written: written },
         true -> {
             let active: @[StructuralTypeNode] = @types[0u64..type_count];
             let pending: PendingCleanup = schedule_cleanup_type(active, slots, root_type_id, stamp, 0u64);
-            walk_cleanup_types(active, slots, stamp, child_pool, @ordinals[0u64..machine_count], target_stamps, out_targets, written, pending, type_count)
+            walk_cleanup_types(
+                active,
+                slots,
+                stamp,
+                child_pool,
+                ordinals,
+                @mutable target_stamps[0u64..machine_count],
+                out_targets,
+                written,
+                pending,
+                type_count
+            )
         }
     }
 }
@@ -523,7 +464,7 @@ machine collect_machine_place_types_loop(
                 types.length,
                 child_pool,
                 ordinals,
-                ordinals.length,
+                stamps.length,
                 place_types[index],
                 cleanup_slots,
                 stamp,
@@ -784,11 +725,11 @@ machine clear_cleanup_slots(
     }
 }
 
-// Ordinals, direct headers and stamps need one slot per machine. Cleanup
+// Dense IDs need no ordinal scratch. Other layouts need one pair per machine.
+// Direct headers and stamps need one slot per machine. Cleanup
 // needs one slot per structural type. Edge storage is shared across all
 // callers and needs one entry per distinct caller and target pair.
 public machine compute_static_claim_read_sets(
-    machine_ids: @[u64],
     machines: @[MachineClaimDirectInput],
     machine_count: u64,
     direct_callee_pool: @[u64],
@@ -804,16 +745,24 @@ public machine compute_static_claim_read_sets(
     out_headers: @mutable [ClosureRowHeader],
     out_closures: @mutable [u64]
 ) -> u64
-    requires machine_count <= machine_ids.length && machine_count <= machines.length
+    requires machine_count <= machines.length
     requires machine_count <= out_headers.length && type_count <= types.length
 {
-    transition machine_count <= ordinals.length && machine_count <= direct_headers.length && machine_count <= stamps.length && type_count <= cleanup_slots.length {
+    let active: @[MachineClaimDirectInput] = @machines[0u64..machine_count];
+    let pair_count: u64 = match has_dense_machine_ids(active, 0u64) {
+        true -> 0u64,
+        false -> machine_count
+    };
+    transition pair_count <= ordinals.length && machine_count <= direct_headers.length && machine_count <= stamps.length && type_count <= cleanup_slots.length {
         false -> {
             mark_all_incomplete_loop(out_headers, machine_count, 0u64);
             0u64
         },
         true -> {
-            let valid: bool = build_machine_ordinal_index(machine_ids, machine_count, ordinals);
+            let valid: bool = match pair_count == 0u64 {
+                true -> true,
+                false -> build_sparse_ordinals(active, ordinals, 0u64)
+            };
             transition valid {
                 false -> {
                     mark_all_incomplete_loop(out_headers, machine_count, 0u64);
@@ -822,16 +771,15 @@ public machine compute_static_claim_read_sets(
                 true -> {
                     clear_stamps(stamps, machine_count);
                     clear_cleanup_slots(cleanup_slots, type_count);
-                    let active: @[MachineClaimDirectInput] = @machines[0u64..machine_count];
                     let edge_count: u64 = build_direct_rows(
                         active,
                         direct_callee_pool,
                         place_type_pool,
                         @types[0u64..type_count],
                         child_pool,
-                        @ordinals[0u64..machine_count],
+                        @ordinals[0u64..pair_count],
                         cleanup_slots,
-                        stamps,
+                        @mutable stamps[0u64..machine_count],
                         direct_headers,
                         direct_edges,
                         0u64,
