@@ -5441,12 +5441,17 @@ machine resolve_atom(
         terminates?
     {
         transition k1 {
+            |lex|::TOK_NEQ ->
+                match i < 4090 && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 {
+                    true -> named_membership_operand(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+                    _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
+                },
             |lex|::TOK_EQ2 ->
-                match i < 4092 && (|lcor|::tok_kind(ts, i + 3) == |lex|::TOK_ARROW || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_PIPE2 || |lcor|::tok_kind(
-                        ts,
-                        i + 3
-                    ) == |lex|::TOK_AMP2 || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LT || |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE) {
-                    true -> lower_type_guard_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+                match {
+                    i < 4092 && (|lcor|::tok_kind(ts, i + 3) == |lex|::TOK_ARROW || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_PIPE2 || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_AMP2 || |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LT || |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_PIPE) ->
+                        lower_type_guard_atom(src, prog, mono, prov, ts, i, base, expected_ty, ir),
+                    i < 4090 && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_COLON2 ->
+                        named_membership_operand(src, prog, mono, prov, ts, i, base, expected_ty, ir),
                     _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
                 },
             71 ->
@@ -5834,7 +5839,14 @@ machine resolve_atom(
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
         let sum_did: u64 = |lcor|::sum_place_decl(prog, ir, pid);
+        let operator: u16 = |lcor|::tok_kind(ts, i + 1);
+        let equality: bool = operator == |lex|::TOK_EQ2 || operator == |lex|::TOK_NEQ;
+        let borrowed_case: bool = equality && pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_borrow_type(ir.places[pid].type_id) && |psi|::type_domain_mask(
+            prog,
+            ir.places[pid].elem_type
+        ) == 0 && |psi|::type_cleanup_decl(prog, ir.places[pid].elem_type) == 0 && |lcst|::fieldless_sum(prog, sum_did);
         transition {
+            equality && !borrowed_case -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir),
             sum_did > 0 -> lower_in_variant_expr(src, prog, ts, i, base, expected_ty, pos, pid, sum_did, ir),
             // Membership observes the record in place. Its predicate still has to
             // project the live fields, even if the owner is affine.
@@ -5919,8 +5931,12 @@ machine resolve_atom(
             true -> |lcor|::emit_val_inst(|psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, vi.tag as u64, pos, ir),
             _ -> 0
         };
+        let comparison: u8 = match |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_NEQ {
+            true -> |psi|::OP_CMP_NEQ,
+            _ -> |psi|::OP_CMP_EQ
+        };
         let eq_v: u64 = match c_v > 0 {
-            true -> |lcor|::emit_val_inst(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, tag_v, c_v, 0, pos, ir),
+            true -> |lcor|::emit_val_inst(comparison, |psi|::TY_BOOL, tag_v, c_v, 0, pos, ir),
             _ -> 0
         };
         transition eq_v > 0 {

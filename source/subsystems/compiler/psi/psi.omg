@@ -2035,6 +2035,8 @@ public const REFLECT_Q_METADATA: u64 = 7;
 // FieldInfo projections stored in the field selector side table.
 public const FIELD_INFO_DECLARATION_POSITION: u64 = 1;
 public const FIELD_INFO_IS_ERASED: u64 = 2;
+public const FIELD_INFO_HAS_STABLE_NUMBER: u64 = 3;
+public const FIELD_INFO_STABLE_NUMBER: u64 = 4;
 
 // OP_FCMP imm codes:
 public const FCMP_EQ: u64 = 0;
@@ -2828,8 +2830,7 @@ public machine index_place(
 ) {
     transition place_id > 0 && place_id <= body.place_count && place_id < MAX_PLACES {
         true -> start_insert(source_bytes, body, place_id),
-        _ -> {
-        }
+        _ -> {}
     }
     machine start_insert(
         source_bytes: @[u8],
@@ -2841,8 +2842,7 @@ public machine index_place(
         let place: Place = body.places[place_id];
         transition place.name_len > 0 {
             true -> probe_buckets(body, place_id, |program_arena|::fnv1a_span(source_bytes, place.name_start, place.name_len) & PLACE_BUCKET_MASK, 0),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine probe_buckets(
@@ -2856,8 +2856,7 @@ public machine index_place(
     {
         transition probe_steps < PLACE_BUCKET_CAP {
             true -> check_bucket(body, place_id, bucket_slot, probe_steps),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine check_bucket(
@@ -2888,8 +2887,7 @@ public machine index_place(
                 body.dirty_buckets[dirty_count] = bucket_slot as u8;
                 body.dirty_bucket_count = dirty_count + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 }
@@ -3005,8 +3003,7 @@ public machine reset_terminal_machine(
     {
         transition dirty_index < dirty_limit && dirty_index < MAX_PLACES {
             true -> clear_bucket_at(body, dirty_index, dirty_limit),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine clear_bucket_at(
@@ -3034,8 +3031,7 @@ public machine fail_machine(
         true -> {
             body.err_pos = error_pos;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     false
 }
@@ -3051,8 +3047,7 @@ public machine fail_machine_diagnostic(
             body.err_diag = diagnostic_code;
             body.err_pos = error_pos;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     false
 }
@@ -3122,8 +3117,7 @@ public machine finalize_contract_group(
                 true -> {
                     body.contract_conjunct_count = first_conjunct as u16;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     };
@@ -3158,8 +3152,7 @@ public machine record_descriptor_binding(
         true -> {
             body.place_flags[place_id] = body.place_flags[place_id] | PLACE_WRITABLE_BINDING;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -3579,15 +3572,13 @@ public machine push_inst(
             53 -> {
                 body.has_borrow = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match instruction.op >= OP_SELECT_MACHINE && instruction.op <= OP_FIXED_ARR_LEN {
             true -> {
                 body.has_m16_ops = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match instruction.op {
             121 -> {
@@ -3644,48 +3635,41 @@ public machine push_inst(
             136 -> {
                 body.has_bounded_growth = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match instruction.op >= OP_ASM_BEGIN && instruction.op <= OP_PTR_MARSHAL {
             true -> {
                 body.has_m18_ops = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match instruction.op >= OP_QUOTIENT_PROJECT && instruction.op <= OP_PHYS_AUTH_CHK {
             true -> {
                 body.has_m19_ops = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match instruction.op >= OP_LOCK_ACQUIRE && instruction.op <= OP_LOCK_TRY {
             true -> {
                 body.has_sync_ops = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match instruction.op == OP_SIMD_PACKED {
             true -> {
                 body.has_simd_packed = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match instruction.op == OP_ASSERT_REQ || instruction.op == OP_ASSERT_ENS || instruction.op == OP_DOMAIN_ASSERT || instruction.op == OP_CRASH {
             true -> {
                 body.has_proof_elide_op = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match instruction.op == OP_STORE && instruction.dst > 0 && instruction.dst < MAX_PLACES {
             true -> record_ssa_store(body, instruction.dst, instruction.arg0, instruction.type_id),
-            _ -> {
-            }
+            _ -> {}
         };
         next_inst
     }

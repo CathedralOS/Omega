@@ -62,13 +62,11 @@ public machine static_contract_substitution(
                         bindings.arg_kinds[slot] = 0;
                         bindings.arg_consts[slot] = 0;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 clear_runtime_keys(bindings, slot + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -353,8 +351,7 @@ machine lower_contract_atom(
                 true -> {
                     ir.val_elem_types[rv] = dst_ty;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let tmp_p: u64 = match rv > 0 {
                 true ->
@@ -2144,8 +2141,7 @@ machine bind_contract_arguments(
                         true -> {
                             ir.val_elem_types[vid] = prog.members[fi.member_slot].type_id;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     match vid > 0 {
                         true -> |lcor|::ExprResult { val_id: vid, type_id: bty, next_tok: dot_i + 2 },
@@ -2279,15 +2275,26 @@ machine lower_contract_arith_cmp(
         // Widen only after both operands have been lowered and checked.
         let infer_unsigned_right_operand: bool = lhs_narrow_u && (ir.erased_mode & |psi|::INST_ERASED) != 0 && has_no_arithmetic_policy(prog, ir, lhs.val_id)
             && |lcor|::ctok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT;
-        let rhs_exp: u16 = match rhs_is_len || infer_unsigned_right_operand {
+        let named_field: bool = (ir.erased_mode & |psi|::INST_ERASED) != 0 && |lcor|::is_int_type(lb) && has_no_arithmetic_policy(prog, ir, lhs.val_id)
+            && lhs.next_tok < 4091 && |lcor|::ctok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, lhs.next_tok + 2) == |lex|::TOK_DOT
+            && |lcor|::ctok_kind(ts, lhs.next_tok + 3) == |lex|::TOK_IDENT;
+        let rhs_exp: u16 = match rhs_is_len || infer_unsigned_right_operand || named_field {
             true -> |psi|::TY_NONE,
             _ -> lhs.type_id
         };
         let rhs: |lcor|::ExprResult = lower_contract_arith_sub(src, prog, ts, lhs.next_tok + 1, base, rhs_exp, subst_did, subst_ca, res_vid, rval_sub, ir);
         let slice_length_cmp: bool = rhs_is_len && slice_extent_origin(ir, rhs.val_id, |psi|::MAX_INSTS);
-        let signed_length_cmp: bool = slice_length_cmp && signed_in_contract && lhs.next_tok < 4091 && rhs.next_tok == lhs.next_tok + 4;
+        let signed_length_cmp: bool = slice_length_cmp && signed_in_contract && lhs.next_tok < 4091 && rhs.next_tok == lhs.next_tok + 4 && |psi|::strip_domains(
+            prog,
+            rhs.type_id
+        ) == |psi|::TY_U64;
         let widen_unsigned: bool = infer_unsigned_right_operand && rhs.type_id == |psi|::TY_U64 && has_no_arithmetic_policy(prog, ir, rhs.val_id);
-        emit_cmp_pair(prog, lhs, rhs, k, (slice_length_cmp && lhs_narrow_u) || widen_unsigned, signed_length_cmp, pos, ir)
+        let mixed_field: bool = named_field && lhs.next_tok < 4091 && rhs.next_tok == lhs.next_tok + 4 && |lcor|::is_int_type(rhs.type_id) && has_no_arithmetic_policy(
+            prog,
+            ir,
+            rhs.val_id
+        );
+        emit_cmp_pair(prog, lhs, rhs, k, (slice_length_cmp && lhs_narrow_u) || widen_unsigned, signed_length_cmp || mixed_field, pos, ir)
     }
     machine has_no_arithmetic_policy(
         prog: @|pops|::ProgramArena,
@@ -2340,7 +2347,7 @@ machine lower_contract_arith_cmp(
         rhs: |lcor|::ExprResult,
         k: u16,
         widen_unsigned_left: bool,
-        signed_length_cmp: bool,
+        exact_integer_cmp: bool,
         pos: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
@@ -2389,7 +2396,7 @@ machine lower_contract_arith_cmp(
         };
         // The erased checker compares signed magnitudes. Keeping the original
         // signed operand makes this bound independent of the index's lower bound.
-        let vid: u64 = match lv > 0 && rhs.val_id > 0 && (rt == eff_lt || (signed_length_cmp && rt == |psi|::TY_U64)) {
+        let vid: u64 = match lv > 0 && rhs.val_id > 0 && (rt == eff_lt || exact_integer_cmp) {
             true ->
                 match is_flt {
                     true -> |lcor|::emit_val_inst_local(|psi|::OP_FCMP, |psi|::TY_BOOL, lv, rhs.val_id, fcmp_imm, pos, ir),
@@ -3306,8 +3313,7 @@ machine lower_predicate_atom(
                     true -> {
                         ir.inst_flags[instruction] = ir.inst_flags[instruction] | |psi|::INST_ADDRESS_ENDPOINT_PREDICATE;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match vid > 0 {
                     true -> |lcor|::ExprResult { val_id: vid, type_id: |psi|::TY_BOOL, next_tok: rp + 1 },
@@ -3845,8 +3851,7 @@ machine lower_predicate_atom(
             true -> {
                 tokens.count = tokens.count - 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         mutable groups: |lcor|::ContractBooleanGroups;
         let value: |lcor|::ExprResult = match ok && scalar_comparisons(@tokens, 2) {
@@ -4144,8 +4149,7 @@ machine emit_domain_conjuncts(
                     true -> {
                         _ = |psi|::push_contract_conjunct(ir, c_start, c_end);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 let n: u64 = pending.count;
                 transition {
@@ -4388,8 +4392,7 @@ machine emit_one_contract_imm(
             true -> {
                 _ = |psi|::push_contract_conjunct(ir, c_start, c_end);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         emitted
     }
@@ -4523,8 +4526,7 @@ machine emit_one_contract_imm(
                             true -> {
                                 _ = |psi|::push_contract_conjunct(ir, c_start, c_end);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                         emitted
                     }
@@ -4851,8 +4853,7 @@ public machine emit_mask_domain_preds(
             let ok: bool = walk(src, prog, mask, emit_op, self_vid, err_pos, 4, ir);
             match ok {
                 true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, emit_op == |psi|::OP_DOMAIN_ASSERT),
-                _ -> {
-                }
+                _ -> {}
             };
             ok
         }
@@ -5206,8 +5207,7 @@ public machine emit_decl_contracts_imm_sub(
                 );
                 match ok {
                     true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, is_assert),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ok
             },
@@ -5268,8 +5268,7 @@ public machine emit_decl_contracts_imm_sub(
                 );
                 match ok {
                     true -> |psi|::finalize_contract_group(ir, first_conj, start_inst, is_assert),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 ok
             },

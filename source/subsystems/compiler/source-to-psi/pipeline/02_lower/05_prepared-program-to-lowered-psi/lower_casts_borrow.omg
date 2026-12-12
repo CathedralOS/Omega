@@ -4803,11 +4803,23 @@ machine observes_sum_tag(
         true -> |psi|::data_decl_id(field.type_id),
         _ -> 0
     };
+    declaration > 0 && declaration < |arena|::MAX_DECLS && prog.decls[declaration].copy_kind == |arena|::COPY_AFFINE && fieldless_sum(prog, declaration)
+}
+
+public machine fieldless_sum(
+    prog: @|pops|::ProgramArena,
+    declaration: u64
+) -> bool
+    terminates?
+{
     transition declaration > 0 && declaration < |arena|::MAX_DECLS && |lcor|::is_sum_decl(prog, declaration) {
         true -> {
             let sum: |ptab|::Decl = prog.decls[declaration];
-            sum.copy_kind == |arena|::COPY_AFFINE && sum.member_count > 0 && sum.first_member < |arena|::MAX_VARIANTS && sum.member_count <= |arena|::MAX_VARIANTS - sum.first_member
-                && fieldless(prog, sum.first_member, sum.member_count)
+            sum.member_count > 0 && sum.first_member < |arena|::MAX_VARIANTS && sum.member_count <= |arena|::MAX_VARIANTS - sum.first_member && fieldless(
+                prog,
+                sum.first_member,
+                sum.member_count
+            )
         },
         _ -> false
     }
@@ -4928,6 +4940,8 @@ machine lower_field_read_mode(
             (p_base == |psi|::TY_ARRAY || (is_deref && ir.borrowed_array_params[pid])) && |lcor|::span_eq(src, f_pos, f_len, @len_kw[..]) && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_U64) && cur_ic < 1023 ->
                 emit_alen(next_i, pos, arr_fc, ir),
             |psi|::is_atomic_type(rec_ty) && !force_move -> member_direct(src, prog, ts, dot_i, pos, pid, rec_ty, is_deref, expected_ty, base, ir),
+            rec_ty == |psi|::TY_FIELD_INFO && !force_move ->
+                |lcor|::emit_field_info_scalar(|lcor|::field_info_selector(src, f_pos, f_len), pid, is_deref, expected_ty, next_i, pos, ir),
             rec_ty == |psi|::TY_CODE_LAYOUT && !force_move -> lower_code_layout_field(src, prog, ts, dot_i, pos, pid, is_deref, expected_ty, base, ir),
             |psi|::is_data_type(rec_ty) || |psi|::is_layout_storage_type(rec_ty) ->
                 lookup_chain(src, prog, ts, dot_i, pos, pid, rec_ty, is_deref, expected_ty, force_move, lend, base, ir),
