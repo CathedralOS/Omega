@@ -542,3 +542,240 @@ public machine lower_call(
         }
     }
 }
+
+machine insert_service_in_tail_loop(
+    services: @mutable [u64],
+    tail_start: u64,
+    cursor: u64,
+    key_service: u64
+)
+    requires tail_start <= cursor && cursor < services.length
+    terminates by cursor - tail_start
+{
+    transition cursor <= tail_start {
+        true -> {
+            services[cursor] = key_service;
+        },
+        false -> {
+            let prev_index: u64 = cursor - 1u64;
+            let prev_service: u64 = services[prev_index];
+            match prev_service > key_service {
+                true -> {
+                    services[cursor] = prev_service;
+                    insert_service_in_tail_loop(services, tail_start, prev_index, key_service)
+                },
+                false -> {
+                    services[cursor] = key_service;
+                }
+            }
+        }
+    }
+}
+
+machine sort_service_tail_loop(
+    services: @mutable [u64],
+    tail_start: u64,
+    tail_end: u64,
+    scan_index: u64
+)
+    requires tail_start <= scan_index && scan_index <= tail_end && tail_end <= services.length
+    terminates by tail_end - scan_index
+{
+    transition scan_index >= tail_end {
+        true -> {
+        },
+        false -> {
+            let key_service: u64 = services[scan_index];
+            insert_service_in_tail_loop(services, tail_start, scan_index, key_service);
+            sort_service_tail_loop(services, tail_start, tail_end, scan_index + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_tail_loop(
+    services: @mutable [u64],
+    tail_end: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires write_index >= 1u64 && write_index <= read_index && read_index <= tail_end && tail_end <= services.length
+    terminates by tail_end - read_index
+{
+    transition read_index >= tail_end {
+        true -> write_index,
+        false -> {
+            let cur_service: u64 = services[read_index];
+            let prev_service: u64 = services[write_index - 1u64];
+            match cur_service != prev_service {
+                true -> {
+                    services[write_index] = cur_service;
+                    dedup_sorted_tail_loop(services, tail_end, read_index + 1u64, write_index + 1u64)
+                },
+                false -> dedup_sorted_tail_loop(services, tail_end, read_index + 1u64, write_index)
+            }
+        }
+    }
+}
+
+public machine sort_and_dedup_service_tail(
+    services: @mutable [u64],
+    tail_start: u64,
+    tail_end: u64
+) -> u64
+    requires tail_start <= tail_end && tail_end <= services.length
+{
+    match tail_end - tail_start <= 1u64 {
+        true -> tail_end,
+        false -> {
+            sort_service_tail_loop(services, tail_start, tail_end, tail_start + 1u64);
+            dedup_sorted_tail_loop(services, tail_end, tail_start + 1u64, tail_start + 1u64)
+        }
+    }
+}
+
+machine zero_callback_offsets_loop(
+    buf: @mutable [u64],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= buf.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index >= limit {
+        true -> {
+        },
+        false -> {
+            buf[slot_index] = 0u64;
+            zero_callback_offsets_loop(buf, limit, slot_index + 1u64)
+        }
+    }
+}
+
+machine count_owner_callbacks_loop(
+    owner_count: u64,
+    raw_owners: @[u64],
+    raw_count: u64,
+    callback_offsets: @mutable [u64],
+    row_index: u64
+)
+    requires raw_count <= raw_owners.length && owner_count < callback_offsets.length && row_index <= raw_count
+    terminates by raw_count - row_index
+{
+    transition row_index >= raw_count {
+        true -> {
+        },
+        false -> {
+            let owner_slot: u64 = raw_owners[row_index];
+            match owner_slot < owner_count && owner_slot + 1u64 < callback_offsets.length {
+                true -> {
+                    callback_offsets[owner_slot + 1u64] = callback_offsets[owner_slot + 1u64] +% 1u64;
+                },
+                false -> {
+                }
+            };
+            count_owner_callbacks_loop(owner_count, raw_owners, raw_count, callback_offsets, row_index + 1u64)
+        }
+    }
+}
+
+machine prefix_sum_callbacks_loop(
+    owner_count: u64,
+    callback_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    owner_index: u64,
+    running_total: u64
+) -> u64
+    requires owner_count < callback_offsets.length && owner_count <= write_cursors.length && owner_index <= owner_count
+    terminates by owner_count - owner_index
+{
+    transition owner_index >= owner_count {
+        true -> running_total,
+        false -> {
+            let next_slot: u64 = owner_index + 1u64;
+            write_cursors[owner_index] = running_total;
+            let next_total: u64 = running_total +% callback_offsets[next_slot];
+            callback_offsets[next_slot] = next_total;
+            prefix_sum_callbacks_loop(owner_count, callback_offsets, write_cursors, next_slot, next_total)
+        }
+    }
+}
+
+machine scatter_callbacks_loop(
+    owner_count: u64,
+    raw_owners: @[u64],
+    raw_sites: @[u64],
+    raw_params: @[u64],
+    raw_callees: @[u64],
+    raw_count: u64,
+    write_cursors: @mutable [u64],
+    flat_sites: @mutable [u64],
+    flat_params: @mutable [u64],
+    flat_callees: @mutable [u64],
+    row_index: u64
+)
+    requires raw_count <= raw_owners.length && raw_count <= raw_sites.length && raw_count <= raw_params.length && raw_count <= raw_callees.length
+    requires owner_count <= write_cursors.length
+    requires row_index <= raw_count
+    terminates by raw_count - row_index
+{
+    transition row_index >= raw_count {
+        true -> {
+        },
+        false -> {
+            let owner_slot: u64 = raw_owners[row_index];
+            match owner_slot < owner_count && owner_slot < write_cursors.length {
+                true -> {
+                    let write_index: u64 = write_cursors[owner_slot];
+                    match write_index < flat_sites.length && write_index < flat_params.length && write_index < flat_callees.length {
+                        true -> {
+                            flat_sites[write_index] = raw_sites[row_index];
+                            flat_params[write_index] = raw_params[row_index];
+                            flat_callees[write_index] = raw_callees[row_index];
+                            write_cursors[owner_slot] = write_index +% 1u64;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                }
+            };
+            scatter_callbacks_loop(
+                owner_count,
+                raw_owners,
+                raw_sites,
+                raw_params,
+                raw_callees,
+                raw_count,
+                write_cursors,
+                flat_sites,
+                flat_params,
+                flat_callees,
+                row_index + 1u64
+            )
+        }
+    }
+}
+
+public machine pack_static_callback_spans(
+    owner_count: u64,
+    raw_owners: @[u64],
+    raw_sites: @[u64],
+    raw_params: @[u64],
+    raw_callees: @[u64],
+    raw_count: u64,
+    callback_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    flat_sites: @mutable [u64],
+    flat_params: @mutable [u64],
+    flat_callees: @mutable [u64]
+) -> u64
+    requires owner_count < callback_offsets.length && owner_count <= write_cursors.length
+    requires raw_count <= raw_owners.length && raw_count <= raw_sites.length && raw_count <= raw_params.length && raw_count <= raw_callees.length
+{
+    zero_callback_offsets_loop(callback_offsets, owner_count + 1u64, 0u64);
+    count_owner_callbacks_loop(owner_count, raw_owners, raw_count, callback_offsets, 0u64);
+    let total_callbacks: u64 = prefix_sum_callbacks_loop(owner_count, callback_offsets, write_cursors, 0u64, 0u64);
+    scatter_callbacks_loop(owner_count, raw_owners, raw_sites, raw_params, raw_callees, raw_count, write_cursors, flat_sites, flat_params, flat_callees, 0u64);
+    total_callbacks
+}

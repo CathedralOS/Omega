@@ -487,100 +487,104 @@ fn close_specialization_wave(
     }
     // Derive reach, suspension, and blocking dependencies in one unified
     // fixed point across direct callback calls and forwarded wrapper calls.
-    let mut fixed_reach_base: Vec<Vec<semantic_vocabulary::ServiceId>> =
-        Vec::with_capacity(staged.len());
+    let mut fixed_reach_offsets: Vec<usize> = Vec::with_capacity(staged.len() + 1);
+    let mut fixed_reach_services: Vec<semantic_vocabulary::ServiceId> = Vec::new();
+    fixed_reach_offsets.push(0);
     for entry in &staged {
         let machine = closure.module.machine(entry.owner).ok_or((
             entry.owner,
             "a prepared application has no exact emitted owner",
         ))?;
-        let base = if let Some(ceiling) = &machine.declared_service_reach {
-            ceiling.clone()
-        } else {
-            let mut fixed = terminal_semantics::static_reach::fixed_specialization_reach(
+        let reach_start = fixed_reach_services.len();
+        if let Some(ceiling) = &machine.declared_service_reach {
+            fixed_reach_services.extend_from_slice(ceiling);
+        } else if !entry.forwarded_calls.is_empty() {
+            // Exclude services contributed by forwarded calls from the fixed base;
+            // the fixed point below re-adds their exact concrete/non-forwarded parts.
+            let direct = terminal_semantics::static_reach::direct_machine_service_reach(
                 &closure.module,
                 machine,
             )
             .map_err(|reason| (entry.owner, reason))?;
-            // Exclude services contributed by forwarded calls from the fixed base;
-            // the fixed point below re-adds their exact concrete/non-forwarded parts.
-            if !entry.forwarded_calls.is_empty() {
-                fixed = terminal_semantics::static_reach::direct_machine_service_reach(
-                    &closure.module,
-                    machine,
-                )
-                .map_err(|reason| (entry.owner, reason))?;
-                for call in machine
-                    .module_invocations()
-                    .filter(|call| call.static_reach_binding.is_none())
+            fixed_reach_services.extend_from_slice(&direct);
+            for call in machine
+                .module_invocations()
+                .filter(|call| call.static_reach_binding.is_none())
+            {
+                let site = match call.site {
+                    semantic_vocabulary::InvocationSite::Operation(id) => {
+                        terminal_psi::CallSite::Operation(id)
+                    }
+                    semantic_vocabulary::InvocationSite::ExternalCompletion(id)
+                    | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
+                    | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
+                        terminal_psi::CallSite::Edge(id)
+                    }
+                };
+                if call.inputs.required_contract.is_none()
+                    && entry
+                        .forwarded_calls
+                        .binary_search_by_key(&site, |forwarded| forwarded.site)
+                        .is_ok_and(|pos| entry.forwarded_calls[pos].callee == call.inputs.callee)
                 {
-                    let site = match call.site {
-                        semantic_vocabulary::InvocationSite::Operation(id) => {
-                            terminal_psi::CallSite::Operation(id)
-                        }
-                        semantic_vocabulary::InvocationSite::ExternalCompletion(id)
-                        | semantic_vocabulary::InvocationSite::InvokeNoNormal(id)
-                        | semantic_vocabulary::InvocationSite::Cleanup { edge: id, .. } => {
-                            terminal_psi::CallSite::Edge(id)
-                        }
-                    };
-                    if call.inputs.required_contract.is_none()
-                        && entry
-                            .forwarded_calls
-                            .binary_search_by_key(&site, |forwarded| forwarded.site)
-                            .is_ok_and(|pos| {
-                                entry.forwarded_calls[pos].callee == call.inputs.callee
-                            })
-                    {
-                        continue;
-                    }
-                    let contract = closure
-                        .module
-                        .invocation_machine_contract(
-                            call.inputs.callee,
-                            call.inputs.required_contract,
-                        )
-                        .ok_or((entry.owner, "fixed reach call has no exact public contract"))?;
-                    fixed.extend_from_slice(&contract.published_service_ceiling);
+                    continue;
                 }
-                if fixed.len() > 1 {
-                    if !fixed.is_sorted() {
-                        fixed.sort_unstable();
-                    }
-                    fixed.dedup();
-                }
+                let contract = closure
+                    .module
+                    .invocation_machine_contract(call.inputs.callee, call.inputs.required_contract)
+                    .ok_or((entry.owner, "fixed reach call has no exact public contract"))?;
+                fixed_reach_services.extend_from_slice(&contract.published_service_ceiling);
             }
-            fixed
-        };
-        fixed_reach_base.push(base);
+            let tail = &mut fixed_reach_services[reach_start..];
+            if tail.len() > 1 {
+                if !tail.is_sorted() {
+                    tail.sort_unstable();
+                }
+                let mut write_slot = 1usize;
+                for read_slot in 1..tail.len() {
+                    if tail[read_slot] != tail[write_slot - 1] {
+                        tail[write_slot] = tail[read_slot];
+                        write_slot += 1;
+                    }
+                }
+                fixed_reach_services.truncate(reach_start + write_slot);
+            }
+        } else {
+            let fixed = terminal_semantics::static_reach::fixed_specialization_reach(
+                &closure.module,
+                machine,
+            )
+            .map_err(|reason| (entry.owner, reason))?;
+            fixed_reach_services.extend_from_slice(&fixed);
+        }
+        fixed_reach_offsets.push(fixed_reach_services.len());
     }
     let direct_write_frames = {
-        let mut callback_lists: Vec<Vec<(semantic_vocabulary::InvocationSite, u32, MachineId)>> =
-            Vec::with_capacity(staged.len());
+        let mut callback_spans: Vec<(usize, usize)> = Vec::with_capacity(staged.len());
+        let mut flat_callbacks: Vec<(semantic_vocabulary::InvocationSite, u32, MachineId)> =
+            Vec::new();
         for entry in &staged {
             let machine = closure.module.machine(entry.owner).ok_or((
                 entry.owner,
                 "a prepared application has no exact emitted owner",
             ))?;
-            let callbacks = machine
-                .module_invocations()
-                .filter_map(|invocation| {
-                    Some((
-                        invocation.site,
-                        invocation.static_reach_binding?,
-                        invocation.inputs.callee,
-                    ))
-                })
-                .collect();
-            callback_lists.push(callbacks);
+            let span_start = flat_callbacks.len();
+            flat_callbacks.extend(machine.module_invocations().filter_map(|invocation| {
+                Some((
+                    invocation.site,
+                    invocation.static_reach_binding?,
+                    invocation.inputs.callee,
+                ))
+            }));
+            callback_spans.push((span_start, flat_callbacks.len()));
         }
         let requests: Vec<_> = staged
             .iter()
-            .zip(&callback_lists)
-            .map(|(entry, callbacks)| {
+            .zip(&callback_spans)
+            .map(|(entry, &(span_start, span_end))| {
                 terminal_semantics::borrowed_storage::DirectWriteFrameRequest {
                     owner: entry.owner,
-                    static_callbacks: callbacks,
+                    static_callbacks: &flat_callbacks[span_start..span_end],
                     forwarded_calls: &entry.forwarded_calls,
                 }
             })
@@ -606,7 +610,9 @@ fn close_specialization_wave(
                     .machine(owner)
                     .ok_or((owner, "a prepared application has no exact emitted owner"))?;
                 let mut next_reach = terminal_psi::ContractDependency {
-                    concrete: fixed_reach_base[index].clone(),
+                    concrete: fixed_reach_services
+                        [fixed_reach_offsets[index]..fixed_reach_offsets[index + 1]]
+                        .to_vec(),
                     parameters: Vec::new(),
                 };
                 if machine.declared_service_reach.is_none() {

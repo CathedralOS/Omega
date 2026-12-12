@@ -354,3 +354,51 @@ public machine test_dense_type_lookup_unique_snapshot_calls_and_erased_field_ins
     assert_true(entries[1u64].place_id == 2u64 && entries[1u64].term_id == 150u64);
     assert_true(entries[2u64].place_id == 4u64 && entries[2u64].term_id == 250u64);
 }
+
+public machine test_flat_csr_service_reach_tail_and_callback_spans()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap
+{
+    // 1. In-place tail sort & dedup preserves prefix row [10, 20] and compacts tail [7, 3, 7, 1, 3] -> [1, 3, 7].
+    mutable services: [u64; 7] = [10u64, 20u64, 7u64, 3u64, 7u64, 1u64, 3u64];
+    let new_end: u64 = |c|::sort_and_dedup_service_tail(@mutable services[..], 2u64, 7u64);
+    assert_true(new_end == 5u64);
+    assert_true(services[0u64] == 10u64 && services[1u64] == 20u64);
+    assert_true(services[2u64] == 1u64 && services[3u64] == 3u64 && services[4u64] == 7u64);
+
+    // Single-element tail is unchanged.
+    let single_end: u64 = |c|::sort_and_dedup_service_tail(@mutable services[..], 1u64, 2u64);
+    assert_true(single_end == 2u64 && services[1u64] == 20u64);
+
+    // 2. Flat CSR packing of per-owner static callback spans:
+    // 3 owners: owner 0 has (site 101, param 0, callee 11) and (site 104, param 2, callee 14),
+    // owner 1 has none, owner 2 has (site 102, param 1, callee 12).
+    let raw_owners: [u64; 3] = [0u64, 2u64, 0u64];
+    let raw_sites: [u64; 3] = [101u64, 102u64, 104u64];
+    let raw_params: [u64; 3] = [0u64, 1u64, 2u64];
+    let raw_callees: [u64; 3] = [11u64, 12u64, 14u64];
+    mutable callback_offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable write_cursors: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable flat_sites: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable flat_params: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable flat_callees: [u64; 3] = [0u64, 0u64, 0u64];
+    let total_callbacks: u64 = |c|::pack_static_callback_spans(
+        3u64,
+        @raw_owners[..],
+        @raw_sites[..],
+        @raw_params[..],
+        @raw_callees[..],
+        3u64,
+        @mutable callback_offsets[..],
+        @mutable write_cursors[..],
+        @mutable flat_sites[..],
+        @mutable flat_params[..],
+        @mutable flat_callees[..]
+    );
+    assert_true(total_callbacks == 3u64);
+    assert_true(callback_offsets[0u64] == 0u64 && callback_offsets[1u64] == 2u64);
+    assert_true(callback_offsets[2u64] == 2u64 && callback_offsets[3u64] == 3u64);
+    assert_true(flat_sites[0u64] == 101u64 && flat_params[0u64] == 0u64 && flat_callees[0u64] == 11u64);
+    assert_true(flat_sites[1u64] == 104u64 && flat_params[1u64] == 2u64 && flat_callees[1u64] == 14u64);
+    assert_true(flat_sites[2u64] == 102u64 && flat_params[2u64] == 1u64 && flat_callees[2u64] == 12u64);
+}
