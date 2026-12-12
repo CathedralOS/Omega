@@ -311,7 +311,9 @@ pub(crate) fn select_function(
                         .then(|| (result.value, divisor - 1))
                 })
                 .collect();
-            masks.sort_unstable_by_key(|(value, _)| *value);
+            if !masks.is_sorted_by_key(|(value, _)| *value) {
+                masks.sort_unstable_by_key(|(value, _)| *value);
+            }
             masks
         } else {
             Vec::new()
@@ -330,9 +332,9 @@ pub(crate) fn select_function(
         next_block: source.blocks.len().try_into().map_err(|_| invalid())?,
         block_body_end: None,
         edge_work: Vec::new(),
-        definitions: Vec::new(),
-        float64_definitions: Vec::new(),
-        wide_definitions: Vec::new(),
+        definitions: ValueDefinitionTable::default(),
+        float64_definitions: ValueDefinitionTable::default(),
+        wide_definitions: ValueDefinitionTable::default(),
         scalar_float_plan: ieee_float_arithmetic::ScalarFloatPlan::default(),
         live_float_registers: ieee_float_arithmetic::LiveFloatRegisters::default(),
         conversion_alias_plan: integer_conversion::ConversionAliasPlan::default(),
@@ -432,6 +434,7 @@ pub(crate) fn select_function(
                     return Err(invalid());
                 }
                 if source.parameters.len() == 3 {
+                    let mut syscall_entries = Vec::with_capacity(2);
                     for (index, register) in [
                         (0usize, target_vocabulary::MachineRegister::X86Rcx),
                         (1usize, target_vocabulary::MachineRegister::X86R11),
@@ -471,17 +474,16 @@ pub(crate) fn select_function(
                             definition_site: Some(parameter.definition_site),
                             entry_fixed_view: Some(fixed.fixed_view),
                         });
-                        builder.definitions.push((
+                        syscall_entries.push((
                             parameter.value,
                             id,
                             parameter.definition_site,
                             parameter.scalar_type,
                         ));
                     }
-                    for index in 0..builder.definitions.len() {
-                        let (value, input, site, scalar_type) = builder.definitions[index];
+                    for (value, input, site, scalar_type) in syscall_entries {
                         let output = builder.copy(input, value, site, scalar_type)?;
-                        builder.definitions[index].1 = output;
+                        builder.definitions.push((value, output, site, scalar_type));
                     }
                     let rsp_parameter = &source.parameters[2];
                     if calling_conventions::ValueShape::for_internal_scalar(
@@ -512,6 +514,7 @@ pub(crate) fn select_function(
             }
         }
     } else {
+        let mut initial_definitions = Vec::with_capacity(source.parameters.len());
         for (index, parameter) in source.parameters.iter().enumerate() {
             if wide_integer::is_wide_integer(parameter.scalar_type).is_some() {
                 continue;
@@ -573,15 +576,13 @@ pub(crate) fn select_function(
                 definition_site: Some(parameter.definition_site),
                 entry_fixed_view: Some(fixed.fixed_view),
             });
-            builder.definitions.push((
+            initial_definitions.push((
                 parameter.value,
                 id,
                 parameter.definition_site,
                 parameter.scalar_type,
             ));
         }
-        let mut kept_definitions = Vec::with_capacity(builder.definitions.len());
-        let initial_definitions = std::mem::take(&mut builder.definitions);
         for (value, input, site, scalar_type) in initial_definitions {
             if let Some(reg_keys) = builder.scalar_float_plan.keys
                 && builder.scalar_float_plan.is_entry_vec_only(value)
@@ -639,9 +640,8 @@ pub(crate) fn select_function(
             } else {
                 builder.copy(input, value, site, scalar_type)?
             };
-            kept_definitions.push((value, output, site, scalar_type));
+            builder.definitions.push((value, output, site, scalar_type));
         }
-        builder.definitions = kept_definitions;
         scalar_stack::entry(source, &mut builder)?;
         wide_integer::abi::entry_parameters(source, environment, &mut builder)?;
     }
@@ -697,7 +697,7 @@ pub(crate) fn select_function(
             }
         }
     }
-    let mut blocks = Vec::new();
+    let mut blocks = Vec::with_capacity(order.len());
     for (block_index, source_index) in order.iter().copied().enumerate() {
         let block = &source.blocks[source_index];
         let block_id = SelectedBlockId(u32::try_from(block_index).map_err(|_| invalid())?);
@@ -1221,8 +1221,10 @@ pub(crate) fn select_function(
             }
         }
     }
-    blocks.append(&mut builder.implementation_blocks);
-    blocks.sort_unstable_by_key(|block| block.id);
+    if !builder.implementation_blocks.is_empty() {
+        blocks.append(&mut builder.implementation_blocks);
+        blocks.sort_unstable_by_key(|block| block.id);
+    }
     crate::instruction_selection::selection::storage_origin_input::replay_memory_origins(
         source,
         &mut builder.transport.memory,
@@ -1246,7 +1248,9 @@ pub(crate) fn select_function(
                         )
                     })
                     .collect();
-                rows.sort_unstable_by_key(|(block, _)| *block);
+                if !rows.is_sorted_by_key(|(block, _)| *block) {
+                    rows.sort_unstable_by_key(|(block, _)| *block);
+                }
                 if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                     return Err(invalid());
                 }
@@ -1409,6 +1413,67 @@ impl BlockAddressTable {
     }
 }
 
+/// Dense O(1) value-definition table preserving first-definition-wins lookup.
+pub(crate) trait KeyedByValueId: Copy {
+    fn value_id(&self) -> ValueId;
+}
+
+impl KeyedByValueId
+    for (
+        ValueId,
+        VirtualRegisterId,
+        ValueDefinitionSite,
+        semantic_vocabulary::ClosedScalarType,
+    )
+{
+    #[inline]
+    fn value_id(&self) -> ValueId {
+        self.0
+    }
+}
+
+impl KeyedByValueId
+    for (
+        ValueId,
+        LocalStorageSlotId,
+        ValueDefinitionSite,
+        semantic_vocabulary::ClosedIntegerType,
+    )
+{
+    #[inline]
+    fn value_id(&self) -> ValueId {
+        self.0
+    }
+}
+
+pub(crate) struct ValueDefinitionTable<T> {
+    by_value: Vec<Option<T>>,
+}
+
+impl<T> Default for ValueDefinitionTable<T> {
+    fn default() -> Self {
+        Self {
+            by_value: Vec::new(),
+        }
+    }
+}
+
+impl<T: KeyedByValueId> ValueDefinitionTable<T> {
+    #[inline]
+    pub(crate) fn push(&mut self, entry: T) {
+        let slot_index = entry.value_id().get() as usize;
+        if slot_index >= self.by_value.len() {
+            self.by_value.resize(slot_index + 1, None);
+        }
+        self.by_value[slot_index].get_or_insert(entry);
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, value: ValueId) -> Option<T> {
+        self.by_value.get(value.get() as usize).copied().flatten()
+    }
+}
+
 pub(crate) struct Builder<'a> {
     pub(crate) installations: &'a bound_installations::BoundInstallations,
     pub(crate) publication: Option<&'a target_vocabulary::NativeFunctionPublication>,
@@ -1445,19 +1510,19 @@ pub(crate) struct Builder<'a> {
     pub(crate) next_block: u32,
     pub(crate) block_body_end: Option<usize>,
     pub(crate) edge_work: Vec<crate::instruction_selection::selection::edge_transfers::EdgeWork>,
-    pub(crate) definitions: Vec<(
+    pub(crate) definitions: ValueDefinitionTable<(
         ValueId,
         VirtualRegisterId,
         ValueDefinitionSite,
         semantic_vocabulary::ClosedScalarType,
     )>,
-    pub(crate) float64_definitions: Vec<(
+    pub(crate) float64_definitions: ValueDefinitionTable<(
         ValueId,
         VirtualRegisterId,
         ValueDefinitionSite,
         semantic_vocabulary::ClosedScalarType,
     )>,
-    pub(crate) wide_definitions: Vec<(
+    pub(crate) wide_definitions: ValueDefinitionTable<(
         ValueId,
         LocalStorageSlotId,
         ValueDefinitionSite,
@@ -1535,6 +1600,7 @@ impl Builder<'_> {
         pending
     }
 
+    #[inline]
     pub(crate) fn resolve(
         &self,
         value: ValueId,
@@ -1544,12 +1610,10 @@ impl Builder<'_> {
         ValueDefinitionSite,
         semantic_vocabulary::ClosedScalarType,
     )> {
-        self.definitions
-            .iter()
-            .find(|(source, ..)| *source == value)
-            .copied()
+        self.definitions.get(value)
     }
 
+    #[inline]
     pub(crate) fn resolve_float64(
         &self,
         value: ValueId,
@@ -1559,10 +1623,7 @@ impl Builder<'_> {
         ValueDefinitionSite,
         semantic_vocabulary::ClosedScalarType,
     )> {
-        self.float64_definitions
-            .iter()
-            .find(|(source, ..)| *source == value)
-            .copied()
+        self.float64_definitions.get(value)
     }
 
     pub(crate) fn resolve_or_materialize_gpr(
@@ -1591,14 +1652,14 @@ impl Builder<'_> {
         Ok(Some((value, gpr, site, scalar_type)))
     }
 
+    #[inline]
     pub(crate) fn resolve_wide(
         &self,
         value: ValueId,
     ) -> Option<(LocalStorageSlotId, semantic_vocabulary::ClosedIntegerType)> {
         self.wide_definitions
-            .iter()
-            .find(|(source, ..)| *source == value)
-            .map(|(_, slot, _, integer)| (*slot, *integer))
+            .get(value)
+            .map(|(_, slot, _, integer)| (slot, integer))
     }
 
     pub(crate) fn register(
@@ -2095,6 +2156,9 @@ impl Builder<'_> {
                 }
                 _ => {}
             }
+            if self.pending_result_origins.is_empty() {
+                continue;
+            }
             let Some(position) = self
                 .pending_result_origins
                 .iter()
@@ -2159,16 +2223,41 @@ impl Builder<'_> {
         operands: &[VirtualRegisterId],
         provenance: SelectedInstructionProvenance,
     ) -> Result<(), SelectedInstructionError> {
-        let pinned = row(self.catalog, key)?
-            .operands
-            .iter()
-            .filter(|operand| {
-                operand.access == RegisterOperandAccess::Use && operand.fixed_view.is_some()
-            })
-            .map(|operand| usize::from(operand.operand))
-            .collect::<Vec<_>>();
-        let mut observed = operands.to_vec();
-        for position in pinned {
+        let mut pinned_inline = [0usize; 4];
+        let mut pinned_len = 0usize;
+        let mut pinned_overflow = Vec::new();
+        for operand in &row(self.catalog, key)?.operands {
+            if operand.access == RegisterOperandAccess::Use && operand.fixed_view.is_some() {
+                let position = usize::from(operand.operand);
+                if pinned_overflow.is_empty() && pinned_len < pinned_inline.len() {
+                    pinned_inline[pinned_len] = position;
+                    pinned_len += 1;
+                } else {
+                    if pinned_overflow.is_empty() {
+                        pinned_overflow.extend_from_slice(&pinned_inline[..pinned_len]);
+                    }
+                    pinned_overflow.push(position);
+                }
+            }
+        }
+        if pinned_len == 0 && pinned_overflow.is_empty() {
+            return self.emit(kind, key, operands, provenance);
+        }
+        let pinned = if pinned_overflow.is_empty() {
+            &pinned_inline[..pinned_len]
+        } else {
+            &pinned_overflow
+        };
+        let mut observed_inline = [VirtualRegisterId(0); 4];
+        let mut observed_overflow = Vec::new();
+        let observed: &mut [VirtualRegisterId] = if operands.len() <= observed_inline.len() {
+            observed_inline[..operands.len()].copy_from_slice(operands);
+            &mut observed_inline[..operands.len()]
+        } else {
+            observed_overflow.extend_from_slice(operands);
+            &mut observed_overflow
+        };
+        for &position in pinned {
             let input = *observed
                 .get(position)
                 .ok_or_else(SelectedInstructionError::custody)?;
@@ -2232,7 +2321,7 @@ impl Builder<'_> {
                 .map_err(|_| SelectedInstructionError::custody())?;
             observed[position] = self.copy(input, value, site, scalar_type)?;
         }
-        self.emit(kind, key, &observed, provenance)
+        self.emit(kind, key, observed, provenance)
     }
 
     pub(crate) fn copy(

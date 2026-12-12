@@ -645,26 +645,32 @@ pub(crate) fn build(
                     )
                 }
             };
-            let branch_provenance =
+            let branch_provenance = if not_rows.is_empty() {
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        values: vec![*condition],
+                        ..Default::default()
+                    },
+                )
+            } else {
                 SelectedInstructionProvenance::from_data(
                     selected_instructions::SelectedInstructionProvenanceData {
                         operations: not_rows.iter().map(|row| row.operation).collect(),
-                        values: if not_rows.is_empty() {
-                            vec![*condition]
-                        } else {
-                            std::iter::once(base)
-                                .chain(not_rows.iter().filter_map(|row| {
-                                    row.result.as_ref().map(|result| result.value)
-                                }))
-                                .collect()
-                        },
+                        values: std::iter::once(base)
+                            .chain(
+                                not_rows
+                                    .iter()
+                                    .filter_map(|row| row.result.as_ref().map(|r| r.value)),
+                            )
+                            .collect(),
                         work: not_rows
                             .iter()
                             .flat_map(|row| row.work.iter().copied())
                             .collect(),
                         ..Default::default()
                     },
-                );
+                )
+            };
             let when_true = successor_with_known_condition(
                 source,
                 selected_positions,
@@ -1029,8 +1035,8 @@ fn successor_with_known_condition(
             .collect::<Result<Vec<_>, SelectedInstructionError>>()?,
         work: next.work.clone(),
     };
-    let preparation = builder.instructions[preparation_start..].to_vec();
-    if !preparation.is_empty() {
+    if preparation_start < builder.instructions.len() {
+        let preparation = builder.instructions[preparation_start..].to_vec();
         builder
             .edge_work_at(next.edge)?
             .preparation
@@ -1565,7 +1571,9 @@ pub(crate) fn plan_branch_with_uses<'a>(
         next_live_position = position;
         required = operand;
     }
-    plan.guards.reverse();
+    if plan.guards.len() > 1 {
+        plan.guards.reverse();
+    }
     plan.base = Some(required);
     if plan.comparison.is_none() {
         plan.materialized_compare = materialized_branch_compare_index(

@@ -259,3 +259,39 @@ public machine test_branch_use_summary_and_suffix_fusion()
     assert_true(u64_le_flags.reuses_live_flags && u64_le_flags.predicate == |cft|::BPRED_U64_LESS_OR_EQUAL && !u64_le_flags.signed);
     assert_true(!fallback_flags.reuses_live_flags && fallback_flags.flip_invert);
 }
+
+public machine test_value_definition_table_and_pinned_integer_operands()
+    satisfies ControlFlowAndTerminatorsTests::run
+    crashes? Trap
+{
+    let empty_slot: |cft|::ValueDefinitionSlot = |cft|::ValueDefinitionSlot { occupied: false, virtual_register_id: 0u32 };
+    mutable table: [|cft|::ValueDefinitionSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
+
+    // First insert succeeds; second insert for same ValueId preserves first definition.
+    assert_true(|cft|::insert_first_value_definition(@mutable table[..], 2u64, 41u32));
+    assert_true(!|cft|::insert_first_value_definition(@mutable table[..], 2u64, 99u32));
+    let found: |cft|::ValueDefinitionSlot = |cft|::lookup_value_definition(@table[..], 2u64);
+    assert_true(found.occupied && found.virtual_register_id == 41u32);
+    assert_true(!|cft|::lookup_value_definition(@table[..], 1u64).occupied);
+    assert_true(!|cft|::lookup_value_definition(@table[..], 9u64).occupied);
+
+    // Unpinned integer operands take the zero-allocation direct emission fast path.
+    let unpinned: [|cft|::OperandConstraintSummary; 3] = [
+        |cft|::OperandConstraintSummary { is_use_access: true, has_fixed_view: false },
+        |cft|::OperandConstraintSummary { is_use_access: true, has_fixed_view: false },
+        |cft|::OperandConstraintSummary { is_use_access: false, has_fixed_view: true }
+    ];
+    assert_true(!|cft|::has_any_pinned_use_operand(@unpinned[..]));
+
+    // Fixed-view Use operand triggers pinned-operand copy path.
+    let pinned: [|cft|::OperandConstraintSummary; 2] = [
+        |cft|::OperandConstraintSummary { is_use_access: true, has_fixed_view: false },
+        |cft|::OperandConstraintSummary { is_use_access: true, has_fixed_view: true }
+    ];
+    assert_true(|cft|::has_any_pinned_use_operand(@pinned[..]));
+
+    assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_INSTRUCTION_SCRATCH) == |cft|::PINNED_OPERAND_ACTION_KEEP);
+    assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_SOURCE_VALUE) == |cft|::PINNED_OPERAND_ACTION_COPY_SOURCE_VALUE);
+    assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_TRANSPORT_OR_ADDRESS) == |cft|::PINNED_OPERAND_ACTION_COPY_SCRATCH);
+    assert_true(|cft|::classify_pinned_operand_action(|cft|::REGISTER_ORIGIN_ACTIVATION_OWNER) == |cft|::PINNED_OPERAND_ACTION_REJECT);
+}
