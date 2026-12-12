@@ -1,0 +1,167 @@
+// Stage 02 body expression symbol resolution: zero-alloc spelled receiver chain
+// extraction, nested receiver fallback gating, match arm pattern rewrite
+// tracking, and alias declaration-reference scope gating.
+//
+// Mirrors `names/bodies/expressions/expressions.rs` and
+// `names/bodies/expressions/references.rs`.
+
+public const RECV_NODE_NAME: u8 = 0u8;
+public const RECV_NODE_MEMBER: u8 = 1u8;
+public const RECV_NODE_BORROW: u8 = 2u8;
+public const RECV_NODE_OTHER: u8 = 3u8;
+
+public const PATTERN_KIND_VALUE: u8 = 0u8;
+public const PATTERN_KIND_DESTRUCTURE: u8 = 1u8;
+public const PATTERN_KIND_WILDCARD: u8 = 2u8;
+
+public const PATTERN_REWRITE_KEEP: u8 = 0u8;
+public const PATTERN_REWRITE_PAYLOAD_FREE: u8 = 1u8;
+public const PATTERN_REWRITE_DOMAIN: u8 = 2u8;
+
+public data ReceiverExprNode [copy] {
+    kind: u8;
+    child: u32;
+    has_static_application: bool;
+    segment_id: u32;
+}
+
+public data ReceiverChainResult [copy] {
+    valid: bool;
+    len: u64;
+}
+
+// Collect the spelled receiver chain (leaf-to-root first, then reversed) from
+// a Borrow / Member / Name receiver expression without allocating strings.
+machine collect_receiver_chain_rev_loop(
+    nodes: @[ReceiverExprNode],
+    current: u32,
+    out_segments: @mutable [u32],
+    written: u64,
+    remaining_budget: u32
+) -> ReceiverChainResult
+    terminates by remaining_budget
+{
+    match remaining_budget == 0u32 {
+        true -> ReceiverChainResult { valid: false, len: 0u64 },
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> ReceiverChainResult { valid: false, len: 0u64 },
+                true -> {
+                    let node: ReceiverExprNode = nodes[idx];
+                    let next_budget: u32 = remaining_budget - 1u32;
+                    match node.kind == RECV_NODE_BORROW {
+                        true -> collect_receiver_chain_rev_loop(nodes, node.child, out_segments, written, next_budget),
+                        false ->
+                            match node.kind == RECV_NODE_NAME {
+                                true ->
+                                    match node.has_static_application || written >= out_segments.length {
+                                        true -> ReceiverChainResult { valid: false, len: 0u64 },
+                                        false -> {
+                                            out_segments[written] = node.segment_id;
+                                            ReceiverChainResult { valid: true, len: written + 1u64 }
+                                        }
+                                    },
+                                false ->
+                                    match node.kind == RECV_NODE_MEMBER {
+                                        true ->
+                                            match written >= out_segments.length {
+                                                true -> ReceiverChainResult { valid: false, len: 0u64 },
+                                                false -> {
+                                                    out_segments[written] = node.segment_id;
+                                                    collect_receiver_chain_rev_loop(nodes, node.child, out_segments, written + 1u64, next_budget)
+                                                }
+                                            },
+                                        false -> ReceiverChainResult { valid: false, len: 0u64 }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reverse_segments_loop(
+    segments: @mutable [u32],
+    left: u64,
+    right: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    match remaining == 0u64 || left >= right || right >= segments.length {
+        true -> 0u64,
+        false -> {
+            let tmp: u32 = segments[left];
+            segments[left] = segments[right];
+            segments[right] = tmp;
+            reverse_segments_loop(segments, left + 1u64, right - 1u64, remaining - 1u64)
+        }
+    }
+}
+
+public machine extract_spelled_receiver_chain(
+    nodes: @[ReceiverExprNode],
+    root: u32,
+    out_segments: @mutable [u32]
+) -> ReceiverChainResult {
+    let rev: ReceiverChainResult = collect_receiver_chain_rev_loop(nodes, root, out_segments, 0u64, 32u32);
+    match !rev.valid || rev.len <= 1u64 {
+        true -> rev,
+        false -> {
+            let _done: u64 = reverse_segments_loop(out_segments, 0u64, rev.len - 1u64, rev.len);
+            rev
+        }
+    }
+}
+
+// Nested `self`-rooted receiver fallback applies only for chains of length >= 3
+// (`self.p.a` or deeper) when direct call/member lookup did not resolve.
+public machine should_try_nested_receiver_call_fallback(
+    normalized_found: bool,
+    target_valid: bool,
+    needs_declared_projection: bool,
+    chain_len: u64
+) -> bool {
+    !normalized_found && !target_valid && !needs_declared_projection && chain_len >= 3u64
+}
+
+public machine should_try_nested_receiver_member_fallback(
+    member_valid: bool,
+    chain_len_with_leaf: u64
+) -> bool {
+    !member_valid && chain_len_with_leaf >= 3u64
+}
+
+// Classify whether a match arm pattern requires rewriting to a destructure
+// (payload-free variant or domain membership) so unchanged arms avoid
+// reallocating their pattern span in the expression table.
+public machine classify_match_pattern_rewrite(
+    pattern_kind: u8,
+    is_payload_free_variant: bool,
+    has_static_application: bool,
+    is_domain_head: bool,
+    already_has_leading_membership: bool
+) -> u8 {
+    match pattern_kind == PATTERN_KIND_WILDCARD {
+        true -> PATTERN_REWRITE_KEEP,
+        false ->
+            match pattern_kind == PATTERN_KIND_VALUE && !has_static_application && is_payload_free_variant {
+                true -> PATTERN_REWRITE_PAYLOAD_FREE,
+                false ->
+                    match is_domain_head && !already_has_leading_membership {
+                        true -> PATTERN_REWRITE_DOMAIN,
+                        false -> PATTERN_REWRITE_KEEP
+                    }
+            }
+    }
+}
+
+// Fast-path check for alias declaration-reference scope override.
+public machine should_use_declaration_scope_for_expr(
+    declaration_reference_count: u64,
+    span_in_declaration_references: bool
+) -> bool {
+    declaration_reference_count > 0u64 && span_in_declaration_references
+}

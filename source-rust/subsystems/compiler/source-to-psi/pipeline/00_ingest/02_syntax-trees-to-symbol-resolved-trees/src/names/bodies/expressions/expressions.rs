@@ -334,10 +334,11 @@ impl ExpressionSymbolContext<'_, '_> {
         if !expression.is_valid() {
             return;
         }
-        if let ExpressionNode::Name(path) = self.expression_table.expression(expression).clone() {
-            if self
-                .declaration_references
-                .contains(&self.expression_table.source_span(expression))
+        if let ExpressionNode::Name(path) = *self.expression_table.expression(expression) {
+            if !self.declaration_references.is_empty()
+                && self
+                    .declaration_references
+                    .contains(&self.expression_table.source_span(expression))
             {
                 let declaration = self.machine.declaration_scope(SymbolHandle::invalid(), &[]);
                 assign_pattern_head_symbol(
@@ -370,12 +371,115 @@ impl ExpressionSymbolContext<'_, '_> {
             return;
         }
 
-        match self.expression_table.expression(expression).clone() {
+        enum Action {
+            Done,
+            One(ExpressionHandle),
+            Two(ExpressionHandle, ExpressionHandle),
+            Match(crate::source_resolved::expression::TableMatchExpression),
+            SavedSubject(crate::source_resolved::expression::TableSavedSubject),
+            ArrayLiteral(HandleSpan<ExpressionHandle>),
+            Cast {
+                value: ExpressionHandle,
+                target_type: arena::Handle<TypeReference>,
+                semantic_domain: HandleSpan<crate::source_resolved::name::DiagnosticName>,
+                semantic_domain_arguments: HandleSpan<TypeReference>,
+            },
+            Call {
+                callee: ExpressionHandle,
+                requirement_application: arena::Handle<TypeReference>,
+                receiver: ExpressionHandle,
+                arguments: HandleSpan<ExpressionHandle>,
+                has_machine_arguments: bool,
+            },
+            Member {
+                receiver: ExpressionHandle,
+                member: crate::source_resolved::name::DiagnosticName,
+            },
+            Membership {
+                value: ExpressionHandle,
+                domain: HandleSpan<crate::source_resolved::name::DiagnosticName>,
+                domain_arguments: HandleSpan<TypeReference>,
+            },
+            Name(crate::source_resolved::expression::TableNamePath),
+            RequirementBinding {
+                machine: ExpressionHandle,
+                trait_arguments: HandleSpan<TypeReference>,
+            },
+            StructLiteral {
+                application_type: arena::Handle<TypeReference>,
+                fields: HandleSpan<crate::source_resolved::expression::TableStructLiteralField>,
+            },
+            TypeRef(arena::Handle<TypeReference>),
+        }
+
+        let action = match self.expression_table.expression(expression) {
             // A block has its own scope: `statements::blocks` assigns its
             // statements and final value once the enclosing body has
             // its symbols.
-            ExpressionNode::Block(_) => {}
-            ExpressionNode::Match(dispatch) => {
+            ExpressionNode::Block(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::String(_) => Action::Done,
+            ExpressionNode::Match(dispatch) => Action::Match(*dispatch),
+            ExpressionNode::SavedSubject(saved) => Action::SavedSubject(*saved),
+            ExpressionNode::Atomic(atomic) => Action::Two(atomic.result, atomic.value),
+            ExpressionNode::ArrayLiteral(values) => Action::ArrayLiteral(*values),
+            ExpressionNode::Binary(binary) => Action::Two(binary.left, binary.right),
+            ExpressionNode::Cast(cast) => Action::Cast {
+                value: cast.value,
+                target_type: cast.target_type,
+                semantic_domain: cast.semantic_domain,
+                semantic_domain_arguments: cast.semantic_domain_arguments,
+            },
+            ExpressionNode::Call(call) => Action::Call {
+                callee: call.callee,
+                requirement_application: call.requirement_application,
+                receiver: call.receiver,
+                arguments: call.arguments,
+                has_machine_arguments: !call.machine_arguments.is_empty(),
+            },
+            ExpressionNode::Indexed(indexed) => Action::Two(indexed.collection, indexed.index),
+            ExpressionNode::Range(range) => Action::Two(range.start, range.end),
+            ExpressionNode::Member(member) => Action::Member {
+                receiver: member.receiver,
+                member: member.member.clone(),
+            },
+            ExpressionNode::Membership(membership) => Action::Membership {
+                value: membership.value,
+                domain: membership.domain,
+                domain_arguments: membership.domain_arguments,
+            },
+            ExpressionNode::Borrow(inner) => Action::One(inner.target),
+            ExpressionNode::Unary(unary) => Action::One(unary.operand),
+            ExpressionNode::Name(path) => Action::Name(*path),
+            ExpressionNode::RequirementBinding(binding) => Action::RequirementBinding {
+                machine: binding.machine,
+                trait_arguments: binding.trait_arguments,
+            },
+            ExpressionNode::StructLiteral(struct_literal) => Action::StructLiteral {
+                application_type: struct_literal.application_type,
+                fields: struct_literal.fields,
+            },
+            ExpressionNode::TypeExpression(type_reference)
+            | ExpressionNode::ZeroValue(type_reference) => Action::TypeRef(*type_reference),
+        };
+
+        match action {
+            Action::Done => {}
+            Action::One(child) => {
+                self.assign_expression_table_symbols(child);
+            }
+            Action::Two(first, second) => {
+                if first.is_valid() {
+                    self.assign_expression_table_symbols(first);
+                }
+                if second.is_valid() {
+                    self.assign_expression_table_symbols(second);
+                }
+            }
+            Action::Match(dispatch) => {
                 let captures = self.expression_table.match_captures(dispatch).to_vec();
                 for &capture in &captures {
                     self.assign_expression_table_symbols(
@@ -385,6 +489,7 @@ impl ExpressionSymbolContext<'_, '_> {
                 for offset in 0..dispatch.arms.count() {
                     let arm = self.expression_table.match_arms(dispatch.arms)[offset as usize];
                     let mut patterns = self.expression_table.match_patterns(arm.patterns).to_vec();
+                    let mut patterns_changed = false;
                     for (component, &capture) in patterns.iter_mut().zip(&captures) {
                         let dependencies = self
                             .expression_table
@@ -403,8 +508,12 @@ impl ExpressionSymbolContext<'_, '_> {
                                 self.assign_expression_table_symbols(pattern);
                             }
                         }
-                        self.normalize_payload_free_case_pattern(component);
-                        self.normalize_domain_pattern(capture, component);
+                        if self.normalize_payload_free_case_pattern(component) {
+                            patterns_changed = true;
+                        }
+                        if self.normalize_domain_pattern(capture, component) {
+                            patterns_changed = true;
+                        }
                         if let MatchPattern::Destructure(pattern) = *component {
                             self.reassign_type_reference(pattern.application_type);
                             assign_pattern_field_symbols(
@@ -414,15 +523,17 @@ impl ExpressionSymbolContext<'_, '_> {
                             );
                         }
                     }
-                    let patterns = self.expression_table.insert_match_patterns(patterns);
-                    self.expression_table
-                        .match_arm_mut(dispatch.arms.handle_at(offset))
-                        .patterns = patterns;
+                    if patterns_changed {
+                        let patterns = self.expression_table.insert_match_patterns(patterns);
+                        self.expression_table
+                            .match_arm_mut(dispatch.arms.handle_at(offset))
+                            .patterns = patterns;
+                    }
                     self.assign_expression_table_symbols(arm.guard);
                     self.assign_expression_table_symbols(arm.value);
                 }
             }
-            ExpressionNode::SavedSubject(saved) => {
+            Action::SavedSubject(saved) => {
                 if self.expression_table.match_subject(saved.capture).purpose
                     == crate::source_resolved::expression::SubjectCapturePurpose::Transition
                 {
@@ -431,48 +542,58 @@ impl ExpressionSymbolContext<'_, '_> {
                     self.assign_pattern_head(saved.pattern_head);
                 }
             }
-            ExpressionNode::Atomic(atomic) => {
-                self.assign_expression_table_symbols(atomic.result);
-                self.assign_expression_table_symbols(atomic.value);
-            }
-            ExpressionNode::ArrayLiteral(values) => {
+            Action::ArrayLiteral(values) => {
                 self.assign_expression_span_symbols(values);
             }
-            ExpressionNode::Binary(binary) => {
-                self.assign_expression_table_symbols(binary.left);
-                self.assign_expression_table_symbols(binary.right);
+            Action::Cast {
+                value,
+                target_type,
+                semantic_domain,
+                semantic_domain_arguments,
+            } => {
+                self.assign_expression_table_symbols(value);
+                self.reassign_type_reference(target_type);
+                self.reassign_domain_arguments(semantic_domain, semantic_domain_arguments);
             }
-            ExpressionNode::Boolean(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Integer(_)
-            | ExpressionNode::String(_) => {}
-            ExpressionNode::Cast(cast) => {
-                self.assign_expression_table_symbols(cast.value);
-                self.reassign_type_reference(cast.target_type);
-                self.reassign_domain_arguments(
-                    cast.semantic_domain,
-                    cast.semantic_domain_arguments,
-                );
-            }
-            ExpressionNode::Call(call) => {
-                if call.callee.is_valid() {
-                    self.assign_expression_table_symbols(call.callee);
+            Action::Call {
+                callee,
+                requirement_application,
+                receiver,
+                arguments,
+                has_machine_arguments,
+            } => {
+                if callee.is_valid() {
+                    self.assign_expression_table_symbols(callee);
                 }
-                for argument in &call.machine_arguments {
-                    self.assign_static_argument_type_symbols(argument);
+                if has_machine_arguments {
+                    let machine_arguments = if let ExpressionNode::Call(call) =
+                        self.expression_table.expression_mut(expression)
+                    {
+                        std::mem::take(&mut call.machine_arguments)
+                    } else {
+                        Box::default()
+                    };
+                    for argument in &machine_arguments {
+                        self.assign_static_argument_type_symbols(argument);
+                    }
+                    if let ExpressionNode::Call(call) =
+                        self.expression_table.expression_mut(expression)
+                    {
+                        call.machine_arguments = machine_arguments;
+                    }
                 }
-                if call.requirement_application.is_valid() {
-                    self.reassign_type_reference(call.requirement_application);
+                if requirement_application.is_valid() {
+                    self.reassign_type_reference(requirement_application);
                 }
-                if call.receiver.is_valid() {
-                    self.assign_expression_table_symbols(call.receiver);
+                if receiver.is_valid() {
+                    self.assign_expression_table_symbols(receiver);
                 }
-                self.assign_expression_span_symbols(call.arguments);
+                self.assign_expression_span_symbols(arguments);
                 let declaration;
-                let (machine, parameters, state) = if self
-                    .declaration_references
-                    .contains(&self.expression_table.source_span(expression))
+                let (machine, parameters, state) = if !self.declaration_references.is_empty()
+                    && self
+                        .declaration_references
+                        .contains(&self.expression_table.source_span(expression))
                 {
                     declaration = self.machine.declaration_scope(SymbolHandle::invalid(), &[]);
                     (&declaration, &[][..], SymbolHandle::invalid())
@@ -486,26 +607,11 @@ impl ExpressionSymbolContext<'_, '_> {
                     state,
                     self.expression_table,
                     self.child_type_references,
-                    call.receiver,
-                    &call,
+                    receiver,
                     expression,
                 );
             }
-            ExpressionNode::Indexed(indexed) => {
-                self.assign_expression_table_symbols(indexed.collection);
-                self.assign_expression_table_symbols(indexed.index);
-            }
-            ExpressionNode::Range(range) => {
-                if range.start.is_valid() {
-                    self.assign_expression_table_symbols(range.start);
-                }
-                if range.end.is_valid() {
-                    self.assign_expression_table_symbols(range.end);
-                }
-            }
-            ExpressionNode::Member(member) => {
-                let receiver = member.receiver;
-                let member_name = member.member.clone();
+            Action::Member { receiver, member } => {
                 self.assign_expression_table_symbols(receiver);
                 assign_member_symbol(
                     self.symbols,
@@ -513,28 +619,26 @@ impl ExpressionSymbolContext<'_, '_> {
                     self.state_symbol,
                     self.expression_table,
                     receiver,
-                    &member_name,
+                    &member,
                     expression,
                 );
             }
-            ExpressionNode::Membership(membership) => {
-                self.assign_expression_table_symbols(membership.value);
-                self.reassign_domain_arguments(membership.domain, membership.domain_arguments);
+            Action::Membership {
+                value,
+                domain,
+                domain_arguments,
+            } => {
+                self.assign_expression_table_symbols(value);
+                self.reassign_domain_arguments(domain, domain_arguments);
                 assign_membership_symbol(
                     self.symbols,
                     Some(self.machine.type_aliases),
                     self.expression_table,
-                    membership.domain,
+                    domain,
                     expression,
                 );
             }
-            ExpressionNode::Borrow(inner) => {
-                self.assign_expression_table_symbols(inner.target);
-            }
-            ExpressionNode::Unary(unary) => {
-                self.assign_expression_table_symbols(unary.operand);
-            }
-            ExpressionNode::Name(path) => {
+            Action::Name(path) => {
                 if path.static_application.is_valid()
                     && let Some(mut selected) = self
                         .expression_table
@@ -548,9 +652,10 @@ impl ExpressionSymbolContext<'_, '_> {
                         .expect("selected declaration application belongs to this table") =
                         selected;
                 }
-                if self
-                    .declaration_references
-                    .contains(&self.expression_table.source_span(expression))
+                if !self.declaration_references.is_empty()
+                    && self
+                        .declaration_references
+                        .contains(&self.expression_table.source_span(expression))
                 {
                     let declaration = self.machine.declaration_scope(SymbolHandle::invalid(), &[]);
                     assign_name_symbol(
@@ -574,9 +679,12 @@ impl ExpressionSymbolContext<'_, '_> {
                     expression,
                 );
             }
-            ExpressionNode::RequirementBinding(binding) => {
-                self.assign_expression_table_symbols(binding.machine);
-                for reference in binding.trait_arguments.handles() {
+            Action::RequirementBinding {
+                machine,
+                trait_arguments,
+            } => {
+                self.assign_expression_table_symbols(machine);
+                for reference in trait_arguments.handles() {
                     self.reassign_type_reference(reference);
                 }
                 references::assign_requirement_binding_symbols(
@@ -585,13 +693,15 @@ impl ExpressionSymbolContext<'_, '_> {
                     expression,
                 );
             }
-            ExpressionNode::StructLiteral(struct_literal) => {
-                self.reassign_type_reference(struct_literal.application_type);
-                let count = struct_literal.fields.count();
+            Action::StructLiteral {
+                application_type,
+                fields,
+            } => {
+                self.reassign_type_reference(application_type);
+                let count = fields.count();
                 for offset in 0..count {
-                    let field = &self.expression_table.struct_fields(struct_literal.fields)
-                        [offset as usize];
-                    self.assign_expression_table_symbols(field.value);
+                    let value = self.expression_table.struct_fields(fields)[offset as usize].value;
+                    self.assign_expression_table_symbols(value);
                 }
                 assign_struct_literal_symbols(
                     self.symbols,
@@ -600,8 +710,7 @@ impl ExpressionSymbolContext<'_, '_> {
                     expression,
                 );
             }
-            ExpressionNode::TypeExpression(type_reference)
-            | ExpressionNode::ZeroValue(type_reference) => {
+            Action::TypeRef(type_reference) => {
                 self.reassign_type_reference(type_reference);
             }
         }
@@ -612,12 +721,12 @@ impl ExpressionSymbolContext<'_, '_> {
     /// and its real payload are known, before typing consumes the pattern.
     /// Value calls and applied heads keep their own representation; no
     /// spelling lookup or implicit waiver can substitute for this selection.
-    fn normalize_payload_free_case_pattern(&mut self, component: &mut MatchPattern) {
+    fn normalize_payload_free_case_pattern(&mut self, component: &mut MatchPattern) -> bool {
         use crate::source_resolved::expression::{
             ExpressionHandle, ExpressionNode, MatchPattern, TableDestructurePattern,
         };
         let MatchPattern::Value(head) = *component else {
-            return;
+            return false;
         };
         let (head, application) = crate::names::lookup::normalize_payload_free_head(
             self.symbols,
@@ -626,13 +735,13 @@ impl ExpressionSymbolContext<'_, '_> {
         )
         .unwrap_or((head, Default::default()));
         let Some(path) = self.expression_table.name_path_node(head) else {
-            return;
+            return false;
         };
         let selected = path.symbol;
         if path.static_application.is_valid()
             || !crate::names::lookup::is_payload_free_variant(self.symbols, selected)
         {
-            return;
+            return false;
         }
         let condition = self.expression_table.insert(ExpressionNode::Boolean(true));
         self.expression_table
@@ -655,6 +764,7 @@ impl ExpressionSymbolContext<'_, '_> {
             condition,
             proof_selectors: HandleSpan::empty(),
         });
+        true
     }
 
     /*
@@ -668,7 +778,7 @@ impl ExpressionSymbolContext<'_, '_> {
         &mut self,
         capture: arena::Handle<crate::source_resolved::expression::MatchSubjectCapture>,
         component: &mut MatchPattern,
-    ) {
+    ) -> bool {
         use crate::source_resolved::expression::{
             BinaryOperator, ExpressionHandle, ExpressionNode, MatchPattern, TableBinaryExpression,
             TableDestructurePattern, TableMembershipExpression, TableSavedSubject,
@@ -676,10 +786,10 @@ impl ExpressionSymbolContext<'_, '_> {
         let (head, previous) = match *component {
             MatchPattern::Value(head) => (head, None),
             MatchPattern::Destructure(pattern) => (pattern.head, Some(pattern)),
-            MatchPattern::Wildcard => return,
+            MatchPattern::Wildcard => return false,
         };
-        let Some(path) = self.expression_table.name_path_node(head).cloned() else {
-            return;
+        let Some(path) = self.expression_table.name_path_node(head).copied() else {
+            return false;
         };
         let members = self.expression_table.name_path_members(path.members);
         let domain = match crate::names::membership_selection(
@@ -689,7 +799,7 @@ impl ExpressionSymbolContext<'_, '_> {
         ) {
             Ok(Some(crate::names::MembershipSelection::Domain(domain))) => domain,
             Err(_) => SymbolHandle::invalid(),
-            _ => return,
+            _ => return false,
         };
         if let Some(previous) = previous
             && let Some(membership) =
@@ -699,7 +809,7 @@ impl ExpressionSymbolContext<'_, '_> {
             && saved.capture == capture
             && saved.pattern_head == head
         {
-            return;
+            return false;
         }
         if let ExpressionNode::Name(path) = self.expression_table.expression_mut(head) {
             path.symbol = domain;
@@ -765,5 +875,6 @@ impl ExpressionSymbolContext<'_, '_> {
                 proof_selectors: HandleSpan::empty(),
             }
         });
+        true
     }
 }

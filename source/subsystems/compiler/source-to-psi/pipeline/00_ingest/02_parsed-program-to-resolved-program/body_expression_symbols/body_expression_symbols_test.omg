@@ -1,0 +1,157 @@
+use body_expression_symbols.omg as bes;
+
+public trait Stage02BodyExpressionSymbolsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Spelled receiver chain extraction peels Borrow/Member/Name without string allocation and rejects static apps.
+public machine test_spelled_receiver_chain_extraction()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|bes|::ReceiverExprNode; 4];
+    nodes[0u64] = |bes|::ReceiverExprNode {
+        kind: |bes|::RECV_NODE_BORROW,
+        child: 1u32,
+        has_static_application: false,
+        segment_id: 0u32
+    };
+    nodes[1u64] = |bes|::ReceiverExprNode {
+        kind: |bes|::RECV_NODE_MEMBER,
+        child: 2u32,
+        has_static_application: false,
+        segment_id: 30u32
+    };
+    nodes[2u64] = |bes|::ReceiverExprNode {
+        kind: |bes|::RECV_NODE_MEMBER,
+        child: 3u32,
+        has_static_application: false,
+        segment_id: 20u32
+    };
+    nodes[3u64] = |bes|::ReceiverExprNode {
+        kind: |bes|::RECV_NODE_NAME,
+        child: 0u32,
+        has_static_application: false,
+        segment_id: 10u32
+    };
+
+    mutable out: [u32; 4];
+    out[0u64] = 0u32;
+    out[1u64] = 0u32;
+    out[2u64] = 0u32;
+    out[3u64] = 0u32;
+
+    let res: |bes|::ReceiverChainResult = |bes|::extract_spelled_receiver_chain(@nodes[..], 0u32, @mutable out[..]);
+    assert_equal_bool(res.valid, true);
+    assert_equal_u64(res.len, 3u64);
+    assert_equal_u32(out[0u64], 10u32);
+    assert_equal_u32(out[1u64], 20u32);
+    assert_equal_u32(out[2u64], 30u32);
+
+    // Static application on root name breaks spelled receiver chain.
+    nodes[3u64] = |bes|::ReceiverExprNode {
+        kind: |bes|::RECV_NODE_NAME,
+        child: 0u32,
+        has_static_application: true,
+        segment_id: 10u32
+    };
+    let rejected: |bes|::ReceiverChainResult = |bes|::extract_spelled_receiver_chain(@nodes[..], 0u32, @mutable out[..]);
+    assert_equal_bool(rejected.valid, false);
+}
+
+// 2. Nested `self`-rooted receiver call and member fallback gating requires chain length >= 3.
+public machine test_nested_receiver_fallback_gates()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(false, false, false, 3u64), true);
+    assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(false, false, false, 2u64), false);
+    assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(true, false, false, 3u64), false);
+    assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(false, true, false, 3u64), false);
+    assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(false, false, true, 3u64), false);
+
+    assert_equal_bool(|bes|::should_try_nested_receiver_member_fallback(false, 3u64), true);
+    assert_equal_bool(|bes|::should_try_nested_receiver_member_fallback(false, 2u64), false);
+    assert_equal_bool(|bes|::should_try_nested_receiver_member_fallback(true, 3u64), false);
+}
+
+// 3. Match arm pattern rewrite classification and alias declaration-reference scope fast path.
+public machine test_match_pattern_rewrite_and_declaration_scope_gating()
+    satisfies Stage02BodyExpressionSymbolsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_WILDCARD, true, false, true, false), |bes|::PATTERN_REWRITE_KEEP);
+    assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_VALUE, true, false, false, false), |bes|::PATTERN_REWRITE_PAYLOAD_FREE);
+    assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_VALUE, true, true, false, false), |bes|::PATTERN_REWRITE_KEEP);
+    assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_DESTRUCTURE, false, false, true, false), |bes|::PATTERN_REWRITE_DOMAIN);
+    assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_DESTRUCTURE, false, false, true, true), |bes|::PATTERN_REWRITE_KEEP);
+
+    assert_equal_bool(|bes|::should_use_declaration_scope_for_expr(0u64, true), false);
+    assert_equal_bool(|bes|::should_use_declaration_scope_for_expr(2u64, true), true);
+    assert_equal_bool(|bes|::should_use_declaration_scope_for_expr(2u64, false), false);
+}

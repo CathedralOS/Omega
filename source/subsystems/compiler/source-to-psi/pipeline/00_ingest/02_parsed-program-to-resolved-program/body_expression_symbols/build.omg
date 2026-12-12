@@ -1,0 +1,8 @@
+use body_expression_symbols_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_body_expression_symbols" };
+    _ = builder.tests.group::<|body_expression_symbols_test|::Stage02BodyExpressionSymbolsTests::run>();
+}
