@@ -218,3 +218,85 @@ public machine test_descriptor_operands_and_reference_establishment()
     assert_true(|refs|::validate_borrow_at_operands(false, true, true, 64u64, false, false, 0u64));
     assert_true(!|refs|::validate_borrow_at_operands(false, false, true, 64u64, false, false, 0u64));
 }
+
+public machine test_displaced_pointer_and_scaled_stride_planning()
+    satisfies StructuralReferencesAndDescriptorsTests::run
+    crashes? Trap
+{
+    let direct: |refs|::DisplacedPointerAction = |refs|::classify_displaced_pointer_action(true, false, false);
+    match direct {
+        |refs|::DisplacedPointerAction::AdmitDirect -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let reuse: |refs|::DisplacedPointerAction = |refs|::classify_displaced_pointer_action(false, true, true);
+    match reuse {
+        |refs|::DisplacedPointerAction::ReuseBlockOffsetAddress -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let emit_work: |refs|::DisplacedPointerAction = |refs|::classify_displaced_pointer_action(false, false, true);
+    match emit_work {
+        |refs|::DisplacedPointerAction::EmitAddressOffset -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Existing scaled address in block table wins when work is empty.
+    let reused_stride: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(8u64, 63u64, true, true);
+    match reused_stride.action {
+        |refs|::ScaledStrideAction::ReuseScaledAddress -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Unit stride adds directly without scaling.
+    let unit_stride: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(1u64, 63u64, true, false);
+    match unit_stride.action {
+        |refs|::ScaledStrideAction::UnitStrideAdd -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Power-of-two stride 16 on AArch64 (max_shift=63) folds into AddShiftedLeft(4);
+    // on x86-64 (max_shift=3) it falls back to ShiftThenAdd(4).
+    let arm_16: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(16u64, 63u64, true, false);
+    match arm_16.action {
+        |refs|::ScaledStrideAction::AddShiftedLeft -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(arm_16.shift_amount == 4u64);
+
+    let x64_16: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(16u64, 3u64, true, false);
+    match x64_16.action {
+        |refs|::ScaledStrideAction::ShiftThenAdd -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(x64_16.shift_amount == 4u64);
+
+    // Non-power-of-two stride 24 requires MultiplyThenAdd.
+    let mul_24: |refs|::ScaledStridePlan = |refs|::plan_scaled_stride_action(24u64, 63u64, true, false);
+    match mul_24.action {
+        |refs|::ScaledStrideAction::MultiplyThenAdd -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

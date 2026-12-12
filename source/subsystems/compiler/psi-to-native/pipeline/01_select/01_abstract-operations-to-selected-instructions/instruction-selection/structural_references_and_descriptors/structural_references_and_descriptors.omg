@@ -375,3 +375,111 @@ public machine validate_borrow_at_operands(
         false -> addr_is_address && addr_bits == 64u64
     }
 }
+
+public data DisplacedPointerAction [copy] {
+    case AdmitDirect;
+    case ReuseBlockOffsetAddress;
+    case EmitAddressOffset;
+}
+
+public data ScaledStrideAction [copy] {
+    case ReuseScaledAddress;
+    case AddShiftedLeft;
+    case UnitStrideAdd;
+    case ShiftThenAdd;
+    case MultiplyThenAdd;
+}
+
+public data ScaledStridePlan [copy] {
+    action: ScaledStrideAction;
+    shift_amount: u64;
+}
+
+// Mirrors `structural.rs::memory_pointer` / `displaced_memory_pointer` lazy
+// provenance dispatch.
+public machine classify_displaced_pointer_action(
+    admits_displacement: bool,
+    work_is_empty: bool,
+    has_existing_offset_address: bool
+) -> DisplacedPointerAction {
+    match admits_displacement {
+        true -> DisplacedPointerAction::AdmitDirect,
+        false ->
+            match work_is_empty && has_existing_offset_address {
+                true -> DisplacedPointerAction::ReuseBlockOffsetAddress,
+                false -> DisplacedPointerAction::EmitAddressOffset
+            }
+    }
+}
+
+// Mirrors `structural.rs::add_scaled_stride_lazy` and `scale_by_stride_lazy`
+// power-of-two shift extraction and block address reuse.
+public machine plan_scaled_stride_action(
+    stride: u64,
+    max_add_shifted_left: u64,
+    work_is_empty: bool,
+    has_existing_scaled_address: bool
+) -> ScaledStridePlan {
+    match work_is_empty && has_existing_scaled_address {
+        true -> ScaledStridePlan {
+                action: ScaledStrideAction::ReuseScaledAddress,
+                shift_amount: 0u64
+            },
+        false ->
+            match stride == 1u64 {
+                true -> ScaledStridePlan {
+                        action: ScaledStrideAction::UnitStrideAdd,
+                        shift_amount: 0u64
+                    },
+                false -> {
+                    let is_power_of_two: bool = stride > 0u64 && (stride & (stride - 1u64)) == 0u64;
+                    match is_power_of_two {
+                        false -> ScaledStridePlan {
+                                action: ScaledStrideAction::MultiplyThenAdd,
+                                shift_amount: 0u64
+                            },
+                        true -> {
+                            let shift_bits: u64 = count_trailing_zeros_power_of_two(stride, 0u64, 64u64);
+                            match shift_bits >= 1u64 && shift_bits <= max_add_shifted_left {
+                                true -> ScaledStridePlan {
+                                        action: ScaledStrideAction::AddShiftedLeft,
+                                        shift_amount: shift_bits
+                                    },
+                                false ->
+                                    match shift_bits >= 1u64 && shift_bits <= 63u64 {
+                                        true -> ScaledStridePlan {
+                                                action: ScaledStrideAction::ShiftThenAdd,
+                                                shift_amount: shift_bits
+                                            },
+                                        false -> ScaledStridePlan {
+                                                action: ScaledStrideAction::MultiplyThenAdd,
+                                                shift_amount: 0u64
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine count_trailing_zeros_power_of_two(
+        remaining_stride: u64,
+        shift_count: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires shift_count <= 64u64
+        requires remaining_steps <= 64u64
+        requires shift_count + remaining_steps <= 64u64
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 {
+            false -> shift_count,
+            true ->
+                match remaining_stride <= 1u64 || (remaining_stride & 1u64) != 0u64 {
+                    true -> shift_count,
+                    false -> count_trailing_zeros_power_of_two(remaining_stride >> 1u64, shift_count + 1u64, remaining_steps - 1u64)
+                }
+        }
+    }
+}
