@@ -197,6 +197,52 @@ public machine test_cone_of_influence_construction()
     assert_eq_u64(cone_offsets[3u64], 5u64);
     assert_eq_u64(cone_offsets[4u64], 6u64);
     assert_eq_u32(cone_rows[5u64].row_idx, 2u32);
+
+    // No-definition fast path: every row has NO_DEF -> all 7 entries preserved without propagation.
+    let no_defs: [u32; 4] = [|ki|::NO_DEF, |ki|::NO_DEF, |ki|::NO_DEF, |ki|::NO_DEF];
+    let total_no_defs: u64 = |ki|::build_cone_of_influence(
+        4u64,
+        4u64,
+        @no_defs[..],
+        @row_seeds_constraint[..],
+        @row_val_offsets[..],
+        @row_vals[..],
+        @val_row_offsets[..],
+        @val_rows[..],
+        @mutable val_def_offsets[..],
+        @mutable val_def_cursor[..],
+        @mutable val_def_rows[..],
+        @mutable val_constrained[..],
+        @mutable def_reaches_constraint[..],
+        @mutable work[..],
+        @mutable cone_offsets[..],
+        @mutable cone_rows[..]
+    );
+    assert_eq_u64(total_no_defs, 7u64);
+    assert_eq_u64(cone_offsets[4u64], 7u64);
+
+    // No-constraint-seed fast path: definitions exist, but no row seeds a constraint ->
+    // only backward def edges and non-def rows survive (v0->row0, v0->row2, v1->row1 pruned => 4 entries).
+    let no_seeds: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let total_no_seeds: u64 = |ki|::build_cone_of_influence(
+        4u64,
+        4u64,
+        @row_def_dense[..],
+        @no_seeds[..],
+        @row_val_offsets[..],
+        @row_vals[..],
+        @val_row_offsets[..],
+        @val_rows[..],
+        @mutable val_def_offsets[..],
+        @mutable val_def_cursor[..],
+        @mutable val_def_rows[..],
+        @mutable val_constrained[..],
+        @mutable def_reaches_constraint[..],
+        @mutable work[..],
+        @mutable cone_offsets[..],
+        @mutable cone_rows[..]
+    );
+    assert_eq_u64(total_no_seeds, 4u64);
 }
 
 public machine test_stamped_bfs_narrowed_and_cone()
