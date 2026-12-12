@@ -13,6 +13,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
+use pipeline/03_emit/05_machine-program-to-verified-image/post_alloc_ldpstp.omg as lp;
 
 public trait LayoutStorageEmitTests {
     machine run(
@@ -234,6 +235,133 @@ machine check_hosted_targets(
         },
         _ -> {
         }
+    }
+}
+
+// The two single-use 64-bit operations may share one AArch64 instruction.
+// Narrow wrapping arithmetic must normalize the product before its consumer.
+machine product_combine_arm64_emit(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    mutable plan: |ra|::RegAllocPlan;
+    check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U64, |psi|::ARITH_WRAP, |psi|::OP_ADD_TRAP, true, true);
+    check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_I64, |psi|::ARITH_WRAP, |psi|::OP_SUB_TRAP, true, true);
+    check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U64, |psi|::ARITH_WRAP, |psi|::OP_SUB_TRAP, false, false);
+    check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U64, |psi|::ARITH_SAT, |psi|::OP_ADD_TRAP, false, false);
+    check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U64, |psi|::ARITH_TRAP, |psi|::OP_ADD_TRAP, false, false);
+    check_pair(prog, ir, cs, @mutable plan, out, |psi|::TY_U32, |psi|::ARITH_WRAP, |psi|::OP_ADD_TRAP, false, false);
+}
+
+machine read_operand(
+    ir: @mutable |psi|::TerminalMachine,
+    carrier: u16,
+    position: u64
+) -> u64 {
+    let width: u64 = match carrier == |psi|::TY_U32 {
+        true -> 4,
+        _ -> 8
+    };
+    let place: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: carrier,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: position,
+            field_count: 0
+        },
+        width,
+        width,
+        0
+    );
+    let operand: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: carrier, def_inst: position, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: carrier, dst: operand, arg0: place, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    operand
+}
+
+machine check_pair(
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    plan: @mutable |ra|::RegAllocPlan,
+    out: @mutable |obuf|::OutputBuffer,
+    carrier: u16,
+    policy: u64,
+    combine: u8,
+    product_on_right: bool,
+    fused: bool
+)
+    crashes? Trap
+{
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    |obuf|::reset_output(out);
+    ir.decl_id = 10;
+    ir.ret_type = carrier;
+    ir.ok = true;
+    let left: u64 = read_operand(ir, carrier, 1);
+    let right: u64 = read_operand(ir, carrier, 2);
+    let bias: u64 = read_operand(ir, carrier, 3);
+    let product: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: carrier, def_inst: 4, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MUL_TRAP, type_id: carrier, dst: product, arg0: left, arg1: right, imm: policy, src_tok: 0 }, 0);
+    let result: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: carrier, def_inst: 5, src_tok: 0 }, 0);
+    let first: u64 = match product_on_right {
+        true -> bias,
+        _ -> product
+    };
+    let second: u64 = match product_on_right {
+        true -> product,
+        _ -> bias
+    };
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: combine, type_id: carrier, dst: result, arg0: first, arg1: second, imm: |psi|::ARITH_WRAP, src_tok: 0 }, 0);
+    let last: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: carrier, dst: 0, arg0: result, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: last, term_inst: last }, 0);
+    require_true(|native|::emit_body_with_plan(2, prog, ir, cs, plan, out));
+    let subtract: bool = combine == |psi|::OP_SUB_TRAP;
+    require_true(has_product(out, 0, subtract, true) == fused);
+    require_true(has_product(out, 0, false, false) != fused);
+}
+
+machine has_product(
+    out: @|obuf|::OutputBuffer,
+    offset: u64,
+    subtract: bool,
+    fused: bool
+) -> bool
+    requires offset <= 65536u64
+    terminates by 65536u64 - offset
+{
+    transition offset <= 65532u64 && offset + 4 <= out.len {
+        true -> {
+            let word: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+            // Ignore register fields, and distinguish the MUL alias by its XZR addend.
+            let opcode: u32 = match subtract {
+                true -> 0x9B008000u32,
+                _ -> 0x9B000000u32
+            };
+            transition (word & 0xFFE08000u32) == opcode && ((word & 0x7C00u32) != 0x7C00u32) == fused {
+                true -> true,
+                _ -> has_product(out, offset + 4, subtract, fused)
+            }
+        },
+        _ -> false
     }
 }
 

@@ -1337,29 +1337,31 @@ machine transfer_inst(
             20u8 -> {
                 let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
                 let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
-                match lr.some && rr.some {
-                    true -> {
+                transition {
+                    !lr.some || !rr.some -> car,
+                    ins.imm == |psi|::ARITH_SAT -> |vr|::value_range_saturating_div(lr.value, rr.value, car),
+                    _ -> {
                         let q: |vr|::OptValueRange = |vr|::value_range_div_by_positive(lr.value, rr.value, car);
                         match q.some {
                             true -> q.value,
                             _ -> car
                         }
-                    },
-                    _ -> car
+                    }
                 }
             },
             21u8 -> {
                 let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
                 let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
-                match lr.some && rr.some {
-                    true -> {
+                transition {
+                    !lr.some || !rr.some -> car,
+                    ins.imm == |psi|::ARITH_SAT -> |vr|::value_range_saturating_rem(lr.value, rr.value, car),
+                    _ -> {
                         let rem: |vr|::OptValueRange = |vr|::value_range_rem_by_positive(lr.value, rr.value, car);
                         match rem.some {
                             true -> rem.value,
                             _ -> car
                         }
-                    },
-                    _ -> car
+                    }
                 }
             },
             25u8 -> compute_select(b_refs, out, ins, car),
@@ -1514,6 +1516,7 @@ machine transfer_inst(
             true ->
                 match ins.imm {
                     1u64 -> |vr|::value_range_mul_wrapping(lr.value, rr.value, car),
+                    2u64 -> |vr|::value_range_saturating_mul(lr.value, rr.value, car),
                     0u64 -> {
                         let p: |vr|::OptValueRange = |vr|::value_range_mul_exact(lr.value, rr.value, car);
                         match p.some {

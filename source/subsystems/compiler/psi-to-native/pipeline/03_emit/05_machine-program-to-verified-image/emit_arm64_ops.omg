@@ -827,7 +827,11 @@ public machine is_madd_pair_a64(
         let erased1: bool = (ir.inst_flags[i1] & |psi|::INST_ERASED) != 0;
         let m: |psi|::Inst = ir.insts[i0];
         let a: |psi|::Inst = ir.insts[i1];
-        let mul_ok: bool = !erased1 && m.op == |psi|::OP_MUL_TRAP && m.imm == 0 && m.type_id != |psi|::TY_U32_WRAP && m.dst > 0 && m.dst < 1024
+        // X-register MADD/MSUB keep the low 64 bits. Exact intermediates are
+        // checked before emission. Narrow, saturating and trapping operations
+        // must retain their own normalization or failure point.
+        let product_policy: bool = m.imm == |psi|::ARITH_EXACT || m.imm == |psi|::ARITH_WRAP;
+        let mul_ok: bool = !erased1 && m.op == |psi|::OP_MUL_TRAP && product_policy && a64_word_pair(m.type_id, a.type_id) && m.dst > 0 && m.dst < 1024
             && m.arg0 > 0 && m.arg0 < 1024 && m.arg1 > 0 && m.arg1 < 1024;
         transition mul_ok {
             true -> check_use(plan, m.dst, m.arg0, m.arg1, a, i1),
@@ -845,8 +849,9 @@ public machine is_madd_pair_a64(
         requires mdst < 1024, m0 < 1024, m1 < 1024
     {
         let single_use: bool = plan.val_use_count[mdst] == 1 && (plan.val_last_use[mdst] as u64) == i1;
-        let is_add: bool = (a.op == |psi|::OP_ADD_TRAP && a.imm == 0) || (a.op == |psi|::OP_ADD_WRAP && a.type_id != |psi|::TY_U32_WRAP);
-        let is_sub: bool = (a.op == |psi|::OP_SUB_TRAP && a.imm == 0) || (a.op == |psi|::OP_SUB_WRAP && a.type_id != |psi|::TY_U32_WRAP);
+        let combine: u8 = a64_fused_alu_kind(a);
+        let is_add: bool = combine == |enc|::A64_SHALU_ADD;
+        let is_sub: bool = combine == |enc|::A64_SHALU_SUB;
         let add_match: bool = is_add && ((a.arg0 == mdst && a.arg1 > 0 && a.arg1 < 1024 && a.arg1 != mdst) || (a.arg1 == mdst && a.arg0 > 0 && a.arg0 < 1024
             && a.arg0 != mdst));
         let sub_match: bool = is_sub && a.arg1 == mdst && a.arg0 > 0 && a.arg0 < 1024 && a.arg0 != mdst;
@@ -924,12 +929,12 @@ public machine emit_madd_pair_a64(
     }
 }
 
-// --- AArch64 Shifted-Register 64-bit ALU Fusion (matches Rust #10402 ShiftedAluI64) ---
+// Shared consumer policies for 64-bit multiply and shifted-register fusion.
 
-machine a64_shalu_op_kind(
+machine a64_fused_alu_kind(
     a: |psi|::Inst
 ) -> u8 {
-    let ok_pol: bool = a.imm == 0 || a.imm == |psi|::ARITH_WRAP;
+    let ok_pol: bool = a.imm == |psi|::ARITH_EXACT || a.imm == |psi|::ARITH_WRAP;
     transition {
         a.op == |psi|::OP_ADD_WRAP || (a.op == |psi|::OP_ADD_TRAP && ok_pol) -> |enc|::A64_SHALU_ADD,
         a.op == |psi|::OP_SUB_WRAP || (a.op == |psi|::OP_SUB_TRAP && ok_pol) -> |enc|::A64_SHALU_SUB,
@@ -944,6 +949,14 @@ machine a64_is_64_int_ty(
     ty: u16
 ) -> bool {
     ty == |psi|::TY_U64 || ty == |psi|::TY_U64_WRAP || ty == |psi|::TY_I64
+}
+
+machine a64_word_pair(
+    producer: u16,
+    consumer: u16
+) -> bool {
+    a64_is_64_int_ty(producer) && a64_is_64_int_ty(consumer) && (producer == consumer || (producer == |psi|::TY_U64 && consumer == |psi|::TY_U64_WRAP)
+        || (producer == |psi|::TY_U64_WRAP && consumer == |psi|::TY_U64))
 }
 
 machine a64_const_shift_imm64(
@@ -1008,8 +1021,7 @@ public machine is_shifted_alu_pair_a64(
         let a: |psi|::Inst = ir.insts[i1];
         let sh_pol_ok: bool = s.imm == 0 || s.imm == |psi|::ARITH_WRAP;
         let sh_op_ok: bool = (s.op == |psi|::OP_SHL || s.op == |psi|::OP_SHR) && sh_pol_ok;
-        let ty_match: bool = a64_is_64_int_ty(s.type_id) && a64_is_64_int_ty(a.type_id) && (a.type_id == s.type_id || (s.type_id == |psi|::TY_U64
-            && a.type_id == |psi|::TY_U64_WRAP) || (s.type_id == |psi|::TY_U64_WRAP && a.type_id == |psi|::TY_U64));
+        let ty_match: bool = a64_word_pair(s.type_id, a.type_id);
         let sh_ok: bool = !erased1 && sh_op_ok && ty_match && s.dst > 0 && s.dst < 1024 && s.arg0 > 0 && s.arg0 < 1024 && s.arg1 > 0 && s.arg1 < 1024;
         transition sh_ok && s.dst < 1024 && s.arg0 < 1024 {
             true -> check_use(ir, plan, s, a, s.dst, s.arg0, i1),
@@ -1028,7 +1040,7 @@ public machine is_shifted_alu_pair_a64(
         requires sdst < 1024, base_v < 1024
     {
         let sh: u64 = a64_const_shift_imm64(ir, s.arg1);
-        let op_k: u8 = a64_shalu_op_kind(a);
+        let op_k: u8 = a64_fused_alu_kind(a);
         let single_use: bool = plan.val_use_count[sdst] == 1 && (plan.val_last_use[sdst] as u64) == i1;
         let rhs_match: bool = a.arg1 == sdst && a.arg0 > 0 && a.arg0 < 1024 && a.arg0 != sdst;
         let lhs_match: bool = op_k != |enc|::A64_SHALU_SUB && a.arg0 == sdst && a.arg1 > 0 && a.arg1 < 1024 && a.arg1 != sdst;
@@ -1044,7 +1056,7 @@ public machine emit_shifted_alu_pair_a64(
     alu_ins: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool {
-    let op_k: u8 = a64_shalu_op_kind(alu_ins);
+    let op_k: u8 = a64_fused_alu_kind(alu_ins);
     let sh: u64 = a64_const_shift_imm64(ir, sh_ins.arg1);
     let sk: u8 = match sh_ins.op == |psi|::OP_SHL {
         true -> |enc|::A64_SHIFT_LSL,

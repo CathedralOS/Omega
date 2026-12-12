@@ -561,17 +561,16 @@ machine u128_div(
     }
 }
 
-machine i128_div_by_pos(
-    a: I128,
-    d: I128
+// The divisor must exclude zero. Only MIN / -1 can exceed the positive limit.
+machine saturating_quotient(
+    dividend: I128,
+    divisor: I128
 ) -> I128 {
-    let ma: U128 = i128_abs_u128(a);
-    let md: U128 = i128_abs_u128(d);
-    let qm: U128 = u128_div(ma, md);
-    let res: OptI128 = u128_to_i128(qm, a.hi < 0i64);
-    match res.some {
-        true -> res.value,
-        _ -> a
+    let magnitude: U128 = u128_div(i128_abs_u128(dividend), i128_abs_u128(divisor));
+    let quotient: OptI128 = u128_to_i128(magnitude, (dividend.hi < 0i64) != (divisor.hi < 0i64));
+    match quotient.some {
+        true -> quotient.value,
+        _ -> i128_max_val()
     }
 }
 
@@ -811,10 +810,10 @@ public machine value_range_div_by_positive(
     match i128_le(b.min, zero) {
         true -> vr_none(),
         _ -> {
-            let q0: I128 = i128_div_by_pos(a.min, b.min);
-            let q1: I128 = i128_div_by_pos(a.min, b.max);
-            let q2: I128 = i128_div_by_pos(a.max, b.min);
-            let q3: I128 = i128_div_by_pos(a.max, b.max);
+            let q0: I128 = saturating_quotient(a.min, b.min);
+            let q1: I128 = saturating_quotient(a.min, b.max);
+            let q2: I128 = saturating_quotient(a.max, b.min);
+            let q3: I128 = saturating_quotient(a.max, b.max);
             let lo: I128 = i128_min4(q0, q1, q2, q3);
             let hi: I128 = i128_max4(q0, q1, q2, q3);
             let quot: OptValueRange = value_range_new(lo, hi);
@@ -835,27 +834,33 @@ public machine value_range_rem_by_positive(
     let zero: I128 = i128_from_u64(0u64);
     match i128_le(b.min, zero) {
         true -> vr_none(),
-        _ -> {
-            let max_mag: I128 = i128_checked_sub1(b.max);
-            let neg_mag_opt: OptI128 = i128_checked_sub(zero, max_mag);
-            let neg_mag: I128 = match neg_mag_opt.some {
-                true -> neg_mag_opt.value,
-                _ -> i128_min_val()
-            };
-            let lo: I128 = match !i128_lt(a.min, zero) {
-                true -> zero,
-                _ -> i128_max2(a.min, neg_mag)
-            };
-            let hi: I128 = match i128_le(a.max, zero) {
-                true -> zero,
-                _ -> i128_min2(a.max, max_mag)
-            };
-            let rem: OptValueRange = value_range_new(lo, hi);
-            match rem.some {
-                true -> value_range_intersect(rem.value, carrier),
-                _ -> vr_none()
-            }
-        }
+        _ -> remainder_with_limit(a, i128_checked_sub1(b.max), carrier)
+    }
+}
+
+machine remainder_with_limit(
+    a: ValueRange,
+    max_mag: I128,
+    carrier: ValueRange
+) -> OptValueRange {
+    let zero: I128 = i128_from_u64(0u64);
+    let neg_mag_opt: OptI128 = i128_checked_sub(zero, max_mag);
+    let neg_mag: I128 = match neg_mag_opt.some {
+        true -> neg_mag_opt.value,
+        _ -> i128_min_val()
+    };
+    let lo: I128 = match !i128_lt(a.min, zero) {
+        true -> zero,
+        _ -> i128_max2(a.min, neg_mag)
+    };
+    let hi: I128 = match i128_le(a.max, zero) {
+        true -> zero,
+        _ -> i128_min2(a.max, max_mag)
+    };
+    let rem: OptValueRange = value_range_new(lo, hi);
+    match rem.some {
+        true -> value_range_intersect(rem.value, carrier),
+        _ -> vr_none()
     }
 }
 
@@ -1011,6 +1016,92 @@ public machine value_range_shift_left_checked(
             }
         },
         _ -> carrier
+    }
+}
+
+machine saturating_product(
+    left: I128,
+    right: I128
+) -> I128 {
+    let product: OptI128 = i128_checked_mul(left, right);
+    match product.some {
+        true -> product.value,
+        _ ->
+            match (left.hi < 0i64) != (right.hi < 0i64) {
+                true -> i128_min_val(),
+                _ -> i128_max_val()
+            }
+    }
+}
+
+// Saturation is monotone. Clamp both extrema so an interval entirely
+// outside the carrier collapses to the corresponding endpoint.
+machine clamped_corners(
+    carrier: ValueRange,
+    first: I128,
+    second: I128,
+    third: I128,
+    fourth: I128
+) -> ValueRange {
+    ValueRange {
+        min: i128_clamp(i128_min4(first, second, third, fourth), carrier.min, carrier.max),
+        max: i128_clamp(i128_max4(first, second, third, fourth), carrier.min, carrier.max)
+    }
+}
+
+public machine value_range_saturating_mul(
+    left: ValueRange,
+    right: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    clamped_corners(
+        carrier,
+        saturating_product(left.min, right.min),
+        saturating_product(left.min, right.max),
+        saturating_product(left.max, right.min),
+        saturating_product(left.max, right.max)
+    )
+}
+
+public machine value_range_saturating_div(
+    dividend: ValueRange,
+    divisor: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    let zero: I128 = i128_from_u64(0u64);
+    match i128_le(divisor.min, zero) && i128_le(zero, divisor.max) {
+        true -> carrier,
+        _ ->
+            clamped_corners(
+                carrier,
+                saturating_quotient(dividend.min, divisor.min),
+                saturating_quotient(dividend.min, divisor.max),
+                saturating_quotient(dividend.max, divisor.min),
+                saturating_quotient(dividend.max, divisor.max)
+            )
+    }
+}
+
+public machine value_range_saturating_rem(
+    dividend: ValueRange,
+    divisor: ValueRange,
+    carrier: ValueRange
+) -> ValueRange {
+    let zero: I128 = i128_from_u64(0u64);
+    match i128_le(divisor.min, zero) && i128_le(zero, divisor.max) {
+        true -> carrier,
+        _ -> {
+            // Subtract one from the magnitude without negating I128::MIN.
+            let limit: I128 = match divisor.max.hi < 0i64 {
+                true -> i128_saturating_sub(i128_from_i64(-1i64), divisor.min),
+                _ -> i128_checked_sub1(divisor.max)
+            };
+            let result: OptValueRange = remainder_with_limit(dividend, limit, carrier);
+            match result.some {
+                true -> result.value,
+                _ -> carrier
+            }
+        }
     }
 }
 
