@@ -651,7 +651,10 @@ impl Permissions<'_, '_> {
                 self.module
                     .core_unsafe_service(*atom)
                     .ok()
-                    .is_some_and(|row| services.binary_search(&row.id).is_ok())
+                    .is_some_and(|row| {
+                        super::sorted_index_by_u64_id(services, row.id.get(), |id| id.get())
+                            .is_some()
+                    })
             })
         };
         let closed_non_unsafe_envelope = self
@@ -842,10 +845,7 @@ pub(super) fn routed_provider_bodies(
         let Some(declaration) = &header.declaration else {
             continue;
         };
-        if authorized
-            .binary_search(&(&declaration.source.state, header.identity))
-            .is_err()
-        {
+        if !super::sorted_contains(&authorized, &(&declaration.source.state, header.identity)) {
             continue;
         }
         let Some(bodies) =
@@ -881,9 +881,8 @@ pub(super) fn routed_bodies(
     routed: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Option<&[(semantic_vocabulary::BoundaryMachineId, MachineId)]> {
-    let start = routed.partition_point(|(id, _)| *id < boundary);
-    let end = start + routed[start..].partition_point(|(id, _)| *id <= boundary);
-    (start < end).then_some(&routed[start..end])
+    let range = super::equal_range_bounds_by_key(routed, &boundary, |(id, _)| *id);
+    (!range.is_empty()).then_some(&routed[range])
 }
 
 /// During source checking, the generated refinement entry directly calls the
