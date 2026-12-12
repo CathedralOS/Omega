@@ -130,9 +130,9 @@ fn compare_retained(
                 if actual == Ok(limit) {
                     return limit;
                 }
-                let copies =
-                    super::byte_placement::required_copies(graph, &visit.cutoffs).unwrap_or(0);
-                (limit + copies * u64::from(copy)).min(u64::from(visit.before.unwrap()))
+                let premium = super::byte_placement::placement_floor(graph, &visit.cutoffs, copy)
+                    .unwrap_or(0);
+                (limit + premium).min(u64::from(visit.before.unwrap()))
             });
             // If both observed sequences miss the bound, independently
             // try to schedule the oracle plan under the captured hazards.

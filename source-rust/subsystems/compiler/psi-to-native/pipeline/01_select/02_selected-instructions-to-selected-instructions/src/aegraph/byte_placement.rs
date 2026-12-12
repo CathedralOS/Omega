@@ -6,10 +6,12 @@ use super::byte_oracle::{Graph, Solution};
 /// distinct mandatory input per root. At most one of these roots can
 /// write directly. Every other read must already have been saved, or
 /// computed into a temporary, costing at least one copy per root.
-/// Only count single-choice roots and leaves to rule out alternatives.
-pub(super) fn required_copies(graph: &Graph, cutoffs: &str) -> Option<u64> {
+/// A root with an input and a literal may pay the cheaper premium to
+/// reconstruct the literal instead. Ignore all other ambiguous reads.
+pub(super) fn placement_floor(graph: &Graph, cutoffs: &str, copy: u32) -> Option<u64> {
     let mut limits = cutoffs.strip_prefix(',')?.split(',');
     let mut exposed = vec![false; graph.classes.len()];
+    let mut literal_premium = vec![None; graph.classes.len()];
     for (class, choices) in graph.classes.iter().enumerate() {
         for choice in choices {
             if choice.name.starts_with("input~") || choice.name.starts_with("vector~") {
@@ -18,6 +20,15 @@ pub(super) fn required_copies(graph: &Graph, cutoffs: &str) -> Option<u64> {
                     return None;
                 }
                 exposed[class] = choices.len() == 1 && cutoff == 0;
+                if cutoff == 0
+                    && choices.len() == 2
+                    && let Some(literal) = choices
+                        .iter()
+                        .find(|other| other.name.starts_with("Const(") && other.children.is_empty())
+                {
+                    literal_premium[class] =
+                        Some(copy.min(literal.bytes?.saturating_sub(choice.bytes?)));
+                }
             }
         }
     }
@@ -25,9 +36,15 @@ pub(super) fn required_copies(graph: &Graph, cutoffs: &str) -> Option<u64> {
         return None;
     }
     let mut counted = vec![false; graph.classes.len()];
-    let mut independent = 0u64;
+    let mut total = 0u64;
+    let mut largest = 0u32;
     for &root in &graph.roots {
         if std::mem::replace(&mut counted[root], true) {
+            continue;
+        }
+        if let Some(premium) = literal_premium[root] {
+            total += u64::from(premium);
+            largest = largest.max(premium);
             continue;
         }
         let [choice] = graph.classes[root].as_slice() else {
@@ -38,10 +55,12 @@ pub(super) fn required_copies(graph: &Graph, cutoffs: &str) -> Option<u64> {
             .find(|&class| exposed[class])
         {
             exposed[input] = false;
-            independent += 1;
+            total += u64::from(copy);
+            largest = copy;
         }
     }
-    Some(independent.saturating_sub(1))
+    // The last reader need not move. Give it the largest saving.
+    Some(total - u64::from(largest))
 }
 
 /// An external input records the first output whose destination could reuse
@@ -137,15 +156,17 @@ fn an_input_must_be_read_before_an_overlapping_result() {
     assert_eq!(witness(&graph, &best, ""), None);
     graph.classes[0][0].name = "input~0".into();
     assert_eq!(witness(&graph, &best, ",0,0"), None);
-    assert_eq!(required_copies(&graph, ",0,0"), Some(1));
-    assert_eq!(required_copies(&graph, ",0,1"), Some(0));
-    assert_eq!(required_copies(&graph, ",0"), None);
+    assert_eq!(placement_floor(&graph, ",0,0", 4), Some(4));
+    assert_eq!(placement_floor(&graph, ",0,1", 4), Some(0));
+    assert_eq!(placement_floor(&graph, ",0", 4), None);
     graph.roots.push(0);
-    assert_eq!(required_copies(&graph, ",0,0"), Some(1));
+    assert_eq!(placement_floor(&graph, ",0,0", 4), Some(4));
     graph.classes[0].push(Choice {
         name: "Const(7)~1".into(),
         bytes: Some(4),
         children: Vec::new(),
     });
-    assert_eq!(required_copies(&graph, ",0,0"), Some(0));
+    assert_eq!(placement_floor(&graph, ",0,0", 4), Some(0));
+    graph.classes[0][1].bytes = Some(6);
+    assert_eq!(placement_floor(&graph, ",0,0", 4), Some(2));
 }

@@ -19,7 +19,7 @@
     schedules using sharing-aware, register-pressure-aware extraction
     (`dp_extract.rs`).
   - Re-emits a pure region only when the extracted plan strictly lowers summed
-    latency, instruction count, or peak register pressure (in that order),
+    latency, instruction count, peak register pressure or a known encoding cost,
     preserving provenance and all `SelectedInstructionPlan` invariants.
 */
 
@@ -1988,6 +1988,14 @@ fn optimize_pure_region(
             &scratch.live_out_vregs,
             &scratch.root_classes,
             &scratch.orig_last_ext_use,
+            |source| {
+                let value = (*known_consts.get(source.0 as usize)?)?;
+                let node = ENode::Const(value);
+                (u16::try_from(value).is_ok()
+                    && model.node_latency(node) == 1
+                    && emit_rows.can_emit_node(node, &scratch.region_live_units))
+                .then_some(value)
+            },
         )
     } else {
         None
@@ -2054,13 +2062,25 @@ fn optimize_pure_region(
         // when every other result keeps its original instruction kind.
         let shorter = || {
             let mut changed = false;
-            for &class in &schedule {
+            // Match the original producers, including internal values
+            // that have no live-out destination. Each scheduled producer
+            // must match once, and no producer may disappear in this tie.
+            let mut matched = vec![false; eg.class_count()];
+            for original in region {
+                let destination = original.operands.last()?.virtual_register;
+                let class = eg.find_const(scratch.vreg_to_class[destination.0 as usize]?);
+                let index = class.0 as usize;
+                if class_sched_pos[index].is_none() || std::mem::replace(&mut matched[index], true)
+                {
+                    return None;
+                }
                 let node = eg.node(dp.class_cost(&eg, class)?.best_node);
-                if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+                if let (SelectedInstructionKind::MaterializeI64 { value }, ENode::Const(constant)) =
+                    (&original.kind, node)
+                    && integer_value_to_u64(*value) == Some(constant)
+                {
                     continue;
                 }
-                let (destination, position) = primary_root_for_class[class.0 as usize]?;
-                let original = &region[position];
                 if matches!(
                     original.kind,
                     SelectedInstructionKind::WrappingSubtractI64
@@ -2127,7 +2147,12 @@ fn optimize_pure_region(
     {
         let root = eg.find_const(c);
         let cost = dp.class_cost(&eg, root)?;
-        let node = eg.node(cost.best_node);
+        // A one-instruction literal replaces the already charged output
+        // copy. Its destination still obeys the original write hazards.
+        let node = direct
+            .as_ref()
+            .and_then(|placement| placement.literals[root.0 as usize])
+            .map_or_else(|| eg.node(cost.best_node), ENode::Const);
         if let ENode::External(v) | ENode::ExternalVec(v) = node {
             class_vreg[root.0 as usize] = Some(v);
             if direct

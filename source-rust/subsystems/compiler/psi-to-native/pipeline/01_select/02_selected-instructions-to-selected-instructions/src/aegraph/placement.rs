@@ -13,6 +13,7 @@ struct Action {
 pub(super) struct Placement {
     pub(super) order: Vec<EClassId>,
     pub(super) deferred: Vec<bool>,
+    pub(super) literals: Vec<Option<u64>>,
 }
 
 /// The caller makes all external inputs available before issuing any action.
@@ -28,6 +29,7 @@ pub(super) fn schedule(
     outputs: &[(VirtualRegisterId, usize)],
     roots: &[EClassId],
     last_use: &[Option<usize>],
+    literal: impl Fn(VirtualRegisterId) -> Option<u64>,
 ) -> Option<Placement> {
     if order.len() > u64::BITS as usize || outputs.len() != roots.len() {
         return None;
@@ -90,6 +92,7 @@ pub(super) fn schedule(
     // temporary. Never break a true data dependency. Prefer a reader
     // that unblocks other writes over a constant that cannot help.
     let mut deferred = vec![false; graph.class_count()];
+    let mut literals = vec![None; graph.class_count()];
     while pending != 0 {
         let ready = |index: usize| {
             pending & (1 << index) != 0 && pending & actions[index].dependencies == 0
@@ -104,8 +107,26 @@ pub(super) fn schedule(
                 .enumerate()
                 .filter(|(index, _)| pending & (1 << index) != 0)
                 .fold(0u64, |mask, (_, action)| mask | action.predecessors);
-            let index =
-                (0..actions.len()).find(|&index| ready(index) && blockers & (1 << index) != 0)?;
+            // A proved literal can remove a blocking copy's raw read.
+            // Other readers retain their own dependencies on that input.
+            let blocking = |index| ready(index) && blockers & (1 << index) != 0;
+            if let Some((reader, value)) = (0..actions.len())
+                .filter(|&index| blocking(index))
+                .find_map(|index| {
+                    let node = graph.node(dp.class_cost(graph, order[index])?.best_node);
+                    let ENode::External(source) = node else {
+                        return None;
+                    };
+                    Some((index, literal(source)?))
+                })
+            {
+                literals[graph.find_const(order[reader]).0 as usize] = Some(value);
+                for action in &mut actions {
+                    action.predecessors &= !(1 << reader);
+                }
+                continue;
+            }
+            let index = (0..actions.len()).find(|&index| blocking(index))?;
             deferred[graph.find_const(order[index]).0 as usize] = true;
             index
         };
@@ -115,6 +136,7 @@ pub(super) fn schedule(
     Some(Placement {
         order: result,
         deferred,
+        literals,
     })
 }
 
@@ -139,7 +161,7 @@ mod tests {
         let model = TargetCostModel::for_architecture(Architecture::X86_64);
         let dp = DpExtraction::solve_roots(graph, &model, roots);
         let order = dp.schedule_roots(graph, roots);
-        schedule(graph, &dp, &order, &outputs, roots, last_use)
+        schedule(graph, &dp, &order, &outputs, roots, last_use, |_| None)
             .filter(|plan| !plan.deferred.contains(&true))
             .map(|plan| plan.order)
     }
@@ -184,7 +206,16 @@ mod tests {
         let model = TargetCostModel::for_architecture(Architecture::X86_64);
         let dp = DpExtraction::solve_roots(&graph, &model, &roots);
         let outputs = [(VirtualRegisterId(2), 0), (VirtualRegisterId(3), 1)];
-        let plan = schedule(&graph, &dp, &roots, &outputs, &roots, &[Some(0), Some(0)]).unwrap();
+        let plan = schedule(
+            &graph,
+            &dp,
+            &roots,
+            &outputs,
+            &roots,
+            &[Some(0), Some(0)],
+            |_| None,
+        )
+        .unwrap();
         assert_eq!(
             plan.deferred.iter().filter(|&&deferred| deferred).count(),
             1
