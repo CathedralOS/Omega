@@ -699,15 +699,24 @@ impl Slots {
             .collect()
     }
 
+    /// Search strict prefixes on one page. A stored unknown is a match.
+    pub(super) fn nearest_ancestor(&self, location: &DescriptorLocation) -> Option<&Value> {
+        let page = self.values.page_data_for_root(location.root)?;
+        (0..location.path.len()).rev().find_map(|prefix_length| {
+            page.get_by_parts(location.root, &location.path[..prefix_length])
+                .map(Arc::as_ref)
+        })
+    }
+
     pub(super) fn has_unknown_ancestor(&self, location: &DescriptorLocation) -> bool {
-        if location.path.is_empty() || !self.may_have_unknown_projected(location.root) {
+        if location.path.len() < 2 || !self.may_have_unknown_projected(location.root) {
             return false;
         }
         let Some(page) = self.values.page_data_for_root(location.root) else {
             return false;
         };
-        (1..=location.path.len()).any(|len| {
-            page.get_by_parts(location.root, &location.path[..len])
+        (1..location.path.len()).any(|prefix_length| {
+            page.get_by_parts(location.root, &location.path[..prefix_length])
                 .is_some_and(|value| value.is_none())
         })
     }

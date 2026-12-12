@@ -1617,20 +1617,50 @@ impl<'a> DescriptorDataflow<'a> {
         if let Some(carrier) = self.reference_referent_carrier(machine, state, location, depth)? {
             return self.read_with_depth(machine, state, &carrier, depth);
         }
-        let root_slot = state.slots.get_whole(location.root);
-        let external_pointee = root_slot.and_then(Option::as_ref).is_some_and(|origins| {
+        let slot = state.slots.get(location);
+        if location.path.is_empty() || matches!(slot, Some(Some(_))) {
+            let value = slot?.clone();
+            return if include_selected {
+                state.selected_inline_contents(location, value)
+            } else {
+                value
+            };
+        }
+
+        // Access origins never follow a referent. An explicitly unknown entry
+        // shadows shorter paths, including the whole root.
+        if self.slot_kind == DescriptorSlotKind::AccessOrigins {
+            let origins = slot
+                .or_else(|| state.slots.nearest_ancestor(location))?
+                .as_ref()?;
+            return origins
+                .iter()
+                .all(|origin| {
+                    matches!(
+                        origin,
+                        Origin::Incoming(_)
+                            | Origin::IncomingContents(_, _)
+                            | Origin::Backing(DescriptorCallOrigin::AccessFormation { .. })
+                    )
+                })
+                .then(|| origins.clone());
+        }
+
+        let root_origins = state
+            .slots
+            .get_whole(location.root)
+            .and_then(Option::as_ref);
+        let has_external_pointee = |origins: &OriginSet| {
             origins.iter().any(|origin| {
                 matches!(origin, Origin::Storage(backing) if backing.root != location.root)
             })
-        });
-        if let Some(value) = state.slots.get(location)
-            && (value.is_some() || location.path.is_empty() || !external_pointee)
-        {
-            return if include_selected {
-                state.selected_inline_contents(location, value.clone())
-            } else {
-                value.clone()
-            };
+        };
+
+        // The only remaining exact entry is an unknown projection. Only
+        // storage outside this root can supply its value.
+        let unknown_slot = slot.is_some();
+        if unknown_slot && !root_origins.is_some_and(has_external_pointee) {
+            return None;
         }
         if self.slot_kind.tracks_references()
             && location.path.contains(&DescriptorPathSegment::Referent)
@@ -1646,34 +1676,16 @@ impl<'a> DescriptorDataflow<'a> {
                 depth,
             );
         }
-        if self.slot_kind == DescriptorSlotKind::AccessOrigins {
-            let origins = (0..=location.path.len())
-                .rev()
-                .find_map(|len| {
-                    state
-                        .slots
-                        .get_by_parts(location.root, &location.path[..len])
-                })?
-                .as_ref()?;
-            if origins.iter().all(|origin| {
-                matches!(
-                    origin,
-                    Origin::Incoming(_)
-                        | Origin::IncomingContents(_, _)
-                        | Origin::Backing(DescriptorCallOrigin::AccessFormation { .. })
-                )
-            }) {
-                return Some(origins.clone());
-            }
-            return None;
-        }
-        if !external_pointee && state.slots.has_unknown_ancestor(location) {
+        let origins = root_origins?;
+        if !unknown_slot
+            && state.slots.has_unknown_ancestor(location)
+            && !has_external_pointee(origins)
+        {
             return None;
         }
         let path = self.resolved_location(machine, state, location, depth)?.0;
         let projection = Projection::new(&path);
-        root_slot?
-            .as_ref()?
+        origins
             .iter()
             .map(|origin| match origin {
                 Origin::ProducedContents(_) | Origin::OwnerBacking(_) => None,
