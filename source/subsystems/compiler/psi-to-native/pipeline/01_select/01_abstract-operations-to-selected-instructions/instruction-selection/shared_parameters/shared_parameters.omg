@@ -132,23 +132,31 @@ public machine solve_two_tier_roots(
     requires is_anchor.length == slots.length
 {
     let slot_count: u64 = slots.length;
-    init_pass1(slots, pass1_out, 0u64);
-    run_pass1(slots, edge_pool, pass1_out, slot_count + 1u64);
-    init_pass2(slots, edge_pool, @pass1_out[..], pass2_out, is_anchor, 0u64);
-    run_pass2(slots, edge_pool, @is_anchor[..], pass2_out, slot_count + 1u64);
+    let pass1_has_non_bottom: bool = init_pass1(slots, pass1_out, 0u64, false);
+    match pass1_has_non_bottom {
+        true -> run_pass1(slots, edge_pool, pass1_out, slot_count + 1u64),
+        false -> {
+        }
+    };
+    let pass2_needs_loop: bool = init_pass2(slots, edge_pool, @pass1_out[..], pass2_out, is_anchor, 0u64, false, false, false);
+    match pass2_needs_loop {
+        true -> run_pass2(slots, edge_pool, @is_anchor[..], pass2_out, slot_count + 1u64),
+        false -> {
+        }
+    };
 
     machine init_pass1(
         slots: @[SlotDescriptor],
         pass1_out: @mutable [RootLatticeValue],
-        slot_index: u64
-    )
+        slot_index: u64,
+        has_non_bottom: bool
+    ) -> bool
         requires pass1_out.length == slots.length
         requires slot_index <= slots.length
         terminates by slots.length - slot_index
     {
         transition slot_index < slots.length {
-            false -> {
-            },
+            false -> has_non_bottom,
             true -> {
                 let slot_info: SlotDescriptor = slots[slot_index];
                 let disqualified: bool = !slot_info.unwritten || slot_info.has_case_dispatch || slot_info.edge_count == 0u32 || slot_info.has_opaque_edge;
@@ -156,7 +164,7 @@ public machine solve_two_tier_roots(
                     true -> lattice_bottom(),
                     false -> lattice_top()
                 };
-                init_pass1(slots, pass1_out, slot_index + 1u64)
+                init_pass1(slots, pass1_out, slot_index + 1u64, has_non_bottom || !disqualified)
             }
         }
     }
@@ -319,8 +327,11 @@ public machine solve_two_tier_roots(
         pass1_in: @[RootLatticeValue],
         pass2_out: @mutable [RootLatticeValue],
         is_anchor: @mutable [bool],
-        slot_index: u64
-    )
+        slot_index: u64,
+        has_anchor: bool,
+        has_bottom: bool,
+        has_propagatable: bool
+    ) -> bool
         requires slots.length <= 1024u64
         requires pass1_in.length == slots.length
         requires pass2_out.length == slots.length
@@ -330,6 +341,7 @@ public machine solve_two_tier_roots(
     {
         transition slot_index < slots.length {
             false -> {
+                has_propagatable && (has_anchor || has_bottom)
             },
             true -> {
                 is_anchor[slot_index] = false;
@@ -337,14 +349,14 @@ public machine solve_two_tier_roots(
                 match p1_val.tag == LATTICE_INVARIANT {
                     true -> {
                         pass2_out[slot_index] = p1_val;
-                        init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64)
+                        init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64, has_anchor, has_bottom, has_propagatable)
                     },
                     false -> {
                         let slot_info: SlotDescriptor = slots[slot_index];
                         match !slot_info.unwritten || slot_info.has_case_dispatch || slot_info.edge_count == 0u32 {
                             true -> {
                                 pass2_out[slot_index] = lattice_bottom();
-                                init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64)
+                                init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64, has_anchor, true, has_propagatable)
                             },
                             false -> {
                                 let start_pos: u64 = slot_info.edge_start as u64;
@@ -354,12 +366,13 @@ public machine solve_two_tier_roots(
                                     true -> {
                                         pass2_out[slot_index] = lattice_anchor(slot_index as u32);
                                         is_anchor[slot_index] = true;
+                                        init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64, true, has_bottom, has_propagatable)
                                     },
                                     false -> {
                                         pass2_out[slot_index] = lattice_top();
+                                        init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64, has_anchor, has_bottom, true)
                                     }
-                                };
-                                init_pass2(slots, edge_pool, pass1_in, pass2_out, is_anchor, slot_index + 1u64)
+                                }
                             }
                         }
                     }
@@ -979,4 +992,14 @@ public machine is_whole_value_invariant_source(
                     }
             }
     }
+}
+
+// Mirrors the candidate pre-scan in `clear_noop_edge_bindings`: build `LoadedPointerSlots`
+// only when at least one zero-offset register-based `Address` binding exists and
+// `WholeSlotAddresses` observed at least one local slot address.
+public machine should_build_loaded_pointer_slots(
+    has_whole_slot_addresses: bool,
+    has_address_candidate_binding: bool
+) -> bool {
+    has_whole_slot_addresses && has_address_candidate_binding
 }

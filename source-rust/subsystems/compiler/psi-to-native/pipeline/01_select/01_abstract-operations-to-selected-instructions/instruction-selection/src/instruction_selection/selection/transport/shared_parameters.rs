@@ -439,9 +439,136 @@ fn analyze_slots(
         (read_place, addr_local)
     };
 
+    // Pre-index entry `FrameAddress` and `Load64` instructions in a single pass
+    // over blocks owning 8-byte `StructuralBlockParameter` slots so per-slot
+    // classification runs in O(log S) instead of rescanning each block twice.
+    #[derive(Clone, Copy)]
+    enum EntryAddrMatch {
+        Single(SelectedInstructionId, VirtualRegisterId),
+        Multiple,
+    }
+    #[derive(Clone, Copy)]
+    enum EntryLoadMatch {
+        None,
+        Single {
+            block_idx: usize,
+            load_inst: SelectedInstructionId,
+            referent_reg: VirtualRegisterId,
+            block: BlockId,
+            place: PlaceId,
+        },
+        Multiple,
+    }
+    let mut entry_addr_by_slot: Vec<(LocalStorageSlotId, EntryAddrMatch)> = Vec::new();
+    let mut entry_load_by_addr_reg: Vec<EntryLoadMatch> = if has_8byte_block_param_slot {
+        vec![EntryLoadMatch::None; function.virtual_registers.len()]
+    } else {
+        Vec::new()
+    };
+    let mut non_param_local_slots: Vec<LocalStorageSlotId> = Vec::new();
+    if has_8byte_block_param_slot {
+        let mut block_has_8byte_param = vec![false; function.blocks.len()];
+        for local_slot in &function.local_storage_slots {
+            match local_slot.id {
+                LocalStorageSlotId::StructuralBlockParameter { block, .. }
+                    if local_slot.byte_size == 8 =>
+                {
+                    if let Some(b_idx) = source_block_idx
+                        .get(block.get() as usize)
+                        .copied()
+                        .flatten()
+                    {
+                        block_has_8byte_param[b_idx] = true;
+                    }
+                }
+                LocalStorageSlotId::StructuralBlockParameter { .. } => {}
+                other if !entry_has_preds => non_param_local_slots.push(other),
+                _ => {}
+            }
+        }
+        if non_param_local_slots.len() > 1 && !non_param_local_slots.is_sorted() {
+            non_param_local_slots.sort_unstable();
+        }
+        for (b_idx, &needs_scan) in block_has_8byte_param.iter().enumerate() {
+            if !needs_scan {
+                continue;
+            }
+            for inst in &function.blocks[b_idx].instructions {
+                if inst.provenance != SelectedInstructionProvenance::default() {
+                    continue;
+                }
+                match inst.kind {
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    } if inst.operands.len() == 1
+                        && inst.operands[0].access == RegisterOperandAccess::Def
+                        && matches!(slot, LocalStorageSlotId::StructuralBlockParameter { .. }) =>
+                    {
+                        let LocalStorageSlotId::StructuralBlockParameter { block, .. } = slot
+                        else {
+                            continue;
+                        };
+                        if block_addr_local.get(inst.id.0 as usize).copied().flatten()
+                            == Some((block, slot))
+                        {
+                            if let Some((_, existing)) =
+                                entry_addr_by_slot.iter_mut().find(|(s, _)| *s == slot)
+                            {
+                                *existing = EntryAddrMatch::Multiple;
+                            } else {
+                                entry_addr_by_slot.push((
+                                    slot,
+                                    EntryAddrMatch::Single(
+                                        inst.id,
+                                        inst.operands[0].virtual_register,
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    SelectedInstructionKind::Load64 { byte_offset: 0 }
+                        if inst.operands.len() == 2
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Def =>
+                    {
+                        if let Some((block, place)) =
+                            block_read_place.get(inst.id.0 as usize).copied().flatten()
+                        {
+                            let addr_reg = inst.operands[0].virtual_register;
+                            if let Some(entry) = entry_load_by_addr_reg.get_mut(addr_reg.0 as usize)
+                            {
+                                *entry = match *entry {
+                                    EntryLoadMatch::None => EntryLoadMatch::Single {
+                                        block_idx: b_idx,
+                                        load_inst: inst.id,
+                                        referent_reg: inst.operands[1].virtual_register,
+                                        block,
+                                        place,
+                                    },
+                                    EntryLoadMatch::Single { .. } | EntryLoadMatch::Multiple => {
+                                        EntryLoadMatch::Multiple
+                                    }
+                                };
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if entry_addr_by_slot.len() > 1 && !entry_addr_by_slot.is_sorted_by_key(|(s, _)| *s) {
+            entry_addr_by_slot.sort_unstable_by_key(|(s, _)| *s);
+        }
+    }
+
     let mut slots: Vec<SlotInfo> = Vec::new();
     let mut slot_to_idx: Vec<(LocalStorageSlotId, usize)> = Vec::new();
-    let mut referent_to_slot_idx: Vec<Option<usize>> = vec![None; function.virtual_registers.len()];
+    let mut referent_to_slot_idx: Vec<Option<usize>> = if has_8byte_block_param_slot {
+        vec![None; function.virtual_registers.len()]
+    } else {
+        Vec::new()
+    };
 
     for local_slot in &function.local_storage_slots {
         let LocalStorageSlotId::StructuralBlockParameter { block, place } = local_slot.id else {
@@ -460,71 +587,38 @@ fn analyze_slots(
 
         let mut kind = SlotKind::WholeValue;
         let mut address_promotable = false;
-        if local_slot.byte_size == 8 {
-            // Locate the block-entry `FrameAddress(Local(slot), 0)` and optional `Load64(0, addr)`.
-            let mut entry_addr: Option<(SelectedInstructionId, VirtualRegisterId)> = None;
-            let mut multiple_addr = false;
-            for inst in &function.blocks[b_idx].instructions {
-                if let SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    byte_offset: 0,
-                } = inst.kind
-                    && s == local_slot.id
-                    && inst.provenance == SelectedInstructionProvenance::default()
-                    && inst.operands.len() == 1
-                    && inst.operands[0].access == RegisterOperandAccess::Def
-                    && block_addr_local.get(inst.id.0 as usize).copied().flatten()
-                        == Some((block, local_slot.id))
-                {
-                    if entry_addr.is_some() {
-                        multiple_addr = true;
-                        break;
-                    }
-                    entry_addr = Some((inst.id, inst.operands[0].virtual_register));
-                }
-            }
-            if let Some((addr_inst, addr_reg)) = entry_addr
-                && !multiple_addr
-                && reg_stats.total_uses(addr_reg) == 1
-            {
-                // Look for the unique block-entry `Load64(0, addr_reg) -> referent_reg`.
-                let mut found_load: Option<(SelectedInstructionId, VirtualRegisterId)> = None;
-                for inst in &function.blocks[b_idx].instructions {
-                    if let SelectedInstructionKind::Load64 { byte_offset: 0 } = inst.kind
-                        && inst.provenance == SelectedInstructionProvenance::default()
-                        && inst.operands.len() == 2
-                        && inst.operands[0].access == RegisterOperandAccess::Use
-                        && inst.operands[0].virtual_register == addr_reg
-                        && inst.operands[1].access == RegisterOperandAccess::Def
-                        && block_read_place.get(inst.id.0 as usize).copied().flatten()
-                            == Some((block, place))
-                    {
-                        if found_load.is_some() {
-                            found_load = None;
-                            break;
-                        }
-                        found_load = Some((inst.id, inst.operands[1].virtual_register));
-                    }
-                }
-                if let Some((load_inst, referent_reg)) = found_load {
-                    kind = SlotKind::Address {
-                        addr_inst,
-                        load_inst,
-                        referent_reg,
-                    };
-                    address_promotable = !entry_has_preds
-                        && !block_settlements
-                            .get(function.blocks[b_idx].id.0 as usize)
-                            .copied()
-                            .unwrap_or(false)
-                        && !block_settlements
-                            .get(function.entry_block.0 as usize)
-                            .copied()
-                            .unwrap_or(false)
-                        && reg_stats.def_count(referent_reg) == 1
-                        && !reg_stats.is_used_as_use_def(referent_reg);
-                }
-            }
+        if local_slot.byte_size == 8
+            && let Ok(addr_pos) =
+                entry_addr_by_slot.binary_search_by_key(&local_slot.id, |(s, _)| *s)
+            && let EntryAddrMatch::Single(addr_inst, addr_reg) = entry_addr_by_slot[addr_pos].1
+            && reg_stats.total_uses(addr_reg) == 1
+            && let Some(EntryLoadMatch::Single {
+                block_idx: load_b_idx,
+                load_inst,
+                referent_reg,
+                block: load_block,
+                place: load_place,
+            }) = entry_load_by_addr_reg.get(addr_reg.0 as usize).copied()
+            && load_b_idx == b_idx
+            && load_block == block
+            && load_place == place
+        {
+            kind = SlotKind::Address {
+                addr_inst,
+                load_inst,
+                referent_reg,
+            };
+            address_promotable = !entry_has_preds
+                && !block_settlements
+                    .get(function.blocks[b_idx].id.0 as usize)
+                    .copied()
+                    .unwrap_or(false)
+                && !block_settlements
+                    .get(function.entry_block.0 as usize)
+                    .copied()
+                    .unwrap_or(false)
+                && reg_stats.def_count(referent_reg) == 1
+                && !reg_stats.is_used_as_use_def(referent_reg);
         }
 
         let is_unwritten = write_summary.is_unwritten(local_slot.id, place, decl.access);
@@ -603,10 +697,7 @@ fn analyze_slots(
                             ) =>
                         {
                             if !entry_has_preds
-                                && function
-                                    .local_storage_slots
-                                    .iter()
-                                    .any(|s| s.id == local_slot)
+                                && non_param_local_slots.binary_search(&local_slot).is_ok()
                             {
                                 EdgeSource::Invariant(InvariantSource::LocalSlotAddress {
                                     slot: local_slot,
@@ -693,6 +784,8 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
     let n = analysis.slots.len();
     // Pass 1: find function-invariant single-root equivalence classes.
     let mut pass1 = vec![Lattice::Top; n];
+    let mut has_pass1_non_bottom = false;
+    let mut has_any_invariant_edge = false;
     for (i, slot) in analysis.slots.iter().enumerate() {
         if !slot.unwritten
             || slot.has_case_dispatch
@@ -700,35 +793,47 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
             || slot.has_opaque_edge
         {
             pass1[i] = Lattice::Bottom;
+        } else {
+            has_pass1_non_bottom = true;
+            if !has_any_invariant_edge
+                && slot
+                    .incoming
+                    .iter()
+                    .any(|edge| matches!(edge, EdgeSource::Invariant(_)))
+            {
+                has_any_invariant_edge = true;
+            }
         }
     }
 
-    loop {
-        let mut changed = false;
-        for (i, slot) in analysis.slots.iter().enumerate() {
-            if pass1[i] == Lattice::Bottom {
-                continue;
-            }
-            let mut next = Lattice::Top;
-            for &edge in &slot.incoming {
-                let contrib = match edge {
-                    EdgeSource::Invariant(inv) => Lattice::Single(Root::Invariant(inv)),
-                    EdgeSource::BlockSlot(j) if j == i => Lattice::Top,
-                    EdgeSource::BlockSlot(j) => pass1[j],
-                    EdgeSource::Opaque => Lattice::Bottom,
-                };
-                next = next.meet(contrib);
-                if next == Lattice::Bottom {
-                    break;
+    if has_pass1_non_bottom && has_any_invariant_edge {
+        loop {
+            let mut changed = false;
+            for (i, slot) in analysis.slots.iter().enumerate() {
+                if pass1[i] == Lattice::Bottom {
+                    continue;
+                }
+                let mut next = Lattice::Top;
+                for &edge in &slot.incoming {
+                    let contrib = match edge {
+                        EdgeSource::Invariant(inv) => Lattice::Single(Root::Invariant(inv)),
+                        EdgeSource::BlockSlot(j) if j == i => Lattice::Top,
+                        EdgeSource::BlockSlot(j) => pass1[j],
+                        EdgeSource::Opaque => Lattice::Bottom,
+                    };
+                    next = next.meet(contrib);
+                    if next == Lattice::Bottom {
+                        break;
+                    }
+                }
+                if next != pass1[i] {
+                    pass1[i] = next;
+                    changed = true;
                 }
             }
-            if next != pass1[i] {
-                pass1[i] = next;
-                changed = true;
+            if !changed {
+                break;
             }
-        }
-        if !changed {
-            break;
         }
     }
 
@@ -736,6 +841,8 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
     // solve single-anchor equivalence classes (`AnchorSlot(anchor_idx)`).
     let mut pass2 = vec![Lattice::Top; n];
     let mut is_anchor = vec![false; n];
+    let mut has_any_anchor = false;
+    let mut has_propagatable_pass2 = false;
     for (i, slot) in analysis.slots.iter().enumerate() {
         if matches!(pass1[i], Lattice::Single(Root::Invariant(_))) {
             pass2[i] = pass1[i];
@@ -754,37 +861,42 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
         if has_non_slot_edge {
             pass2[i] = Lattice::Single(Root::AnchorSlot(i));
             is_anchor[i] = true;
+            has_any_anchor = true;
+        } else {
+            has_propagatable_pass2 = true;
         }
     }
 
-    loop {
-        let mut changed = false;
-        for (i, slot) in analysis.slots.iter().enumerate() {
-            if is_anchor[i]
-                || pass2[i] == Lattice::Bottom
-                || matches!(pass2[i], Lattice::Single(Root::Invariant(_)))
-            {
-                continue;
-            }
-            let mut next = Lattice::Top;
-            for &edge in &slot.incoming {
-                let contrib = match edge {
-                    EdgeSource::BlockSlot(j) if j == i => Lattice::Top,
-                    EdgeSource::BlockSlot(j) => pass2[j],
-                    _ => Lattice::Bottom,
-                };
-                next = next.meet(contrib);
-                if next == Lattice::Bottom {
-                    break;
+    if has_any_anchor && has_propagatable_pass2 {
+        loop {
+            let mut changed = false;
+            for (i, slot) in analysis.slots.iter().enumerate() {
+                if is_anchor[i]
+                    || pass2[i] == Lattice::Bottom
+                    || matches!(pass2[i], Lattice::Single(Root::Invariant(_)))
+                {
+                    continue;
+                }
+                let mut next = Lattice::Top;
+                for &edge in &slot.incoming {
+                    let contrib = match edge {
+                        EdgeSource::BlockSlot(j) if j == i => Lattice::Top,
+                        EdgeSource::BlockSlot(j) => pass2[j],
+                        _ => Lattice::Bottom,
+                    };
+                    next = next.meet(contrib);
+                    if next == Lattice::Bottom {
+                        break;
+                    }
+                }
+                if next != pass2[i] {
+                    pass2[i] = next;
+                    changed = true;
                 }
             }
-            if next != pass2[i] {
-                pass2[i] = next;
-                changed = true;
+            if !changed {
+                break;
             }
-        }
-        if !changed {
-            break;
         }
     }
 
@@ -1096,27 +1208,33 @@ fn clear_noop_edge_bindings(
     function: &mut SelectedFunction,
     edges_with_work: &[semantic_vocabulary::EdgeId],
 ) {
-    let has_candidate_binding = function.blocks.iter().any(|block| {
-        terminator_successors(&block.terminator)
-            .iter()
-            .any(|successor| {
-                !successor.structural_bindings.is_empty()
-                    && successor.structural_bindings.iter().any(|binding| {
-                        matches!(
-                            binding.transport,
-                            SelectedStructuralTransport::WholeValue {
-                                source_byte_offset: 0,
-                                ..
-                            } | SelectedStructuralTransport::Address {
-                                base: SelectedAddressBase::Register(_),
-                                byte_offset: 0,
-                                ..
-                            }
-                        )
-                    })
-            })
-    });
-    if !has_candidate_binding {
+    let mut has_whole_value_candidate = false;
+    let mut has_address_candidate = false;
+    for block in &function.blocks {
+        for successor in terminator_successors(&block.terminator) {
+            for binding in &successor.structural_bindings {
+                match binding.transport {
+                    SelectedStructuralTransport::WholeValue {
+                        source_byte_offset: 0,
+                        ..
+                    } => has_whole_value_candidate = true,
+                    SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Register(_),
+                        byte_offset: 0,
+                        ..
+                    } => has_address_candidate = true,
+                    _ => {}
+                }
+            }
+            if has_whole_value_candidate && has_address_candidate {
+                break;
+            }
+        }
+        if has_whole_value_candidate && has_address_candidate {
+            break;
+        }
+    }
+    if !has_whole_value_candidate && !has_address_candidate {
         return;
     }
 
@@ -1124,7 +1242,11 @@ fn clear_noop_edge_bindings(
     if !addresses.has_any {
         return;
     }
-    let loaded_ptrs = LoadedPointerSlots::new(function, &addresses);
+    let loaded_ptrs = if has_address_candidate {
+        LoadedPointerSlots::new(function, &addresses)
+    } else {
+        LoadedPointerSlots(Vec::new())
+    };
     let registers = &function.contracts.virtual_registers;
     let mut overwritten_slots: Vec<LocalStorageSlotId> = Vec::new();
     let mut is_noop: Vec<bool> = Vec::new();
@@ -1491,14 +1613,35 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
         .flatten()
         .unwrap_or(0);
 
-    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut succs: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (src, block) in function.blocks.iter().enumerate() {
+    // Build flat CSR successor and predecessor lists (4 flat Vecs instead of 2 * N Vecs).
+    let mut succ_offsets = Vec::with_capacity(n + 1);
+    let mut succ_targets = Vec::with_capacity(n.saturating_mul(2));
+    let mut pred_counts = vec![0usize; n];
+    for block in &function.blocks {
+        succ_offsets.push(succ_targets.len());
         for succ in terminator_successors(&block.terminator) {
             if let Some(dst) = id_to_idx.get(succ.block.0 as usize).copied().flatten() {
-                succs[src].push(dst);
-                preds[dst].push(src);
+                succ_targets.push(dst);
+                pred_counts[dst] += 1;
             }
+        }
+    }
+    succ_offsets.push(succ_targets.len());
+
+    let mut pred_offsets = Vec::with_capacity(n + 1);
+    let mut total_edges = 0usize;
+    for &count in &pred_counts {
+        pred_offsets.push(total_edges);
+        total_edges += count;
+    }
+    pred_offsets.push(total_edges);
+    let mut pred_targets = vec![0usize; total_edges];
+    let mut pred_cursors = pred_offsets[..n].to_vec();
+    for src in 0..n {
+        for &dst in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
+            let cursor = pred_cursors[dst];
+            pred_targets[cursor] = src;
+            pred_cursors[dst] = cursor + 1;
         }
     }
 
@@ -1512,7 +1655,7 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
         while head < queue.len() {
             let u = queue[head];
             head += 1;
-            for &v in &succs[u] {
+            for &v in &succ_targets[succ_offsets[u]..succ_offsets[u + 1]] {
                 if !reachable[v] {
                     reachable[v] = true;
                     queue.push(v);
@@ -1530,39 +1673,69 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
         bits[entry_idx * words + (entry_idx / 64)] = 1u64 << (entry_idx % 64);
     }
 
-    let mut tmp = vec![0u64; words];
-    loop {
-        let mut changed = false;
-        for &b in &queue {
-            if b == entry_idx {
-                continue;
-            }
-            let mut first = true;
-            for &p in &preds[b] {
-                if !reachable[p] {
+    if words == 1 {
+        loop {
+            let mut changed = false;
+            for &b in &queue {
+                if b == entry_idx {
                     continue;
                 }
-                if first {
-                    tmp.copy_from_slice(&bits[p * words..(p + 1) * words]);
-                    first = false;
-                } else {
-                    for w in 0..words {
-                        tmp[w] &= bits[p * words + w];
+                let mut acc = u64::MAX;
+                let mut any_reachable_pred = false;
+                for &p in &pred_targets[pred_offsets[b]..pred_offsets[b + 1]] {
+                    if reachable[p] {
+                        acc &= bits[p];
+                        any_reachable_pred = true;
                     }
                 }
+                if !any_reachable_pred {
+                    continue;
+                }
+                acc |= 1u64 << b;
+                if bits[b] != acc {
+                    bits[b] = acc;
+                    changed = true;
+                }
             }
-            if first {
-                continue;
-            }
-            tmp[b / 64] |= 1u64 << (b % 64);
-            let dst = &mut bits[b * words..(b + 1) * words];
-            if dst != tmp.as_slice() {
-                dst.copy_from_slice(&tmp);
-                changed = true;
+            if !changed {
+                break;
             }
         }
-        if !changed {
-            break;
+    } else {
+        let mut tmp = vec![0u64; words];
+        loop {
+            let mut changed = false;
+            for &b in &queue {
+                if b == entry_idx {
+                    continue;
+                }
+                let mut first = true;
+                for &p in &pred_targets[pred_offsets[b]..pred_offsets[b + 1]] {
+                    if !reachable[p] {
+                        continue;
+                    }
+                    if first {
+                        tmp.copy_from_slice(&bits[p * words..(p + 1) * words]);
+                        first = false;
+                    } else {
+                        for w in 0..words {
+                            tmp[w] &= bits[p * words + w];
+                        }
+                    }
+                }
+                if first {
+                    continue;
+                }
+                tmp[b / 64] |= 1u64 << (b % 64);
+                let dst = &mut bits[b * words..(b + 1) * words];
+                if dst != tmp.as_slice() {
+                    dst.copy_from_slice(&tmp);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
         }
     }
 
