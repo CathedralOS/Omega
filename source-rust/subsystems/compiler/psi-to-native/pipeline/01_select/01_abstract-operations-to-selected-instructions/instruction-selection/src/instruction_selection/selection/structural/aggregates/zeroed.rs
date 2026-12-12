@@ -25,25 +25,6 @@ pub(crate) fn establish(
             .extend(row.work.iter().cloned());
         return Ok(());
     }
-    let max_width = super::super::zero_fill::vector_zero_max_width(builder);
-    let (inline_max_bytes, inline_max_stores) = if max_width >= 16 {
-        (
-            super::super::zero_fill::INLINE_HOME_MAX_BYTES,
-            super::super::zero_fill::INLINE_VECTOR_MAX_STORES,
-        )
-    } else {
-        (extent_copy::INLINE_MAX_BYTES, INLINE_MAX_LEAF_STORES)
-    };
-    let leaf_stores = (shape.byte_size <= inline_max_bytes)
-        .then(|| {
-            crate::instruction_selection::selection::zeroed_structural_input::storage(
-                source,
-                established,
-            )
-            .map(|stores| coalesce_leaf_stores_with_max(stores, max_width))
-        })
-        .flatten()
-        .filter(|stores| stores.len() <= inline_max_stores);
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         established.place,
@@ -57,6 +38,25 @@ pub(crate) fn establish(
             .place_aliasing
             .is_overwritten_before_read(row.operation, established.place)
     {
+        let max_width = super::super::zero_fill::vector_zero_max_width(builder);
+        let (inline_max_bytes, inline_max_stores) = if max_width >= 16 {
+            (
+                super::super::zero_fill::INLINE_HOME_MAX_BYTES,
+                super::super::zero_fill::INLINE_VECTOR_MAX_STORES,
+            )
+        } else {
+            (extent_copy::INLINE_MAX_BYTES, INLINE_MAX_LEAF_STORES)
+        };
+        let leaf_stores = (shape.byte_size <= inline_max_bytes)
+            .then(|| {
+                crate::instruction_selection::selection::zeroed_structural_input::storage(
+                    source,
+                    established,
+                )
+                .map(|stores| coalesce_leaf_stores_with_max(stores, max_width))
+            })
+            .flatten()
+            .filter(|stores| stores.len() <= inline_max_stores);
         match leaf_stores {
             Some(stores) => super::super::zero_fill::emit_zero_chunks(
                 builder,
@@ -101,7 +101,9 @@ pub(crate) fn coalesce_leaf_stores_with_max(
     if stores.len() <= 1 {
         return stores;
     }
-    stores.sort_unstable_by_key(|&(offset, width)| (offset, std::cmp::Reverse(width)));
+    if !stores.is_sorted_by_key(|&(offset, width)| (offset, std::cmp::Reverse(width))) {
+        stores.sort_unstable_by_key(|&(offset, width)| (offset, std::cmp::Reverse(width)));
+    }
     let mut coalesced = Vec::new();
     let mut iter = stores.into_iter();
     if let Some((first_offset, first_width)) = iter.next() {
