@@ -1,0 +1,350 @@
+use source_targets.omg as st;
+use entry_contracts_and_roots.omg as ecr;
+
+public trait CompilerDriverProductEntriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_digest(
+    byte_value: u8
+) -> [u8; 32] {
+    [
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value,
+        byte_value
+    ]
+}
+
+// Mirrors `entry_custody_requires_the_designated_package_file_and_product_occurrence` in `source_targets.rs`.
+public machine test_entry_custody_and_source_target_queries()
+    satisfies CompilerDriverProductEntriesTests::run
+    crashes? Trap
+{
+    // Pool layout:
+    //  0..17  "/installed/system"
+    // 17..33  "target/entry.omg"
+    // 33..67  "/installed/system/target/entry.omg"
+    // 67..78  "/dependency"
+    // 78..106 "/dependency/target/entry.omg"
+    // 106..149 "/installed/system/impostor/target/entry.omg"
+    let pool: [u8; 149] = "/installed/systemtarget/entry.omg/installed/system/target/entry.omg/dependency/dependency/target/entry.omg/installed/system/impostor/target/entry.omg";
+    let sp_root: |st|::TextSpan = |st|::TextSpan { start: 0u64, len: 17u64 };
+    let sp_rel: |st|::TextSpan = |st|::TextSpan { start: 17u64, len: 16u64 };
+    let sp_ok_path: |st|::TextSpan = |st|::TextSpan { start: 33u64, len: 34u64 };
+    let sp_dep_root: |st|::TextSpan = |st|::TextSpan { start: 67u64, len: 11u64 };
+    let sp_dep_path: |st|::TextSpan = |st|::TextSpan { start: 78u64, len: 28u64 };
+    let sp_imp_path: |st|::TextSpan = |st|::TextSpan { start: 106u64, len: 43u64 };
+
+    let digest_ok: [u8; 32] = fill_digest(7u8);
+    let digest_changed: [u8; 32] = fill_digest(9u8);
+    let pkg1: [u8; 32] = fill_digest(1u8);
+    let pkg2: [u8; 32] = fill_digest(2u8);
+
+    mutable contract: |st|::SourceEntryContractRow = |st|::SourceEntryContractRow {
+        has_package_owner: false,
+        package_owner: fill_digest(0u8),
+        installed_root: sp_root,
+        relative_source: sp_rel,
+        source_digest: digest_ok
+    };
+    mutable file: |st|::SourceFileCustodyRow = |st|::SourceFileCustodyRow {
+        source_id: 0u32,
+        has_package_identity: false,
+        package_identity: fill_digest(0u8),
+        package_root: sp_root,
+        path: sp_ok_path,
+        resolution_stratum: |st|::STRATUM_BASE,
+        dependency_scope: |st|::SCOPE_PRODUCT,
+        origin: |st|::ORIGIN_TOOLCHAIN_CONTRACT,
+        computed_entry_digest: digest_ok
+    };
+
+    require_true(|st|::source_entry_contract_owns(@pool[..], @contract, @file));
+
+    // User origin with no package identity rejected.
+    file.origin = |st|::ORIGIN_USER;
+    require_true(!|st|::source_entry_contract_owns(@pool[..], @contract, @file));
+
+    // User origin with package identity but contract expects None rejected.
+    file.has_package_identity = true;
+    file.package_identity = pkg1;
+    require_true(!|st|::source_entry_contract_owns(@pool[..], @contract, @file));
+
+    // Mismatched package owner rejected; matching package owner accepted.
+    contract.has_package_owner = true;
+    contract.package_owner = pkg2;
+    require_true(!|st|::source_entry_contract_owns(@pool[..], @contract, @file));
+    contract.package_owner = pkg1;
+    require_true(|st|::source_entry_contract_owns(@pool[..], @contract, @file));
+
+    // Different package root rejected.
+    file.package_root = sp_dep_root;
+    file.path = sp_dep_path;
+    require_true(!|st|::source_entry_contract_owns(@pool[..], @contract, @file));
+
+    // Impostor nested directory under installed root rejected.
+    file.package_root = sp_root;
+    file.path = sp_imp_path;
+    require_true(!|st|::source_entry_contract_owns(@pool[..], @contract, @file));
+
+    // Build dependency scope rejected.
+    file.path = sp_ok_path;
+    file.dependency_scope = |st|::SCOPE_BUILD;
+    require_true(!|st|::source_entry_contract_owns(@pool[..], @contract, @file));
+
+    // Changed digest rejected.
+    file.dependency_scope = |st|::SCOPE_PRODUCT;
+    file.computed_entry_digest = digest_changed;
+    require_true(!|st|::source_entry_contract_owns(@pool[..], @contract, @file));
+}
+
+public machine test_selected_entry_slot_and_boundary_matching()
+    satisfies CompilerDriverProductEntriesTests::run
+    crashes? Trap
+{
+    // Pool layout:
+    //  0..12  "linux_x86_64"
+    // 12..17  "Linux"
+    // 17..29  "ProgramEntry"
+    // 29..37  "CliEntry"
+    // 37..56  "Linux::ProgramEntry"
+    // 56..71  "Linux::CliEntry"
+    // 71..82  "macOS::Main"
+    // 82..94  "unqualified!"
+    // 94..109 "Linux::BadSlot!"
+    // 109..124 "pkg::EntryBound"
+    let pool: [u8; 124] = "linux_x86_64LinuxProgramEntryCliEntryLinux::ProgramEntryLinux::CliEntrymacOS::Mainunqualified!Linux::BadSlot!pkg::EntryBound";
+    let sp_tname: |st|::TextSpan = |st|::TextSpan { start: 0u64, len: 12u64 };
+    let sp_owner: |st|::TextSpan = |st|::TextSpan { start: 12u64, len: 5u64 };
+    let sp_primary: |st|::TextSpan = |st|::TextSpan { start: 17u64, len: 12u64 };
+    let sp_alt: |st|::TextSpan = |st|::TextSpan { start: 29u64, len: 8u64 };
+    let sp_bind_primary: |st|::TextSpan = |st|::TextSpan { start: 37u64, len: 19u64 };
+    let sp_bind_alt: |st|::TextSpan = |st|::TextSpan { start: 56u64, len: 15u64 };
+    let sp_bind_unknown: |st|::TextSpan = |st|::TextSpan { start: 71u64, len: 11u64 };
+    let sp_bind_unqual: |st|::TextSpan = |st|::TextSpan { start: 82u64, len: 12u64 };
+    let sp_bind_badslot: |st|::TextSpan = |st|::TextSpan { start: 94u64, len: 15u64 };
+    let sp_schema: |st|::TextSpan = |st|::TextSpan { start: 109u64, len: 15u64 };
+
+    let primary_slot: |st|::SourceEntrySlot = |st|::SourceEntrySlot {
+        owner: sp_owner,
+        slot_name: sp_primary,
+        has_boundary_schema: true,
+        boundary_schema: sp_schema,
+        schema_kind: 0u8,
+        visible_param_start: 0u64,
+        visible_param_len: 0u64
+    };
+    let alt_slot: |st|::SourceEntrySlot = |st|::SourceEntrySlot {
+        owner: sp_owner,
+        slot_name: sp_alt,
+        has_boundary_schema: false,
+        boundary_schema: |st|::empty_span(),
+        schema_kind: 1u8,
+        visible_param_start: 0u64,
+        visible_param_len: 2u64
+    };
+    let targets: [|st|::SourceTargetRow; 1] = [|st|::SourceTargetRow { name: sp_tname, primary: primary_slot, alt_start: 0u64, alt_len: 1u64, has_entry_contract: true }];
+    let alternates: [|st|::SourceEntrySlot; 1] = [alt_slot];
+
+    require_true(|st|::find_target_named(@pool[..], @targets[..], sp_tname) == 0u64);
+    require_true(|st|::find_target_owner(@pool[..], @targets[..], sp_owner) == 0u64);
+    require_true(|st|::target_owns_boundary_schema(@pool[..], targets[0u64], @alternates[..], sp_schema));
+    require_true(|st|::target_entry_slot_for_binding(@pool[..], targets[0u64], @alternates[..], sp_bind_alt).found);
+
+    // Empty bindings -> ENTRY_SLOT_NONE.
+    let single_primary: [|st|::TextSpan; 1] = [sp_bind_primary];
+    let r_empty: |ecr|::SelectedEntrySlotOutcome = |ecr|::select_entry_slot(@pool[..], @single_primary[0u64..0u64], 0u64, @targets[..], @alternates[..]);
+    require_true(r_empty.status == |ecr|::ENTRY_SLOT_NONE);
+
+    // Single valid binding -> ENTRY_SLOT_OK at ordinal 0.
+    let r_ok: |ecr|::SelectedEntrySlotOutcome = |ecr|::select_entry_slot(@pool[..], @single_primary[..], 0u64, @targets[..], @alternates[..]);
+    require_true(r_ok.status == |ecr|::ENTRY_SLOT_OK && r_ok.ordinal == 0u64);
+
+    // Duplicate same slot -> ENTRY_SLOT_ERR_DUPLICATE_SLOT.
+    let dup_slots: [|st|::TextSpan; 2] = [sp_bind_primary, sp_bind_primary];
+    let r_dup: |ecr|::SelectedEntrySlotOutcome = |ecr|::select_entry_slot(@pool[..], @dup_slots[..], 0u64, @targets[..], @alternates[..]);
+    require_true(r_dup.status == |ecr|::ENTRY_SLOT_ERR_DUPLICATE_SLOT);
+
+    // Distinct primary + alternate slots -> ENTRY_SLOT_ERR_MUTUALLY_EXCLUSIVE.
+    let mutex_slots: [|st|::TextSpan; 2] = [sp_bind_primary, sp_bind_alt];
+    let r_mutex: |ecr|::SelectedEntrySlotOutcome = |ecr|::select_entry_slot(@pool[..], @mutex_slots[..], 0u64, @targets[..], @alternates[..]);
+    require_true(r_mutex.status == |ecr|::ENTRY_SLOT_ERR_MUTUALLY_EXCLUSIVE);
+
+    // Unqualified, unknown owner, unsupported slot refusals.
+    let unqual: [|st|::TextSpan; 1] = [sp_bind_unqual];
+    require_true(|ecr|::select_entry_slot(@pool[..], @unqual[..], 0u64, @targets[..], @alternates[..]).status == |ecr|::ENTRY_SLOT_ERR_UNQUALIFIED);
+    let unknown: [|st|::TextSpan; 1] = [sp_bind_unknown];
+    require_true(|ecr|::select_entry_slot(@pool[..], @unknown[..], 0u64, @targets[..], @alternates[..]).status == |ecr|::ENTRY_SLOT_ERR_UNKNOWN_TARGET);
+    let badslot: [|st|::TextSpan; 1] = [sp_bind_badslot];
+    require_true(|ecr|::select_entry_slot(@pool[..], @badslot[..], 0u64, @targets[..], @alternates[..]).status == |ecr|::ENTRY_SLOT_ERR_UNSUPPORTED_SLOT);
+
+    // Boundary candidate matching: 0 -> MISSING, 1 -> OK, 2 -> COMPETING.
+    let sp_root_b: |st|::TextSpan = |st|::TextSpan { start: 12u64, len: 5u64 };
+    let sp_rel_b: |st|::TextSpan = |st|::TextSpan { start: 17u64, len: 12u64 };
+    let pool_b: [u8; 30] = "/rootentry.omg/root/entry.omg!";
+    let b_root: |st|::TextSpan = |st|::TextSpan { start: 0u64, len: 5u64 };
+    let b_rel: |st|::TextSpan = |st|::TextSpan { start: 5u64, len: 9u64 };
+    let b_full: |st|::TextSpan = |st|::TextSpan { start: 14u64, len: 15u64 };
+    let d_ok: [u8; 32] = fill_digest(5u8);
+    let contract_b: |st|::SourceEntryContractRow = |st|::SourceEntryContractRow {
+        has_package_owner: false,
+        package_owner: fill_digest(0u8),
+        installed_root: b_root,
+        relative_source: b_rel,
+        source_digest: d_ok
+    };
+    let files_b: [|st|::SourceFileCustodyRow; 1] = [|st|::SourceFileCustodyRow { source_id: 1u32, has_package_identity: false, package_identity: fill_digest(0u8), package_root: b_root, path: b_full, resolution_stratum: |st|::STRATUM_BASE, dependency_scope: |st|::SCOPE_PRODUCT, origin: |st|::ORIGIN_TOOLCHAIN_CONTRACT, computed_entry_digest: d_ok }];
+    let cand1: |ecr|::BoundaryCandidateRow = |ecr|::BoundaryCandidateRow {
+        symbol_id: 42u32,
+        is_boundary: true,
+        in_product_context: true,
+        declaration_path: b_rel,
+        file_index: 0u64,
+        package_matches_file: true,
+        in_exact_sources: true
+    };
+    let cand2: |ecr|::BoundaryCandidateRow = |ecr|::BoundaryCandidateRow {
+        symbol_id: 99u32,
+        is_boundary: true,
+        in_product_context: true,
+        declaration_path: b_rel,
+        file_index: 0u64,
+        package_matches_file: true,
+        in_exact_sources: true
+    };
+    let cands_one: [|ecr|::BoundaryCandidateRow; 1] = [cand1];
+    let cands_two: [|ecr|::BoundaryCandidateRow; 2] = [cand1, cand2];
+    let bm0: |ecr|::BoundarySelectionOutcome = |ecr|::select_program_entry_boundary(@pool_b[..], @contract_b, b_rel, @files_b[..], @cands_one[0u64..0u64]);
+    require_true(bm0.status == |ecr|::BOUNDARY_MATCH_MISSING);
+    let bm1: |ecr|::BoundarySelectionOutcome = |ecr|::select_program_entry_boundary(@pool_b[..], @contract_b, b_rel, @files_b[..], @cands_one[..]);
+    require_true(bm1.status == |ecr|::BOUNDARY_MATCH_OK && bm1.symbol_id == 42u32);
+    let bm2: |ecr|::BoundarySelectionOutcome = |ecr|::select_program_entry_boundary(@pool_b[..], @contract_b, b_rel, @files_b[..], @cands_two[..]);
+    require_true(bm2.status == |ecr|::BOUNDARY_MATCH_COMPETING);
+    require_true(sp_root_b.len == 5u64 && sp_rel_b.len == 12u64);
+}
+
+public machine test_cohort_layout_origins_and_entry_shape_projection()
+    satisfies CompilerDriverProductEntriesTests::run
+    crashes? Trap
+{
+    // Cohort with 1 direct test + 2 applied tests sharing adapter 900 -> deduplicates adapter 900.
+    let slots: [|ecr|::CohortSlotSpec; 3] = [
+        |ecr|::CohortSlotSpec {
+            kind: |ecr|::COHORT_SLOT_DIRECT,
+            test_symbol: 10u32,
+            adapter_symbol: 0u32,
+            application_valid: true
+        },
+        |ecr|::CohortSlotSpec {
+            kind: |ecr|::COHORT_SLOT_APPLIED,
+            test_symbol: 20u32,
+            adapter_symbol: 900u32,
+            application_valid: true
+        },
+        |ecr|::CohortSlotSpec {
+            kind: |ecr|::COHORT_SLOT_APPLIED,
+            test_symbol: 30u32,
+            adapter_symbol: 900u32,
+            application_valid: true
+        }
+    ];
+    mutable seen_adapters: [u32; 4];
+    mutable out_syms: [u32; 6];
+    let lo: |ecr|::LayoutOriginsOutcome = |ecr|::collect_cohort_layout_origins(@slots[..], @mutable seen_adapters[..], @mutable out_syms[..]);
+    require_true(lo.ok && lo.count == 4u64);
+    require_true(out_syms[0u64] == 10u32 && out_syms[1u64] == 900u32 && out_syms[2u64] == 20u32 && out_syms[3u64] == 30u32);
+
+    // Negative twin: invalid application fails cohort layout origin collection.
+    let bad_slots: [|ecr|::CohortSlotSpec; 1] = [|ecr|::CohortSlotSpec { kind: |ecr|::COHORT_SLOT_APPLIED, test_symbol: 20u32, adapter_symbol: 900u32, application_valid: false }];
+    require_true(!|ecr|::collect_cohort_layout_origins(@bad_slots[..], @mutable seen_adapters[..], @mutable out_syms[..]).ok);
+
+    // Entry shape parameter projection: valid ordinals vs out-of-range ordinal refusal.
+    let pool: [u8; 32] = "linuxLinuxCliEntryLinux::CliEnt!";
+    let pool_ok: [u8; 33] = "linuxLinuxCliEntryLinux::CliEntry";
+    let sp_name: |st|::TextSpan = |st|::TextSpan { start: 0u64, len: 5u64 };
+    let sp_own: |st|::TextSpan = |st|::TextSpan { start: 5u64, len: 5u64 };
+    let sp_slot: |st|::TextSpan = |st|::TextSpan { start: 10u64, len: 8u64 };
+    let sp_bind: |st|::TextSpan = |st|::TextSpan { start: 18u64, len: 15u64 };
+    let primary: |st|::SourceEntrySlot = |st|::SourceEntrySlot {
+        owner: sp_own,
+        slot_name: sp_slot,
+        has_boundary_schema: false,
+        boundary_schema: |st|::empty_span(),
+        schema_kind: 1u8,
+        visible_param_start: 0u64,
+        visible_param_len: 2u64
+    };
+    let targets: [|st|::SourceTargetRow; 1] = [|st|::SourceTargetRow { name: sp_name, primary: primary, alt_start: 0u64, alt_len: 0u64, has_entry_contract: true }];
+    let alternates: [|st|::SourceEntrySlot; 1] = [primary];
+    let ordinals_ok: [u64; 2] = [0u64, 2u64];
+    let ordinals_bad: [u64; 2] = [0u64, 5u64];
+    let req_params: [u32; 3] = [101u32, 102u32, 103u32];
+    mutable projected: [u32; 4];
+
+    let p_ok: |ecr|::EntryShapeProjectionOutcome = |ecr|::project_entry_shape_parameters(
+        @pool_ok[..],
+        sp_bind,
+        @targets[..],
+        @alternates[0u64..0u64],
+        @ordinals_ok[..],
+        @req_params[..],
+        @mutable projected[..]
+    );
+    require_true(p_ok.status == |ecr|::SHAPE_OK && p_ok.projected_params == 2u64 && projected[0u64] == 101u32 && projected[1u64] == 103u32);
+
+    let p_bad: |ecr|::EntryShapeProjectionOutcome = |ecr|::project_entry_shape_parameters(
+        @pool_ok[..],
+        sp_bind,
+        @targets[..],
+        @alternates[0u64..0u64],
+        @ordinals_bad[..],
+        @req_params[..],
+        @mutable projected[..]
+    );
+    require_true(p_bad.status == |ecr|::SHAPE_ERR_MISSING_PARAM);
+    require_true(pool[0u64] == 108u8);
+}

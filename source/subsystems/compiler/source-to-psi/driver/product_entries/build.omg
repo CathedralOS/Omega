@@ -1,0 +1,8 @@
+use product_entries_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_product_entries" };
+    _ = builder.tests.group::<|tests|::CompilerDriverProductEntriesTests::run>();
+}

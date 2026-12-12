@@ -154,9 +154,8 @@ impl super::super::ProductSourceInputs<'_> {
                         slot,
                         self.targets,
                     )
-            })
-            .collect::<Vec<_>>();
-        let selected = selected_entry_slot(entry_slots.into_iter(), profile, self.targets)?;
+            });
+        let selected = selected_entry_slot(entry_slots, profile, self.targets)?;
         if selected.is_some() {
             physical_entry_contract(profile)?;
         }
@@ -184,7 +183,7 @@ pub fn selected_program_entry_boundary(
     let schema = boundary_schema
         .or(profile.boundary_schema)
         .ok_or_else(|| failure("selected target has no calling boundary schema"))?;
-    let mut matching = Vec::new();
+    let mut matching: Option<symbols::SymbolHandle> = None;
     for definition in typed
         .traits()
         .iter()
@@ -215,17 +214,15 @@ pub fn selected_program_entry_boundary(
         projected
             .validate_correspondence()
             .map_err(|error| vec![error])?;
-        matching.push(symbol);
+        if matching.replace(symbol).is_some() {
+            return Err(failure(
+                "selected entry source publishes competing target boundary declarations",
+            ));
+        }
     }
-    match matching.as_slice() {
-        [symbol] => Ok(*symbol),
-        [] => Err(failure(
-            "selected entry source does not publish its exact target boundary schema",
-        )),
-        _ => Err(failure(
-            "selected entry source publishes competing target boundary declarations",
-        )),
-    }
+    matching.ok_or_else(|| {
+        failure("selected entry source does not publish its exact target boundary schema")
+    })
 }
 
 pub(in super::super) fn selected_program_entry(
@@ -243,17 +240,16 @@ pub(in super::super) fn selected_program_entry(
 /// Find this deployment's exact row before projecting its calling contract.
 /// Authored bindings remain in the shared source roster regardless of the result.
 fn selected_entry_slot<'a>(
-    slots: impl ExactSizeIterator<Item = &'a str>,
+    slots: impl Iterator<Item = &'a str>,
     selected_profile: &SourceTarget,
     targets: &[SourceTarget],
 ) -> Result<Option<usize>, Vec<Diagnostic>> {
-    if slots.len() == 0 {
-        return Ok(None);
-    }
+    let mut saw_any = false;
     let mut diagnostics = Vec::new();
-    let mut selected_ordinals = Vec::new();
-    let mut selected_slot_names = Vec::new();
+    let mut first_match: Option<(usize, &'a str)> = None;
+    let mut duplicate_slot_names: Vec<&'a str> = Vec::new();
     for (ordinal, binding) in slots.enumerate() {
+        saw_any = true;
         let Some((profile, slot_name)) = binding.rsplit_once("::") else {
             diagnostics.push(
                 Diagnostic::error(format!(
@@ -288,47 +284,57 @@ fn selected_entry_slot<'a>(
             continue;
         };
         if profile.name == selected_profile.name {
-            selected_ordinals.push(ordinal);
-            selected_slot_names.push(slot_name);
+            match first_match {
+                None => first_match = Some((ordinal, slot_name)),
+                Some((_, first_name)) => {
+                    if duplicate_slot_names.is_empty() {
+                        duplicate_slot_names.push(first_name);
+                    }
+                    duplicate_slot_names.push(slot_name);
+                }
+            }
         }
+    }
+    if !saw_any {
+        return Ok(None);
     }
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
 
     let slot = &selected_profile.entry;
-    match selected_ordinals.as_slice() {
-        [ordinal] => Ok(Some(*ordinal)),
-        [] => Err(vec![
+    if !duplicate_slot_names.is_empty() {
+        let distinct = duplicate_slot_names
+            .iter()
+            .any(|name| *name != duplicate_slot_names[0]);
+        let message = if distinct {
+            format!(
+                "selected target `{}` binds mutually exclusive entry root slots ({})",
+                selected_profile.name,
+                duplicate_slot_names
+                    .iter()
+                    .map(|name| format!("`{}::{name}`", slot.owner))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )
+        } else {
+            format!(
+                "selected target `{}` has more than one bound required root slot `{}::{}`",
+                selected_profile.name, slot.owner, duplicate_slot_names[0]
+            )
+        };
+        return Err(vec![
+            Diagnostic::error(message).with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
+        ]);
+    }
+    match first_match {
+        Some((ordinal, _)) => Ok(Some(ordinal)),
+        None => Err(vec![
             Diagnostic::error(format!(
                 "selected target `{}` has no bound required root slot `{}::{}`",
                 selected_profile.name, slot.owner, slot.slot_name
             ))
             .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
         ]),
-        _ => {
-            let distinct = selected_slot_names
-                .iter()
-                .any(|name| *name != selected_slot_names[0]);
-            let message = if distinct {
-                format!(
-                    "selected target `{}` binds mutually exclusive entry root slots ({})",
-                    selected_profile.name,
-                    selected_slot_names
-                        .iter()
-                        .map(|name| format!("`{}::{name}`", slot.owner))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )
-            } else {
-                format!(
-                    "selected target `{}` has more than one bound required root slot `{}::{}`",
-                    selected_profile.name, slot.owner, selected_slot_names[0]
-                )
-            };
-            Err(vec![Diagnostic::error(message).with_refusal_kind(
-                DriverRefusalKind::RootBindingSlotInvalid,
-            )])
-        }
     }
 }

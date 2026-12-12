@@ -1,0 +1,495 @@
+/*
+source_targets.omg:
+1:1 Omega port of `driver/compile_product/entries/source_targets.rs`:
+- `SourceEntrySlot`, `SourceTarget` slot/schema queries (`primary_entry_slot`,
+  `entry_slot_named`, `entry_slot_for_binding`, `owns_boundary_schema`).
+- `SourceEntryContract::owns`: exact package-owner, installed-root, relative
+  path, Base stratum, Product dependency scope, origin/identity pairing, and
+  32-byte entry-contract digest custody check.
+- `target_named` and `target_owner` lookups.
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_GENERATED: u8 = 1u8;
+
+public const SCOPE_BUILD: u8 = 0u8;
+public const SCOPE_PRODUCT: u8 = 1u8;
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_TOOLCHAIN_CONTRACT: u8 = 1u8;
+public const ORIGIN_TOOLCHAIN: u8 = 2u8;
+
+public const TARGET_NOT_FOUND: u64 = 18446744073709551615u64;
+
+public data TextSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data SourceEntrySlot [copy] {
+    owner: TextSpan;
+    slot_name: TextSpan;
+    has_boundary_schema: bool;
+    boundary_schema: TextSpan;
+    schema_kind: u8;
+    visible_param_start: u64;
+    visible_param_len: u64;
+}
+
+public data SourceTargetRow [copy] {
+    name: TextSpan;
+    primary: SourceEntrySlot;
+    alt_start: u64;
+    alt_len: u64;
+    has_entry_contract: bool;
+}
+
+public data SourceEntryContractRow [copy] {
+    has_package_owner: bool;
+    package_owner: [u8; 32];
+    installed_root: TextSpan;
+    relative_source: TextSpan;
+    source_digest: [u8; 32];
+}
+
+public data SourceFileCustodyRow [copy] {
+    source_id: u32;
+    has_package_identity: bool;
+    package_identity: [u8; 32];
+    package_root: TextSpan;
+    path: TextSpan;
+    resolution_stratum: u8;
+    dependency_scope: u8;
+    origin: u8;
+    computed_entry_digest: [u8; 32];
+}
+
+public data SlotLookupResult [copy] {
+    found: bool;
+    slot: SourceEntrySlot;
+}
+
+public data SplitSlotResult [copy] {
+    valid: bool;
+    owner: TextSpan;
+    slot_name: TextSpan;
+}
+
+public machine empty_span(
+) -> TextSpan
+    reaches none
+{
+    TextSpan { start: 0u64, len: 0u64 }
+}
+
+public machine bytes32_equal(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool
+    reaches none
+{
+    check(a, b, 0u64)
+
+    machine check(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        index: u64
+    ) -> bool
+        requires index <= 32u64
+        reaches none
+        terminates by 32u64 - index
+    {
+        transition index < 32u64 {
+            false -> true,
+            true ->
+                match a[index] == b[index] {
+                    false -> false,
+                    true -> check(a, b, index + 1u64)
+                }
+        }
+    }
+}
+
+public machine span_equal(
+    pool: @[u8],
+    a: TextSpan,
+    b: TextSpan
+) -> bool
+    reaches none
+{
+    transition a.len == b.len && a.start <= pool.length && a.len <= pool.length - a.start && b.start <= pool.length && b.len <= pool.length - b.start {
+        false -> false,
+        true -> step(pool, a.start, b.start, a.len, 0u64)
+    }
+
+    machine step(
+        pool: @[u8],
+        a_start: u64,
+        b_start: u64,
+        len: u64,
+        index: u64
+    ) -> bool
+        requires a_start <= pool.length && len <= pool.length - a_start
+        requires b_start <= pool.length && len <= pool.length - b_start
+        requires index <= len
+        reaches none
+        terminates by len - index
+    {
+        transition index < len {
+            false -> true,
+            true ->
+                match pool[a_start + index] == pool[b_start + index] {
+                    false -> false,
+                    true -> step(pool, a_start, b_start, len, index + 1u64)
+                }
+        }
+    }
+}
+
+/// Splits `owner::slot_name` at the rightmost `::` separator (mirrors `rsplit_once("::")`).
+public machine split_qualified_slot(
+    pool: @[u8],
+    binding: TextSpan
+) -> SplitSlotResult
+    reaches none
+{
+    transition binding.start <= pool.length && binding.len <= pool.length - binding.start && binding.len >= 2u64 {
+        false -> SplitSlotResult { valid: false, owner: empty_span(), slot_name: empty_span() },
+        true -> scan_right(pool, binding.start, binding.len, binding.len - 2u64)
+    }
+
+    machine add_bounded(
+        a: u64,
+        b: u64,
+        lim: u64
+    ) -> u64
+        requires a <= lim && b <= lim - a
+        reaches none
+    {
+        a + b
+    }
+
+    machine scan_right(
+        pool: @[u8],
+        start: u64,
+        len: u64,
+        offset: u64
+    ) -> SplitSlotResult
+        requires start <= pool.length && len <= pool.length - start && len >= 2u64
+        requires offset <= len - 2u64
+        reaches none
+        terminates by offset
+    {
+        let pos: u64 = start + offset;
+        transition pos + 1u64 < pool.length {
+            false -> SplitSlotResult { valid: false, owner: empty_span(), slot_name: empty_span() },
+            true -> {
+                let pos1: u64 = pos + 1u64;
+                let is_sep: bool = pool[pos] == 58u8 && pool[pos1] == 58u8;
+                transition is_sep {
+                    true -> {
+                        let tail_offset: u64 = offset + 2u64;
+                        transition tail_offset <= len && tail_offset <= pool.length - start {
+                            true ->
+                                SplitSlotResult {
+                                    valid: true,
+                                    owner: TextSpan { start: start, len: offset },
+                                    slot_name: TextSpan {
+                                        start: add_bounded(start, tail_offset, pool.length),
+                                        len: len - tail_offset
+                                    }
+                                },
+                            false -> SplitSlotResult { valid: false, owner: empty_span(), slot_name: empty_span() }
+                        }
+                    },
+                    false -> {
+                        transition offset == 0u64 {
+                            true -> SplitSlotResult { valid: false, owner: empty_span(), slot_name: empty_span() },
+                            false -> scan_right(pool, start, len, offset - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mirrors `SourceTarget::entry_slot_named`.
+public machine target_entry_slot_named(
+    pool: @[u8],
+    target: SourceTargetRow,
+    alternates: @[SourceEntrySlot],
+    slot_name: TextSpan
+) -> SlotLookupResult
+    reaches none
+{
+    transition span_equal(pool, target.primary.slot_name, slot_name) {
+        true -> SlotLookupResult { found: true, slot: target.primary },
+        false -> {
+            transition target.alt_start <= alternates.length && target.alt_len <= alternates.length - target.alt_start {
+                false -> SlotLookupResult { found: false, slot: target.primary },
+                true -> scan_alts(pool, alternates, target.alt_start, target.alt_len, slot_name, target.primary, 0u64)
+            }
+        }
+    }
+
+    machine scan_alts(
+        pool: @[u8],
+        alternates: @[SourceEntrySlot],
+        alt_start: u64,
+        alt_len: u64,
+        slot_name: TextSpan,
+        fallback: SourceEntrySlot,
+        index: u64
+    ) -> SlotLookupResult
+        requires alt_start <= alternates.length && alt_len <= alternates.length - alt_start
+        requires index <= alt_len
+        reaches none
+        terminates by alt_len - index
+    {
+        transition index < alt_len {
+            false -> SlotLookupResult { found: false, slot: fallback },
+            true -> {
+                let candidate: SourceEntrySlot = alternates[alt_start + index];
+                match span_equal(pool, candidate.slot_name, slot_name) {
+                    true -> SlotLookupResult { found: true, slot: candidate },
+                    false -> scan_alts(pool, alternates, alt_start, alt_len, slot_name, fallback, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+/// Mirrors `SourceTarget::entry_slot_for_binding`.
+public machine target_entry_slot_for_binding(
+    pool: @[u8],
+    target: SourceTargetRow,
+    alternates: @[SourceEntrySlot],
+    binding_slot: TextSpan
+) -> SlotLookupResult
+    reaches none
+{
+    let split: SplitSlotResult = split_qualified_slot(pool, binding_slot);
+    transition split.valid && span_equal(pool, split.owner, target.primary.owner) {
+        false -> SlotLookupResult { found: false, slot: target.primary },
+        true -> target_entry_slot_named(pool, target, alternates, split.slot_name)
+    }
+}
+
+/// Mirrors `SourceTarget::owns_boundary_schema`.
+public machine target_owns_boundary_schema(
+    pool: @[u8],
+    target: SourceTargetRow,
+    alternates: @[SourceEntrySlot],
+    schema_path: TextSpan
+) -> bool
+    reaches none
+{
+    transition target.primary.has_boundary_schema && span_equal(pool, target.primary.boundary_schema, schema_path) {
+        true -> true,
+        false -> {
+            transition target.alt_start <= alternates.length && target.alt_len <= alternates.length - target.alt_start {
+                false -> false,
+                true -> scan_schema(pool, alternates, target.alt_start, target.alt_len, schema_path, 0u64)
+            }
+        }
+    }
+
+    machine scan_schema(
+        pool: @[u8],
+        alternates: @[SourceEntrySlot],
+        alt_start: u64,
+        alt_len: u64,
+        schema_path: TextSpan,
+        index: u64
+    ) -> bool
+        requires alt_start <= alternates.length && alt_len <= alternates.length - alt_start
+        requires index <= alt_len
+        reaches none
+        terminates by alt_len - index
+    {
+        transition index < alt_len {
+            false -> false,
+            true -> {
+                let candidate: SourceEntrySlot = alternates[alt_start + index];
+                match candidate.has_boundary_schema && span_equal(pool, candidate.boundary_schema, schema_path) {
+                    true -> true,
+                    false -> scan_schema(pool, alternates, alt_start, alt_len, schema_path, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+/// Mirrors `target_named` returning index in `targets`, or `TARGET_NOT_FOUND`.
+public machine find_target_named(
+    pool: @[u8],
+    targets: @[SourceTargetRow],
+    name: TextSpan
+) -> u64
+    reaches none
+{
+    scan(pool, targets, name, 0u64)
+
+    machine scan(
+        pool: @[u8],
+        targets: @[SourceTargetRow],
+        name: TextSpan,
+        index: u64
+    ) -> u64
+        requires index <= targets.length
+        reaches none
+        terminates by targets.length - index
+    {
+        transition index < targets.length {
+            false -> TARGET_NOT_FOUND,
+            true ->
+                match span_equal(pool, targets[index].name, name) {
+                    true -> index,
+                    false -> scan(pool, targets, name, index + 1u64)
+                }
+        }
+    }
+}
+
+/// Mirrors `target_owner` returning index in `targets`, or `TARGET_NOT_FOUND`.
+public machine find_target_owner(
+    pool: @[u8],
+    targets: @[SourceTargetRow],
+    owner: TextSpan
+) -> u64
+    reaches none
+{
+    scan(pool, targets, owner, 0u64)
+
+    machine scan(
+        pool: @[u8],
+        targets: @[SourceTargetRow],
+        owner: TextSpan,
+        index: u64
+    ) -> u64
+        requires index <= targets.length
+        reaches none
+        terminates by targets.length - index
+    {
+        transition index < targets.length {
+            false -> TARGET_NOT_FOUND,
+            true ->
+                match span_equal(pool, targets[index].primary.owner, owner) {
+                    true -> index,
+                    false -> scan(pool, targets, owner, index + 1u64)
+                }
+        }
+    }
+}
+
+/// Checks `file.path == file.package_root + "/" + relative_source` (exact relative suffix).
+machine path_matches_root_and_relative(
+    pool: @[u8],
+    full_path: TextSpan,
+    root: TextSpan,
+    relative: TextSpan
+) -> bool
+    reaches none
+{
+    let fs: u64 = full_path.start;
+    let fl: u64 = full_path.len;
+    let rs: u64 = root.start;
+    let rl: u64 = root.len;
+    let rel_s: u64 = relative.start;
+    let rel_l: u64 = relative.len;
+    transition fs <= pool.length && fl <= pool.length - fs && rs <= pool.length && rl <= pool.length - rs && rel_s <= pool.length && rel_l <= pool.length - rel_s {
+        false -> false,
+        true -> {
+            let root_ends_slash: bool = ends_with_slash(pool, rs, rl);
+            transition root_ends_slash {
+                true -> {
+                    transition rl <= fl && fl - rl == rel_l {
+                        false -> false,
+                        true -> {
+                            let prefix_span: TextSpan = TextSpan { start: fs, len: rl };
+                            let suffix_span: TextSpan = TextSpan { start: fs + rl, len: rel_l };
+                            span_equal(pool, prefix_span, root) && span_equal(pool, suffix_span, relative)
+                        }
+                    }
+                },
+                false -> {
+                    transition rl < fl && rl < pool.length - fs {
+                        false -> false,
+                        true -> {
+                            let rl_plus_1: u64 = rl + 1u64;
+                            let sep_pos: u64 = fs + rl;
+                            transition rl_plus_1 <= fl && rl_plus_1 <= pool.length - fs && fl - rl_plus_1 == rel_l && sep_pos < pool.length && pool[sep_pos] == 47u8 {
+                                false -> false,
+                                true -> {
+                                    let prefix_span: TextSpan = TextSpan { start: fs, len: rl };
+                                    let suffix_span: TextSpan = TextSpan { start: add_bounded(fs, rl_plus_1, pool.length), len: rel_l };
+                                    span_equal(pool, prefix_span, root) && span_equal(pool, suffix_span, relative)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine ends_with_slash(
+        pool: @[u8],
+        start: u64,
+        len: u64
+    ) -> bool
+        requires start <= pool.length && len <= pool.length - start
+        reaches none
+    {
+        transition len > 0u64 {
+            false -> false,
+            true -> {
+                let end_pos: u64 = start + len;
+                let last: u64 = end_pos - 1u64;
+                transition last < pool.length {
+                    true -> {
+                        pool[last] == 47u8
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine add_bounded(
+        a: u64,
+        b: u64,
+        lim: u64
+    ) -> u64
+        requires a <= lim && b <= lim - a
+        reaches none
+    {
+        a + b
+    }
+}
+
+/// Mirrors `SourceEntryContract::owns` 1:1.
+public machine source_entry_contract_owns(
+    pool: @[u8],
+    contract: @SourceEntryContractRow,
+    file: @SourceFileCustodyRow
+) -> bool
+    reaches none
+{
+    let owner_matches: bool = match contract.has_package_owner {
+        false -> !file.has_package_identity,
+        true -> file.has_package_identity && bytes32_equal(@contract.package_owner, @file.package_identity)
+    };
+    let origin_pairing_ok: bool = (file.origin == ORIGIN_TOOLCHAIN_CONTRACT && !file.has_package_identity) || (file.origin == ORIGIN_USER && file.has_package_identity);
+    owner_matches && span_equal(pool, file.package_root, contract.installed_root) && path_matches_root_and_relative(
+        pool,
+        file.path,
+        file.package_root,
+        contract.relative_source
+    ) && file.resolution_stratum == STRATUM_BASE && file.dependency_scope == SCOPE_PRODUCT && origin_pairing_ok && bytes32_equal(
+        @file.computed_entry_digest,
+        @contract.source_digest
+    )
+}

@@ -1,0 +1,552 @@
+/*
+entry_contracts_and_roots.omg:
+1:1 Omega port of:
+- `driver/compile_product/entries/entry_contracts.rs` (`selected_entry_slot`,
+  `selected_program_entry_boundary` exact-one-match ownership check).
+- `driver/compile_product/entries/entry_roots.rs` (`ProductRoots` layout-origin
+  adapter deduplication and cohort specialization ordering).
+- `driver/compile_product/entries/entry_shapes.rs` (entry arrival-parameter
+  projection and ordinal validation).
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+
+use source_targets.omg as st;
+
+public const ENTRY_SLOT_NONE: u8 = 0u8;
+public const ENTRY_SLOT_OK: u8 = 1u8;
+public const ENTRY_SLOT_ERR_UNQUALIFIED: u8 = 2u8;
+public const ENTRY_SLOT_ERR_UNKNOWN_TARGET: u8 = 3u8;
+public const ENTRY_SLOT_ERR_UNSUPPORTED_SLOT: u8 = 4u8;
+public const ENTRY_SLOT_ERR_MISSING_SELECTED: u8 = 5u8;
+public const ENTRY_SLOT_ERR_DUPLICATE_SLOT: u8 = 6u8;
+public const ENTRY_SLOT_ERR_MUTUALLY_EXCLUSIVE: u8 = 7u8;
+
+public const BOUNDARY_MATCH_OK: u8 = 0u8;
+public const BOUNDARY_MATCH_MISSING: u8 = 1u8;
+public const BOUNDARY_MATCH_COMPETING: u8 = 2u8;
+
+public const COHORT_SLOT_DIRECT: u8 = 0u8;
+public const COHORT_SLOT_APPLIED: u8 = 1u8;
+
+public const SHAPE_OK: u8 = 0u8;
+public const SHAPE_ERR_UNQUALIFIED: u8 = 1u8;
+public const SHAPE_ERR_UNKNOWN_OWNER: u8 = 2u8;
+public const SHAPE_ERR_UNSUPPORTED_SLOT: u8 = 3u8;
+public const SHAPE_ERR_MISSING_PARAM: u8 = 4u8;
+public const SHAPE_ERR_CAPACITY: u8 = 5u8;
+
+public data SelectedEntrySlotOutcome [copy] {
+    status: u8;
+    ordinal: u64;
+    diagnostic_count: u64;
+}
+
+public data BoundaryCandidateRow [copy] {
+    symbol_id: u32;
+    is_boundary: bool;
+    in_product_context: bool;
+    declaration_path: |st|::TextSpan;
+    file_index: u64;
+    package_matches_file: bool;
+    in_exact_sources: bool;
+}
+
+public data BoundarySelectionOutcome [copy] {
+    status: u8;
+    symbol_id: u32;
+}
+
+public data CohortSlotSpec [copy] {
+    kind: u8;
+    test_symbol: u32;
+    adapter_symbol: u32;
+    application_valid: bool;
+}
+
+public data LayoutOriginsOutcome [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data EntryShapeProjectionOutcome [copy] {
+    status: u8;
+    target_index: u64;
+    projected_params: u64;
+}
+
+/// Mirrors zero-allocation `selected_entry_slot` in `entry_contracts.rs`.
+public machine select_entry_slot(
+    pool: @[u8],
+    binding_slots: @[|st|::TextSpan],
+    selected_target_index: u64,
+    targets: @[|st|::SourceTargetRow],
+    alternates: @[|st|::SourceEntrySlot]
+) -> SelectedEntrySlotOutcome
+    requires selected_target_index < targets.length
+    reaches none
+{
+    transition binding_slots.length == 0u64 {
+        true -> SelectedEntrySlotOutcome {
+                status: ENTRY_SLOT_NONE,
+                ordinal: 0u64,
+                diagnostic_count: 0u64
+            },
+        false -> scan(pool, binding_slots, selected_target_index, targets, alternates, 0u64, 0u64, 0u8, false, 0u64, |st|::empty_span(), false, false)
+    }
+
+    machine scan(
+        pool: @[u8],
+        binding_slots: @[|st|::TextSpan],
+        selected_target_index: u64,
+        targets: @[|st|::SourceTargetRow],
+        alternates: @[|st|::SourceEntrySlot],
+        index: u64,
+        diag_count: u64,
+        first_err: u8,
+        has_first_match: bool,
+        first_ordinal: u64,
+        first_slot_name: |st|::TextSpan,
+        has_duplicate: bool,
+        has_distinct_duplicate: bool
+    ) -> SelectedEntrySlotOutcome
+        requires selected_target_index < targets.length
+        requires index <= binding_slots.length
+        reaches none
+        terminates by binding_slots.length - index
+    {
+        transition index < binding_slots.length {
+            false -> {
+                transition diag_count > 0u64 {
+                    true -> SelectedEntrySlotOutcome {
+                            status: first_err,
+                            ordinal: 0u64,
+                            diagnostic_count: diag_count
+                        },
+                    false -> {
+                        transition has_duplicate {
+                            true ->
+                                SelectedEntrySlotOutcome {
+                                    status: match has_distinct_duplicate {
+                                        true -> ENTRY_SLOT_ERR_MUTUALLY_EXCLUSIVE,
+                                        false -> ENTRY_SLOT_ERR_DUPLICATE_SLOT
+                                    },
+                                    ordinal: first_ordinal,
+                                    diagnostic_count: 1u64
+                                },
+                            false -> {
+                                transition has_first_match {
+                                    true -> SelectedEntrySlotOutcome {
+                                            status: ENTRY_SLOT_OK,
+                                            ordinal: first_ordinal,
+                                            diagnostic_count: 0u64
+                                        },
+                                    false -> SelectedEntrySlotOutcome {
+                                            status: ENTRY_SLOT_ERR_MISSING_SELECTED,
+                                            ordinal: 0u64,
+                                            diagnostic_count: 1u64
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            true -> {
+                let binding: |st|::TextSpan = binding_slots[index];
+                let split: |st|::SplitSlotResult = |st|::split_qualified_slot(pool, binding);
+                let next_diag: u64 = match diag_count < 18446744073709551615u64 {
+                    true -> diag_count + 1u64,
+                    false -> diag_count
+                };
+                transition !split.valid {
+                    true -> {
+                        let next_err: u8 = match diag_count == 0u64 {
+                            true -> ENTRY_SLOT_ERR_UNQUALIFIED,
+                            false -> first_err
+                        };
+                        scan(
+                            pool,
+                            binding_slots,
+                            selected_target_index,
+                            targets,
+                            alternates,
+                            index + 1u64,
+                            next_diag,
+                            next_err,
+                            has_first_match,
+                            first_ordinal,
+                            first_slot_name,
+                            has_duplicate,
+                            has_distinct_duplicate
+                        )
+                    },
+                    false -> {
+                        let owner_idx: u64 = |st|::find_target_owner(pool, targets, split.owner);
+                        transition owner_idx >= targets.length {
+                            true -> {
+                                let next_err: u8 = match diag_count == 0u64 {
+                                    true -> ENTRY_SLOT_ERR_UNKNOWN_TARGET,
+                                    false -> first_err
+                                };
+                                scan(
+                                    pool,
+                                    binding_slots,
+                                    selected_target_index,
+                                    targets,
+                                    alternates,
+                                    index + 1u64,
+                                    next_diag,
+                                    next_err,
+                                    has_first_match,
+                                    first_ordinal,
+                                    first_slot_name,
+                                    has_duplicate,
+                                    has_distinct_duplicate
+                                )
+                            },
+                            false -> {
+                                let profile: |st|::SourceTargetRow = targets[owner_idx];
+                                let slot_lu: |st|::SlotLookupResult = |st|::target_entry_slot_named(pool, profile, alternates, split.slot_name);
+                                transition !slot_lu.found {
+                                    true -> {
+                                        let next_err: u8 = match diag_count == 0u64 {
+                                            true -> ENTRY_SLOT_ERR_UNSUPPORTED_SLOT,
+                                            false -> first_err
+                                        };
+                                        scan(
+                                            pool,
+                                            binding_slots,
+                                            selected_target_index,
+                                            targets,
+                                            alternates,
+                                            index + 1u64,
+                                            next_diag,
+                                            next_err,
+                                            has_first_match,
+                                            first_ordinal,
+                                            first_slot_name,
+                                            has_duplicate,
+                                            has_distinct_duplicate
+                                        )
+                                    },
+                                    false -> {
+                                        let selected_profile: |st|::SourceTargetRow = targets[selected_target_index];
+                                        transition |st|::span_equal(pool, profile.name, selected_profile.name) {
+                                            false ->
+                                                scan(
+                                                    pool,
+                                                    binding_slots,
+                                                    selected_target_index,
+                                                    targets,
+                                                    alternates,
+                                                    index + 1u64,
+                                                    diag_count,
+                                                    first_err,
+                                                    has_first_match,
+                                                    first_ordinal,
+                                                    first_slot_name,
+                                                    has_duplicate,
+                                                    has_distinct_duplicate
+                                                ),
+                                            true -> {
+                                                transition !has_first_match {
+                                                    true ->
+                                                        scan(
+                                                            pool,
+                                                            binding_slots,
+                                                            selected_target_index,
+                                                            targets,
+                                                            alternates,
+                                                            index + 1u64,
+                                                            diag_count,
+                                                            first_err,
+                                                            true,
+                                                            index,
+                                                            split.slot_name,
+                                                            false,
+                                                            false
+                                                        ),
+                                                    false -> {
+                                                        let is_distinct: bool = has_distinct_duplicate || !|st|::span_equal(
+                                                            pool,
+                                                            first_slot_name,
+                                                            split.slot_name
+                                                        );
+                                                        scan(
+                                                            pool,
+                                                            binding_slots,
+                                                            selected_target_index,
+                                                            targets,
+                                                            alternates,
+                                                            index + 1u64,
+                                                            diag_count,
+                                                            first_err,
+                                                            true,
+                                                            first_ordinal,
+                                                            first_slot_name,
+                                                            true,
+                                                            is_distinct
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mirrors `selected_program_entry_boundary` exact-one-match ownership check with early exit on conflict.
+public machine select_program_entry_boundary(
+    pool: @[u8],
+    contract: @|st|::SourceEntryContractRow,
+    schema_path: |st|::TextSpan,
+    files: @[|st|::SourceFileCustodyRow],
+    candidates: @[BoundaryCandidateRow]
+) -> BoundarySelectionOutcome
+    reaches none
+{
+    scan(pool, contract, schema_path, files, candidates, 0u64, false, 0u32)
+
+    machine scan(
+        pool: @[u8],
+        contract: @|st|::SourceEntryContractRow,
+        schema_path: |st|::TextSpan,
+        files: @[|st|::SourceFileCustodyRow],
+        candidates: @[BoundaryCandidateRow],
+        index: u64,
+        has_match: bool,
+        matched_symbol: u32
+    ) -> BoundarySelectionOutcome
+        requires index <= candidates.length
+        reaches none
+        terminates by candidates.length - index
+    {
+        transition index < candidates.length {
+            false ->
+                match has_match {
+                    true -> BoundarySelectionOutcome { status: BOUNDARY_MATCH_OK, symbol_id: matched_symbol },
+                    false -> BoundarySelectionOutcome { status: BOUNDARY_MATCH_MISSING, symbol_id: 0u32 }
+                },
+            true -> {
+                let c: BoundaryCandidateRow = candidates[index];
+                let shape_ok: bool = c.is_boundary && c.in_product_context && |st|::span_equal(pool, c.declaration_path, schema_path) && c.file_index < files.length;
+                transition shape_ok {
+                    false -> scan(pool, contract, schema_path, files, candidates, index + 1u64, has_match, matched_symbol),
+                    true -> {
+                        let f: |st|::SourceFileCustodyRow = files[c.file_index];
+                        let owns: bool = |st|::source_entry_contract_owns(pool, contract, @f) && c.package_matches_file && (f.has_package_identity
+                            || c.in_exact_sources);
+                        transition owns {
+                            false -> scan(pool, contract, schema_path, files, candidates, index + 1u64, has_match, matched_symbol),
+                            true ->
+                                match has_match {
+                                    true -> BoundarySelectionOutcome { status: BOUNDARY_MATCH_COMPETING, symbol_id: 0u32 },
+                                    false -> scan(pool, contract, schema_path, files, candidates, index + 1u64, true, c.symbol_id)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_u32(
+    buf: @[u32],
+    len: u64,
+    target: u32,
+    index: u64
+) -> bool
+    requires len <= buf.length && index <= len
+    reaches none
+    terminates by len - index
+{
+    transition index < len {
+        false -> false,
+        true ->
+            match buf[index] == target {
+                true -> true,
+                false -> contains_u32(buf, len, target, index + 1u64)
+            }
+    }
+}
+
+/// Mirrors `ProductRoots::Cohort::layout_origins` in `entry_roots.rs`:
+/// emits each unique adapter symbol once before its test symbol, preserving cohort order.
+public machine collect_cohort_layout_origins(
+    slots: @[CohortSlotSpec],
+    seen_adapters: @mutable [u32],
+    out_symbols: @mutable [u32]
+) -> LayoutOriginsOutcome
+    ensures result.count <= out_symbols.length
+    reaches none
+{
+    step(slots, seen_adapters, out_symbols, 0u64, 0u64, 0u64)
+
+    machine step(
+        slots: @[CohortSlotSpec],
+        seen_adapters: @mutable [u32],
+        out_symbols: @mutable [u32],
+        index: u64,
+        adapter_count: u64,
+        out_count: u64
+    ) -> LayoutOriginsOutcome
+        requires index <= slots.length
+        requires adapter_count <= seen_adapters.length
+        requires out_count <= out_symbols.length
+        ensures result.count <= out_symbols.length
+        reaches none
+        terminates by slots.length - index
+    {
+        transition index < slots.length {
+            false -> LayoutOriginsOutcome { ok: true, count: out_count },
+            true -> {
+                let s: CohortSlotSpec = slots[index];
+                transition s.kind == COHORT_SLOT_DIRECT {
+                    true -> {
+                        transition out_count < out_symbols.length {
+                            false -> LayoutOriginsOutcome { ok: false, count: out_count },
+                            true -> {
+                                out_symbols[out_count] = s.test_symbol;
+                                step(slots, seen_adapters, out_symbols, index + 1u64, adapter_count, out_count + 1u64)
+                            }
+                        }
+                    },
+                    false -> {
+                        transition !s.application_valid {
+                            true -> LayoutOriginsOutcome { ok: false, count: out_count },
+                            false -> {
+                                let already_seen: bool = contains_u32(seen_adapters, adapter_count, s.adapter_symbol, 0u64);
+                                transition already_seen {
+                                    true -> {
+                                        transition out_count < out_symbols.length {
+                                            false -> LayoutOriginsOutcome { ok: false, count: out_count },
+                                            true -> {
+                                                out_symbols[out_count] = s.test_symbol;
+                                                step(slots, seen_adapters, out_symbols, index + 1u64, adapter_count, out_count + 1u64)
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        transition adapter_count < seen_adapters.length && out_count < out_symbols.length && out_count + 1u64 < out_symbols.length {
+                                            false -> LayoutOriginsOutcome { ok: false, count: out_count },
+                                            true -> {
+                                                seen_adapters[adapter_count] = s.adapter_symbol;
+                                                out_symbols[out_count] = s.adapter_symbol;
+                                                out_symbols[out_count + 1u64] = s.test_symbol;
+                                                step(slots, seen_adapters, out_symbols, index + 1u64, adapter_count + 1u64, out_count + 2u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mirrors `bound_program_entry_shapes` slot validation and arrival-parameter ordinal projection in `entry_shapes.rs`.
+public machine project_entry_shape_parameters(
+    pool: @[u8],
+    binding_slot: |st|::TextSpan,
+    targets: @[|st|::SourceTargetRow],
+    alternates: @[|st|::SourceEntrySlot],
+    visible_param_ordinals: @[u64],
+    requirement_param_symbols: @[u32],
+    out_param_symbols: @mutable [u32]
+) -> EntryShapeProjectionOutcome
+    ensures result.projected_params <= out_param_symbols.length
+    reaches none
+{
+    let split: |st|::SplitSlotResult = |st|::split_qualified_slot(pool, binding_slot);
+    transition !split.valid {
+        true -> EntryShapeProjectionOutcome {
+                status: SHAPE_ERR_UNQUALIFIED,
+                target_index: 0u64,
+                projected_params: 0u64
+            },
+        false -> {
+            let target_idx: u64 = |st|::find_target_owner(pool, targets, split.owner);
+            transition target_idx >= targets.length {
+                true -> EntryShapeProjectionOutcome {
+                        status: SHAPE_ERR_UNKNOWN_OWNER,
+                        target_index: 0u64,
+                        projected_params: 0u64
+                    },
+                false -> {
+                    let profile: |st|::SourceTargetRow = targets[target_idx];
+                    let slot_lu: |st|::SlotLookupResult = |st|::target_entry_slot_named(pool, profile, alternates, split.slot_name);
+                    transition !slot_lu.found {
+                        true -> EntryShapeProjectionOutcome {
+                                status: SHAPE_ERR_UNSUPPORTED_SLOT,
+                                target_index: target_idx,
+                                projected_params: 0u64
+                            },
+                        false -> {
+                            let vp_start: u64 = slot_lu.slot.visible_param_start;
+                            let vp_len: u64 = slot_lu.slot.visible_param_len;
+                            transition vp_start <= visible_param_ordinals.length && vp_len <= visible_param_ordinals.length - vp_start && vp_len <= out_param_symbols.length {
+                                false -> EntryShapeProjectionOutcome {
+                                        status: SHAPE_ERR_CAPACITY,
+                                        target_index: target_idx,
+                                        projected_params: 0u64
+                                    },
+                                true -> copy_params(visible_param_ordinals, requirement_param_symbols, out_param_symbols, target_idx, vp_start, vp_len, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_params(
+        visible_param_ordinals: @[u64],
+        requirement_param_symbols: @[u32],
+        out_param_symbols: @mutable [u32],
+        target_idx: u64,
+        vp_start: u64,
+        vp_len: u64,
+        index: u64
+    ) -> EntryShapeProjectionOutcome
+        requires vp_start <= visible_param_ordinals.length
+        requires vp_len <= visible_param_ordinals.length - vp_start
+        requires vp_len <= out_param_symbols.length
+        requires index <= vp_len
+        ensures result.projected_params <= out_param_symbols.length
+        reaches none
+        terminates by vp_len - index
+    {
+        transition index < vp_len {
+            false -> EntryShapeProjectionOutcome {
+                    status: SHAPE_OK,
+                    target_index: target_idx,
+                    projected_params: vp_len
+                },
+            true -> {
+                let ordinal: u64 = visible_param_ordinals[vp_start + index];
+                transition ordinal < requirement_param_symbols.length {
+                    false -> EntryShapeProjectionOutcome {
+                            status: SHAPE_ERR_MISSING_PARAM,
+                            target_index: target_idx,
+                            projected_params: index
+                        },
+                    true -> {
+                        out_param_symbols[index] = requirement_param_symbols[ordinal];
+                        copy_params(visible_param_ordinals, requirement_param_symbols, out_param_symbols, target_idx, vp_start, vp_len, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
