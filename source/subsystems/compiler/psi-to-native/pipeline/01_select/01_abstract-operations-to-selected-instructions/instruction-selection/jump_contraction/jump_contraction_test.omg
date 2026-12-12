@@ -277,6 +277,12 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
     require_true(ror32.is_32bit);
     require_true(ror32.rotate_right_shift == 19u8);
     require_true(ror32.target_instruction_index == 4u64);
+
+    // 4. Per-block peephole pre-scan gates mirror jump_contraction.rs.
+    require_true(|jc|::block_has_multiply_before_add(@madd_insts[..]));
+    require_true(!|jc|::block_has_multiply_before_add(@rot_insts[..]));
+    require_true(|jc|::block_has_rotate_candidate(@rot_insts[..]));
+    require_true(!|jc|::block_has_rotate_candidate(@madd_insts[..]));
 }
 
 public machine test_forward_fixed_views_and_settlement_prefix_map()
