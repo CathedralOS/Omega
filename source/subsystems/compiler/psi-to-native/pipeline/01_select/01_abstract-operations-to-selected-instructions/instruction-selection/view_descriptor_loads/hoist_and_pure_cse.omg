@@ -1,0 +1,975 @@
+/*
+hoist_and_pure_cse.omg:
+1:1 Omega port of the remaining core passes in
+`instruction-selection/src/instruction_selection/selection/transport/view_descriptor_loads.rs`:
+- Base borrowed-view propagation (`propagate_base_views` <- `compute_base_views`)
+- Entry-parameter descriptor load hoist candidate collection and selection
+  (`collect_and_select_hoist_candidates` <- `hoist_entry_parameter_descriptor_loads`)
+- Alias-aware descriptor mutability (`expand_aliased_written_places`,
+  `is_descriptor_function_immutable` <- `DescriptorMutability`)
+- Bounded substitution chain resolution (`resolve_substitution_chain` <- `resolve_substitution`)
+- Within-block pure SSA CSE and bounded cross-call scalar-float constant reuse
+  (`scan_block_pure_cse` <- `reuse_pure_expressions::scan_block`)
+
+Zero `terminates?`: every loop and fixpoint carries a proved `terminates by` bound.
+*/
+
+use view_descriptor_loads.omg as vdl;
+
+public const NO_SUBSTITUTION: u32 = 4294967295u32;
+
+public data BaseViewBinding [copy] {
+    valid: bool;
+    place_id: u32;
+    has_local_slot: bool;
+    local_slot: u32;
+}
+
+public data CopyEdge [copy] {
+    source_register: u32;
+    destination_register: u32;
+}
+
+public data EdgeParameterBinding [copy] {
+    parameter_register: u32;
+    argument_register: u32;
+}
+
+public data HoistLoadEvent [copy] {
+    block_index: u32;
+    is_entry_block: bool;
+    is_loop_block: bool;
+    entry_param_index: u32;
+    word_offset: u32;
+}
+
+public data HoistCandidateSlot [copy] {
+    seen: bool;
+    already_in_entry: bool;
+    distinct_blocks: u64;
+    has_last_block: bool;
+    last_block_index: u32;
+    in_loop: bool;
+}
+
+public data DescriptorAlias [copy] {
+    access_place: u32;
+    root_place: u32;
+}
+
+public data PureCseInst [copy] {
+    is_call_barrier: bool;
+    is_ordinary_call: bool;
+    is_pure_expr: bool;
+    expr_kind: u8;
+    operand0: u32;
+    operand1: u32;
+    operand2: u32;
+    immediate: u64;
+    float_format_tag: u8;
+    destination_register: u32;
+    destination_type_tag: u8;
+    can_substitute_destination: bool;
+}
+
+public data PureCseBinding [copy] {
+    expr: |vdl|::PureExprKey;
+    register_id: u32;
+    type_tag: u8;
+}
+
+public data Imm64Binding [copy] {
+    register_id: u32;
+    bits: u64;
+}
+
+public data CrossCallFpBinding [copy] {
+    format_tag: u8;
+    bits: u64;
+    register_id: u32;
+    type_tag: u8;
+    call_epoch: u64;
+}
+
+public data PureCseBlockResult [copy] {
+    reused_count: u64;
+    dom_expr_count: u64;
+    extended_fp_count: u64;
+}
+
+data FpLookupResult [copy] {
+    found: bool;
+    register_id: u32;
+    call_epoch: u64;
+}
+
+data ImmLookupResult [copy] {
+    found: bool;
+    bits: u64;
+}
+
+data ExprLookupResult [copy] {
+    found: bool;
+    register_id: u32;
+    type_tag: u8;
+}
+
+data PureCseLoopCounts [copy] {
+    reused_count: u64;
+    dom_expr_count: u64;
+    local_expr_count: u64;
+    imm64_count: u64;
+    cross_call_fp_count: u64;
+    extended_fp_count: u64;
+    call_epoch: u64;
+}
+
+machine base_views_equal(
+    left: BaseViewBinding,
+    right: BaseViewBinding
+) -> bool {
+    left.valid == right.valid && left.place_id == right.place_id && left.has_local_slot == right.has_local_slot && left.local_slot == right.local_slot
+}
+
+machine pure_expr_keys_equal(
+    left: |vdl|::PureExprKey,
+    right: |vdl|::PureExprKey
+) -> bool {
+    left.expr_kind == right.expr_kind && left.operand0 == right.operand0 && left.operand1 == right.operand1 && left.operand2 == right.operand2
+        && left.immediate == right.immediate
+}
+
+// 1:1 port of `compute_base_views` fixpoint propagation over SSA `CopyI64` edges
+// and uniform edge-only block parameter bindings (`edge_bindings` sorted by `parameter_register`).
+public machine propagate_base_views(
+    copy_edges: @[CopyEdge],
+    edge_bindings: @[EdgeParameterBinding],
+    base_views: @mutable [BaseViewBinding]
+) -> u64
+    requires base_views.length <= 1048576u64
+{
+    match copy_edges.length == 0u64 && edge_bindings.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let max_rounds: u64 = base_views.length;
+            fixpoint(copy_edges, edge_bindings, base_views, 0u64, max_rounds)
+        }
+    }
+
+    machine propagate_copies(
+        copy_edges: @[CopyEdge],
+        base_views: @mutable [BaseViewBinding],
+        edge_index: u64,
+        changed: bool
+    ) -> bool
+        requires edge_index <= copy_edges.length
+        terminates by copy_edges.length - edge_index
+    {
+        transition (edge_index < copy_edges.length) {
+            false -> changed,
+            true -> {
+                let edge: CopyEdge = copy_edges[edge_index];
+                let source_index: u64 = edge.source_register as u64;
+                let dest_index: u64 = edge.destination_register as u64;
+                let can_copy: bool = source_index < base_views.length && dest_index < base_views.length && !base_views[dest_index].valid && base_views[source_index].valid;
+                match can_copy {
+                    true -> {
+                        base_views[dest_index] = base_views[source_index];
+                        propagate_copies(copy_edges, base_views, edge_index + 1u64, true)
+                    },
+                    false -> propagate_copies(copy_edges, base_views, edge_index + 1u64, changed)
+                }
+            }
+        }
+    }
+
+    machine apply_group(
+        base_views: @mutable [BaseViewBinding],
+        has_active: bool,
+        active_parameter: u32,
+        uniform: bool,
+        agreed: BaseViewBinding,
+        changed: bool
+    ) -> bool {
+        let param_index: u64 = active_parameter as u64;
+        match has_active && param_index < base_views.length && !base_views[param_index].valid && uniform && agreed.valid {
+            true -> {
+                base_views[param_index] = agreed;
+                true
+            },
+            false -> changed
+        }
+    }
+
+    machine propagate_edge_bindings(
+        edge_bindings: @[EdgeParameterBinding],
+        base_views: @mutable [BaseViewBinding],
+        edge_index: u64,
+        has_active: bool,
+        active_parameter: u32,
+        uniform: bool,
+        agreed: BaseViewBinding,
+        changed: bool
+    ) -> bool
+        requires edge_index <= edge_bindings.length
+        terminates by edge_bindings.length - edge_index
+    {
+        transition (edge_index < edge_bindings.length) {
+            false -> apply_group(base_views, has_active, active_parameter, uniform, agreed, changed),
+            true -> {
+                let binding: EdgeParameterBinding = edge_bindings[edge_index];
+                let switching: bool = has_active && binding.parameter_register != active_parameter;
+                let flushed_changed: bool = match switching {
+                    true -> apply_group(base_views, has_active, active_parameter, uniform, agreed, changed),
+                    false -> changed
+                };
+                let empty_view: BaseViewBinding = BaseViewBinding {
+                    valid: false,
+                    place_id: 0u32,
+                    has_local_slot: false,
+                    local_slot: 0u32
+                };
+                let current_parameter: u32 = binding.parameter_register;
+                let current_uniform: bool = match !has_active || switching {
+                    true -> true,
+                    false -> uniform
+                };
+                let current_agreed: BaseViewBinding = match !has_active || switching {
+                    true -> empty_view,
+                    false -> agreed
+                };
+                match !current_uniform || binding.argument_register == current_parameter {
+                    true ->
+                        propagate_edge_bindings(
+                            edge_bindings,
+                            base_views,
+                            edge_index + 1u64,
+                            true,
+                            current_parameter,
+                            current_uniform,
+                            current_agreed,
+                            flushed_changed
+                        ),
+                    false -> {
+                        let arg_index: u64 = binding.argument_register as u64;
+                        match arg_index < base_views.length && base_views[arg_index].valid {
+                            false ->
+                                propagate_edge_bindings(
+                                    edge_bindings,
+                                    base_views,
+                                    edge_index + 1u64,
+                                    true,
+                                    current_parameter,
+                                    false,
+                                    current_agreed,
+                                    flushed_changed
+                                ),
+                            true -> {
+                                let arg_view: BaseViewBinding = base_views[arg_index];
+                                let next_uniform: bool = !current_agreed.valid || base_views_equal(current_agreed, arg_view);
+                                let next_agreed: BaseViewBinding = match !current_agreed.valid {
+                                    true -> arg_view,
+                                    false -> current_agreed
+                                };
+                                propagate_edge_bindings(
+                                    edge_bindings,
+                                    base_views,
+                                    edge_index + 1u64,
+                                    true,
+                                    current_parameter,
+                                    next_uniform,
+                                    next_agreed,
+                                    flushed_changed
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fixpoint(
+        copy_edges: @[CopyEdge],
+        edge_bindings: @[EdgeParameterBinding],
+        base_views: @mutable [BaseViewBinding],
+        rounds_done: u64,
+        budget: u64
+    ) -> u64
+        requires rounds_done <= 1048576u64 && budget <= 1048576u64
+        requires rounds_done + budget <= 1048576u64
+        terminates by budget
+    {
+        transition (budget == 0u64) {
+            true -> rounds_done,
+            false -> {
+                let changed_copies: bool = propagate_copies(copy_edges, base_views, 0u64, false);
+                let empty_view: BaseViewBinding = BaseViewBinding {
+                    valid: false,
+                    place_id: 0u32,
+                    has_local_slot: false,
+                    local_slot: 0u32
+                };
+                let changed_any: bool = propagate_edge_bindings(edge_bindings, base_views, 0u64, false, 0u32, true, empty_view, changed_copies);
+                match changed_any {
+                    false -> rounds_done + 1u64,
+                    true -> fixpoint(copy_edges, edge_bindings, base_views, rounds_done + 1u64, budget - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `hoist_entry_parameter_descriptor_loads` candidate accumulation and selection.
+public machine collect_and_select_hoist_candidates(
+    load_events: @[HoistLoadEvent],
+    entry_param_count: u64,
+    candidates: @mutable [HoistCandidateSlot],
+    hoist_selected: @mutable [bool]
+) -> u64
+    requires entry_param_count <= 1048576u64
+    requires entry_param_count * 2u64 <= candidates.length
+    requires entry_param_count * 2u64 <= hoist_selected.length
+{
+    let total_slots: u64 = entry_param_count * 2u64;
+    clear_slots(candidates, hoist_selected, total_slots, 0u64);
+    accumulate(load_events, entry_param_count, candidates, 0u64);
+    select_slots(@candidates[..], hoist_selected, total_slots, 0u64, 0u64)
+
+    machine clear_slots(
+        candidates: @mutable [HoistCandidateSlot],
+        hoist_selected: @mutable [bool],
+        total_slots: u64,
+        slot_index: u64
+    )
+        requires total_slots <= candidates.length && total_slots <= hoist_selected.length
+        requires slot_index <= total_slots
+        terminates by total_slots - slot_index
+    {
+        transition (slot_index < total_slots) {
+            false -> {
+            },
+            true -> {
+                candidates[slot_index] = HoistCandidateSlot {
+                    seen: false,
+                    already_in_entry: false,
+                    distinct_blocks: 0u64,
+                    has_last_block: false,
+                    last_block_index: 0u32,
+                    in_loop: false
+                };
+                hoist_selected[slot_index] = false;
+                clear_slots(candidates, hoist_selected, total_slots, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine accumulate(
+        load_events: @[HoistLoadEvent],
+        entry_param_count: u64,
+        candidates: @mutable [HoistCandidateSlot],
+        event_index: u64
+    )
+        requires entry_param_count <= 1048576u64
+        requires entry_param_count * 2u64 <= candidates.length
+        requires event_index <= load_events.length
+        terminates by load_events.length - event_index
+    {
+        transition (event_index < load_events.length) {
+            false -> {
+            },
+            true -> {
+                let event: HoistLoadEvent = load_events[event_index];
+                let param_index: u64 = event.entry_param_index as u64;
+                let valid_offset: bool = event.word_offset == 0u32 || event.word_offset == 8u32;
+                match param_index < entry_param_count && valid_offset {
+                    false -> accumulate(load_events, entry_param_count, candidates, event_index + 1u64),
+                    true -> {
+                        let word_slot: u64 = match event.word_offset == 8u32 {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let slot_index: u64 = param_index * 2u64 + word_slot;
+                        match slot_index < candidates.length {
+                            false -> accumulate(load_events, entry_param_count, candidates, event_index + 1u64),
+                            true -> {
+                                let current: HoistCandidateSlot = candidates[slot_index];
+                                let is_new_block: bool = !current.has_last_block || current.last_block_index != event.block_index;
+                                let next_blocks: u64 = match is_new_block && current.distinct_blocks < 18446744073709551615u64 {
+                                    true -> current.distinct_blocks + 1u64,
+                                    false -> current.distinct_blocks
+                                };
+                                candidates[slot_index] = HoistCandidateSlot {
+                                    seen: true,
+                                    already_in_entry: current.already_in_entry || event.is_entry_block,
+                                    distinct_blocks: next_blocks,
+                                    has_last_block: true,
+                                    last_block_index: event.block_index,
+                                    in_loop: current.in_loop || event.is_loop_block
+                                };
+                                accumulate(load_events, entry_param_count, candidates, event_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine select_slots(
+        candidates: @[HoistCandidateSlot],
+        hoist_selected: @mutable [bool],
+        total_slots: u64,
+        slot_index: u64,
+        selected_count: u64
+    ) -> u64
+        requires total_slots <= 2097152u64
+        requires total_slots <= candidates.length && total_slots <= hoist_selected.length
+        requires slot_index <= total_slots && selected_count <= slot_index
+        terminates by total_slots - slot_index
+    {
+        transition (slot_index < total_slots) {
+            false -> selected_count,
+            true -> {
+                let candidate: HoistCandidateSlot = candidates[slot_index];
+                let should_hoist: bool = candidate.seen && !candidate.already_in_entry && (candidate.in_loop || candidate.distinct_blocks >= 2u64);
+                hoist_selected[slot_index] = should_hoist;
+                let next_count: u64 = match should_hoist {
+                    true -> selected_count + 1u64,
+                    false -> selected_count
+                };
+                select_slots(candidates, hoist_selected, total_slots, slot_index + 1u64, next_count)
+            }
+        }
+    }
+}
+
+machine slice_contains_u32(
+    values: @[u32],
+    count: u64,
+    target: u32,
+    value_index: u64
+) -> bool
+    requires count <= values.length && value_index <= count
+    terminates by count - value_index
+{
+    transition (value_index < count) {
+        false -> false,
+        true ->
+            match values[value_index] == target {
+                true -> true,
+                false -> slice_contains_u32(values, count, target, value_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of alias-aware written-place expansion in `DescriptorMutability::analyze`.
+public machine expand_aliased_written_places(
+    aliases: @[DescriptorAlias],
+    written_places: @mutable [u32],
+    written_count: u64,
+    has_opaque_write: bool
+) -> u64
+    requires written_count <= written_places.length
+    ensures result <= written_places.length
+{
+    match has_opaque_write || aliases.length == 0u64 || written_count == 0u64 {
+        true -> written_count,
+        false -> {
+            let max_capacity: u64 = written_places.length;
+            expand_step(aliases, written_places, written_count, written_count, max_capacity, 0u64)
+        }
+    }
+
+    machine maybe_push_if_absent(
+        should_push: bool,
+        written_places: @mutable [u32],
+        current_count: u64,
+        max_capacity: u64,
+        place_id: u32
+    ) -> u64
+        requires max_capacity == written_places.length
+        requires current_count <= max_capacity
+        ensures result >= current_count && result <= max_capacity
+    {
+        match should_push && current_count < max_capacity && !slice_contains_u32(@written_places[..], current_count, place_id, 0u64) {
+            true -> {
+                written_places[current_count] = place_id;
+                current_count + 1u64
+            },
+            false -> current_count
+        }
+    }
+
+    machine expand_step(
+        aliases: @[DescriptorAlias],
+        written_places: @mutable [u32],
+        base_count: u64,
+        current_count: u64,
+        max_capacity: u64,
+        alias_index: u64
+    ) -> u64
+        requires max_capacity == written_places.length
+        requires base_count <= current_count && current_count <= max_capacity
+        requires alias_index <= aliases.length
+        ensures result <= max_capacity
+        terminates by aliases.length - alias_index
+    {
+        transition (alias_index < aliases.length) {
+            false -> current_count,
+            true -> {
+                let alias: DescriptorAlias = aliases[alias_index];
+                let access_written: bool = slice_contains_u32(@written_places[..], base_count, alias.access_place, 0u64);
+                let root_written: bool = slice_contains_u32(@written_places[..], base_count, alias.root_place, 0u64);
+                let count_after_root: u64 = maybe_push_if_absent(access_written, written_places, current_count, max_capacity, alias.root_place);
+                let count_after_access: u64 = maybe_push_if_absent(root_written, written_places, count_after_root, max_capacity, alias.access_place);
+                expand_step(aliases, written_places, base_count, count_after_access, max_capacity, alias_index + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `DescriptorMutability::is_function_immutable`.
+public machine is_descriptor_function_immutable(
+    place_id: u32,
+    has_local_slot: bool,
+    local_slot: u32,
+    has_opaque_write: bool,
+    has_any_call: bool,
+    written_places: @[u32],
+    written_place_count: u64,
+    written_slots: @[u32],
+    written_slot_count: u64
+) -> bool
+    requires written_place_count <= written_places.length
+    requires written_slot_count <= written_slots.length
+{
+    match has_opaque_write || slice_contains_u32(written_places, written_place_count, place_id, 0u64) {
+        true -> false,
+        false ->
+            match has_local_slot {
+                false -> true,
+                true -> !has_any_call && !slice_contains_u32(written_slots, written_slot_count, local_slot, 0u64)
+            }
+    }
+}
+
+// 1:1 port of `resolve_substitution` bounded path compression.
+public machine resolve_substitution_chain(
+    substitutions: @[u32],
+    register_id: u32
+) -> u32 {
+    step(substitutions, register_id, substitutions.length)
+
+    machine step(
+        substitutions: @[u32],
+        current_register: u32,
+        remaining_hops: u64
+    ) -> u32
+        terminates by remaining_hops
+    {
+        transition (remaining_hops == 0u64) {
+            true -> current_register,
+            false -> {
+                let slot_index: u64 = current_register as u64;
+                match slot_index < substitutions.length {
+                    false -> current_register,
+                    true -> {
+                        let next_register: u32 = substitutions[slot_index];
+                        match next_register == NO_SUBSTITUTION || next_register == current_register {
+                            true -> current_register,
+                            false -> step(substitutions, next_register, remaining_hops - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `reuse_pure_expressions::scan_block`, including call-barrier clearing,
+// same-block vs dominator-tree CSE, `MaterializeI64` -> `BitsToFloat32/64` constant
+// tracking, and bounded cross-call scalar-float constant reuse.
+public machine scan_block_pure_cse(
+    instructions: @[PureCseInst],
+    block_has_call: bool,
+    max_cross_call_fp_consts: u64,
+    dom_exprs: @mutable [PureCseBinding],
+    initial_dom_expr_count: u64,
+    local_exprs: @mutable [PureCseBinding],
+    imm64_of_vreg: @mutable [Imm64Binding],
+    cross_call_fp_consts: @mutable [CrossCallFpBinding],
+    extended_fp_consts: @mutable [u32],
+    substitutions: @mutable [u32]
+) -> PureCseBlockResult
+    requires instructions.length <= 1048576u64
+    requires initial_dom_expr_count <= dom_exprs.length
+{
+    let initial_counts: PureCseLoopCounts = PureCseLoopCounts {
+        reused_count: 0u64,
+        dom_expr_count: initial_dom_expr_count,
+        local_expr_count: 0u64,
+        imm64_count: 0u64,
+        cross_call_fp_count: 0u64,
+        extended_fp_count: 0u64,
+        call_epoch: 0u64
+    };
+    let final_counts: PureCseLoopCounts = scan_loop(
+        instructions,
+        block_has_call,
+        max_cross_call_fp_consts,
+        dom_exprs,
+        local_exprs,
+        imm64_of_vreg,
+        cross_call_fp_consts,
+        extended_fp_consts,
+        substitutions,
+        0u64,
+        initial_counts
+    );
+    PureCseBlockResult {
+        reused_count: final_counts.reused_count,
+        dom_expr_count: final_counts.dom_expr_count,
+        extended_fp_count: final_counts.extended_fp_count
+    }
+
+    machine find_imm64_reverse(
+        entries: @[Imm64Binding],
+        remaining: u64,
+        register_id: u32
+    ) -> ImmLookupResult
+        requires remaining <= entries.length
+        terminates by remaining
+    {
+        transition (remaining == 0u64) {
+            true -> ImmLookupResult { found: false, bits: 0u64 },
+            false -> {
+                let entry: Imm64Binding = entries[remaining - 1u64];
+                match entry.register_id == register_id {
+                    true -> ImmLookupResult { found: true, bits: entry.bits },
+                    false -> find_imm64_reverse(entries, remaining - 1u64, register_id)
+                }
+            }
+        }
+    }
+
+    machine find_expr(
+        entries: @[PureCseBinding],
+        count: u64,
+        target: |vdl|::PureExprKey,
+        entry_index: u64
+    ) -> ExprLookupResult
+        requires count <= entries.length && entry_index <= count
+        terminates by count - entry_index
+    {
+        transition (entry_index < count) {
+            false -> ExprLookupResult { found: false, register_id: 0u32, type_tag: 0u8 },
+            true -> {
+                let entry: PureCseBinding = entries[entry_index];
+                match pure_expr_keys_equal(entry.expr, target) {
+                    true -> ExprLookupResult {
+                            found: true,
+                            register_id: entry.register_id,
+                            type_tag: entry.type_tag
+                        },
+                    false -> find_expr(entries, count, target, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_cross_call_fp(
+        entries: @[CrossCallFpBinding],
+        count: u64,
+        format_tag: u8,
+        bits: u64,
+        type_tag: u8,
+        entry_index: u64
+    ) -> FpLookupResult
+        requires count <= entries.length && entry_index <= count
+        terminates by count - entry_index
+    {
+        transition (entry_index < count) {
+            false -> FpLookupResult { found: false, register_id: 0u32, call_epoch: 0u64 },
+            true -> {
+                let entry: CrossCallFpBinding = entries[entry_index];
+                match entry.format_tag == format_tag && entry.bits == bits && entry.type_tag == type_tag {
+                    true -> FpLookupResult {
+                            found: true,
+                            register_id: entry.register_id,
+                            call_epoch: entry.call_epoch
+                        },
+                    false -> find_cross_call_fp(entries, count, format_tag, bits, type_tag, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_loop(
+        instructions: @[PureCseInst],
+        block_has_call: bool,
+        max_cross_call_fp_consts: u64,
+        dom_exprs: @mutable [PureCseBinding],
+        local_exprs: @mutable [PureCseBinding],
+        imm64_of_vreg: @mutable [Imm64Binding],
+        cross_call_fp_consts: @mutable [CrossCallFpBinding],
+        extended_fp_consts: @mutable [u32],
+        substitutions: @mutable [u32],
+        inst_index: u64,
+        counts: PureCseLoopCounts
+    ) -> PureCseLoopCounts
+        requires instructions.length <= 1048576u64
+        requires inst_index <= instructions.length
+        requires counts.reused_count <= inst_index
+        requires counts.call_epoch <= inst_index
+        requires counts.dom_expr_count <= dom_exprs.length
+        requires counts.local_expr_count <= local_exprs.length
+        requires counts.imm64_count <= imm64_of_vreg.length
+        requires counts.cross_call_fp_count <= cross_call_fp_consts.length
+        requires counts.extended_fp_count <= extended_fp_consts.length
+        terminates by instructions.length - inst_index
+    {
+        transition (inst_index < instructions.length) {
+            false -> counts,
+            true -> {
+                let inst: PureCseInst = instructions[inst_index];
+                match block_has_call && inst.is_call_barrier {
+                    true -> {
+                        let next_epoch: u64 = match max_cross_call_fp_consts > 0u64 && inst.is_ordinary_call {
+                            true -> counts.call_epoch + 1u64,
+                            false -> counts.call_epoch
+                        };
+                        let next_fp_count: u64 = match max_cross_call_fp_consts > 0u64 && inst.is_ordinary_call {
+                            true -> counts.cross_call_fp_count,
+                            false -> 0u64
+                        };
+                        let next_counts: PureCseLoopCounts = PureCseLoopCounts {
+                            reused_count: counts.reused_count,
+                            dom_expr_count: 0u64,
+                            local_expr_count: 0u64,
+                            imm64_count: counts.imm64_count,
+                            cross_call_fp_count: next_fp_count,
+                            extended_fp_count: counts.extended_fp_count,
+                            call_epoch: next_epoch
+                        };
+                        scan_loop(
+                            instructions,
+                            block_has_call,
+                            max_cross_call_fp_consts,
+                            dom_exprs,
+                            local_exprs,
+                            imm64_of_vreg,
+                            cross_call_fp_consts,
+                            extended_fp_consts,
+                            substitutions,
+                            inst_index + 1u64,
+                            next_counts
+                        )
+                    },
+                    false ->
+                        match !inst.is_pure_expr {
+                            true ->
+                                scan_loop(
+                                    instructions,
+                                    block_has_call,
+                                    max_cross_call_fp_consts,
+                                    dom_exprs,
+                                    local_exprs,
+                                    imm64_of_vreg,
+                                    cross_call_fp_consts,
+                                    extended_fp_consts,
+                                    substitutions,
+                                    inst_index + 1u64,
+                                    counts
+                                ),
+                            false -> {
+                                let resolved_op0: u32 = resolve_substitution_chain(@substitutions[..], inst.operand0);
+                                let resolved_op1: u32 = resolve_substitution_chain(@substitutions[..], inst.operand1);
+                                let resolved_op2: u32 = resolve_substitution_chain(@substitutions[..], inst.operand2);
+                                let key: |vdl|::PureExprKey = |vdl|::canonicalize_pure_expr(
+                                    inst.expr_kind,
+                                    resolved_op0,
+                                    resolved_op1,
+                                    resolved_op2,
+                                    inst.immediate
+                                );
+
+                                let next_imm_count: u64 = match inst.expr_kind == |vdl|::EXPR_MATERIALIZE_I64 && counts.imm64_count < imm64_of_vreg.length {
+                                    true -> {
+                                        imm64_of_vreg[counts.imm64_count] = Imm64Binding { register_id: inst.destination_register, bits: inst.immediate };
+                                        counts.imm64_count + 1u64
+                                    },
+                                    false -> counts.imm64_count
+                                };
+
+                                let imm_for_bits: ImmLookupResult = match max_cross_call_fp_consts > 0u64 && (inst.expr_kind == |vdl|::EXPR_BITS_TO_FLOAT64
+                                        || inst.expr_kind == |vdl|::EXPR_BITS_TO_FLOAT32) {
+                                    true -> find_imm64_reverse(@imm64_of_vreg[..], next_imm_count, resolved_op0),
+                                    false -> ImmLookupResult { found: false, bits: 0u64 }
+                                };
+
+                                let has_fp_key: bool = max_cross_call_fp_consts > 0u64 && (inst.expr_kind == |vdl|::EXPR_MATERIALIZE_FLOAT_IMM
+                                    || imm_for_bits.found);
+                                let fp_format: u8 = match inst.expr_kind == |vdl|::EXPR_MATERIALIZE_FLOAT_IMM {
+                                    true -> inst.float_format_tag,
+                                    false ->
+                                        match inst.expr_kind == |vdl|::EXPR_BITS_TO_FLOAT64 {
+                                            true -> 1u8,
+                                            false -> 0u8
+                                        }
+                                };
+                                let fp_bits: u64 = match inst.expr_kind == |vdl|::EXPR_MATERIALIZE_FLOAT_IMM {
+                                    true -> inst.immediate,
+                                    false -> imm_for_bits.bits
+                                };
+
+                                let same_block_only: bool = |vdl|::pure_expr_is_same_block_only(inst.expr_kind);
+                                let direct_match: ExprLookupResult = match same_block_only {
+                                    true -> find_expr(@local_exprs[..], counts.local_expr_count, key, 0u64),
+                                    false -> find_expr(@dom_exprs[..], counts.dom_expr_count, key, 0u64)
+                                };
+
+                                let fp_match: FpLookupResult = match !direct_match.found && has_fp_key {
+                                    true ->
+                                        find_cross_call_fp(
+                                            @cross_call_fp_consts[..],
+                                            counts.cross_call_fp_count,
+                                            fp_format,
+                                            fp_bits,
+                                            inst.destination_type_tag,
+                                            0u64
+                                        ),
+                                    false -> FpLookupResult { found: false, register_id: 0u32, call_epoch: 0u64 }
+                                };
+                                let fp_crosses_call: bool = fp_match.found && fp_match.call_epoch < counts.call_epoch;
+                                let fp_already_extended: bool = fp_crosses_call && slice_contains_u32(
+                                    @extended_fp_consts[..],
+                                    counts.extended_fp_count,
+                                    fp_match.register_id,
+                                    0u64
+                                );
+                                let fp_allowed: bool = fp_match.found && (!fp_crosses_call || fp_already_extended || counts.extended_fp_count < max_cross_call_fp_consts);
+
+                                let reuse_direct: bool = direct_match.found && direct_match.type_tag == inst.destination_type_tag;
+                                let can_reuse: bool = inst.can_substitute_destination && (reuse_direct || fp_allowed);
+                                let replacement_reg: u32 = match reuse_direct {
+                                    true -> direct_match.register_id,
+                                    false -> fp_match.register_id
+                                };
+
+                                match can_reuse {
+                                    true -> {
+                                        let dest_slot: u64 = inst.destination_register as u64;
+                                        match dest_slot < substitutions.length {
+                                            true -> {
+                                                substitutions[dest_slot] = replacement_reg;
+                                            },
+                                            false -> {
+                                            }
+                                        };
+                                        let next_ext_count: u64 = match !reuse_direct && fp_crosses_call && !fp_already_extended && counts.extended_fp_count < extended_fp_consts.length {
+                                            true -> {
+                                                extended_fp_consts[counts.extended_fp_count] = fp_match.register_id;
+                                                counts.extended_fp_count + 1u64
+                                            },
+                                            false -> counts.extended_fp_count
+                                        };
+                                        let next_counts: PureCseLoopCounts = PureCseLoopCounts {
+                                            reused_count: counts.reused_count + 1u64,
+                                            dom_expr_count: counts.dom_expr_count,
+                                            local_expr_count: counts.local_expr_count,
+                                            imm64_count: next_imm_count,
+                                            cross_call_fp_count: counts.cross_call_fp_count,
+                                            extended_fp_count: next_ext_count,
+                                            call_epoch: counts.call_epoch
+                                        };
+                                        scan_loop(
+                                            instructions,
+                                            block_has_call,
+                                            max_cross_call_fp_consts,
+                                            dom_exprs,
+                                            local_exprs,
+                                            imm64_of_vreg,
+                                            cross_call_fp_consts,
+                                            extended_fp_consts,
+                                            substitutions,
+                                            inst_index + 1u64,
+                                            next_counts
+                                        )
+                                    },
+                                    false -> {
+                                        let existing_fp: FpLookupResult = match has_fp_key {
+                                            true ->
+                                                find_cross_call_fp(
+                                                    @cross_call_fp_consts[..],
+                                                    counts.cross_call_fp_count,
+                                                    fp_format,
+                                                    fp_bits,
+                                                    inst.destination_type_tag,
+                                                    0u64
+                                                ),
+                                            false -> FpLookupResult { found: true, register_id: 0u32, call_epoch: 0u64 }
+                                        };
+                                        let next_fp_count: u64 = match has_fp_key && !existing_fp.found && counts.cross_call_fp_count < cross_call_fp_consts.length {
+                                            true -> {
+                                                cross_call_fp_consts[counts.cross_call_fp_count] = CrossCallFpBinding {
+                                                    format_tag: fp_format,
+                                                    bits: fp_bits,
+                                                    register_id: inst.destination_register,
+                                                    type_tag: inst.destination_type_tag,
+                                                    call_epoch: counts.call_epoch
+                                                };
+                                                counts.cross_call_fp_count + 1u64
+                                            },
+                                            false -> counts.cross_call_fp_count
+                                        };
+                                        let binding: PureCseBinding = PureCseBinding {
+                                            expr: key,
+                                            register_id: inst.destination_register,
+                                            type_tag: inst.destination_type_tag
+                                        };
+                                        let next_local_count: u64 = match same_block_only && counts.local_expr_count < local_exprs.length {
+                                            true -> {
+                                                local_exprs[counts.local_expr_count] = binding;
+                                                counts.local_expr_count + 1u64
+                                            },
+                                            false -> counts.local_expr_count
+                                        };
+                                        let next_dom_count: u64 = match !same_block_only && counts.dom_expr_count < dom_exprs.length {
+                                            true -> {
+                                                dom_exprs[counts.dom_expr_count] = binding;
+                                                counts.dom_expr_count + 1u64
+                                            },
+                                            false -> counts.dom_expr_count
+                                        };
+                                        let next_counts: PureCseLoopCounts = PureCseLoopCounts {
+                                            reused_count: counts.reused_count,
+                                            dom_expr_count: next_dom_count,
+                                            local_expr_count: next_local_count,
+                                            imm64_count: next_imm_count,
+                                            cross_call_fp_count: next_fp_count,
+                                            extended_fp_count: counts.extended_fp_count,
+                                            call_epoch: counts.call_epoch
+                                        };
+                                        scan_loop(
+                                            instructions,
+                                            block_has_call,
+                                            max_cross_call_fp_consts,
+                                            dom_exprs,
+                                            local_exprs,
+                                            imm64_of_vreg,
+                                            cross_call_fp_consts,
+                                            extended_fp_consts,
+                                            substitutions,
+                                            inst_index + 1u64,
+                                            next_counts
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
