@@ -1,0 +1,155 @@
+// Integer leaves of the scalar term table in declaration-encoding/src/terms/scalar.rs.
+// Decode one complete leaf table. Compound scalar expressions need their own
+// postorder traversal and cannot be treated as a prefix of one of these leaves.
+
+use error.omg as err;
+use wire.omg as w;
+use places.omg as pl;
+use structural_fields.omg as sf;
+
+public const LITERAL: u8 = 3;
+public const CURRENT_FIELD: u8 = 35;
+public const VIEW_EXTENT: u8 = 36;
+public const ENTRY_FIELD: u8 = 43;
+
+public data IntegerLeaf [copy] {
+    tag: u8;
+    integer: |pl|::ScalarTypeWire;
+    low: u64;
+    high: u64;
+    root: u64;
+    segment_count: u64;
+}
+
+// Only successful reads publish a leaf. Field paths occupy the first
+// segment_count slots in caller storage. Literal words are little-endian.
+public machine decode_integer_leaf(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    segments: @mutable [|sf|::CanonicalStructuralSegment],
+    out: @mutable IntegerLeaf
+) -> u8 {
+    let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1);
+    transition {
+        count.status != |err|::CODEC_OK -> count.status,
+        count.value != 1 -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+        _ -> {
+            let tag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+            transition {
+                tag.status != |err|::CODEC_OK -> tag.status,
+                tag.value == LITERAL -> literal(reader, bytes, out),
+                tag.value == CURRENT_FIELD || tag.value == ENTRY_FIELD || tag.value == VIEW_EXTENT -> field(reader, bytes, segments, tag.value, out),
+                _ -> |err|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+machine field(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    segments: @mutable [|sf|::CanonicalStructuralSegment],
+    tag: u8,
+    out: @mutable IntegerLeaf
+) -> u8 {
+    let root: |w|::ReadU64Result = |w|::read_id(reader, bytes);
+    transition {
+        root.status != |err|::CODEC_OK -> root.status,
+        _ -> {
+            let path: |w|::ReadU64Result = |sf|::decode_canonical_structural_path(reader, bytes, segments);
+            transition {
+                path.status != |err|::CODEC_OK -> path.status,
+                _ -> {
+                    let integer: |pl|::ReadScalarTypeResult = |pl|::decode_integer_type_wire(reader, bytes);
+                    match integer.status == |err|::CODEC_OK {
+                        true -> {
+                            out.tag = tag;
+                            out.integer = integer.value;
+                            out.root = root.value;
+                            out.segment_count = path.value;
+                            out.low = 0;
+                            out.high = 0;
+                        },
+                        false -> {
+                        }
+                    };
+                    integer.status
+                }
+            }
+        }
+    }
+}
+
+machine literal(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8],
+    out: @mutable IntegerLeaf
+) -> u8 {
+    let integer: |pl|::ReadScalarTypeResult = |pl|::decode_integer_type_wire(reader, bytes);
+    transition {
+        integer.status != |err|::CODEC_OK -> integer.status,
+        _ -> {
+            let sign: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
+            transition {
+                sign.status != |err|::CODEC_OK -> sign.status,
+                sign.value != 1 && sign.value != 2 -> |err|::CODEC_ERR_INVALID_TAG,
+                reader.offset > bytes.length || bytes.length - reader.offset < 16 -> |err|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    let low: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+                    let high: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
+                    transition {
+                        low.status != |err|::CODEC_OK -> low.status,
+                        high.status != |err|::CODEC_OK -> high.status,
+                        !admits(integer.value, sign.value, low.value, high.value) -> |err|::CODEC_ERR_MALFORMED_PROPOSITION,
+                        _ -> {
+                            out.tag = LITERAL;
+                            out.integer = integer.value;
+                            out.root = 0;
+                            out.segment_count = 0;
+                            out.low = low.value;
+                            out.high = high.value;
+                            |err|::CODEC_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A signed compact literal fits if every bit above its sign bit is a copy
+// of that bit. Complement a negative value so both signs use a zero test.
+machine admits(
+    integer: |pl|::ScalarTypeWire,
+    sign: u8,
+    low: u64,
+    high: u64
+) -> bool {
+    let signed: bool = sign == 1;
+    let width: u16 = integer.width_bits;
+    transition {
+        signed != (integer.sub_tag == 1 || integer.sub_tag == 4) -> false,
+        integer.sub_tag == 4 || integer.sub_tag == 5 || width >= 128 -> true,
+        width == 0 -> false,
+        _ -> {
+            let bits: u16 = match signed {
+                true -> width - 1,
+                false -> width
+            };
+            let negative: bool = signed && high >= 9223372036854775808u64;
+            let hi: u64 = match negative {
+                true -> ~high,
+                false -> high
+            };
+            let lo: u64 = match negative {
+                true -> ~low,
+                false -> low
+            };
+            transition {
+                bits < 64 -> (hi == 0 && (lo >>(bits as u32)) == 0),
+                bits < 128 -> ((hi >>((bits - 64) as u32)) == 0),
+                _ -> false
+            }
+        }
+    }
+}
