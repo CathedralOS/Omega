@@ -624,13 +624,23 @@ public machine lookup_specialized_requirement(
                         true -> 0u64,
                         false -> {
                             let last_idx: u64 = rows.length - 1u64;
-                            let last: u64 = rows[last_idx].requirement_id;
-                            transition requirement_id > last {
+                            match last_idx == 0u64 {
                                 true -> rows.length,
                                 false -> {
-                                    transition requirement_id == last {
-                                        true -> last_idx,
-                                        false -> search(rows, requirement_id, 0u64, rows.length)
+                                    let last: u64 = rows[last_idx].requirement_id;
+                                    transition requirement_id > last {
+                                        true -> rows.length,
+                                        false -> {
+                                            transition requirement_id == last {
+                                                true -> last_idx,
+                                                false -> {
+                                                    match last_idx == 1u64 {
+                                                        true -> rows.length,
+                                                        false -> search(rows, requirement_id, 1u64, last_idx - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -702,13 +712,23 @@ public machine lookup_external_requirement(
                         true -> 0u64,
                         false -> {
                             let last_idx: u64 = rows.length - 1u64;
-                            let last: u64 = rows[last_idx].requirement_id;
-                            transition requirement_id > last {
+                            match last_idx == 0u64 {
                                 true -> rows.length,
                                 false -> {
-                                    transition requirement_id == last {
-                                        true -> last_idx,
-                                        false -> search(rows, requirement_id, 0u64, rows.length)
+                                    let last: u64 = rows[last_idx].requirement_id;
+                                    transition requirement_id > last {
+                                        true -> rows.length,
+                                        false -> {
+                                            transition requirement_id == last {
+                                                true -> last_idx,
+                                                false -> {
+                                                    match last_idx == 1u64 {
+                                                        true -> rows.length,
+                                                        false -> search(rows, requirement_id, 1u64, last_idx - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -896,10 +916,41 @@ public machine resolve_installation_requirement(
 {
     let target: TargetRequirementResult = resolve_selected_requirement(specializations, externals, requirement_id);
     let selected_requirement_id: u64 = target.selected_requirement_id;
-    let range_start: u64 = lower_bound_req(resolutions, selected_requirement_id, 0u64, resolutions.length);
+    let range_start: u64 = lower_bound_req_fast(resolutions, selected_requirement_id);
     match range_start < resolutions.length && resolutions[range_start].requirement_id == selected_requirement_id {
         false -> ReachLookupResult { status: REACH_ERR_UNRESOLVED, row_index: resolutions.length },
         true -> scan_plan_range(resolutions, selected_requirement_id, plan_fingerprint, range_start, range_start)
+    }
+
+    machine lower_bound_req_fast(
+        arr: @[ReachResolutionRow],
+        req: u64
+    ) -> u64 {
+        match arr.length == 0u64 {
+            true -> 0u64,
+            false -> {
+                match arr[0u64].requirement_id >= req {
+                    true -> 0u64,
+                    false -> {
+                        let last_idx: u64 = arr.length - 1u64;
+                        match last_idx == 0u64 {
+                            true -> 1u64,
+                            false -> {
+                                match arr[last_idx].requirement_id < req {
+                                    true -> arr.length,
+                                    false -> {
+                                        match last_idx == 1u64 || arr[last_idx - 1u64].requirement_id < req {
+                                            true -> last_idx,
+                                            false -> lower_bound_req(arr, req, 1u64, last_idx - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine scan_plan_range(
@@ -1044,15 +1095,60 @@ public machine lookup_service_by_id(
 ) -> u64
     reaches none
 {
-    match service_id > 0u64 {
-        true -> {
-            let dense_idx: u64 = service_id - 1u64;
-            match dense_idx < services.length && services[dense_idx].service_id == service_id {
-                true -> dense_idx,
-                false -> bsearch(services, service_id, 0u64, services.length)
+    match services.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            match service_id > 0u64 {
+                true -> {
+                    let dense_idx: u64 = service_id - 1u64;
+                    match dense_idx < services.length && services[dense_idx].service_id == service_id {
+                        true -> dense_idx,
+                        false -> lookup_service_sparse(services, service_id)
+                    }
+                },
+                false -> lookup_service_sparse(services, service_id)
             }
-        },
-        false -> bsearch(services, service_id, 0u64, services.length)
+        }
+    }
+
+    machine lookup_service_sparse(
+        rows: @[ServiceCatalogEntry],
+        target: u64
+    ) -> u64
+        requires rows.length > 0u64
+    {
+        let first: u64 = rows[0u64].service_id;
+        transition target < first {
+            true -> rows.length,
+            false -> {
+                transition target == first {
+                    true -> 0u64,
+                    false -> {
+                        let last_idx: u64 = rows.length - 1u64;
+                        match last_idx == 0u64 {
+                            true -> rows.length,
+                            false -> {
+                                let last: u64 = rows[last_idx].service_id;
+                                transition target > last {
+                                    true -> rows.length,
+                                    false -> {
+                                        transition target == last {
+                                            true -> last_idx,
+                                            false -> {
+                                                match last_idx == 1u64 {
+                                                    true -> rows.length,
+                                                    false -> bsearch(rows, target, 1u64, last_idx - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine bsearch(

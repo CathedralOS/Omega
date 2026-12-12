@@ -559,8 +559,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     previous.requirement_identity == method.requirement_identity
                 })
             } else {
-                let start =
-                    sorted_methods.partition_point(|&(req, _)| req < method.requirement_identity);
+                let start = first_sorted_method_index(&sorted_methods, method.requirement_identity);
                 let first_index = sorted_methods[start].1;
                 (first_index < method_index).then_some(first_index)
             };
@@ -992,7 +991,7 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
                     }
                 }
             } else {
-                let start = sorted_methods.partition_point(|&(id, _)| id < req);
+                let start = first_sorted_method_index(&sorted_methods, req);
                 for &(id, method_index) in &sorted_methods[start..] {
                     if id != req {
                         break;
@@ -1040,4 +1039,24 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
         }
     }
     errors
+}
+
+fn first_sorted_method_index<K: Ord>(sorted_methods: &[(K, usize)], target: K) -> usize {
+    let Some((first_key, _)) = sorted_methods.first() else {
+        return 0;
+    };
+    if *first_key >= target {
+        return 0;
+    }
+    let last_index = sorted_methods.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if sorted_methods[last_index].0 < target {
+        return sorted_methods.len();
+    }
+    if last_index == 1 || sorted_methods[last_index - 1].0 < target {
+        return last_index;
+    }
+    1 + sorted_methods[1..last_index].partition_point(|(key, _)| *key < target)
 }
