@@ -472,12 +472,23 @@ public machine bfs_collect_boundary_paths(
             sc.generation = 0u32;
             sc.step_len = 0u64;
             sc.path_count = 0u64;
-            zero_visited(sc, 0u64, graph.total_nodes);
-            init_target_slots(sc, 0u64, graph.max_boundary);
-            let ok_targets: bool = install_targets(sc, target_boundaries, 0u64, graph.max_boundary);
-            match ok_targets {
-                true -> run_roots(graph, roots, 0u64, sc),
-                _ -> false
+            match target_boundaries.length == 0u64 {
+                true -> true,
+                _ -> {
+                    init_target_slots(sc, 0u64, graph.max_boundary);
+                    let ok_targets: bool = install_targets(sc, target_boundaries, 0u64, graph.max_boundary);
+                    match ok_targets {
+                        true ->
+                            match roots.length == 0u64 {
+                                true -> true,
+                                _ -> {
+                                    zero_visited(sc, 0u64, graph.total_nodes);
+                                    run_roots(graph, roots, 0u64, sc)
+                                }
+                            },
+                        _ -> false
+                    }
+                }
             }
         },
         _ -> false
