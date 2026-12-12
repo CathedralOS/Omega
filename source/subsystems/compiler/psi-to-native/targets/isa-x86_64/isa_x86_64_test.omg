@@ -17,6 +17,7 @@ use scalar_and_float_forms.omg as sff;
 use ieee_float_arithmetic_and_calls.omg as ifac;
 use system_registers.omg as sr;
 use packed_simd.omg as ps;
+use packed_width_changes.omg as pwc;
 
 public data IsaX86Bufs {
     prologue: [u8; 256];
@@ -910,4 +911,82 @@ machine test_packed_simd_and_avx2(
     assert_true(fma_new.ok && fma_new.next_len == 9u64 && bufs.sel_buf[2u64] == 40u8 && bufs.sel_buf[7u64] == 184u8);
     let hsum: |sfe|::AppendResult = |ps|::encode_hsum_f32x8_to_f32(2u8, 0u8, @mutable bufs.sel_buf[..]);
     assert_true(hsum.ok && hsum.next_len == 18u64 && bufs.sel_buf[3u64] == 25u8 && bufs.sel_buf[5u64] == 1u8 && bufs.sel_buf[16u64] == 124u8);
+}
+
+machine test_packed_width_changes(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    // Saturating f32x4 -> i32x4 sequence (11 VEX instructions into xmm0).
+    let sat: |sfe|::AppendResult = |pwc|::encode_saturating_f32x4_to_i32x4(0u8, @mutable bufs.sel_buf[..]);
+    assert_true(sat.ok && sat.next_len == 50u64 && bufs.sel_buf[0u64] == 197u8 && bufs.sel_buf[2u64] == 91u8 && bufs.sel_buf[48u64] == 239u8);
+    assert_true(!|pwc|::encode_saturating_f32x4_to_i32x4(16u8, @mutable bufs.sel_buf[..]).ok);
+
+    // Width-change unary register forms: widen, widen-high, duplicate-bytes, zero-extending narrow, and rounding shift.
+    let widen: |sfe|::AppendResult = |pwc|::encode_width_change_unary_reg(|pwc|::WidthChangeUnaryKind::Widen, 2u8, 3u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(widen.ok && widen.next_len == 5u64 && bufs.sel_buf[3u64] == 35u8);
+
+    let narrow_same: |sfe|::AppendResult = |pwc|::encode_width_change_unary_reg(
+        |pwc|::WidthChangeUnaryKind::NarrowZeroExtendReg,
+        2u8,
+        2u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(!narrow_same.ok);
+    let narrow_ok: |sfe|::AppendResult = |pwc|::encode_width_change_unary_reg(
+        |pwc|::WidthChangeUnaryKind::NarrowZeroExtendReg,
+        2u8,
+        3u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(narrow_ok.ok && narrow_ok.next_len == 8u64 && bufs.sel_buf[2u64] == 239u8 && bufs.sel_buf[6u64] == 107u8);
+
+    // Rounding shift count=0 emits vmovaps; count=3 with dst==src puts extract (vpslld) before quotient (vpsrad).
+    let round_zero: |sfe|::AppendResult = |pwc|::encode_width_change_unary_reg(
+        |pwc|::WidthChangeUnaryKind::RoundingShiftRightI32x4,
+        1u8,
+        2u8,
+        0u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(round_zero.ok && round_zero.next_len == 4u64 && bufs.sel_buf[2u64] == 40u8);
+    let round_alias: |sfe|::AppendResult = |pwc|::encode_width_change_unary_reg(
+        |pwc|::WidthChangeUnaryKind::RoundingShiftRightI32x4,
+        2u8,
+        2u8,
+        3u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(round_alias.ok && round_alias.next_len == 19u64 && bufs.sel_buf[4u64] == 29u8 && bufs.sel_buf[14u64] == 3u8);
+    let round_distinct: |sfe|::AppendResult = |pwc|::encode_width_change_unary_reg(
+        |pwc|::WidthChangeUnaryKind::RoundingShiftRightI32x4,
+        2u8,
+        3u8,
+        3u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(round_distinct.ok && round_distinct.next_len == 19u64 && bufs.sel_buf[4u64] == 3u8 && bufs.sel_buf[9u64] == 29u8);
+    assert_true(!|pwc|::encode_width_change_unary_reg(|pwc|::WidthChangeUnaryKind::RoundingShiftRightI32x4, 2u8, 3u8, 32u8, @mutable bufs.sel_buf[..]).ok);
+
+    // Round-and-pack pair (18..=31): same operands (5 insns) vs distinct operands (6 insns) + bounds check.
+    let rap_same: |sfe|::AppendResult = |pwc|::encode_round_and_pack_i32x4_pair_to_i16x8(2u8, 2u8, 0u8, 20u8, @mutable bufs.sel_buf[..]);
+    assert_true(rap_same.ok && rap_same.next_len == 22u64 && bufs.sel_buf[4u64] == 19u8);
+    let rap_distinct: |sfe|::AppendResult = |pwc|::encode_round_and_pack_i32x4_pair_to_i16x8(0u8, 2u8, 3u8, 20u8, @mutable bufs.sel_buf[..]);
+    assert_true(rap_distinct.ok && rap_distinct.next_len == 27u64 && bufs.sel_buf[4u64] == 19u8 && bufs.sel_buf[9u64] == 19u8);
+    assert_true(!|pwc|::encode_round_and_pack_i32x4_pair_to_i16x8(0u8, 2u8, 3u8, 17u8, @mutable bufs.sel_buf[..]).ok);
+
+    // Unary register SIMD forms & shift immediate rejection.
+    let abs16: |sfe|::AppendResult = |pwc|::encode_unary_reg_simd(|pwc|::UnaryRegSimdKind::AbsI16x8, 1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(abs16.ok && abs16.next_len == 5u64 && bufs.sel_buf[3u64] == 29u8);
+    let cvtps2ph: |sfe|::AppendResult = |pwc|::encode_unary_reg_simd(|pwc|::UnaryRegSimdKind::ConvertF32x4ToF16x4, 1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    assert_true(cvtps2ph.ok && cvtps2ph.next_len == 6u64 && bufs.sel_buf[3u64] == 29u8 && bufs.sel_buf[5u64] == 0u8);
+    let shl_u64_ok: |sfe|::AppendResult = |pwc|::encode_unary_reg_simd(|pwc|::UnaryRegSimdKind::ShiftLeftU64x2, 1u8, 2u8, 63u8, @mutable bufs.sel_buf[..]);
+    assert_true(shl_u64_ok.ok && shl_u64_ok.next_len == 5u64 && bufs.sel_buf[4u64] == 63u8);
+    assert_true(!|pwc|::encode_unary_reg_simd(|pwc|::UnaryRegSimdKind::ShiftLeftU64x2, 1u8, 2u8, 64u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pwc|::encode_unary_reg_simd(|pwc|::UnaryRegSimdKind::ShiftLeftI16x8, 1u8, 2u8, 16u8, @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|pwc|::encode_unary_reg_simd(|pwc|::UnaryRegSimdKind::ShiftLeftU32x4, 1u8, 2u8, 32u8, @mutable bufs.sel_buf[..]).ok);
 }
