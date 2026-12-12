@@ -1,0 +1,618 @@
+// 1:1 port of encoding-and-layout entry encoders:
+//   - encoding/entries/imports.rs (X86Indirect, Aarch64Indirect, X86Elf, Aarch64Elf templates, resolvers, and operand descriptors)
+//   - encoding/entries/windows_internet.rs (stack-buffered rel8 branch fixups & label resolution)
+//   - encoding/entries/hosted_entry.rs (x86_64 rel32 and AArch64 imm26 failure branch patching)
+
+public const RECIPE_EMPTY: u8 = 0u8;
+public const RECIPE_X86_INDIRECT: u8 = 1u8;
+public const RECIPE_AARCH64_INDIRECT: u8 = 2u8;
+public const RECIPE_X86_ELF: u8 = 3u8;
+public const RECIPE_AARCH64_ELF: u8 = 4u8;
+
+public const OP_KIND_X86_REL32: u8 = 0u8;
+public const OP_KIND_X86_SIGNED_ORDINAL32: u8 = 1u8;
+public const OP_KIND_AARCH64_PAGE21: u8 = 2u8;
+public const OP_KIND_AARCH64_PAGE_OFF12: u8 = 3u8;
+
+public const OP_TARGET_BINDING_SLOT: u8 = 0u8;
+public const OP_TARGET_BINDING_ORDINAL: u8 = 1u8;
+public const OP_TARGET_RESOLVER_ENTRY: u8 = 2u8;
+public const OP_TARGET_LOADER_CONTEXT: u8 = 3u8;
+public const OP_TARGET_LOADER_RESOLVER: u8 = 4u8;
+
+public const STEP_BYTES: u8 = 0u8;
+public const STEP_LABEL: u8 = 1u8;
+public const STEP_BRANCH: u8 = 2u8;
+
+public const COND_UNCONDITIONAL: u8 = 0u8;
+public const COND_UNSIGNED_GE: u8 = 1u8;
+public const COND_NOT_EQUAL: u8 = 2u8;
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+
+public const STATUS_OK: u8 = 0u8;
+public const STATUS_INVALID_RECIPE: u8 = 1u8;
+public const STATUS_LABEL_OUT_OF_RANGE: u8 = 2u8;
+public const STATUS_DUPLICATE_LABEL: u8 = 3u8;
+public const STATUS_MISSING_LABEL: u8 = 4u8;
+public const STATUS_BRANCH_OUT_OF_RANGE: u8 = 5u8;
+public const STATUS_OVERFLOW: u8 = 6u8;
+public const STATUS_UNALIGNED_BRANCH: u8 = 7u8;
+
+public data ImportOperand [copy] {
+    offset: u64;
+    kind: u8;
+    scale: u8;
+    target: u8;
+}
+
+public data EncodedImportBody [copy] {
+    bytes: [u8; 32];
+    byte_len: u64;
+    operands: [ImportOperand; 4];
+    operand_count: u64;
+}
+
+public data EncodedImportTemplate [copy] {
+    status: u8;
+    has_body: bool;
+    body: EncodedImportBody;
+    has_resolver: bool;
+    resolver: EncodedImportBody;
+}
+
+public data AuxStep [copy] {
+    kind: u8;
+    raw_bytes: [u8; 8];
+    raw_len: u64;
+    label_or_target: u64;
+    condition: u8;
+}
+
+public data AuxExportCode [copy] {
+    status: u8;
+    bytes: [u8; 256];
+    len: u64;
+}
+
+machine empty_operand(
+) -> ImportOperand {
+    ImportOperand { offset: 0u64, kind: 0u8, scale: 0u8, target: 0u8 }
+}
+
+machine empty_body(
+) -> EncodedImportBody {
+    let zeros: [u8; 32];
+    let ops: [ImportOperand; 4] = [
+        empty_operand(),
+        empty_operand(),
+        empty_operand(),
+        empty_operand()
+    ];
+    EncodedImportBody {
+        bytes: zeros,
+        byte_len: 0u64,
+        operands: ops,
+        operand_count: 0u64
+    }
+}
+
+machine write_u32_le(
+    out: @mutable [u8; 32],
+    offset: u64,
+    word: u32
+)
+    requires offset <= 28u64
+{
+    out[offset] = (word & 0xffu32) as u8;
+    out[offset + 1u64] = ((word >> 8u32) & 0xffu32) as u8;
+    out[offset + 2u64] = ((word >> 16u32) & 0xffu32) as u8;
+    out[offset + 3u64] = ((word >> 24u32) & 0xffu32) as u8;
+}
+
+// 1:1 port of `imports.rs::encode_import_program` template & resolver synthesis.
+public machine encode_import_template(
+    recipe: u8
+) -> EncodedImportTemplate {
+    let none_body: EncodedImportBody = empty_body();
+    match recipe {
+        0u8 -> EncodedImportTemplate {
+                status: STATUS_OK,
+                has_body: false,
+                body: none_body,
+                has_resolver: false,
+                resolver: none_body
+            },
+        1u8 -> {
+            mutable b: [u8; 32];
+            b[0u64] = 0xffu8;
+            b[1u64] = 0x25u8;
+            mutable ops: [ImportOperand; 4] = [
+                empty_operand(),
+                empty_operand(),
+                empty_operand(),
+                empty_operand()
+            ];
+            ops[0u64] = ImportOperand {
+                offset: 2u64,
+                kind: OP_KIND_X86_REL32,
+                scale: 0u8,
+                target: OP_TARGET_BINDING_SLOT
+            };
+            EncodedImportTemplate {
+                status: STATUS_OK,
+                has_body: true,
+                body: EncodedImportBody { bytes: b, byte_len: 6u64, operands: ops, operand_count: 1u64 },
+                has_resolver: false,
+                resolver: none_body
+            }
+        },
+        2u8 -> {
+            mutable b: [u8; 32];
+            write_u32_le(@mutable b, 0u64, 0x90000010u32);
+            write_u32_le(@mutable b, 4u64, 0xf9400210u32);
+            write_u32_le(@mutable b, 8u64, 0xd61f0200u32);
+            mutable ops: [ImportOperand; 4] = [
+                empty_operand(),
+                empty_operand(),
+                empty_operand(),
+                empty_operand()
+            ];
+            ops[0u64] = ImportOperand {
+                offset: 0u64,
+                kind: OP_KIND_AARCH64_PAGE21,
+                scale: 0u8,
+                target: OP_TARGET_BINDING_SLOT
+            };
+            ops[1u64] = ImportOperand {
+                offset: 4u64,
+                kind: OP_KIND_AARCH64_PAGE_OFF12,
+                scale: 3u8,
+                target: OP_TARGET_BINDING_SLOT
+            };
+            EncodedImportTemplate {
+                status: STATUS_OK,
+                has_body: true,
+                body: EncodedImportBody {
+                    bytes: b,
+                    byte_len: 12u64,
+                    operands: ops,
+                    operand_count: 2u64
+                },
+                has_resolver: false,
+                resolver: none_body
+            }
+        },
+        3u8 -> {
+            mutable b: [u8; 32];
+            b[0u64] = 0xffu8;
+            b[1u64] = 0x25u8;
+            b[6u64] = 0x68u8;
+            b[11u64] = 0xe9u8;
+            mutable ops: [ImportOperand; 4] = [
+                empty_operand(),
+                empty_operand(),
+                empty_operand(),
+                empty_operand()
+            ];
+            ops[0u64] = ImportOperand {
+                offset: 2u64,
+                kind: OP_KIND_X86_REL32,
+                scale: 0u8,
+                target: OP_TARGET_BINDING_SLOT
+            };
+            ops[1u64] = ImportOperand {
+                offset: 7u64,
+                kind: OP_KIND_X86_SIGNED_ORDINAL32,
+                scale: 0u8,
+                target: OP_TARGET_BINDING_ORDINAL
+            };
+            ops[2u64] = ImportOperand {
+                offset: 12u64,
+                kind: OP_KIND_X86_REL32,
+                scale: 0u8,
+                target: OP_TARGET_RESOLVER_ENTRY
+            };
+            mutable rb: [u8; 32];
+            rb[0u64] = 0xffu8;
+            rb[1u64] = 0x35u8;
+            rb[6u64] = 0xffu8;
+            rb[7u64] = 0x25u8;
+            rb[12u64] = 0x0fu8;
+            rb[13u64] = 0x1fu8;
+            rb[14u64] = 0x40u8;
+            mutable rops: [ImportOperand; 4] = [
+                empty_operand(),
+                empty_operand(),
+                empty_operand(),
+                empty_operand()
+            ];
+            rops[0u64] = ImportOperand {
+                offset: 2u64,
+                kind: OP_KIND_X86_REL32,
+                scale: 0u8,
+                target: OP_TARGET_LOADER_CONTEXT
+            };
+            rops[1u64] = ImportOperand {
+                offset: 8u64,
+                kind: OP_KIND_X86_REL32,
+                scale: 0u8,
+                target: OP_TARGET_LOADER_RESOLVER
+            };
+            EncodedImportTemplate {
+                status: STATUS_OK,
+                has_body: true,
+                body: EncodedImportBody {
+                    bytes: b,
+                    byte_len: 16u64,
+                    operands: ops,
+                    operand_count: 3u64
+                },
+                has_resolver: true,
+                resolver: EncodedImportBody {
+                    bytes: rb,
+                    byte_len: 16u64,
+                    operands: rops,
+                    operand_count: 2u64
+                }
+            }
+        },
+        4u8 -> {
+            mutable b: [u8; 32];
+            write_u32_le(@mutable b, 0u64, 0x90000010u32);
+            write_u32_le(@mutable b, 4u64, 0xf9400211u32);
+            write_u32_le(@mutable b, 8u64, 0x91000210u32);
+            write_u32_le(@mutable b, 12u64, 0xd61f0220u32);
+            mutable ops: [ImportOperand; 4] = [
+                empty_operand(),
+                empty_operand(),
+                empty_operand(),
+                empty_operand()
+            ];
+            ops[0u64] = ImportOperand {
+                offset: 0u64,
+                kind: OP_KIND_AARCH64_PAGE21,
+                scale: 0u8,
+                target: OP_TARGET_BINDING_SLOT
+            };
+            ops[1u64] = ImportOperand {
+                offset: 4u64,
+                kind: OP_KIND_AARCH64_PAGE_OFF12,
+                scale: 3u8,
+                target: OP_TARGET_BINDING_SLOT
+            };
+            ops[2u64] = ImportOperand {
+                offset: 8u64,
+                kind: OP_KIND_AARCH64_PAGE_OFF12,
+                scale: 0u8,
+                target: OP_TARGET_BINDING_SLOT
+            };
+            mutable rb: [u8; 32];
+            write_u32_le(@mutable rb, 0u64, 0xa9bf7bf0u32);
+            write_u32_le(@mutable rb, 4u64, 0x90000010u32);
+            write_u32_le(@mutable rb, 8u64, 0xf9400211u32);
+            write_u32_le(@mutable rb, 12u64, 0x91000210u32);
+            write_u32_le(@mutable rb, 16u64, 0xd61f0220u32);
+            write_u32_le(@mutable rb, 20u64, 0xd503201fu32);
+            write_u32_le(@mutable rb, 24u64, 0xd503201fu32);
+            write_u32_le(@mutable rb, 28u64, 0xd503201fu32);
+            mutable rops: [ImportOperand; 4] = [
+                empty_operand(),
+                empty_operand(),
+                empty_operand(),
+                empty_operand()
+            ];
+            rops[0u64] = ImportOperand {
+                offset: 4u64,
+                kind: OP_KIND_AARCH64_PAGE21,
+                scale: 0u8,
+                target: OP_TARGET_LOADER_RESOLVER
+            };
+            rops[1u64] = ImportOperand {
+                offset: 8u64,
+                kind: OP_KIND_AARCH64_PAGE_OFF12,
+                scale: 3u8,
+                target: OP_TARGET_LOADER_RESOLVER
+            };
+            rops[2u64] = ImportOperand {
+                offset: 12u64,
+                kind: OP_KIND_AARCH64_PAGE_OFF12,
+                scale: 0u8,
+                target: OP_TARGET_LOADER_RESOLVER
+            };
+            EncodedImportTemplate {
+                status: STATUS_OK,
+                has_body: true,
+                body: EncodedImportBody {
+                    bytes: b,
+                    byte_len: 16u64,
+                    operands: ops,
+                    operand_count: 3u64
+                },
+                has_resolver: true,
+                resolver: EncodedImportBody {
+                    bytes: rb,
+                    byte_len: 32u64,
+                    operands: rops,
+                    operand_count: 3u64
+                }
+            }
+        },
+        _ -> EncodedImportTemplate {
+                status: STATUS_INVALID_RECIPE,
+                has_body: false,
+                body: none_body,
+                has_resolver: false,
+                resolver: none_body
+            }
+    }
+}
+
+// 1:1 port of `windows_internet.rs::encode` with stack-allocated label & fixup tables.
+machine aux_push_byte(
+    out: @mutable AuxExportCode,
+    v: u8
+) {
+    match out.status != STATUS_OK {
+        true -> {
+        },
+        false ->
+            match out.len >= 256u64 {
+                true -> {
+                    out.status = STATUS_OVERFLOW;
+                },
+                false -> {
+                    let p: u64 = out.len;
+                    out.bytes[p] = v;
+                    out.len = p + 1u64;
+                }
+            }
+    }
+}
+
+machine aux_copy_bytes_loop(
+    out: @mutable AuxExportCode,
+    raw: [u8; 8],
+    idx: u64,
+    remaining: u64
+)
+    requires idx <= 8u64
+    requires remaining <= 8u64
+    requires idx + remaining <= 8u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            aux_push_byte(out, raw[idx]);
+            aux_copy_bytes_loop(out, raw, idx + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine aux_emit_steps_loop(
+    out: @mutable AuxExportCode,
+    steps: [AuxStep; 16],
+    idx: u64,
+    remaining: u64,
+    label_set: @mutable [bool; 4],
+    label_pos: @mutable [u64; 4],
+    fixup_field: @mutable [u64; 8],
+    fixup_target: @mutable [u64; 8],
+    fixup_count: @mutable u64
+)
+    requires idx <= 16u64
+    requires remaining <= 16u64
+    requires idx + remaining <= 16u64
+    terminates by remaining
+{
+    match remaining == 0u64 || out.status != STATUS_OK {
+        true -> {
+        },
+        false -> {
+            let s: AuxStep = steps[idx];
+            match s.kind {
+                0u8 ->
+                    match s.raw_len > 8u64 {
+                        true -> {
+                            out.status = STATUS_OVERFLOW;
+                        },
+                        false -> aux_copy_bytes_loop(out, s.raw_bytes, 0u64, s.raw_len)
+                    },
+                1u8 ->
+                    match s.label_or_target >= 4u64 {
+                        true -> {
+                            out.status = STATUS_LABEL_OUT_OF_RANGE;
+                        },
+                        false ->
+                            match label_set[s.label_or_target] {
+                                true -> {
+                                    out.status = STATUS_DUPLICATE_LABEL;
+                                },
+                                false -> {
+                                    label_set[s.label_or_target] = true;
+                                    label_pos[s.label_or_target] = out.len;
+                                }
+                            }
+                    },
+                2u8 -> {
+                    let opcode: u8 = match s.condition {
+                        1u8 -> 0x73u8,
+                        2u8 -> 0x75u8,
+                        _ -> 0xebu8
+                    };
+                    aux_push_byte(out, opcode);
+                    let fc: u64 = $fixup_count;
+                    match fc >= 8u64 {
+                        true -> {
+                            out.status = STATUS_OVERFLOW;
+                        },
+                        false -> {
+                            fixup_field[fc] = out.len;
+                            fixup_target[fc] = s.label_or_target;
+                            $fixup_count = fc + 1u64;
+                            aux_push_byte(out, 0u8);
+                        }
+                    }
+                },
+                _ -> {
+                    out.status = STATUS_INVALID_RECIPE;
+                }
+            };
+            aux_emit_steps_loop(out, steps, idx + 1u64, remaining - 1u64, label_set, label_pos, fixup_field, fixup_target, fixup_count)
+        }
+    }
+}
+
+machine aux_patch_fixups_loop(
+    out: @mutable AuxExportCode,
+    label_set: [bool; 4],
+    label_pos: [u64; 4],
+    fixup_field: [u64; 8],
+    fixup_target: [u64; 8],
+    idx: u64,
+    remaining: u64
+)
+    requires idx <= 8u64
+    requires remaining <= 8u64
+    requires idx + remaining <= 8u64
+    terminates by remaining
+{
+    match remaining == 0u64 || out.status != STATUS_OK {
+        true -> {
+        },
+        false -> {
+            let field: u64 = fixup_field[idx];
+            let lbl: u64 = fixup_target[idx];
+            match lbl >= 4u64 || !label_set[lbl] {
+                true -> {
+                    out.status = STATUS_MISSING_LABEL;
+                },
+                false -> {
+                    let target: u64 = label_pos[lbl];
+                    match field >= 256u64 || target > 256u64 {
+                        true -> {
+                            out.status = STATUS_BRANCH_OUT_OF_RANGE;
+                        },
+                        false -> {
+                            let next_pc: u64 = field + 1u64;
+                            match target >= next_pc {
+                                true -> {
+                                    let fwd: u64 = target -next_pc;
+                                    match fwd > 127u64 {
+                                        true -> {
+                                            out.status = STATUS_BRANCH_OUT_OF_RANGE;
+                                        },
+                                        false -> {
+                                            out.bytes[field] = fwd as u8;
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let bwd: u64 = next_pc - target;
+                                    match bwd > 128u64 {
+                                        true -> {
+                                            out.status = STATUS_BRANCH_OUT_OF_RANGE;
+                                        },
+                                        false -> {
+                                            let enc: u64 = 256u64 - bwd;
+                                            out.bytes[field] = (enc & 0xffu64) as u8;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            aux_patch_fixups_loop(out, label_set, label_pos, fixup_field, fixup_target, idx + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+public machine encode_windows_internet_steps(
+    steps: [AuxStep; 16],
+    count: u64
+) -> AuxExportCode
+    requires count <= 16u64
+{
+    let zero_bytes: [u8; 256];
+    mutable out: AuxExportCode = AuxExportCode { status: STATUS_OK, bytes: zero_bytes, len: 0u64 };
+    mutable label_set: [bool; 4];
+    mutable label_pos: [u64; 4];
+    mutable fixup_field: [u64; 8];
+    mutable fixup_target: [u64; 8];
+    mutable fixup_count: u64 = 0u64;
+    aux_emit_steps_loop(
+        @mutable out,
+        steps,
+        0u64,
+        count,
+        @mutable label_set,
+        @mutable label_pos,
+        @mutable fixup_field,
+        @mutable fixup_target,
+        @mutable fixup_count
+    );
+    match out.status == STATUS_OK && fixup_count <= 8u64 {
+        true -> aux_patch_fixups_loop(@mutable out, label_set, label_pos, fixup_field, fixup_target, 0u64, fixup_count),
+        false -> {
+        }
+    };
+    out
+}
+
+// 1:1 port of `hosted_entry.rs` failure-branch patcher for x86_64 rel32 and AArch64 imm26.
+public machine patch_hosted_failure_branch(
+    arch: u8,
+    bytes: @mutable [u8; 256],
+    offset: u64,
+    target: u64
+) -> u8 {
+    match offset > 252u64 || target > 256u64 {
+        true -> STATUS_BRANCH_OUT_OF_RANGE,
+        false ->
+            match arch == ARCH_X86_64 {
+                true -> {
+                    let next_pc: u64 = offset + 4u64;
+                    let delta: u32 = match target >= next_pc {
+                        true -> (target -next_pc) as u32,
+                        false -> {
+                            let diff: u64 = next_pc - target;
+                            ((0x100000000u64 - diff) & 0xffffffffu64) as u32
+                        }
+                    };
+                    bytes[offset] = (delta & 0xffu32) as u8;
+                    bytes[offset + 1u64] = ((delta >> 8u32) & 0xffu32) as u8;
+                    bytes[offset + 2u64] = ((delta >> 16u32) & 0xffu32) as u8;
+                    bytes[offset + 3u64] = ((delta >> 24u32) & 0xffu32) as u8;
+                    STATUS_OK
+                },
+                false -> {
+                    let is_fwd: bool = target >= offset;
+                    let abs_delta: u64 = match is_fwd {
+                        true -> target -offset,
+                        false -> offset - target
+                    };
+                    match (abs_delta & 3u64) != 0u64 {
+                        true -> STATUS_UNALIGNED_BRANCH,
+                        false -> {
+                            let words_delta: u64 = abs_delta >> 2u64;
+                            let imm26: u32 = match is_fwd {
+                                true -> (words_delta & 0x03ffffffu64) as u32,
+                                false -> ((0x04000000u64 - (words_delta & 0x03ffffffu64)) & 0x03ffffffu64) as u32
+                            };
+                            let branch: u32 = 0x14000000u32 | imm26;
+                            bytes[offset] = (branch & 0xffu32) as u8;
+                            bytes[offset + 1u64] = ((branch >> 8u32) & 0xffu32) as u8;
+                            bytes[offset + 2u64] = ((branch >> 16u32) & 0xffu32) as u8;
+                            bytes[offset + 3u64] = ((branch >> 24u32) & 0xffu32) as u8;
+                            STATUS_OK
+                        }
+                    }
+                }
+            }
+    }
+}

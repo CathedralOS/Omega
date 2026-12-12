@@ -11,7 +11,9 @@ fn encode(
     let model = isa_x86_64::validated_x86_64_physical_register_model();
     let mut bytes = Vec::with_capacity(steps.len() * 6);
     let mut labels = [None; 4];
-    let mut fixups = Vec::with_capacity(4);
+    let mut inline_fixups = [(0usize, 0usize); 8];
+    let mut inline_fixup_count = 0usize;
+    let mut overflow_fixups = Vec::new();
     for step in steps {
         match step {
             Step::Instruction(operation) => {
@@ -30,12 +32,21 @@ fn encode(
                     Some(Condition::NotEqual) => 0x75,
                     None => 0xeb,
                 });
-                fixups.push((bytes.len(), target));
+                let fixup = (bytes.len(), target);
+                if inline_fixup_count < inline_fixups.len() {
+                    inline_fixups[inline_fixup_count] = fixup;
+                    inline_fixup_count += 1;
+                } else {
+                    overflow_fixups.push(fixup);
+                }
                 bytes.push(0);
             }
         }
     }
-    for (field, label) in fixups {
+    for &(field, label) in inline_fixups[..inline_fixup_count]
+        .iter()
+        .chain(overflow_fixups.iter())
+    {
         let target = labels
             .get(label)
             .copied()
