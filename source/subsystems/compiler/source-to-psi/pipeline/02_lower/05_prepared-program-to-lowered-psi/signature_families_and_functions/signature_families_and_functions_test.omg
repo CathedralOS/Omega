@@ -3,8 +3,7 @@ use functions.omg as fns;
 
 public trait Stage05SignatureFamiliesAndFunctionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -127,7 +126,6 @@ machine make_base_machine(
 public machine test_indexed_family_declaration_and_constraints()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
     crashes? Trap
-    terminates?
 {
     let family: |ifam|::FamilyRecordSpec = make_sample_family();
     let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
@@ -154,7 +152,6 @@ public machine test_indexed_family_declaration_and_constraints()
 public machine test_evidence_and_family_theorem_laws()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
     crashes? Trap
-    terminates?
 {
     let family: |ifam|::FamilyRecordSpec = make_sample_family();
     let terms: [|ifam|::FamilyTermNode; 16] = make_sample_terms();
@@ -223,7 +220,6 @@ public machine test_evidence_and_family_theorem_laws()
 public machine test_function_strategy_and_by_cases_validation()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable spec: |fns|::MachineFunctionSpec = make_base_machine(1u64);
     spec.arms[0] = |fns|::DispatchArmSpec { case_id: 0u64, is_value_target: true, has_condition: false };
@@ -252,7 +248,6 @@ public machine test_function_strategy_and_by_cases_validation()
 public machine test_mutual_member_group_and_laws()
     satisfies Stage05SignatureFamiliesAndFunctionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable machines: [|fns|::MachineFunctionSpec; 8];
 

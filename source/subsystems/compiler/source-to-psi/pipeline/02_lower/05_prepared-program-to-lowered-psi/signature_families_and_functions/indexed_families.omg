@@ -246,7 +246,8 @@ machine eval_family_term_loop(
     top: @mutable u64,
     steps: u64
 ) -> bool
-    terminates?
+    requires steps <= 32u64
+    terminates by 32u64 - steps
 {
     let cur_top: u64 = $top;
     match cur_top == 0u64 {
@@ -269,9 +270,7 @@ public machine eval_family_term_valid(
     root: u64,
     index_count: u64,
     payload_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match root < term_count && root < 16u64 {
         true -> {
             mutable stack: [u64; 16];
@@ -289,7 +288,8 @@ machine count_data_values_loop(
     idx: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -308,7 +308,8 @@ machine all_payload_have_fields_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true ->
@@ -328,7 +329,8 @@ machine check_case_children_loop(
     rank_valid: @mutable [bool; 4],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < case_spec.child_count && idx < 4u64 {
         true -> {
@@ -366,9 +368,7 @@ machine step_declare_case(
     out_cases: @mutable [FamilyDeclaredCase; 4],
     status: @mutable u64,
     total_data_inputs: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match cur < 4u64 {
         true -> {
             let c: FamilyCaseSpec = family.cases[cur];
@@ -433,7 +433,8 @@ machine declare_cases_loop(
     total_data_inputs: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < family.case_count && idx < 4u64 {
         true ->
@@ -450,9 +451,7 @@ public machine declare_indexed_family(
     terms: @[FamilyTermNode; 16],
     term_count: u64,
     family_index: u64
-) -> FamilyDeclareResult
-    terminates?
-{
+) -> FamilyDeclareResult {
     let empty: FamilyDeclared = empty_declared_family();
     match family.requires_is_case_disjunction {
         false -> FamilyDeclareResult {
@@ -491,7 +490,8 @@ machine find_declared_family_loop(
     record_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < family_count && idx < 4u64 {
         true ->
@@ -510,9 +510,7 @@ machine step_evidence_construction(
     cur: u64,
     emitted: @mutable u64,
     status: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match cur < 4u64 {
         true -> {
             let c: EvidenceConstructionSpec = used.constructions[cur];
@@ -565,7 +563,8 @@ machine collect_evidence_constructions_loop(
     status: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < used.construction_count && idx < 4u64 {
         true ->
@@ -583,9 +582,7 @@ public machine collect_evidence_laws(
     families: @[FamilyDeclared; 4],
     family_count: u64,
     used: @EvidenceUseSpec
-) -> EvidenceLawResult
-    terminates?
-{
+) -> EvidenceLawResult {
     let formal_name_builds: u64 = match used.construction_count > 0u64 || used.index_equality_count > 0u64 {
         true -> 1u64,
         false -> 0u64
@@ -621,7 +618,8 @@ machine count_unsigned_values_loop(
     idx: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < count && idx < 4u64 {
         true -> {
@@ -647,7 +645,8 @@ machine step_cited_children_loop(
     status: @mutable u64,
     cur: u64
 ) -> bool
-    terminates?
+    requires cur <= 4u64
+    terminates by 4u64 - cur
 {
     match cur < 4u64 {
         true ->
@@ -702,9 +701,7 @@ machine step_family_theorem_case(
     vocab_loaded: @mutable bool,
     vocab_loads: @mutable u64,
     status: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match cur < 4u64 {
         true -> {
             let src_case: FamilyCaseSpec = source.cases[cur];
@@ -766,7 +763,8 @@ machine lower_family_cases_loop(
     status: @mutable u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < theorem.case_count && idx < fam.case_count && idx < 4u64 {
         true ->
@@ -783,7 +781,8 @@ machine check_theorem_ensures_loop(
     theorem: @FamilyTheoremSpec,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= 4u64
+    terminates by 4u64 - idx
 {
     match idx < theorem.ensures_count && idx < 4u64 {
         true ->
@@ -802,9 +801,7 @@ public machine lower_family_laws(
     family_count: u64,
     source: @FamilyRecordSpec,
     theorem: @FamilyTheoremSpec
-) -> FamilyLawResult
-    terminates?
-{
+) -> FamilyLawResult {
     let fam_idx: u64 = find_declared_family_loop(families, family_count, theorem.record_id, 0u64);
     match fam_idx < 4u64 && source.record_id == theorem.record_id {
         false ->
