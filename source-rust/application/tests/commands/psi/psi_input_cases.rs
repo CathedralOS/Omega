@@ -56,12 +56,21 @@ fn directory_cases_keep_finite_binary_streams_and_guest_termination_in_name_orde
         String::from_utf8_lossy(&execution.stderr)
     );
     let report = String::from_utf8_lossy(&execution.stderr);
-    let (before_cases, _) = report.split_once("case a:").expect("first case outcome");
+    assert!(report.contains("case a:"), "{report}");
+    assert!(!report.contains("Checks::ready"), "{report}");
+    let registered = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(scratch.path())
+        .args(["run", "--tests", "--target", "linux_x86_64", "build.omg"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&registered.stderr);
+    assert!(registered.status.success(), "{report}");
     for name in ["first", "second"] {
         let label = format!("test `{name}` in group `Checks::ready`");
         assert_eq!(report.matches(&label).count(), 1, "{report}");
         assert!(
-            before_cases
+            report
                 .lines()
                 .any(|line| line.contains(&label) && line.ends_with(": passed on Psi interpreter")),
             "{report}"
