@@ -112,7 +112,7 @@ pub(crate) fn share(
     // 2. Merge remaining single-root equivalence classes (`WholeValue` invariant
     //    classes and dominated `AnchorSlot` classes for both `WholeValue` and `Address`).
     let mut shared: Vec<(LocalStorageSlotId, LocalStorageSlotId)> = Vec::new();
-    let mut invariant_canon: std::collections::BTreeMap<
+    let mut invariant_canon: Vec<(
         (
             InvariantSource,
             u32,
@@ -121,7 +121,7 @@ pub(crate) fn share(
             StructuralAccess,
         ),
         usize,
-    > = std::collections::BTreeMap::new();
+    )> = Vec::new();
 
     for (slot_idx, slot) in analysis.slots.iter().enumerate() {
         if promoted_slots[slot_idx] {
@@ -138,7 +138,13 @@ pub(crate) fn share(
                     slot.structural_type,
                     slot.access,
                 );
-                let canon_idx = *invariant_canon.entry(key).or_insert(slot_idx);
+                let canon_idx = match invariant_canon.binary_search_by_key(&key, |&(k, _)| k) {
+                    Ok(pos) => invariant_canon[pos].1,
+                    Err(pos) => {
+                        invariant_canon.insert(pos, (key, slot_idx));
+                        slot_idx
+                    }
+                };
                 if canon_idx != slot_idx
                     && analysis.slots[canon_idx].kind_discriminant() == slot.kind_discriminant()
                 {
