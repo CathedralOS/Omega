@@ -343,6 +343,18 @@ impl Casts {
     }
 
     pub(super) fn insert(&mut self, item: (EdgeId, PlaceId, StructuralDomainId)) {
+        if let Some(last) = self.0.last() {
+            if item > *last {
+                self.0.push(item);
+                return;
+            }
+            if item == *last {
+                return;
+            }
+        } else {
+            self.0.push(item);
+            return;
+        }
         if let Err(position) = self.0.binary_search(&item) {
             self.0.insert(position, item);
         }
@@ -363,9 +375,33 @@ impl Casts {
             self.0 = other.0;
             return;
         }
-        self.0.extend(other.0);
-        self.0.sort_unstable();
-        self.0.dedup();
+        if self.0.last().is_some_and(|last| last < &other.0[0]) {
+            self.0.extend(other.0);
+            return;
+        }
+        let mut merged = Vec::with_capacity(self.0.len() + other.0.len());
+        let mut left_cursor = 0usize;
+        let mut right_cursor = 0usize;
+        while left_cursor < self.0.len() && right_cursor < other.0.len() {
+            match self.0[left_cursor].cmp(&other.0[right_cursor]) {
+                std::cmp::Ordering::Less => {
+                    merged.push(self.0[left_cursor]);
+                    left_cursor += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    merged.push(other.0[right_cursor]);
+                    right_cursor += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    merged.push(self.0[left_cursor]);
+                    left_cursor += 1;
+                    right_cursor += 1;
+                }
+            }
+        }
+        merged.extend_from_slice(&self.0[left_cursor..]);
+        merged.extend_from_slice(&other.0[right_cursor..]);
+        self.0 = merged;
     }
 }
 
@@ -414,6 +450,18 @@ pub(crate) fn checked_casts(
 }
 
 fn insert_sorted_unique<T: Ord>(rows: &mut Vec<T>, item: T) -> bool {
+    if let Some(last) = rows.last() {
+        if item > *last {
+            rows.push(item);
+            return true;
+        }
+        if item == *last {
+            return false;
+        }
+    } else {
+        rows.push(item);
+        return true;
+    }
     match rows.binary_search(&item) {
         Ok(_) => false,
         Err(position) => {
@@ -468,8 +516,12 @@ pub(super) fn checked_return(
         claims.push(claim.claim);
     }
     if input_places.len() > 1 {
-        input_places.sort_unstable();
-        claims.sort_unstable();
+        if !input_places.is_sorted() {
+            input_places.sort_unstable();
+        }
+        if !claims.is_sorted() {
+            claims.sort_unstable();
+        }
         if input_places.windows(2).any(|pair| pair[0] == pair[1])
             || claims.windows(2).any(|pair| pair[0] == pair[1])
         {
@@ -552,8 +604,12 @@ pub(super) fn checked_return(
         ) {
             declared.push(path);
         }
-        declared.sort_unstable();
-        declared.dedup();
+        if declared.len() > 1 && !declared.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !declared.is_sorted() {
+                declared.sort_unstable();
+            }
+            declared.dedup();
+        }
         let unaccounted = machine.membership_ensures.iter().any(|fact| matches!(fact,
             terminal_psi::RuntimeDomainMembership::Structural { root, path, version: ContentPlaceVersion::Current, domain: id }
             if *root == result.place && *id == *domain_id && canonical_for_domain.binary_search(path).is_err()

@@ -45,7 +45,9 @@ impl MachineBindingTypes {
         ) {
             return Self::Dense(table);
         }
-        entries.sort_unstable_by_key(|&(place, _)| place);
+        if entries.len() > 1 && !entries.is_sorted_by_key(|&(place, _)| place) {
+            entries.sort_unstable_by_key(|&(place, _)| place);
+        }
         Self::Sparse(entries)
     }
 

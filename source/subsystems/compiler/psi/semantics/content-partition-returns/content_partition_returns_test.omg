@@ -344,3 +344,55 @@ public machine test_partition_casts_arrival_retention_and_interval_bounds()
     |pcb|::bounds_order(@mutable bounds, 30u64, 50u64);
     assert_true(|pcb|::bounds_representative(@bounds, 50u64) == 10u64);
 }
+
+public machine test_casts_ascending_tail_and_merge()
+    satisfies ContentPartitionReturnsTests::run
+    crashes? Trap
+{
+    mutable left_casts: |pcb|::FlatCasts;
+    mutable right_casts: |pcb|::FlatCasts;
+    mutable merged_casts: |pcb|::FlatCasts;
+    |pcb|::casts_reset(@mutable left_casts);
+    |pcb|::casts_reset(@mutable right_casts);
+    |pcb|::casts_reset(@mutable merged_casts);
+
+    let entry_1: |pcb|::CastEntry = |pcb|::CastEntry { edge: 1u64, place: 10u64, domain: 1u64 };
+    let entry_2: |pcb|::CastEntry = |pcb|::CastEntry { edge: 2u64, place: 10u64, domain: 2u64 };
+    let entry_3: |pcb|::CastEntry = |pcb|::CastEntry { edge: 3u64, place: 10u64, domain: 3u64 };
+    let entry_4: |pcb|::CastEntry = |pcb|::CastEntry { edge: 4u64, place: 10u64, domain: 4u64 };
+
+    // Ascending-tail fast path and tail duplicate idempotence.
+    assert_true(|pcb|::casts_insert(@mutable left_casts, entry_1));
+    assert_true(|pcb|::casts_insert(@mutable left_casts, entry_2));
+    assert_true(|pcb|::casts_insert(@mutable left_casts, entry_2));
+    assert_true(left_casts.len == 2u64);
+
+    // Disjoint-tail merge fast path: left=[1, 2], right=[3, 4].
+    assert_true(|pcb|::casts_insert(@mutable right_casts, entry_3));
+    assert_true(|pcb|::casts_insert(@mutable right_casts, entry_4));
+    assert_true(|pcb|::casts_merge(@left_casts, @right_casts, @mutable merged_casts));
+    assert_true(merged_casts.len == 4u64);
+    assert_true(|pcb|::casts_contains(@merged_casts, entry_1));
+    assert_true(|pcb|::casts_contains(@merged_casts, entry_2));
+    assert_true(|pcb|::casts_contains(@merged_casts, entry_3));
+    assert_true(|pcb|::casts_contains(@merged_casts, entry_4));
+
+    // Overlapping interleaved two-pointer merge: left=[1, 3], right=[2, 3, 4] -> [1, 2, 3, 4].
+    |pcb|::casts_reset(@mutable left_casts);
+    |pcb|::casts_reset(@mutable right_casts);
+    assert_true(|pcb|::casts_insert(@mutable left_casts, entry_3));
+    assert_true(|pcb|::casts_insert(@mutable left_casts, entry_1));
+    assert_true(|pcb|::casts_insert(@mutable right_casts, entry_2));
+    assert_true(|pcb|::casts_insert(@mutable right_casts, entry_3));
+    assert_true(|pcb|::casts_insert(@mutable right_casts, entry_4));
+    assert_true(|pcb|::casts_merge(@left_casts, @right_casts, @mutable merged_casts));
+    assert_true(merged_casts.len == 4u64);
+    assert_true(|pcb|::cast_cmp(merged_casts.rows[0u64], entry_1) == 0i8);
+    assert_true(|pcb|::cast_cmp(merged_casts.rows[1u64], entry_2) == 0i8);
+    assert_true(|pcb|::cast_cmp(merged_casts.rows[2u64], entry_3) == 0i8);
+    assert_true(|pcb|::cast_cmp(merged_casts.rows[3u64], entry_4) == 0i8);
+
+    // Negative twin: entry not in either set stays absent after merge.
+    let missing_entry: |pcb|::CastEntry = |pcb|::CastEntry { edge: 9u64, place: 99u64, domain: 9u64 };
+    assert_true(!|pcb|::casts_contains(@merged_casts, missing_entry));
+}
