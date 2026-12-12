@@ -10,27 +10,36 @@ pub(super) fn storage(
     typed: &TypedTrees,
     reference: TypeReferenceHandle,
 ) -> Vec<LayoutStorageArguments> {
-    let mut pending = vec![reference];
+    let mut current = Some(reference);
+    let mut pending = Vec::new();
+    let mut root_key: Option<(u32, u32)> = None;
     let mut visited: Vec<(u32, u32)> = Vec::new();
     let mut applications = Vec::new();
-    while let Some(reference) = pending.pop() {
+    while let Some(reference) = current.take().or_else(|| pending.pop()) {
         let reference = typed
             .type_reference_table
             .unconstrained_type_reference(reference);
         let key = (reference.arena_index(), reference.generation());
-        match visited.binary_search(&key) {
-            Ok(_) => continue,
-            Err(pos) => visited.insert(pos, key),
+        if let Some(first) = root_key {
+            if key == first {
+                continue;
+            }
+            match visited.binary_search(&key) {
+                Ok(_) => continue,
+                Err(pos) => visited.insert(pos, key),
+            }
+        } else {
+            root_key = Some(key);
         }
         if let Some(storage) = typed.layout_storage_arguments(reference) {
             if super::storage_can_be_planned(typed, storage) {
                 applications.push(storage);
-                pending.push(storage.semantic_type);
+                current = Some(storage.semantic_type);
             }
             continue;
         }
         match typed.type_reference_table.type_reference(reference) {
-            TypeReferenceNode::FixedArray { element_type, .. } => pending.push(*element_type),
+            TypeReferenceNode::FixedArray { element_type, .. } => current = Some(*element_type),
             TypeReferenceNode::Named { .. } | TypeReferenceNode::Generic { .. } => {
                 if let Some(data) = typed.closed_data_definition(reference) {
                     for member in typed.data_members(data) {

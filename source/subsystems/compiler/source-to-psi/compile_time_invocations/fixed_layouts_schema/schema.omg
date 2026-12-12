@@ -1,0 +1,777 @@
+// Construct complete checked Schema payloads (including inactive array tails and
+// member-scope retirement routing) and traverse recast layout storage graphs.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/schema.rs`
+// and `fixed_layouts/recasts.rs` 1:1.
+
+public const FIELD_CAPACITY: u64 = 64u64;
+public const CASE_PAYLOAD_CAPACITY: u64 = 32u64;
+public const CASE_CAPACITY: u64 = 32u64;
+public const MAX_RECAST_STACK: u64 = 128u64;
+
+public const FIELD_KIND_SCALAR: u8 = 0u8;
+public const FIELD_KIND_NESTED: u8 = 1u8;
+public const FIELD_KIND_REPEATED: u8 = 2u8;
+
+public const LAYOUT_SOURCE_DEFAULT: u8 = 0u8;
+public const LAYOUT_SOURCE_SCALAR: u8 = 1u8;
+public const LAYOUT_SOURCE_EXPLICIT: u8 = 2u8;
+
+public const SCHEMA_OK: u8 = 0u8;
+public const SCHEMA_ERR_FIELD_CAPACITY: u8 = 1u8;
+public const SCHEMA_ERR_CASE_CAPACITY: u8 = 2u8;
+public const SCHEMA_ERR_CASE_PAYLOAD_CAPACITY: u8 = 3u8;
+public const SCHEMA_ERR_RETIREMENT_CAPACITY: u8 = 4u8;
+public const SCHEMA_ERR_BUFFER_TOO_SMALL: u8 = 5u8;
+public const SCHEMA_ERR_RANGE: u8 = 6u8;
+
+public const TYPE_REF_OTHER: u8 = 0u8;
+public const TYPE_REF_FIXED_ARRAY: u8 = 1u8;
+public const TYPE_REF_NAMED_OR_GENERIC: u8 = 2u8;
+public const TYPE_REF_LAYOUT_STORAGE: u8 = 3u8;
+
+public data InputSchemaField [copy] {
+    key: u64;
+    byte_size: u64;
+    byte_alignment: u64;
+    has_identity: bool;
+    identity: u64;
+    kind: u8;
+    layout_source: u8;
+}
+
+public data InputSchemaCase [copy] {
+    key: u64;
+    has_identity: bool;
+    identity: u64;
+    fields_start: u64;
+    fields_len: u64;
+    retired_start: u64;
+    retired_len: u64;
+}
+
+public data CheckedSchemaField [copy] {
+    key: u64;
+    size: u64;
+    align: u64;
+    has_identity: bool;
+    identity: u64;
+    number: i64;
+    kind: u8;
+    layout_source: u8;
+}
+
+public data CheckedSchemaCaseHeader [copy] {
+    key: u64;
+    has_identity: bool;
+    identity: u64;
+    payload_field_count: u64;
+    retired_payload_identity_count: u64;
+}
+
+public data CheckedSchemaSummary [copy] {
+    status: u8;
+    field_count: u64;
+    retired_field_identity_count: u64;
+    case_count: u64;
+    retired_case_identity_count: u64;
+}
+
+public data TypeRefNode [copy] {
+    canonical_id: u64;
+    arena_index: u32;
+    generation: u32;
+    kind: u8;
+    can_plan_storage: bool;
+    storage_id: u64;
+    semantic_or_elem_ref: u64;
+    has_closed_data: bool;
+    members_start: u64;
+    members_len: u64;
+}
+
+public data DataMemberRef [copy] {
+    is_erased: bool;
+    type_ref: u64;
+}
+
+public data VisitedTypeKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data RecastStorageOutcome [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine placeholder_schema_field(
+) -> CheckedSchemaField {
+    CheckedSchemaField {
+        key: 0u64,
+        size: 0u64,
+        align: 1u64,
+        has_identity: false,
+        identity: 0u64,
+        number: -1i64,
+        kind: FIELD_KIND_SCALAR,
+        layout_source: LAYOUT_SOURCE_DEFAULT
+    }
+}
+
+public machine placeholder_schema_case_header(
+) -> CheckedSchemaCaseHeader {
+    CheckedSchemaCaseHeader {
+        key: 0u64,
+        has_identity: false,
+        identity: 0u64,
+        payload_field_count: 0u64,
+        retired_payload_identity_count: 0u64
+    }
+}
+
+// Convert u64 identity to signed i64 with two's-complement bit preservation,
+// matching Rust `identity as i64` in `fixed_layouts/schema.rs`.
+machine u64_bits_to_i64(
+    v: u64
+) -> i64 {
+    let hi_bit: u64 = 9223372036854775808u64;
+    match v < hi_bit {
+        true -> v as i64,
+        false -> {
+            let low: u64 = v - hi_bit;
+            let low_signed: i64 = low as i64;
+            (-9223372036854775807i64 - 1i64) +% low_signed
+        }
+    }
+}
+
+public machine encode_schema_field(
+    entry: InputSchemaField
+) -> CheckedSchemaField {
+    let num: i64 = match entry.has_identity {
+        true -> u64_bits_to_i64(entry.identity),
+        false -> -1i64
+    };
+    let kind: u8 = match entry.kind {
+        1u8 -> FIELD_KIND_NESTED,
+        2u8 -> FIELD_KIND_REPEATED,
+        _ -> FIELD_KIND_SCALAR
+    };
+    let src: u8 = match entry.layout_source {
+        1u8 -> LAYOUT_SOURCE_SCALAR,
+        2u8 -> LAYOUT_SOURCE_EXPLICIT,
+        _ -> LAYOUT_SOURCE_DEFAULT
+    };
+    CheckedSchemaField {
+        key: entry.key,
+        size: entry.byte_size,
+        align: entry.byte_alignment,
+        has_identity: entry.has_identity,
+        identity: match entry.has_identity {
+            true -> entry.identity,
+            false -> 0u64
+        },
+        number: num,
+        kind: kind,
+        layout_source: src
+    }
+}
+
+machine fill_field_list_loop(
+    src: @[InputSchemaField],
+    src_start: u64,
+    src_len: u64,
+    dst: @mutable [CheckedSchemaField],
+    dst_start: u64,
+    capacity: u64,
+    idx: u64
+) -> u8
+    requires idx <= capacity
+    requires src_len <= capacity
+    terminates by capacity - idx
+{
+    match idx < capacity {
+        false -> SCHEMA_OK,
+        true -> {
+            let dst_idx: u64 = dst_start +% idx;
+            match dst_idx < dst.length {
+                false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
+                true -> {
+                    match idx < src_len {
+                        true -> {
+                            let src_idx: u64 = src_start +% idx;
+                            match src_idx < src.length {
+                                false -> SCHEMA_ERR_RANGE,
+                                true -> {
+                                    dst[dst_idx] = encode_schema_field(src[src_idx]);
+                                    fill_field_list_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            dst[dst_idx] = placeholder_schema_field();
+                            fill_field_list_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_retirements_loop(
+    src: @[u64],
+    src_start: u64,
+    src_len: u64,
+    dst: @mutable [u64],
+    dst_start: u64,
+    capacity: u64,
+    idx: u64
+) -> u8
+    requires idx <= capacity
+    requires src_len <= capacity
+    terminates by capacity - idx
+{
+    match idx < capacity {
+        false -> SCHEMA_OK,
+        true -> {
+            let dst_idx: u64 = dst_start +% idx;
+            match dst_idx < dst.length {
+                false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
+                true -> {
+                    match idx < src_len {
+                        true -> {
+                            let src_idx: u64 = src_start +% idx;
+                            match src_idx < src.length {
+                                false -> SCHEMA_ERR_RANGE,
+                                true -> {
+                                    dst[dst_idx] = src[src_idx];
+                                    fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            dst[dst_idx] = 0u64;
+                            fill_retirements_loop(src, src_start, src_len, dst, dst_start, capacity, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_cases_loop(
+    cases: @[InputSchemaCase],
+    case_payload_fields_in: @[InputSchemaField],
+    case_retired_in: @[u64],
+    out_case_headers: @mutable [CheckedSchemaCaseHeader],
+    out_case_payload_fields: @mutable [CheckedSchemaField],
+    out_case_retirements: @mutable [u64],
+    idx: u64
+) -> u8
+    requires idx <= CASE_CAPACITY
+    requires cases.length <= CASE_CAPACITY
+    terminates by CASE_CAPACITY - idx
+{
+    match idx < CASE_CAPACITY {
+        false -> SCHEMA_OK,
+        true -> {
+            match idx < out_case_headers.length {
+                false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
+                true -> {
+                    let payload_base: u64 = idx *% CASE_PAYLOAD_CAPACITY;
+                    match idx < cases.length {
+                        true -> {
+                            let c: InputSchemaCase = cases[idx];
+                            match c.fields_len > CASE_PAYLOAD_CAPACITY {
+                                true -> SCHEMA_ERR_CASE_PAYLOAD_CAPACITY,
+                                false ->
+                                    match c.retired_len > CASE_PAYLOAD_CAPACITY {
+                                        true -> SCHEMA_ERR_RETIREMENT_CAPACITY,
+                                        false -> {
+                                            out_case_headers[idx] = CheckedSchemaCaseHeader {
+                                                key: c.key,
+                                                has_identity: c.has_identity,
+                                                identity: match c.has_identity {
+                                                    true -> c.identity,
+                                                    false -> 0u64
+                                                },
+                                                payload_field_count: c.fields_len,
+                                                retired_payload_identity_count: c.retired_len
+                                            };
+                                            let pf_status: u8 = fill_field_list_loop(
+                                                case_payload_fields_in,
+                                                c.fields_start,
+                                                c.fields_len,
+                                                out_case_payload_fields,
+                                                payload_base,
+                                                CASE_PAYLOAD_CAPACITY,
+                                                0u64
+                                            );
+                                            match pf_status == SCHEMA_OK {
+                                                false -> pf_status,
+                                                true -> {
+                                                    let pr_status: u8 = fill_retirements_loop(
+                                                        case_retired_in,
+                                                        c.retired_start,
+                                                        c.retired_len,
+                                                        out_case_retirements,
+                                                        payload_base,
+                                                        CASE_PAYLOAD_CAPACITY,
+                                                        0u64
+                                                    );
+                                                    match pr_status == SCHEMA_OK {
+                                                        false -> pr_status,
+                                                        true ->
+                                                            fill_cases_loop(
+                                                                cases,
+                                                                case_payload_fields_in,
+                                                                case_retired_in,
+                                                                out_case_headers,
+                                                                out_case_payload_fields,
+                                                                out_case_retirements,
+                                                                idx + 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        false -> {
+                            out_case_headers[idx] = placeholder_schema_case_header();
+                            let pf_status: u8 = fill_field_list_loop(
+                                case_payload_fields_in,
+                                0u64,
+                                0u64,
+                                out_case_payload_fields,
+                                payload_base,
+                                CASE_PAYLOAD_CAPACITY,
+                                0u64
+                            );
+                            match pf_status == SCHEMA_OK {
+                                false -> pf_status,
+                                true -> {
+                                    let pr_status: u8 = fill_retirements_loop(
+                                        case_retired_in,
+                                        0u64,
+                                        0u64,
+                                        out_case_retirements,
+                                        payload_base,
+                                        CASE_PAYLOAD_CAPACITY,
+                                        0u64
+                                    );
+                                    match pr_status == SCHEMA_OK {
+                                        false -> pr_status,
+                                        true ->
+                                            fill_cases_loop(
+                                                cases,
+                                                case_payload_fields_in,
+                                                case_retired_in,
+                                                out_case_headers,
+                                                out_case_payload_fields,
+                                                out_case_retirements,
+                                                idx + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fixed_layouts/schema.rs::argument`:
+// Validates field/case/retirement capacities, fills complete active prefixes + valid
+// inactive array tails (alignment 1, number -1 for fields; 0 for retirements), and
+// routes top-level retirements to the declaration's member scope(s).
+public machine build_checked_schema(
+    fields: @[InputSchemaField],
+    cases: @[InputSchemaCase],
+    case_payload_fields_in: @[InputSchemaField],
+    case_retired_in: @[u64],
+    top_retired: @[u64],
+    out_fields: @mutable [CheckedSchemaField],
+    out_field_retirements: @mutable [u64],
+    out_case_headers: @mutable [CheckedSchemaCaseHeader],
+    out_case_payload_fields: @mutable [CheckedSchemaField],
+    out_case_retirements: @mutable [u64],
+    out_top_case_retirements: @mutable [u64]
+) -> CheckedSchemaSummary {
+    let err_zero: CheckedSchemaSummary = CheckedSchemaSummary {
+        status: SCHEMA_OK,
+        field_count: 0u64,
+        retired_field_identity_count: 0u64,
+        case_count: 0u64,
+        retired_case_identity_count: 0u64
+    };
+    match cases.length > CASE_CAPACITY {
+        true ->
+            CheckedSchemaSummary {
+                status: SCHEMA_ERR_CASE_CAPACITY,
+                field_count: err_zero.field_count,
+                retired_field_identity_count: err_zero.retired_field_identity_count,
+                case_count: err_zero.case_count,
+                retired_case_identity_count: err_zero.retired_case_identity_count
+            },
+        false ->
+            match fields.length > FIELD_CAPACITY {
+                true ->
+                    CheckedSchemaSummary {
+                        status: SCHEMA_ERR_FIELD_CAPACITY,
+                        field_count: 0u64,
+                        retired_field_identity_count: 0u64,
+                        case_count: 0u64,
+                        retired_case_identity_count: 0u64
+                    },
+                false -> {
+                    let route_to_fields: bool = fields.length > 0u64 || cases.length == 0u64;
+                    let route_to_cases: bool = cases.length > 0u64;
+                    let field_ret_len: u64 = match route_to_fields {
+                        true -> top_retired.length,
+                        false -> 0u64
+                    };
+                    let case_ret_len: u64 = match route_to_cases {
+                        true -> top_retired.length,
+                        false -> 0u64
+                    };
+                    match field_ret_len > FIELD_CAPACITY || case_ret_len > CASE_CAPACITY {
+                        true ->
+                            CheckedSchemaSummary {
+                                status: SCHEMA_ERR_RETIREMENT_CAPACITY,
+                                field_count: 0u64,
+                                retired_field_identity_count: 0u64,
+                                case_count: 0u64,
+                                retired_case_identity_count: 0u64
+                            },
+                        false -> {
+                            let c_status: u8 = fill_cases_loop(
+                                cases,
+                                case_payload_fields_in,
+                                case_retired_in,
+                                out_case_headers,
+                                out_case_payload_fields,
+                                out_case_retirements,
+                                0u64
+                            );
+                            match c_status == SCHEMA_OK {
+                                false ->
+                                    CheckedSchemaSummary {
+                                        status: c_status,
+                                        field_count: 0u64,
+                                        retired_field_identity_count: 0u64,
+                                        case_count: 0u64,
+                                        retired_case_identity_count: 0u64
+                                    },
+                                true -> {
+                                    let f_status: u8 = fill_field_list_loop(fields, 0u64, fields.length, out_fields, 0u64, FIELD_CAPACITY, 0u64);
+                                    match f_status == SCHEMA_OK {
+                                        false ->
+                                            CheckedSchemaSummary {
+                                                status: f_status,
+                                                field_count: 0u64,
+                                                retired_field_identity_count: 0u64,
+                                                case_count: 0u64,
+                                                retired_case_identity_count: 0u64
+                                            },
+                                        true -> {
+                                            let fr_status: u8 = fill_retirements_loop(
+                                                top_retired,
+                                                0u64,
+                                                field_ret_len,
+                                                out_field_retirements,
+                                                0u64,
+                                                FIELD_CAPACITY,
+                                                0u64
+                                            );
+                                            match fr_status == SCHEMA_OK {
+                                                false ->
+                                                    CheckedSchemaSummary {
+                                                        status: fr_status,
+                                                        field_count: 0u64,
+                                                        retired_field_identity_count: 0u64,
+                                                        case_count: 0u64,
+                                                        retired_case_identity_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let cr_status: u8 = fill_retirements_loop(
+                                                        top_retired,
+                                                        0u64,
+                                                        case_ret_len,
+                                                        out_top_case_retirements,
+                                                        0u64,
+                                                        CASE_CAPACITY,
+                                                        0u64
+                                                    );
+                                                    match cr_status == SCHEMA_OK {
+                                                        false ->
+                                                            CheckedSchemaSummary {
+                                                                status: cr_status,
+                                                                field_count: 0u64,
+                                                                retired_field_identity_count: 0u64,
+                                                                case_count: 0u64,
+                                                                retired_case_identity_count: 0u64
+                                                            },
+                                                        true ->
+                                                            CheckedSchemaSummary {
+                                                                status: SCHEMA_OK,
+                                                                field_count: fields.length,
+                                                                retired_field_identity_count: field_ret_len,
+                                                                case_count: cases.length,
+                                                                retired_case_identity_count: case_ret_len
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// --- Recast storage graph traversal (`fixed_layouts/recasts.rs`) ---
+
+machine visited_contains_loop(
+    visited: @[VisitedTypeKey],
+    visited_len: u64,
+    arena_index: u32,
+    generation: u32,
+    idx: u64
+) -> bool
+    requires visited_len <= visited.length
+    requires idx <= visited_len
+    terminates by visited_len - idx
+{
+    match idx < visited_len {
+        false -> false,
+        true -> {
+            let k: VisitedTypeKey = visited[idx];
+            match k.arena_index == arena_index && k.generation == generation {
+                true -> true,
+                false -> visited_contains_loop(visited, visited_len, arena_index, generation, idx + 1u64)
+            }
+        }
+    }
+}
+
+data PushMembersOutcome [copy] {
+    ok: bool;
+    pending_len: u64;
+}
+
+machine push_non_erased_members_loop(
+    members: @[DataMemberRef],
+    start: u64,
+    len: u64,
+    rel: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> PushMembersOutcome
+    requires rel <= len
+    requires pending_len <= MAX_RECAST_STACK
+    terminates by len - rel
+{
+    match rel < len {
+        false -> PushMembersOutcome { ok: true, pending_len: pending_len },
+        true -> {
+            let abs_idx: u64 = start +% rel;
+            match abs_idx < members.length {
+                false -> PushMembersOutcome { ok: false, pending_len: pending_len },
+                true -> {
+                    let m: DataMemberRef = members[abs_idx];
+                    match m.is_erased {
+                        true -> push_non_erased_members_loop(members, start, len, rel + 1u64, pending, pending_len),
+                        false ->
+                            match pending_len < MAX_RECAST_STACK && pending_len < pending.length {
+                                false -> PushMembersOutcome { ok: false, pending_len: pending_len },
+                                true -> {
+                                    pending[pending_len] = m.type_ref;
+                                    push_non_erased_members_loop(members, start, len, rel + 1u64, pending, pending_len + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine recast_storage_dfs_loop(
+    nodes: @[TypeRefNode],
+    members: @[DataMemberRef],
+    pending: @mutable [u64],
+    pending_len: u64,
+    visited: @mutable [VisitedTypeKey],
+    visited_len: u64,
+    out_storage_ids: @mutable [u64],
+    out_len: u64
+) -> RecastStorageOutcome
+    requires pending_len <= MAX_RECAST_STACK
+    requires visited.length <= 4096u64
+    requires visited_len <= visited.length
+    terminates by 129u64 * (visited.length - visited_len) + pending_len
+{
+    match pending_len == 0u64 {
+        true -> RecastStorageOutcome { ok: true, count: out_len },
+        false -> {
+            let next_pending: u64 = pending_len - 1u64;
+            match next_pending < pending.length {
+                false -> RecastStorageOutcome { ok: false, count: out_len },
+                true -> {
+                    let raw_ref: u64 = pending[next_pending];
+                    match raw_ref < nodes.length {
+                        false -> RecastStorageOutcome { ok: false, count: out_len },
+                        true -> {
+                            let canonical: u64 = nodes[raw_ref].canonical_id;
+                            match canonical < nodes.length {
+                                false -> RecastStorageOutcome { ok: false, count: out_len },
+                                true -> {
+                                    let node: TypeRefNode = nodes[canonical];
+                                    let seen: bool = visited_contains_loop(visited, visited_len, node.arena_index, node.generation, 0u64);
+                                    match seen {
+                                        true -> recast_storage_dfs_loop(nodes, members, pending, next_pending, visited, visited_len, out_storage_ids, out_len),
+                                        false ->
+                                            match visited_len < visited.length {
+                                                false -> RecastStorageOutcome { ok: false, count: out_len },
+                                                true -> {
+                                                    visited[visited_len] = VisitedTypeKey { arena_index: node.arena_index, generation: node.generation };
+                                                    let next_visited: u64 = visited_len + 1u64;
+                                                    match node.kind {
+                                                        3u8 ->
+                                                            // LayoutStorageArguments
+                                                            match node.can_plan_storage {
+                                                                false ->
+                                                                    recast_storage_dfs_loop(
+                                                                        nodes,
+                                                                        members,
+                                                                        pending,
+                                                                        next_pending,
+                                                                        visited,
+                                                                        next_visited,
+                                                                        out_storage_ids,
+                                                                        out_len
+                                                                    ),
+                                                                true ->
+                                                                    match out_len < out_storage_ids.length {
+                                                                        false -> RecastStorageOutcome { ok: false, count: out_len },
+                                                                        true -> {
+                                                                            out_storage_ids[out_len] = node.storage_id;
+                                                                            pending[next_pending] = node.semantic_or_elem_ref;
+                                                                            recast_storage_dfs_loop(
+                                                                                nodes,
+                                                                                members,
+                                                                                pending,
+                                                                                next_pending + 1u64,
+                                                                                visited,
+                                                                                next_visited,
+                                                                                out_storage_ids,
+                                                                                out_len + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            },
+                                                        1u8 -> {
+                                                            // FixedArray
+                                                            pending[next_pending] = node.semantic_or_elem_ref;
+                                                            recast_storage_dfs_loop(
+                                                                nodes,
+                                                                members,
+                                                                pending,
+                                                                next_pending + 1u64,
+                                                                visited,
+                                                                next_visited,
+                                                                out_storage_ids,
+                                                                out_len
+                                                            )
+                                                        },
+                                                        2u8 ->
+                                                            // Named / Generic with optional closed data definition
+                                                            match node.has_closed_data {
+                                                                false ->
+                                                                    recast_storage_dfs_loop(
+                                                                        nodes,
+                                                                        members,
+                                                                        pending,
+                                                                        next_pending,
+                                                                        visited,
+                                                                        next_visited,
+                                                                        out_storage_ids,
+                                                                        out_len
+                                                                    ),
+                                                                true -> {
+                                                                    let pushed: PushMembersOutcome = push_non_erased_members_loop(
+                                                                        members,
+                                                                        node.members_start,
+                                                                        node.members_len,
+                                                                        0u64,
+                                                                        pending,
+                                                                        next_pending
+                                                                    );
+                                                                    match pushed.ok && pushed.pending_len <= MAX_RECAST_STACK && 129u64 * (visited.length - next_visited) + pushed.pending_len < 129u64 * (visited.length - visited_len) + pending_len {
+                                                                        false -> RecastStorageOutcome { ok: false, count: out_len },
+                                                                        true ->
+                                                                            recast_storage_dfs_loop(
+                                                                                nodes,
+                                                                                members,
+                                                                                pending,
+                                                                                pushed.pending_len,
+                                                                                visited,
+                                                                                next_visited,
+                                                                                out_storage_ids,
+                                                                                out_len
+                                                                            )
+                                                                    }
+                                                                }
+                                                            },
+                                                        _ ->
+                                                            recast_storage_dfs_loop(
+                                                                nodes,
+                                                                members,
+                                                                pending,
+                                                                next_pending,
+                                                                visited,
+                                                                next_visited,
+                                                                out_storage_ids,
+                                                                out_len
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fixed_layouts/recasts.rs::storage`.
+public machine collect_recast_storage(
+    nodes: @[TypeRefNode],
+    members: @[DataMemberRef],
+    root_ref: u64,
+    pending_buf: @mutable [u64],
+    visited_buf: @mutable [VisitedTypeKey],
+    out_storage_ids: @mutable [u64]
+) -> RecastStorageOutcome {
+    match pending_buf.length >= 1u64 && visited_buf.length <= 4096u64 {
+        false -> RecastStorageOutcome { ok: false, count: 0u64 },
+        true -> {
+            pending_buf[0u64] = root_ref;
+            recast_storage_dfs_loop(nodes, members, pending_buf, 1u64, visited_buf, 0u64, out_storage_ids, 0u64)
+        }
+    }
+}
