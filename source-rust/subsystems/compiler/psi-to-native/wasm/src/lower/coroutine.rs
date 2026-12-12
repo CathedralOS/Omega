@@ -7,6 +7,7 @@ use abstract_operations::{
     AbstractOperation, AbstractStructuralCallResult,
 };
 use diagnostics::Diagnostic;
+use provider_admission::AdmittedNativeProviders;
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, InvocationSite, MachineId, PlaceId, ScalarType, StructuralCaseId,
     StructuralTypeId, ValueId,
@@ -43,11 +44,11 @@ pub(super) fn lower_worker_coroutine(
     step_func_idx: u32,
     step_type_idx: u32,
     module: &TerminalModule,
+    providers: &AdmittedNativeProviders<'_>,
     import_plan: &WasmImportPlan,
     fixed_activations: &FlatIdMap<BoundaryMachineId, FixedActivationCall>,
     compiler_builtins: &FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,
     installed_calls: &FlatIdMap<MachineId, Vec<(InvocationSite, BoundaryMachineId, MachineId)>>,
-    settlement_debug: &FlatIdMap<BoundaryMachineId, String>,
     fn_metas: &FlatIdMap<MachineId, CompiledFunctionMeta>,
     table_slots: &FlatIdMap<MachineId, u32>,
     worker_layouts: &FlatIdMap<MachineId, WorkerCoroutineLayout>,
@@ -84,11 +85,11 @@ pub(super) fn lower_worker_coroutine(
     let mut ctx = FnLowerCtx {
         meta,
         module,
+        providers,
         import_plan,
         fixed_activations,
         compiler_builtins,
         installed_calls,
-        settlement_debug,
         fn_metas,
         table_slots,
         worker_layouts,

@@ -248,7 +248,13 @@ pub(super) fn lower_boundary_call_inner(
         }
     } else {
         let bm = ctx.module.boundary_machine(boundary);
-        let settled = ctx.settlement_debug.get(&boundary);
+        let settled = ctx
+            .providers
+            .settlements
+            .iter()
+            .rev()
+            .find(|s| s.boundary == boundary)
+            .map(|s| format!("exec={:?} real={:?}", s.execution, s.realization));
         return Err(vec![Diagnostic::error(format!(
             "wasm target cannot emit unadmitted boundary call {:?} (zero ambient imports): decl={:?} settled={:?}",
             boundary, bm, settled
@@ -1301,7 +1307,12 @@ pub(super) fn collect_sorted_worker_machines(
             }
         }
     }
-    worker_ids.sort_unstable();
+    if worker_ids.is_empty() {
+        return Vec::new();
+    }
+    if worker_ids.len() > 1 && !worker_ids.is_sorted() {
+        worker_ids.sort_unstable();
+    }
 
     // Build dependency edges: caller worker -> inner worker (callee or Prepare target).
     let mut deps: FlatIdMap<MachineId, Vec<MachineId>> = FlatIdMap::new();
