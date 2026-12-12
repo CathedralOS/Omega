@@ -225,8 +225,15 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
             contract.qualifications.push(domain.id);
         }
     }
-    if contract.qualifications.len() > 1 {
-        contract.qualifications.sort();
+    if contract.qualifications.len() > 1
+        && !contract
+            .qualifications
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    {
+        if !contract.qualifications.is_sorted() {
+            contract.qualifications.sort_unstable();
+        }
         contract.qualifications.dedup();
     }
 }
@@ -554,8 +561,10 @@ pub(crate) fn introduction_predicate(
             clauses.push(proposition);
         }
     }
-    if clauses.len() > 1 {
-        clauses.sort();
+    if clauses.len() > 1 && !clauses.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !clauses.is_sorted() {
+            clauses.sort_unstable();
+        }
         clauses.dedup();
     }
     let proposition = match clauses.len() {

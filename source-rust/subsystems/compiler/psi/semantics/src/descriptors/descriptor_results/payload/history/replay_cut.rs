@@ -69,8 +69,15 @@ pub(super) fn payload_contract_at_cut(
                         place.place,
                         &mut contract,
                     );
-                    if contract.scalar_requirements.len() > 1 {
-                        contract.scalar_requirements.sort();
+                    if contract.scalar_requirements.len() > 1
+                        && !contract
+                            .scalar_requirements
+                            .windows(2)
+                            .all(|pair| pair[0] < pair[1])
+                    {
+                        if !contract.scalar_requirements.is_sorted() {
+                            contract.scalar_requirements.sort_unstable();
+                        }
                         contract.scalar_requirements.dedup();
                     }
                     initial.values.insert(place.place, contract);
@@ -376,9 +383,20 @@ pub(super) fn payload_contract_at_cut(
                 if machine.place_types.get(producer) != Some(&produced.carrier) {
                     return None;
                 }
-                produced.scalar_requirements.sort();
-                produced.scalar_requirements.dedup();
+                if produced.scalar_requirements.len() > 1
+                    && !produced
+                        .scalar_requirements
+                        .windows(2)
+                        .all(|pair| pair[0] < pair[1])
+                {
+                    if !produced.scalar_requirements.is_sorted() {
+                        produced.scalar_requirements.sort_unstable();
+                    }
+                    produced.scalar_requirements.dedup();
+                }
                 let completion = (identity, (current.0, current.1.checked_add(1)?));
+                let mut added_qualifications = false;
+                let mut added_projected = false;
                 for (actual, destination) in &step.derivations {
                     if destination.root != *producer
                         || machine.storage_derivations.contains(&(
@@ -404,23 +422,52 @@ pub(super) fn payload_contract_at_cut(
                         };
                         append_scalar_observations(&mut produced, &incoming, &destination.path);
                         if path.is_empty() {
-                            produced.qualifications.extend(&incoming.qualifications);
-                            produced
-                                .projected_qualifications
-                                .extend(incoming.projected_qualifications.clone());
-                        } else {
+                            if !incoming.qualifications.is_empty() {
+                                produced.qualifications.extend(&incoming.qualifications);
+                                added_qualifications = true;
+                            }
+                            if !incoming.projected_qualifications.is_empty() {
+                                produced
+                                    .projected_qualifications
+                                    .extend(incoming.projected_qualifications.clone());
+                                added_projected = true;
+                            }
+                        } else if !incoming.qualifications.is_empty()
+                            || !incoming.projected_qualifications.is_empty()
+                        {
                             terminal_psi::StructuralPathQualification::append_under(
                                 &incoming.qualifications,
                                 &incoming.projected_qualifications,
                                 &path,
                                 &mut produced.projected_qualifications,
                             );
+                            added_projected = true;
                         }
-                        produced.qualifications.sort();
-                        produced.qualifications.dedup();
-                        produced.projected_qualifications.sort();
-                        produced.projected_qualifications.dedup();
                     }
+                }
+                if added_qualifications
+                    && produced.qualifications.len() > 1
+                    && !produced
+                        .qualifications
+                        .windows(2)
+                        .all(|pair| pair[0] < pair[1])
+                {
+                    if !produced.qualifications.is_sorted() {
+                        produced.qualifications.sort_unstable();
+                    }
+                    produced.qualifications.dedup();
+                }
+                if added_projected
+                    && produced.projected_qualifications.len() > 1
+                    && !produced
+                        .projected_qualifications
+                        .windows(2)
+                        .all(|pair| pair[0] < pair[1])
+                {
+                    if !produced.projected_qualifications.is_sorted() {
+                        produced.projected_qualifications.sort_unstable();
+                    }
+                    produced.projected_qualifications.dedup();
                 }
                 after.values.insert(*producer, produced);
             }
@@ -636,7 +683,9 @@ pub(super) fn payload_contract_at_cut(
                             .any(|pair| pair[0] >= pair[1])
                     {
                         let contract = Arc::make_mut(contract);
-                        contract.scalar_requirements.sort();
+                        if !contract.scalar_requirements.is_sorted() {
+                            contract.scalar_requirements.sort_unstable();
+                        }
                         contract.scalar_requirements.dedup();
                     }
                 }
@@ -708,10 +757,28 @@ pub(super) fn payload_contract_at_cut(
                     .is_some_and(|carrier| byte_domain(carrier, row.domain))
             }),
         );
-        current.qualifications.sort();
-        current.qualifications.dedup();
-        current.projected_qualifications.sort();
-        current.projected_qualifications.dedup();
+        if current.qualifications.len() > 1
+            && !current
+                .qualifications
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !current.qualifications.is_sorted() {
+                current.qualifications.sort_unstable();
+            }
+            current.qualifications.dedup();
+        }
+        if current.projected_qualifications.len() > 1
+            && !current
+                .projected_qualifications
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            if !current.projected_qualifications.is_sorted() {
+                current.projected_qualifications.sort_unstable();
+            }
+            current.projected_qualifications.dedup();
+        }
         Some(current)
     })();
     result.ok_or(failure)
@@ -789,10 +856,28 @@ fn restore_mutable_call_contracts(
             changed = true;
         }
         if changed {
-            contract.qualifications.sort();
-            contract.qualifications.dedup();
-            contract.projected_qualifications.sort();
-            contract.projected_qualifications.dedup();
+            if contract.qualifications.len() > 1
+                && !contract
+                    .qualifications
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1])
+            {
+                if !contract.qualifications.is_sorted() {
+                    contract.qualifications.sort_unstable();
+                }
+                contract.qualifications.dedup();
+            }
+            if contract.projected_qualifications.len() > 1
+                && !contract
+                    .projected_qualifications
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1])
+            {
+                if !contract.projected_qualifications.is_sorted() {
+                    contract.projected_qualifications.sort_unstable();
+                }
+                contract.projected_qualifications.dedup();
+            }
         }
     }
 }

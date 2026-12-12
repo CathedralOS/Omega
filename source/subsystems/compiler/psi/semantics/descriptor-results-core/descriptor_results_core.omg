@@ -87,7 +87,7 @@ public data LookupResult [copy] {
     index: u64;
 }
 
-// Mirrors `FlatIdMap::get` binary search.
+// Mirrors `FlatIdMap::get`: O(1) dense-key and out-of-range fast path + O(log N) binary search.
 public machine flat_map_lookup(
     rows: @[FlatEntry],
     len: u64,
@@ -95,7 +95,31 @@ public machine flat_map_lookup(
 ) -> LookupResult
     requires len <= rows.length
 {
-    flat_map_lookup_loop(rows, len, key, 0u64, len)
+    match len == 0u64 {
+        true -> LookupResult { found: false, index: 0u64 },
+        false -> {
+            let first_key: u64 = rows[0u64].key;
+            let last_key: u64 = rows[len - 1u64].key;
+            match key < first_key {
+                true -> LookupResult { found: false, index: 0u64 },
+                false ->
+                    match key > last_key {
+                        true -> LookupResult { found: false, index: len },
+                        false -> {
+                            let dense_offset: u64 = key - first_key;
+                            match dense_offset < len && dense_offset < rows.length {
+                                true ->
+                                    match rows[dense_offset].key == key {
+                                        true -> LookupResult { found: true, index: dense_offset },
+                                        false -> flat_map_lookup_loop(rows, len, key, 0u64, len)
+                                    },
+                                false -> flat_map_lookup_loop(rows, len, key, 0u64, len)
+                            }
+                        }
+                    }
+            }
+        }
+    }
 }
 
 machine flat_map_lookup_loop(
@@ -511,5 +535,105 @@ public machine definition_has_independent_storage(
     match def_kind == DEF_LOCAL || def_kind == DEF_LITERAL {
         true -> true,
         false -> access == ACCESS_OWNED
+    }
+}
+
+machine advance_sorted_cursor(
+    sorted_values: @[u64],
+    cursor: u64,
+    target: u64
+) -> u64
+    requires cursor <= sorted_values.length
+    ensures result >= cursor && result <= sorted_values.length
+    terminates by sorted_values.length - cursor
+{
+    match cursor < sorted_values.length {
+        false -> cursor,
+        true ->
+            match sorted_values[cursor] < target {
+                true -> advance_sorted_cursor(sorted_values, cursor + 1u64, target),
+                false -> cursor
+            }
+    }
+}
+
+// Mirrors `SharedPremise::mentions_any`: O(N + M) sorted two-pointer intersection check.
+public machine sorted_intersects_u64(
+    sorted_definitions: @[u64],
+    sorted_values: @[u64]
+) -> bool {
+    sorted_intersects_loop(sorted_definitions, 0u64, sorted_values, 0u64)
+}
+
+machine sorted_intersects_loop(
+    sorted_definitions: @[u64],
+    definition_cursor: u64,
+    sorted_values: @[u64],
+    value_cursor: u64
+) -> bool
+    requires definition_cursor <= sorted_definitions.length
+    requires value_cursor <= sorted_values.length
+    terminates by sorted_definitions.length - definition_cursor
+{
+    match definition_cursor < sorted_definitions.length {
+        false -> false,
+        true -> {
+            let target: u64 = sorted_definitions[definition_cursor];
+            let next_value_cursor: u64 = advance_sorted_cursor(sorted_values, value_cursor, target);
+            match next_value_cursor < sorted_values.length {
+                false -> false,
+                true ->
+                    match sorted_values[next_value_cursor] == target {
+                        true -> true,
+                        false -> sorted_intersects_loop(sorted_definitions, definition_cursor + 1u64, sorted_values, next_value_cursor)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `retain_common_memberships` / `retire`: O(N + M) in-place sorted intersection compaction.
+public machine sorted_retain_common_u64(
+    retained: @mutable [u64],
+    retained_len: u64,
+    incoming: @[u64]
+) -> u64
+    requires retained_len <= retained.length
+    ensures result <= retained_len
+{
+    sorted_retain_common_loop(retained, retained_len, 0u64, 0u64, incoming, 0u64)
+}
+
+machine sorted_retain_common_loop(
+    retained: @mutable [u64],
+    retained_len: u64,
+    read_cursor: u64,
+    write_cursor: u64,
+    incoming: @[u64],
+    incoming_cursor: u64
+) -> u64
+    requires retained_len <= retained.length
+    requires write_cursor <= read_cursor && read_cursor <= retained_len
+    requires incoming_cursor <= incoming.length
+    ensures result <= retained_len
+    terminates by retained_len - read_cursor
+{
+    match read_cursor < retained_len {
+        false -> write_cursor,
+        true -> {
+            let candidate: u64 = retained[read_cursor];
+            let next_incoming: u64 = advance_sorted_cursor(incoming, incoming_cursor, candidate);
+            match next_incoming < incoming.length {
+                false -> write_cursor,
+                true ->
+                    match incoming[next_incoming] == candidate {
+                        true -> {
+                            retained[write_cursor] = candidate;
+                            sorted_retain_common_loop(retained, retained_len, read_cursor + 1u64, write_cursor + 1u64, incoming, next_incoming + 1u64)
+                        },
+                        false -> sorted_retain_common_loop(retained, retained_len, read_cursor + 1u64, write_cursor, incoming, next_incoming)
+                    }
+            }
+        }
     }
 }
