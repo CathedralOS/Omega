@@ -276,4 +276,16 @@ public machine test_vec_param_csr_span_and_fast_exit_gates()
     require_true(b1.start_index == 0u64 && b1.param_count == 2u64);
     require_true(b2.start_index == 2u64 && b2.param_count == 1u64);
     require_true(oob.param_count == 0u64);
+
+    // Single-pass Tarjan SCC call-cycle detection agrees with reference dual-DFS:
+    // 0 -> {1, 2}, 1 (call) -> 3, 2 -> 3, 3 -> 4, 4 -> 5, 5 (call) -> 4, 6 (call) -> 6, 7 (call) -> {}.
+    let succ_masks: [u64; 8] = [6u64, 8u64, 8u64, 16u64, 32u64, 16u64, 64u64, 0u64];
+    let pred_masks: [u64; 8] = [0u64, 1u64, 1u64, 6u64, 40u64, 16u64, 64u64, 0u64];
+    // has_call on blocks 1, 5, 6, 7 -> (1<<1)|(1<<5)|(1<<6)|(1<<7) = 2 + 32 + 64 + 128 = 226.
+    let call_mask: u64 = 226u64;
+    let ref_cycle: u64 = |vp|::compute_in_call_cycle(8u64, @succ_masks[..], @pred_masks[..], call_mask);
+    let scc_cycle: u64 = |vp|::compute_in_call_cycle_scc(8u64, @succ_masks[..], call_mask);
+    // Expected in_call_cycle: blocks 4, 5, 6 -> 16 + 32 + 64 = 112.
+    require_true(ref_cycle == 112u64 && scc_cycle == ref_cycle);
+    require_true(|vp|::compute_in_call_cycle_scc(8u64, @succ_masks[..], 0u64) == 0u64);
 }
