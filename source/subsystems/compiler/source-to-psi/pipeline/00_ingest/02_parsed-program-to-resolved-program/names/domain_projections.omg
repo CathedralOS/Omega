@@ -36,7 +36,6 @@ public data SinglePublisherVerdict [copy] {
 public machine sym_key_invalid(
 ) -> SymKey
     reaches none
-    terminates?
 {
     SymKey { arena_index: 0u32, generation: 0u32 }
 }
@@ -45,7 +44,6 @@ public machine sym_key_is_valid(
     key: SymKey
 ) -> bool
     reaches none
-    terminates?
 {
     key.generation != 0u32
 }
@@ -55,7 +53,6 @@ public machine sym_key_lt(
     b: SymKey
 ) -> bool
     reaches none
-    terminates?
 {
     a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
@@ -65,7 +62,6 @@ public machine sym_key_eq(
     b: SymKey
 ) -> bool
     reaches none
-    terminates?
 {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
@@ -74,7 +70,6 @@ public machine dp_reset(
     idx: @mutable DomainProjectionIndex
 )
     reaches none
-    terminates?
 {
     idx.len = 0u64;
 }
@@ -85,7 +80,6 @@ public machine dp_push(
     projection: SymKey
 ) -> bool
     reaches none
-    terminates?
 {
     let len: u64 = idx.len;
     transition len < DP_MAX_ROWS {
@@ -105,7 +99,7 @@ machine dp_is_domain_sorted(
 ) -> bool
     requires len <= DP_MAX_ROWS && i <= len
     reaches none
-    terminates?
+    terminates by len - i
 {
     transition i + 1u64 < len {
         true -> {
@@ -129,7 +123,7 @@ machine dp_insert_prefix(
 )
     requires j < DP_MAX_ROWS
     reaches none
-    terminates?
+    terminates by j
 {
     transition j > 0u64 {
         true -> {
@@ -157,7 +151,7 @@ machine dp_stable_sort(
 )
     requires len <= DP_MAX_ROWS && i <= len
     reaches none
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -174,7 +168,6 @@ public machine dp_finalize(
     idx: @mutable DomainProjectionIndex
 )
     reaches none
-    terminates?
 {
     let len: u64 = idx.len;
     transition len > 1u64 && len <= DP_MAX_ROWS {
@@ -201,14 +194,24 @@ machine dp_lower_bound(
     requires lo <= hi && hi <= DP_MAX_ROWS
     ensures result >= lo, result <= hi
     reaches none
-    terminates?
+    terminates by hi - lo
 {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             transition sym_key_lt(idx.edges[mid].domain, domain) {
-                true -> dp_lower_bound(idx, mid + 1u64, hi, domain),
-                _ -> dp_lower_bound(idx, lo, mid, domain)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> dp_lower_bound(idx, next_lo, hi, domain),
+                        false -> lo
+                    }
+                },
+                _ ->
+                    match mid - lo < hi - lo {
+                        true -> dp_lower_bound(idx, lo, mid, domain),
+                        false -> lo
+                    }
             }
         },
         _ -> lo
@@ -224,14 +227,24 @@ machine dp_upper_bound(
     requires lo <= hi && hi <= DP_MAX_ROWS
     ensures result >= lo, result <= hi
     reaches none
-    terminates?
+    terminates by hi - lo
 {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             transition sym_key_lt(domain, idx.edges[mid].domain) {
-                true -> dp_upper_bound(idx, lo, mid, domain),
-                _ -> dp_upper_bound(idx, mid + 1u64, hi, domain)
+                true ->
+                    match mid - lo < hi - lo {
+                        true -> dp_upper_bound(idx, lo, mid, domain),
+                        false -> lo
+                    },
+                _ -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> dp_upper_bound(idx, next_lo, hi, domain),
+                        false -> lo
+                    }
+                }
             }
         },
         _ -> lo
@@ -243,14 +256,24 @@ public machine dp_range_for_domain(
     domain: SymKey
 ) -> DomainRange
     reaches none
-    terminates?
 {
     let len: u64 = idx.len;
     transition len > 0u64 && len <= DP_MAX_ROWS {
         true -> {
             let start: u64 = dp_lower_bound(idx, 0u64, len, domain);
-            let end: u64 = dp_upper_bound(idx, start, len, domain);
-            DomainRange { start: start, end: end }
+            match start == len || !sym_key_eq(idx.edges[start].domain, domain) {
+                true -> DomainRange { start: start, end: start },
+                false -> {
+                    let next: u64 = start + 1u64;
+                    match next == len || !sym_key_eq(idx.edges[next].domain, domain) {
+                        true -> DomainRange { start: start, end: next },
+                        false -> {
+                            let end: u64 = dp_upper_bound(idx, next + 1u64, len, domain);
+                            DomainRange { start: start, end: end }
+                        }
+                    }
+                }
+            }
         },
         _ -> DomainRange { start: 0u64, end: 0u64 }
     }
@@ -265,7 +288,7 @@ machine dp_check_publishers_loop(
 ) -> SinglePublisherVerdict
     requires pos <= end && end <= DP_MAX_ROWS && conflicts <= pos
     reaches none
-    terminates?
+    terminates by end - pos
 {
     transition pos < end {
         true -> {
@@ -296,7 +319,6 @@ public machine dp_check_exact_single_publisher(
     prior_first: SymKey
 ) -> SinglePublisherVerdict
     reaches none
-    terminates?
 {
     let range: DomainRange = dp_range_for_domain(idx, domain);
     transition range.start <= range.end && range.end <= DP_MAX_ROWS {

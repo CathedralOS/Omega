@@ -56,7 +56,7 @@ machine data_has_payloadless_variant(
     remaining_count: u64,
     case_name_hash: u64
 ) -> bool
-    terminates?
+    terminates by remaining_count
 {
     transition remaining_count == 0u64 || variant_offset >= variants.length {
         true -> false,
@@ -65,7 +65,7 @@ machine data_has_payloadless_variant(
             let matched: bool = row.variant_name_hash == case_name_hash && (row.has_payload == false) && (row.has_requires_facts == false);
             match matched {
                 true -> true,
-                false -> data_has_payloadless_variant(variants, variant_offset +% 1u64, remaining_count - 1u64, case_name_hash)
+                false -> data_has_payloadless_variant(variants, variant_offset + 1u64, remaining_count - 1u64, case_name_hash)
             }
         }
     }
@@ -79,9 +79,7 @@ public machine is_payloadless_case_literal_single_pass(
     variants: @[DataVariantSummaryRow],
     type_name_hash: u64,
     case_name_hash: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     scan_root_items(root_items, variants, type_name_hash, case_name_hash, 0u64, false)
 
     machine scan_root_items(
@@ -92,7 +90,8 @@ public machine is_payloadless_case_literal_single_pass(
         item_index: u64,
         found_matching_data: bool
     ) -> bool
-        terminates?
+        requires item_index <= root_items.length
+        terminates by root_items.length - item_index
     {
         transition item_index >= root_items.length {
             true -> found_matching_data,
@@ -102,7 +101,7 @@ public machine is_payloadless_case_literal_single_pass(
                     0u32 ->
                         match item.item_name_hash == case_name_hash {
                             true -> false,
-                            false -> scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index +% 1u64, found_matching_data)
+                            false -> scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index + 1u64, found_matching_data)
                         },
                     1u32 -> {
                         let next_found: bool = match found_matching_data {
@@ -113,9 +112,9 @@ public machine is_payloadless_case_literal_single_pass(
                                     false -> false
                                 }
                         };
-                        scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index +% 1u64, next_found)
+                        scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index + 1u64, next_found)
                     },
-                    _ -> scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index +% 1u64, found_matching_data)
+                    _ -> scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index + 1u64, found_matching_data)
                 }
             }
         }
@@ -130,9 +129,7 @@ public machine requires_const_initializer_evaluation(
     expressions: @[InitializerExpressionRow],
     child_indices: @[u32],
     work_stack: @mutable [u32]
-) -> bool
-    terminates?
-{
+) -> bool {
     match pending_target_observation {
         true -> false,
         false -> {
@@ -140,7 +137,7 @@ public machine requires_const_initializer_evaluation(
                 true -> true,
                 false -> {
                     work_stack[0u64] = root_expression;
-                    drain_initializer_stack(expressions, child_indices, work_stack, 1u64)
+                    drain_initializer_stack(expressions, child_indices, work_stack, 1u64, 65536u64)
                 }
             }
         }
@@ -153,13 +150,13 @@ public machine requires_const_initializer_evaluation(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by child_remaining
     {
         transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
                 work_stack[stack_depth] = child_indices[child_offset];
-                push_child_nodes(child_indices, child_offset +% 1u64, child_remaining - 1u64, work_stack, stack_depth +% 1u64)
+                push_child_nodes(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
             }
         }
     }
@@ -168,37 +165,43 @@ public machine requires_const_initializer_evaluation(
         expressions: @[InitializerExpressionRow],
         child_indices: @[u32],
         work_stack: @mutable [u32],
-        stack_depth: u64
+        stack_depth: u64,
+        fuel: u64
     ) -> bool
-        terminates?
+        terminates by fuel
     {
         transition stack_depth == 0u64 {
             true -> false,
             false -> {
-                let popped_depth: u64 = stack_depth - 1u64;
-                transition popped_depth >= work_stack.length {
+                transition fuel == 0u64 {
                     true -> true,
                     false -> {
-                        let expression_index: u32 = work_stack[popped_depth];
-                        transition (expression_index as u64) >= expressions.length {
+                        let popped_depth: u64 = stack_depth - 1u64;
+                        transition popped_depth >= work_stack.length {
                             true -> true,
                             false -> {
-                                let node: InitializerExpressionRow = expressions[expression_index as u64];
-                                match node.expression_kind {
-                                    0u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth),
-                                    1u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth),
-                                    2u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth),
-                                    3u32 -> {
-                                        let next_depth: u64 = push_child_nodes(
-                                            child_indices,
-                                            node.child_start as u64,
-                                            node.child_count as u64,
-                                            work_stack,
-                                            popped_depth
-                                        );
-                                        drain_initializer_stack(expressions, child_indices, work_stack, next_depth)
-                                    },
-                                    _ -> true
+                                let expression_index: u32 = work_stack[popped_depth];
+                                transition (expression_index as u64) >= expressions.length {
+                                    true -> true,
+                                    false -> {
+                                        let node: InitializerExpressionRow = expressions[expression_index as u64];
+                                        match node.expression_kind {
+                                            0u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, fuel - 1u64),
+                                            1u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, fuel - 1u64),
+                                            2u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, fuel - 1u64),
+                                            3u32 -> {
+                                                let next_depth: u64 = push_child_nodes(
+                                                    child_indices,
+                                                    node.child_start as u64,
+                                                    node.child_count as u64,
+                                                    work_stack,
+                                                    popped_depth
+                                                );
+                                                drain_initializer_stack(expressions, child_indices, work_stack, next_depth, fuel - 1u64)
+                                            },
+                                            _ -> true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -213,14 +216,15 @@ machine clear_bitmap(
     bitmap: @mutable [u64],
     word_index: u64
 )
-    terminates?
+    requires word_index <= bitmap.length
+    terminates by bitmap.length - word_index
 {
     transition word_index >= bitmap.length {
         true -> {
         },
         false -> {
             bitmap[word_index] = 0u64;
-            clear_bitmap(bitmap, word_index +% 1u64)
+            clear_bitmap(bitmap, word_index + 1u64)
         }
     }
 }
@@ -254,14 +258,15 @@ machine span_hash_already_recorded(
     span_hash: u64,
     scan_index: u64
 ) -> bool
-    terminates?
+    requires scan_index <= recorded_count
+    terminates by recorded_count - scan_index
 {
     transition scan_index >= recorded_count || scan_index >= recorded.length {
         true -> false,
         false ->
             match recorded[scan_index] == span_hash {
                 true -> true,
-                false -> span_hash_already_recorded(recorded, recorded_count, span_hash, scan_index +% 1u64)
+                false -> span_hash_already_recorded(recorded, recorded_count, span_hash, scan_index + 1u64)
             }
     }
 }
@@ -275,12 +280,10 @@ public machine collect_unique_call_target_spans(
     visited_bitmap: @mutable [u64],
     work_stack: @mutable [u32],
     output_span_hashes: @mutable [u64]
-) -> u32
-    terminates?
-{
+) -> u32 {
     clear_bitmap(visited_bitmap, 0u64);
     let initial_depth: u64 = seed_roots(roots, work_stack, 0u64);
-    let recorded_count: u64 = drain_dependency_stack(nodes, child_indices, visited_bitmap, work_stack, initial_depth, output_span_hashes, 0u64);
+    let recorded_count: u64 = drain_dependency_stack(nodes, child_indices, visited_bitmap, work_stack, initial_depth, output_span_hashes, 0u64, 65536u64);
     clamp_u64_to_u32(recorded_count)
 
     machine seed_roots(
@@ -288,13 +291,14 @@ public machine collect_unique_call_target_spans(
         work_stack: @mutable [u32],
         root_index: u64
     ) -> u64
-        terminates?
+        requires root_index <= roots.length
+        terminates by roots.length - root_index
     {
         transition root_index >= roots.length || root_index >= work_stack.length {
             true -> root_index,
             false -> {
                 work_stack[root_index] = roots[root_index];
-                seed_roots(roots, work_stack, root_index +% 1u64)
+                seed_roots(roots, work_stack, root_index + 1u64)
             }
         }
     }
@@ -306,13 +310,13 @@ public machine collect_unique_call_target_spans(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by child_remaining
     {
         transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
                 work_stack[stack_depth] = child_indices[child_offset];
-                push_children(child_indices, child_offset +% 1u64, child_remaining - 1u64, work_stack, stack_depth +% 1u64)
+                push_children(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
             }
         }
     }
@@ -324,11 +328,12 @@ public machine collect_unique_call_target_spans(
         work_stack: @mutable [u32],
         stack_depth: u64,
         output_span_hashes: @mutable [u64],
-        recorded_count: u64
+        recorded_count: u64,
+        fuel: u64
     ) -> u64
-        terminates?
+        terminates by fuel
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || fuel == 0u64 {
             true -> recorded_count,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
@@ -337,7 +342,17 @@ public machine collect_unique_call_target_spans(
                     false -> {
                         let expression_index: u32 = work_stack[popped_depth];
                         transition (expression_index as u64) >= nodes.length {
-                            true -> drain_dependency_stack(nodes, child_indices, visited_bitmap, work_stack, popped_depth, output_span_hashes, recorded_count),
+                            true ->
+                                drain_dependency_stack(
+                                    nodes,
+                                    child_indices,
+                                    visited_bitmap,
+                                    work_stack,
+                                    popped_depth,
+                                    output_span_hashes,
+                                    recorded_count,
+                                    fuel - 1u64
+                                ),
                             false -> {
                                 let already_visited: bool = bitmap_test_and_set(visited_bitmap, expression_index);
                                 match already_visited {
@@ -349,7 +364,8 @@ public machine collect_unique_call_target_spans(
                                             work_stack,
                                             popped_depth,
                                             output_span_hashes,
-                                            recorded_count
+                                            recorded_count,
+                                            fuel - 1u64
                                         ),
                                     false -> {
                                         let node: DependencyExpressionNode = nodes[expression_index as u64];
@@ -360,7 +376,7 @@ public machine collect_unique_call_target_spans(
                                                     true -> recorded_count,
                                                     false -> {
                                                         output_span_hashes[recorded_count] = node.call_target_span_hash;
-                                                        recorded_count +% 1u64
+                                                        recorded_count + 1u64
                                                     }
                                                 }
                                         };
@@ -371,7 +387,16 @@ public machine collect_unique_call_target_spans(
                                             work_stack,
                                             popped_depth
                                         );
-                                        drain_dependency_stack(nodes, child_indices, visited_bitmap, work_stack, next_depth, output_span_hashes, next_recorded)
+                                        drain_dependency_stack(
+                                            nodes,
+                                            child_indices,
+                                            visited_bitmap,
+                                            work_stack,
+                                            next_depth,
+                                            output_span_hashes,
+                                            next_recorded,
+                                            fuel - 1u64
+                                        )
                                     }
                                 }
                             }

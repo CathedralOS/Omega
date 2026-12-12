@@ -65,14 +65,24 @@ machine hm_lower_bound(
 ) -> u64
     requires lo <= hi && hi <= HM_MAX_ROWS
     ensures result <= HM_MAX_ROWS
-    terminates?
+    terminates by hi - lo
 {
     transition lo < hi {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + ((hi - lo) / 2u64);
             transition hkey_lt(map.rows[mid].key, target) {
-                true -> hm_lower_bound(map, mid + 1u64, hi, target),
-                _ -> hm_lower_bound(map, lo, mid, target)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> hm_lower_bound(map, next_lo, hi, target),
+                        false -> lo
+                    }
+                },
+                _ ->
+                    match mid - lo < hi - lo {
+                        true -> hm_lower_bound(map, lo, mid, target),
+                        false -> lo
+                    }
             }
         },
         _ -> lo
@@ -85,7 +95,7 @@ machine hm_shift_right(
     cur: u64
 )
     requires pos <= cur && cur < HM_MAX_ROWS
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -100,9 +110,7 @@ machine hm_shift_right(
 public machine hm_get(
     map: @HandleMap,
     key: HandleKey
-) -> HandleMapLookup
-    terminates?
-{
+) -> HandleMapLookup {
     let len: u64 = match map.len <= HM_MAX_ROWS {
         true -> map.len,
         _ -> HM_MAX_ROWS
@@ -123,9 +131,7 @@ public machine hm_insert(
     map: @mutable HandleMap,
     key: HandleKey,
     value: u64
-) -> HandleMapInsertResult
-    terminates?
-{
+) -> HandleMapInsertResult {
     let len: u64 = map.len;
     transition len <= HM_MAX_ROWS {
         false -> HandleMapInsertResult { ok: false, replaced: false, previous: 0u64 },
@@ -196,7 +202,7 @@ machine hm_is_strictly_sorted(
     lim: u64
 ) -> bool
     requires i >= 1u64 && i <= lim && lim <= HM_MAX_ROWS
-    terminates?
+    terminates by lim - i
 {
     transition i < lim {
         true -> {
@@ -215,7 +221,7 @@ machine hm_insert_sorted_one(
     item: HandleMapEntry
 )
     requires j < HM_MAX_ROWS
-    terminates?
+    terminates by j
 {
     transition j == 0u64 {
         true -> {
@@ -242,7 +248,7 @@ machine hm_stable_sort(
     lim: u64
 )
     requires i <= lim && lim <= HM_MAX_ROWS
-    terminates?
+    terminates by lim - i
 {
     transition i < lim {
         true -> {
@@ -264,7 +270,7 @@ machine hm_compact_in_place(
 ) -> u64
     requires write_i >= 1u64 && write_i <= read_i && read_i <= lim && lim <= HM_MAX_ROWS
     ensures result <= HM_MAX_ROWS
-    terminates?
+    terminates by lim - read_i
 {
     transition read_i < lim {
         true -> {
@@ -288,9 +294,7 @@ machine hm_compact_in_place(
 // zero-work fast path if strictly sorted; otherwise stable sort + in-place last-wins compaction.
 public machine hm_finalize_in_place(
     map: @mutable HandleMap
-)
-    terminates?
-{
+) {
     let lim: u64 = match map.len <= HM_MAX_ROWS {
         true -> map.len,
         _ -> HM_MAX_ROWS

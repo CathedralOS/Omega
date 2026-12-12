@@ -3,8 +3,7 @@ use signature_free_requirements.omg;
 
 public trait Stage02ServiceReachesAndRequirementsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -40,7 +39,6 @@ machine assert_equal_u64(
 public machine test_single_pass_service_reach_validation_and_closure()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
     crashes? Trap
-    terminates?
 {
     // Service 0: Base (non-generic); Service 1: Child -> parent Service 0; Service 2: Generic Sensor<Id>.
     mutable services: [|service_reaches|::BoundaryServiceDescriptor; 3];
@@ -127,7 +125,6 @@ public machine test_single_pass_service_reach_validation_and_closure()
 public machine test_invocation_reference_binding()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
     crashes? Trap
-    terminates?
 {
     mutable param_hashes: [u64; 1];
     param_hashes[0u64] = 1001u64;
@@ -185,7 +182,6 @@ public machine test_invocation_reference_binding()
 public machine test_evidence_forwarding_owner_binding()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
     crashes? Trap
-    terminates?
 {
     mutable machines: [|service_reaches|::MachineRootSummary; 1];
     machines[0u64] = |service_reaches|::MachineRootSummary {
@@ -238,7 +234,6 @@ public machine test_evidence_forwarding_owner_binding()
 public machine test_signature_free_diamond_inheritance_and_overload_refusal()
     satisfies Stage02ServiceReachesAndRequirementsTests::run
     crashes? Trap
-    terminates?
 {
     // Diamond: Trait 0 (Child) -> Trait 1 (Left) & Trait 2 (Right); both -> Trait 3 (Root declaring `read`).
     mutable traits: [|signature_free_requirements|::TraitNodeRow; 4];

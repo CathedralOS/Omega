@@ -55,9 +55,7 @@ public machine select_machine_entry_state(
     states: @[MachineStateNameRow],
     machine_leaf_name_hash: u64,
     implicit_entry_name_hash: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_states(states, 0u64, machine_leaf_name_hash, implicit_entry_name_hash, EVIDENCE_ABSENT)
 
     machine scan_states(
@@ -67,9 +65,10 @@ public machine select_machine_entry_state(
         entry_hash: u64,
         fallback_entry_symbol: u32
     ) -> u32
-        terminates?
+        requires state_index <= state_table.length
+        terminates by state_table.length - state_index
     {
-        transition state_index >= state_table.length {
+        transition state_index == state_table.length {
             true -> fallback_entry_symbol,
             false -> {
                 let row: MachineStateNameRow = state_table[state_index];
@@ -80,7 +79,7 @@ public machine select_machine_entry_state(
                             true -> row.state_symbol,
                             false -> fallback_entry_symbol
                         };
-                        scan_states(state_table, state_index +% 1u64, leaf_hash, entry_hash, next_fallback)
+                        scan_states(state_table, state_index + 1u64, leaf_hash, entry_hash, next_fallback)
                     }
                 }
             }
@@ -108,15 +107,13 @@ public machine collect_evidence_requirements(
     visited_traits: @mutable [u64],
     work_stack: @mutable [u32],
     ordered_out: @mutable [EvidenceRequirementRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     clear_bitmap(visited_traits, 0u64);
     transition work_stack.length == 0u64 {
         true -> 0u32,
         false -> {
             work_stack[0u64] = root_trait_index;
-            let count: u64 = depth_first_collect(traits, requirements, parent_trait_indices, visited_traits, work_stack, 1u64, ordered_out, 0u64);
+            let count: u64 = depth_first_collect(traits, requirements, parent_trait_indices, visited_traits, work_stack, 1u64, ordered_out, 0u64, 65536u64);
             clamp_u64_to_u32(count)
         }
     }
@@ -125,14 +122,15 @@ public machine collect_evidence_requirements(
         bitmap: @mutable [u64],
         word_index: u64
     )
-        terminates?
+        requires word_index <= bitmap.length
+        terminates by bitmap.length - word_index
     {
-        transition word_index >= bitmap.length {
+        transition word_index == bitmap.length {
             true -> {
             },
             false -> {
                 bitmap[word_index] = 0u64;
-                clear_bitmap(bitmap, word_index +% 1u64)
+                clear_bitmap(bitmap, word_index + 1u64)
             }
         }
     }
@@ -140,23 +138,23 @@ public machine collect_evidence_requirements(
     machine append_requirements(
         source: @[EvidenceRequirementRow],
         source_index: u64,
-        source_end: u64,
+        remaining_count: u64,
         destination: @mutable [EvidenceRequirementRow],
         written_count: u64
     ) -> u64
-        terminates?
+        terminates by remaining_count
     {
-        transition source_index >= source_end || source_index >= source.length {
+        transition remaining_count == 0u64 || source_index >= source.length {
             true -> written_count,
             false -> {
                 let next_written: u64 = match written_count < destination.length {
                     true -> {
                         destination[written_count] = source[source_index];
-                        written_count +% 1u64
+                        written_count + 1u64
                     },
                     false -> written_count
                 };
-                append_requirements(source, source_index +% 1u64, source_end, destination, next_written)
+                append_requirements(source, source_index + 1u64, remaining_count - 1u64, destination, next_written)
             }
         }
     }
@@ -168,7 +166,7 @@ public machine collect_evidence_requirements(
         stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by remaining_count
     {
         transition remaining_count == 0u64 {
             true -> stack_depth,
@@ -178,7 +176,7 @@ public machine collect_evidence_requirements(
                 let next_depth: u64 = match edge_slot < parent_edges.length && stack_depth < stack.length {
                     true -> {
                         stack[stack_depth] = parent_edges[edge_slot];
-                        stack_depth +% 1u64
+                        stack_depth + 1u64
                     },
                     false -> stack_depth
                 };
@@ -195,11 +193,12 @@ public machine collect_evidence_requirements(
         stack: @mutable [u32],
         stack_depth: u64,
         output: @mutable [EvidenceRequirementRow],
-        written_count: u64
+        written_count: u64,
+        fuel: u64
     ) -> u64
-        terminates?
+        terminates by fuel
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || fuel == 0u64 {
             true -> written_count,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
@@ -209,7 +208,8 @@ public machine collect_evidence_requirements(
                         let trait_index: u32 = stack[top_slot];
                         let trait_slot: u64 = trait_index as u64;
                         transition trait_index == EVIDENCE_ABSENT || trait_slot >= trait_table.length {
-                            true -> depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, top_slot, output, written_count),
+                            true ->
+                                depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, top_slot, output, written_count, fuel - 1u64),
                             false -> {
                                 let word_index: u64 = trait_slot >> 6u64;
                                 let bit_mask: u64 = 1u64 << (trait_slot & 63u64);
@@ -218,16 +218,25 @@ public machine collect_evidence_requirements(
                                     false -> (visited[word_index] & bit_mask) != 0u64
                                 };
                                 transition already_visited {
-                                    true -> depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, top_slot, output, written_count),
+                                    true ->
+                                        depth_first_collect(
+                                            trait_table,
+                                            requirement_table,
+                                            parent_edges,
+                                            visited,
+                                            stack,
+                                            top_slot,
+                                            output,
+                                            written_count,
+                                            fuel - 1u64
+                                        ),
                                     false -> {
                                         visited[word_index] = visited[word_index] | bit_mask;
                                         let node: EvidenceTraitNode = trait_table[trait_slot];
-                                        let requirement_start: u64 = node.requirement_start as u64;
-                                        let requirement_end: u64 = requirement_start +% (node.requirement_count as u64);
                                         let next_written: u64 = append_requirements(
                                             requirement_table,
-                                            requirement_start,
-                                            requirement_end,
+                                            node.requirement_start as u64,
+                                            node.requirement_count as u64,
                                             output,
                                             written_count
                                         );
@@ -242,11 +251,21 @@ public machine collect_evidence_requirements(
                                         let next_depth: u64 = match node.refines_trait_index != EVIDENCE_ABSENT && after_requires < stack.length {
                                             true -> {
                                                 stack[after_requires] = node.refines_trait_index;
-                                                after_requires +% 1u64
+                                                after_requires + 1u64
                                             },
                                             false -> after_requires
                                         };
-                                        depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, next_depth, output, next_written)
+                                        depth_first_collect(
+                                            trait_table,
+                                            requirement_table,
+                                            parent_edges,
+                                            visited,
+                                            stack,
+                                            next_depth,
+                                            output,
+                                            next_written,
+                                            fuel - 1u64
+                                        )
                                     }
                                 }
                             }
@@ -265,9 +284,7 @@ public machine align_evidence_child_to_requirement(
     ordered_requirements: @[EvidenceRequirementRow],
     requirement_count: u64,
     target_child_symbol: u32
-) -> EvidenceAlignmentResult
-    terminates?
-{
+) -> EvidenceAlignmentResult {
     transition binder_children.length != requirement_count || requirement_count > ordered_requirements.length {
         true -> EvidenceAlignmentResult {
                 status: EVIDENCE_ALIGN_DISAGREES,
@@ -284,7 +301,8 @@ public machine align_evidence_child_to_requirement(
         target_symbol: u32,
         matched_requirement: u32
     ) -> EvidenceAlignmentResult
-        terminates?
+        requires member_index <= member_total
+        terminates by member_total - member_index
     {
         transition member_index >= member_total || member_index >= children.length || member_index >= requirements.length {
             true ->
@@ -311,7 +329,7 @@ public machine align_evidence_child_to_requirement(
                             true -> requirement.requirement_symbol,
                             false -> matched_requirement
                         };
-                        scan_alignment(children, requirements, member_index +% 1u64, member_total, target_symbol, next_matched)
+                        scan_alignment(children, requirements, member_index + 1u64, member_total, target_symbol, next_matched)
                     }
                 }
             }

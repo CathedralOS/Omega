@@ -13,15 +13,13 @@ public trait Stage02TablesTests {
     machine run(
         bufs: @mutable Stage02TablesBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data Stage02TablesTestFn = machine(bufs: @mutable Stage02TablesBufs) crashes? Trap terminates?;
+public data Stage02TablesTestFn = machine(bufs: @mutable Stage02TablesBufs) crashes? Trap;
 
 public machine with_stage02_tables_bufs<const Test: Stage02TablesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: Stage02TablesBufs;
     Test(@mutable bufs);
@@ -50,7 +48,6 @@ public machine test_handle_map_tail_fast_path_and_compaction(
 )
     satisfies Stage02TablesTests::run
     crashes? Trap
-    terminates?
 {
     |hm|::hm_init(@mutable bufs.map);
     let k1: |hm|::HandleKey = |hm|::HandleKey { arena_index: 1u32, generation: 1u32 };
@@ -98,7 +95,6 @@ public machine test_spelled_integers_parsing_and_dedup(
 )
     satisfies Stage02TablesTests::run
     crashes? Trap
-    terminates?
 {
     |si|::si_init(@mutable bufs.spelled);
 

@@ -35,7 +35,7 @@ machine ts_bytes_cmp(
 ) -> i8
     requires sa <= ea && ea <= a_buf.length && sb <= eb && eb <= b_buf.length
     reaches none
-    terminates?
+    terminates by ea - sa
 {
     transition sa < ea && sb < eb {
         true -> {
@@ -73,7 +73,6 @@ machine ts_cmp_row_to_slice(
     q_len: u64
 ) -> i8
     reaches none
-    terminates?
 {
     let rs: u64 = row.name_start as u64;
     let rl: u64 = row.name_len as u64;
@@ -89,7 +88,6 @@ public machine ts_reset(
     tbl: @mutable TemplateSubjectTable
 )
     reaches none
-    terminates?
 {
     tbl.len = 0u64;
 }
@@ -106,15 +104,25 @@ machine ts_lower_bound(
     requires lo <= hi && hi <= TS_MAX_ROWS
     ensures result >= lo, result <= hi
     reaches none
-    terminates?
+    terminates by hi - lo
 {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             let cmp: i8 = ts_cmp_row_to_slice(tbl.rows[mid], pool, query, q_start, q_len);
             transition cmp < 0i8 {
-                true -> ts_lower_bound(tbl, pool, mid + 1u64, hi, query, q_start, q_len),
-                _ -> ts_lower_bound(tbl, pool, lo, mid, query, q_start, q_len)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> ts_lower_bound(tbl, pool, next_lo, hi, query, q_start, q_len),
+                        false -> lo
+                    }
+                },
+                _ ->
+                    match mid - lo < hi - lo {
+                        true -> ts_lower_bound(tbl, pool, lo, mid, query, q_start, q_len),
+                        false -> lo
+                    }
             }
         },
         _ -> lo
@@ -128,7 +136,7 @@ machine ts_shift_right(
 )
     requires pos <= cur && cur < TS_MAX_ROWS
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -150,7 +158,6 @@ public machine ts_insert(
     subject: |dp|::SymKey
 ) -> bool
     reaches none
-    terminates?
 {
     let len: u64 = tbl.len;
     transition len == 0u64 {
@@ -220,7 +227,6 @@ public machine ts_get(
     query: @[u8]
 ) -> TemplateSubjectLookup
     reaches none
-    terminates?
 {
     let len: u64 = tbl.len;
     transition len > 0u64 && len <= TS_MAX_ROWS {

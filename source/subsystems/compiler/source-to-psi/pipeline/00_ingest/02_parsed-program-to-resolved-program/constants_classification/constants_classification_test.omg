@@ -3,8 +3,7 @@ use scalar_and_literal_classification.omg;
 
 public trait Stage02ConstantsClassificationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_scalar_carrier_classification_and_primitive_literal_declaration()
     satisfies Stage02ConstantsClassificationTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_bool(|scalar_and_literal_classification|::is_structural_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_INTEGER), true);
     assert_equal_bool(|scalar_and_literal_classification|::is_structural_scalar_carrier(|scalar_and_literal_classification|::BUILTIN_ATOM_F64), false);
@@ -150,7 +148,6 @@ public machine test_scalar_carrier_classification_and_primitive_literal_declarat
 public machine test_single_pass_payloadless_case_literal_detection()
     satisfies Stage02ConstantsClassificationTests::run
     crashes? Trap
-    terminates?
 {
     mutable variants: [|initializer_evaluation_and_dependencies|::DataVariantSummaryRow; 1];
     variants[0u64] = |initializer_evaluation_and_dependencies|::DataVariantSummaryRow {
@@ -191,7 +188,6 @@ public machine test_single_pass_payloadless_case_literal_detection()
 public machine test_const_initializer_evaluation_requirement_classifier()
     satisfies Stage02ConstantsClassificationTests::run
     crashes? Trap
-    terminates?
 {
     mutable expressions: [|initializer_evaluation_and_dependencies|::InitializerExpressionRow; 4];
     expressions[0u64] = |initializer_evaluation_and_dependencies|::InitializerExpressionRow {
@@ -259,7 +255,6 @@ public machine test_const_initializer_evaluation_requirement_classifier()
 public machine test_call_target_span_collection_with_visited_bitmap()
     satisfies Stage02ConstantsClassificationTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: Call(span 500) -> children [1, 2]
     // Node 1: Call(span 600) -> child [3]

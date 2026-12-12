@@ -82,9 +82,7 @@ machine collect_inherited_candidates(
     target_name_hash: u64,
     visited_bitmap: @mutable [u64],
     work_stack: @mutable [u32]
-) -> CandidateScanState
-    terminates?
-{
+) -> CandidateScanState {
     let initial_state: CandidateScanState = CandidateScanState {
         candidate_count: 0u32,
         first_declaring_trait_symbol: SIGFREE_ABSENT,
@@ -95,7 +93,7 @@ machine collect_inherited_candidates(
         true -> initial_state,
         false -> {
             work_stack[0u64] = selected_trait_index;
-            depth_first_loop(traits, requirements, parent_trait_indices, target_name_hash, visited_bitmap, work_stack, 1u64, initial_state)
+            depth_first_loop(traits, requirements, parent_trait_indices, target_name_hash, visited_bitmap, work_stack, 1u64, initial_state, 65536u64)
         }
     }
 
@@ -104,12 +102,12 @@ machine collect_inherited_candidates(
         declaring_trait_symbol: u32,
         target_hash: u64,
         requirement_index: u64,
-        requirement_end: u64,
+        remaining_count: u64,
         accumulated: CandidateScanState
     ) -> CandidateScanState
-        terminates?
+        terminates by remaining_count
     {
-        transition requirement_index >= requirement_end || requirement_index >= requirement_table.length {
+        transition remaining_count == 0u64 || requirement_index >= requirement_table.length {
             true -> accumulated,
             false -> {
                 let row: TraitRequirementRow = requirement_table[requirement_index];
@@ -139,7 +137,7 @@ machine collect_inherited_candidates(
                         }
                     }
                 };
-                scan_trait_requirements(requirement_table, declaring_trait_symbol, target_hash, requirement_index +% 1u64, requirement_end, updated)
+                scan_trait_requirements(requirement_table, declaring_trait_symbol, target_hash, requirement_index + 1u64, remaining_count - 1u64, updated)
             }
         }
     }
@@ -148,22 +146,22 @@ machine collect_inherited_candidates(
         parent_edges: @[u32],
         stack: @mutable [u32],
         edge_index: u64,
-        edge_end: u64,
+        remaining_count: u64,
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by remaining_count
     {
-        transition edge_index >= edge_end || edge_index >= parent_edges.length {
+        transition remaining_count == 0u64 || edge_index >= parent_edges.length {
             true -> stack_depth,
             false -> {
                 let next_depth: u64 = match stack_depth < stack.length {
                     true -> {
                         stack[stack_depth] = parent_edges[edge_index];
-                        stack_depth +% 1u64
+                        stack_depth + 1u64
                     },
                     false -> stack_depth
                 };
-                push_parents(parent_edges, stack, edge_index +% 1u64, edge_end, next_depth)
+                push_parents(parent_edges, stack, edge_index + 1u64, remaining_count - 1u64, next_depth)
             }
         }
     }
@@ -176,11 +174,12 @@ machine collect_inherited_candidates(
         visited: @mutable [u64],
         stack: @mutable [u32],
         stack_depth: u64,
-        accumulated: CandidateScanState
+        accumulated: CandidateScanState,
+        fuel: u64
     ) -> CandidateScanState
-        terminates?
+        terminates by fuel
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || fuel == 0u64 {
             true -> accumulated,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
@@ -190,24 +189,27 @@ machine collect_inherited_candidates(
                         let current_trait_index: u32 = stack[top_slot];
                         let trait_slot: u64 = current_trait_index as u64;
                         transition trait_slot >= trait_table.length || visited_bitmap_contains(visited, current_trait_index) {
-                            true -> depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, top_slot, accumulated),
+                            true ->
+                                depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, top_slot, accumulated, fuel - 1u64),
                             false -> {
                                 visited_bitmap_mark(visited, current_trait_index);
                                 let trait_row: TraitNodeRow = trait_table[trait_slot];
-                                let requirement_start: u64 = trait_row.requirement_start as u64;
-                                let requirement_end: u64 = requirement_start +% (trait_row.requirement_count as u64);
                                 let next_state: CandidateScanState = scan_trait_requirements(
                                     requirement_table,
                                     trait_row.trait_symbol,
                                     target_hash,
-                                    requirement_start,
-                                    requirement_end,
+                                    trait_row.requirement_start as u64,
+                                    trait_row.requirement_count as u64,
                                     accumulated
                                 );
-                                let edge_start: u64 = trait_row.parent_edge_start as u64;
-                                let edge_end: u64 = edge_start +% (trait_row.parent_edge_count as u64);
-                                let next_depth: u64 = push_parents(parent_edges, stack, edge_start, edge_end, top_slot);
-                                depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, next_depth, next_state)
+                                let next_depth: u64 = push_parents(
+                                    parent_edges,
+                                    stack,
+                                    trait_row.parent_edge_start as u64,
+                                    trait_row.parent_edge_count as u64,
+                                    top_slot
+                                );
+                                depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, next_depth, next_state, fuel - 1u64)
                             }
                         }
                     }
@@ -228,9 +230,7 @@ public machine resolve_signature_free_requirement(
     parent_trait_indices: @[u32],
     visited_bitmap: @mutable [u64],
     work_stack: @mutable [u32]
-) -> SignatureFreeResolutionOutcome
-    terminates?
-{
+) -> SignatureFreeResolutionOutcome {
     transition path_segment_count < 2u32 {
         true ->
             SignatureFreeResolutionOutcome {
