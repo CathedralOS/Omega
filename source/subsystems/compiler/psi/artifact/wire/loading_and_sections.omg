@@ -817,25 +817,46 @@ public machine debug_files_strictly_increasing(
     }
 }
 
-// O(1) dense 1-based probe with binary-search fallback over strictly-increasing
-// `DebugSourceFileEntry` records by `id`.
+// O(1) empty/range/endpoint/dense 1-based probe with binary-search fallback
+// over strictly-increasing `DebugSourceFileEntry` records by `id`.
 public machine debug_find_file_binary(
     files: @[DebugSourceFileEntry],
     target_id: u32
 ) -> DebugFileLookupResult {
-    match target_id > 0u32 {
-        true -> {
-            let probe: u64 = (target_id - 1u32) as u64;
-            transition probe < files.length {
-                true ->
-                    match files[probe].id == target_id {
-                        true -> DebugFileLookupResult { found: true, index: probe },
-                        _ -> bsearch(files, target_id, 0u64, files.length)
-                    },
-                _ -> bsearch(files, target_id, 0u64, files.length)
+    match files.length == 0u64 {
+        true -> DebugFileLookupResult { found: false, index: 0u64 },
+        _ -> {
+            let first_id: u32 = files[0].id;
+            match target_id < first_id {
+                true -> DebugFileLookupResult { found: false, index: 0u64 },
+                _ ->
+                    match target_id == first_id {
+                        true -> DebugFileLookupResult { found: true, index: 0u64 },
+                        _ -> {
+                            let last_idx: u64 = files.length - 1u64;
+                            let last_id: u32 = files[last_idx].id;
+                            match target_id > last_id {
+                                true -> DebugFileLookupResult { found: false, index: 0u64 },
+                                _ ->
+                                    match target_id == last_id {
+                                        true -> DebugFileLookupResult { found: true, index: last_idx },
+                                        _ -> {
+                                            let probe: u64 = (target_id - 1u32) as u64;
+                                            transition probe < files.length {
+                                                true ->
+                                                    match files[probe].id == target_id {
+                                                        true -> DebugFileLookupResult { found: true, index: probe },
+                                                        _ -> bsearch(files, target_id, 0u64, files.length)
+                                                    },
+                                                _ -> bsearch(files, target_id, 0u64, files.length)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
-        },
-        _ -> bsearch(files, target_id, 0u64, files.length)
+        }
     }
 
     machine bsearch(

@@ -607,4 +607,22 @@ public machine test_dense_and_sparse_wire_lookups()
     require_true(!sf1.found);
     let sf6: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 6u32);
     require_true(!sf6.found);
+
+    let citations: [|ver|::TheoremCitationKey; 3] = [
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 10u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 10u64, proof_position: 1u32 },
+        |ver|::TheoremCitationKey { machine_id: 4u64, site_op_id: 20u64, proof_position: 0u32 }
+    ];
+    let c_empty: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[0..0], 2u64, 10u64);
+    require_true(c_empty.start == 0u64 && c_empty.end == 0u64);
+    let c_below: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 1u64, 99u64);
+    require_true(c_below.start == 0u64 && c_below.end == 0u64);
+    let c_above: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 5u64, 1u64);
+    require_true(c_above.start == 3u64 && c_above.end == 3u64);
+    let c_gap: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 3u64, 1u64);
+    require_true(c_gap.start == 2u64 && c_gap.end == 2u64);
+    let c_multi: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 2u64, 10u64);
+    require_true(c_multi.start == 0u64 && c_multi.end == 2u64);
+    let c_single: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 4u64, 20u64);
+    require_true(c_single.start == 2u64 && c_single.end == 3u64);
 }

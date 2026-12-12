@@ -149,24 +149,7 @@ pub fn validate_debug_map(
     }
     let mut subject_index = (debug_map.sites.len() > 8).then(ModuleSubjectIndex::default);
     for site in &debug_map.sites {
-        let file_index = site
-            .span
-            .file
-            .get()
-            .checked_sub(1)
-            .and_then(|slot| usize::try_from(slot).ok())
-            .filter(|&slot| {
-                debug_map
-                    .files
-                    .get(slot)
-                    .is_some_and(|file| file.id == site.span.file)
-            })
-            .or_else(|| {
-                debug_map
-                    .files
-                    .binary_search_by_key(&site.span.file, |file| file.id)
-                    .ok()
-            })
+        let file_index = find_debug_file_index(&debug_map.files, site.span.file)
             .ok_or(DebugMapError::UnknownFile(site.span.file))?;
         let file = &debug_map.files[file_index];
         if site.span.start > site.span.end || site.span.end > file.byte_len {
@@ -368,7 +351,58 @@ impl ModuleSubjectIndex {
     }
 }
 
+fn find_debug_file_index(files: &[DebugSourceFile], target: DebugFileId) -> Option<usize> {
+    let first = files.first()?;
+    if target < first.id {
+        return None;
+    }
+    if target == first.id {
+        return Some(0);
+    }
+    let last_index = files.len() - 1;
+    let last = &files[last_index];
+    if target > last.id {
+        return None;
+    }
+    if target == last.id {
+        return Some(last_index);
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && files.get(slot).is_some_and(|file| file.id == target)
+    {
+        return Some(slot);
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.id.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && files.get(offset).is_some_and(|file| file.id == target)
+    {
+        return Some(offset);
+    }
+    files.binary_search_by_key(&target, |file| file.id).ok()
+}
+
 fn contains_id<T: Copy + Ord>(ids: &[T], target: T, raw: u64) -> bool {
+    let Some(&first) = ids.first() else {
+        return false;
+    };
+    if target < first {
+        return false;
+    }
+    if target == first {
+        return true;
+    }
+    let last = ids[ids.len() - 1];
+    if target > last {
+        return false;
+    }
+    if target == last {
+        return true;
+    }
     if let Some(slot) = raw.checked_sub(1).and_then(|s| usize::try_from(s).ok())
         && ids.get(slot) == Some(&target)
     {

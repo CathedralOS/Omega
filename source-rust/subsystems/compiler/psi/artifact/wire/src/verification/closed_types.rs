@@ -39,12 +39,48 @@ impl ClosedTypeCatalog {
             .filter(|contract| module.execution.callables.contract(contract.id).is_some())
             .map(|contract| contract.id)
             .collect();
-        if self.callables.len() > 1 {
+        if self.callables.len() > 1 && !self.callables.windows(2).all(|pair| pair[0] < pair[1]) {
             if !self.callables.is_sorted() {
                 self.callables.sort_unstable();
             }
             self.callables.dedup();
         }
+    }
+
+    fn contains_callable(&self, contract: CallableContractId) -> bool {
+        let Some(&first) = self.callables.first() else {
+            return false;
+        };
+        if contract < first {
+            return false;
+        }
+        if contract == first {
+            return true;
+        }
+        let last = self.callables[self.callables.len() - 1];
+        if contract > last {
+            return false;
+        }
+        if contract == last {
+            return true;
+        }
+        if let Some(slot) = contract
+            .get()
+            .checked_sub(1)
+            .and_then(|slot| usize::try_from(slot).ok())
+            && self.callables.get(slot) == Some(&contract)
+        {
+            return true;
+        }
+        if let Some(offset) = contract
+            .get()
+            .checked_sub(first.get())
+            .and_then(|slot| usize::try_from(slot).ok())
+            && self.callables.get(offset) == Some(&contract)
+        {
+            return true;
+        }
+        self.callables.binary_search(&contract).is_ok()
     }
 
     pub fn scalar(&self, scalar: ScalarType) -> Result<ClosedScalarType, CodecError> {
@@ -53,17 +89,10 @@ impl ClosedTypeCatalog {
             ScalarType::Integer(integer) => ClosedScalarType::Integer(self.integer(integer)?),
             ScalarType::IeeeFloat(format) => ClosedScalarType::IeeeFloat(format),
             ScalarType::Callable(contract) => {
-                let dense = contract
-                    .get()
-                    .checked_sub(1)
-                    .and_then(|slot| usize::try_from(slot).ok())
-                    .is_some_and(|slot| self.callables.get(slot) == Some(&contract));
-                if !dense {
-                    self.callables.binary_search(&contract).map_err(|_| {
-                        CodecError::MalformedStructuralFoundation(
-                            "callable contract is not retained by this closed module",
-                        )
-                    })?;
+                if !self.contains_callable(contract) {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "callable contract is not retained by this closed module",
+                    ));
                 }
                 ClosedScalarType::Callable(contract)
             }

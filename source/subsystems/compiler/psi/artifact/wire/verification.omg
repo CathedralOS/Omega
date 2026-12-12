@@ -279,16 +279,74 @@ public machine validate_citation_order(
     }
 }
 
-// O(log N) binary-search partition-point range `[start, end)` of all citations
-// targeting `(machine_id, site_op_id)`. Mirrors `validate_theorem_supply_sites`.
+// O(1) empty/range/single-hit fast path with O(log N) binary-search
+// partition-point range `[start, end)` of all citations targeting
+// `(machine_id, site_op_id)`. Mirrors `validate_theorem_supply_sites`.
 public machine citation_range_for_site(
     keys: @[TheoremCitationKey],
     machine_id: u64,
     site_op_id: u64
 ) -> CitationRange {
-    let low_index: u64 = lower_bound(keys, machine_id, site_op_id, 0u64, keys.length);
-    let high_index: u64 = upper_bound(keys, machine_id, site_op_id, low_index, keys.length - low_index);
-    CitationRange { start: low_index, end: high_index }
+    match keys.length == 0u64 {
+        true -> CitationRange { start: 0u64, end: 0u64 },
+        _ ->
+            match target_lt_key(machine_id, site_op_id, keys[0]) {
+                true -> CitationRange { start: 0u64, end: 0u64 },
+                _ ->
+                    match site_lt(keys[keys.length - 1u64], machine_id, site_op_id) {
+                        true -> CitationRange { start: keys.length, end: keys.length },
+                        _ -> {
+                            let low_index: u64 = match site_eq(keys[0], machine_id, site_op_id) {
+                                true -> 0u64,
+                                _ -> lower_bound(keys, machine_id, site_op_id, 0u64, keys.length)
+                            };
+                            match low_index < keys.length {
+                                false -> CitationRange { start: low_index, end: low_index },
+                                true ->
+                                    match site_eq(keys[low_index], machine_id, site_op_id) {
+                                        false -> CitationRange { start: low_index, end: low_index },
+                                        true -> {
+                                            let next_index: u64 = low_index + 1u64;
+                                            match next_index < keys.length {
+                                                false -> CitationRange { start: low_index, end: next_index },
+                                                true ->
+                                                    match site_eq(keys[next_index], machine_id, site_op_id) {
+                                                        false -> CitationRange { start: low_index, end: next_index },
+                                                        true -> {
+                                                            let high_index: u64 = upper_bound(
+                                                                keys,
+                                                                machine_id,
+                                                                site_op_id,
+                                                                next_index,
+                                                                keys.length - next_index
+                                                            );
+                                                            CitationRange { start: low_index, end: high_index }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine site_eq(
+        k: TheoremCitationKey,
+        machine_id: u64,
+        site_op_id: u64
+    ) -> bool {
+        k.machine_id == machine_id && k.site_op_id == site_op_id
+    }
+
+    machine target_lt_key(
+        machine_id: u64,
+        site_op_id: u64,
+        k: TheoremCitationKey
+    ) -> bool {
+        machine_id < k.machine_id || (machine_id == k.machine_id && site_op_id < k.site_op_id)
+    }
 
     machine site_lt(
         k: TheoremCitationKey,
@@ -383,25 +441,46 @@ public machine citation_range_for_site(
     }
 }
 
-// O(1) dense 1-based probe with O(log N) binary-search fallback in a sorted
-// `ClosedTypeCatalog` callable contract table. Mirrors `ClosedTypeCatalog::scalar`.
+// O(1) empty/range/endpoint/dense 1-based probe with O(log N) binary-search
+// fallback in a sorted `ClosedTypeCatalog` callable contract table.
+// Mirrors `ClosedTypeCatalog::scalar`.
 public machine closed_callable_contains(
     sorted_callables: @[u64],
     contract_id: u64
 ) -> bool {
-    match contract_id > 0u64 {
-        true -> {
-            let probe: u64 = contract_id - 1u64;
-            transition probe < sorted_callables.length {
-                true ->
-                    match sorted_callables[probe] == contract_id {
+    match sorted_callables.length == 0u64 {
+        true -> false,
+        _ -> {
+            let first: u64 = sorted_callables[0];
+            match contract_id < first {
+                true -> false,
+                _ ->
+                    match contract_id == first {
                         true -> true,
-                        _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
-                    },
-                _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+                        _ -> {
+                            let last: u64 = sorted_callables[sorted_callables.length - 1u64];
+                            match contract_id > last {
+                                true -> false,
+                                _ ->
+                                    match contract_id == last {
+                                        true -> true,
+                                        _ -> {
+                                            let probe: u64 = contract_id - 1u64;
+                                            transition probe < sorted_callables.length {
+                                                true ->
+                                                    match sorted_callables[probe] == contract_id {
+                                                        true -> true,
+                                                        _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+                                                    },
+                                                _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
             }
-        },
-        _ -> search(sorted_callables, contract_id, 0u64, sorted_callables.length)
+        }
     }
 
     machine search(
