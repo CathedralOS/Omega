@@ -75,9 +75,14 @@ fn borrowed_result_leaves_with<'types>(
         leaves: Vec::new(),
     };
     roster.visit(root, &mut Vec::new())?;
-    roster
+    if !roster
         .leaves
-        .sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        .is_sorted_by(|left, right| left.path <= right.path)
+    {
+        roster
+            .leaves
+            .sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    }
     Ok(roster.leaves)
 }
 

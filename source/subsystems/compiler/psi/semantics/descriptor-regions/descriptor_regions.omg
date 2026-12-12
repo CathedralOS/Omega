@@ -511,3 +511,111 @@ public machine validate_reference_origin_access_and_escape(
         }
     }
 }
+
+public const ERR_LEAF_SLOT_MISSING: u64 = 22u64;
+public const ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY: u64 = 23u64;
+
+// =========================================================================
+// Linear two-pointer sorted unresolved-slot check and leaf-to-slot matching
+// mirroring `descriptor_regions.rs`
+// =========================================================================
+
+machine advance_sorted_cursor_u64(
+    sorted_keys: @[u64],
+    key_cursor: u64,
+    target_key: u64
+) -> u64
+    requires key_cursor <= sorted_keys.length
+    ensures result >= key_cursor && result <= sorted_keys.length
+    terminates by sorted_keys.length - key_cursor
+{
+    transition key_cursor < sorted_keys.length {
+        false -> key_cursor,
+        _ ->
+            match sorted_keys[key_cursor] < target_key {
+                true -> advance_sorted_cursor_u64(sorted_keys, key_cursor + 1u64, target_key),
+                _ -> key_cursor
+            }
+    }
+}
+
+/// O(U + V) two-pointer check that every sorted unresolved slot key appears in
+/// sorted `view_slots`.
+public machine check_sorted_unresolved_slots_are_views(
+    unresolved: @[u64],
+    view_slots: @[u64]
+) -> u64 {
+    scan_unresolved(unresolved, view_slots, 0u64, 0u64)
+
+    machine scan_unresolved(
+        unresolved: @[u64],
+        view_slots: @[u64],
+        unresolved_cursor: u64,
+        view_cursor: u64
+    ) -> u64
+        requires unresolved_cursor <= unresolved.length && view_cursor <= view_slots.length
+        terminates by unresolved.length - unresolved_cursor
+    {
+        transition unresolved_cursor < unresolved.length {
+            false -> ERR_OK,
+            _ -> {
+                let target_slot: u64 = unresolved[unresolved_cursor];
+                let next_view: u64 = advance_sorted_cursor_u64(view_slots, view_cursor, target_slot);
+                match next_view < view_slots.length && view_slots[next_view] == target_slot {
+                    false -> ERR_UNRESOLVED_SPATIAL_ORIGIN,
+                    true -> scan_unresolved(unresolved, view_slots, unresolved_cursor + 1u64, next_view)
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 Omega mirror of `descriptor_regions.rs::reference_sources_for_leaves`:
+/// matches strictly-ascending `leaf_hashes` against sorted `slot_hashes` in
+/// O(L + S), verifying each leaf maps to a unique non-empty slot.
+public machine match_sorted_leaves_to_unique_slots(
+    leaf_hashes: @[u64],
+    slot_hashes: @[u64],
+    slot_origin_counts: @[u64],
+    matched_slot_indices: @mutable [u64]
+) -> u64 {
+    match slot_hashes.length == slot_origin_counts.length && leaf_hashes.length <= matched_slot_indices.length {
+        false -> ERR_BUFFER_OVERFLOW,
+        true -> match_leaves(leaf_hashes, slot_hashes, slot_origin_counts, matched_slot_indices, 0u64, 0u64)
+    }
+
+    machine match_leaves(
+        leaf_hashes: @[u64],
+        slot_hashes: @[u64],
+        slot_origin_counts: @[u64],
+        matched_slot_indices: @mutable [u64],
+        leaf_cursor: u64,
+        slot_cursor: u64
+    ) -> u64
+        requires slot_hashes.length == slot_origin_counts.length
+        requires leaf_hashes.length <= matched_slot_indices.length
+        requires leaf_cursor <= leaf_hashes.length && slot_cursor <= slot_hashes.length
+        terminates by leaf_hashes.length - leaf_cursor
+    {
+        transition leaf_cursor < leaf_hashes.length && leaf_cursor < matched_slot_indices.length {
+            false -> ERR_OK,
+            _ -> {
+                let leaf_hash: u64 = leaf_hashes[leaf_cursor];
+                let next_slot: u64 = advance_sorted_cursor_u64(slot_hashes, slot_cursor, leaf_hash);
+                match next_slot < slot_hashes.length && next_slot < slot_origin_counts.length && slot_hashes[next_slot] == leaf_hash {
+                    false -> ERR_LEAF_SLOT_MISSING,
+                    true -> {
+                        let duplicate_slot: bool = next_slot + 1u64 < slot_hashes.length && slot_hashes[next_slot + 1u64] == leaf_hash;
+                        match duplicate_slot || slot_origin_counts[next_slot] == 0u64 {
+                            true -> ERR_LEAF_SLOT_AMBIGUOUS_OR_EMPTY,
+                            false -> {
+                                matched_slot_indices[leaf_cursor] = next_slot;
+                                match_leaves(leaf_hashes, slot_hashes, slot_origin_counts, matched_slot_indices, leaf_cursor + 1u64, next_slot + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

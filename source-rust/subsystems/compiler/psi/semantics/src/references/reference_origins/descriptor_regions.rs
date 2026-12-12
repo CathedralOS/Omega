@@ -25,6 +25,10 @@ pub fn validate_descriptor_result_regions(
         result.multiplicity,
         regions.len(),
     )?;
+    let mut slots_by_path: Vec<&DescriptorResultSlot> = slots.iter().collect();
+    if !slots_by_path.is_sorted_by(|left, right| left.path <= right.path) {
+        slots_by_path.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    }
     let mut allowed = Vec::new();
     for leaf in leaves
         .into_iter()
@@ -33,11 +37,16 @@ pub fn validate_descriptor_result_regions(
         let location = type_index
             .descriptor_location(result.place, result.structural_type, &leaf.path, None)
             .ok_or("dynamic returned view has no typed descriptor location")?;
-        let mut matching = slots.iter().filter(|slot| slot.path == location.path);
-        let slot = matching
-            .next()
+        let slot_index = slots_by_path.partition_point(|slot| slot.path < location.path);
+        let slot = slots_by_path
+            .get(slot_index)
+            .copied()
+            .filter(|slot| slot.path == location.path)
             .ok_or("dynamic row has no complete returned view origins")?;
-        if matching.next().is_some() || slot.origins.is_empty() {
+        let has_duplicate_slot = slots_by_path
+            .get(slot_index + 1)
+            .is_some_and(|next| next.path == location.path);
+        if has_duplicate_slot || slot.origins.is_empty() {
             return Err("dynamic row has ambiguous or unknown returned view origins");
         }
         for origin in &slot.origins {
@@ -294,11 +303,20 @@ fn reference_sources_for_leaves(
     if leaves.is_empty() {
         return Ok(Vec::new());
     }
-    let slot_paths = contents
+    debug_assert!(leaves.is_sorted_by(|left, right| left.path < right.path));
+    let mut slots_by_path: Vec<(Vec<StructuralPathSegment>, &DescriptorResultSlot)> = contents
         .slots
         .iter()
-        .map(|slot| type_index.descriptor_path(result.structural_type, &slot.path))
-        .collect::<Vec<_>>();
+        .filter_map(|slot| {
+            type_index
+                .descriptor_path(result.structural_type, &slot.path)
+                .map(|path| (path, slot))
+        })
+        .collect();
+    if !slots_by_path.is_sorted_by(|left, right| left.0 <= right.0) {
+        slots_by_path.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    }
+    let mut slot_cursor = 0usize;
     let mut mappings = Vec::with_capacity(leaves.len());
     for leaf in leaves {
         let StructuralTypeShape::Reference { referent, access } = type_index
@@ -308,17 +326,19 @@ fn reference_sources_for_leaves(
         else {
             return Err("reference result leaf changed constructor");
         };
-        let mut matching = contents
-            .slots
-            .iter()
-            .zip(&slot_paths)
-            .filter_map(|(slot, path)| (path.as_ref() == Some(&leaf.path)).then_some(slot));
-        let slot = matching
-            .next()
-            .ok_or("reference result leaf has no actual return origins")?;
-        if matching.next().is_some() || slot.origins.is_empty() {
+        while slot_cursor < slots_by_path.len() && slots_by_path[slot_cursor].0 < leaf.path {
+            slot_cursor += 1;
+        }
+        if slot_cursor == slots_by_path.len() || slots_by_path[slot_cursor].0 != leaf.path {
+            return Err("reference result leaf has no actual return origins");
+        }
+        let slot = slots_by_path[slot_cursor].1;
+        let has_duplicate_slot =
+            slot_cursor + 1 < slots_by_path.len() && slots_by_path[slot_cursor + 1].0 == leaf.path;
+        if has_duplicate_slot || slot.origins.is_empty() {
             return Err("reference result origins are ambiguous or empty");
         }
+        slot_cursor += 1;
         let mut sources = Vec::with_capacity(slot.origins.len());
         for origin in &slot.origins {
             if let DescriptorStoredOrigin::NativeAddress {
