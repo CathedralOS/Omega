@@ -2108,7 +2108,15 @@ fn natural_loops(machine: &TerminalMachine, graph: &crate::Graph) -> Vec<Natural
         });
     }
 
-    loops.sort_by_key(|natural_loop| (Reverse(natural_loop.header_depth), natural_loop.header));
+    if loops.len() > 1
+        && !loops.is_sorted_by_key(|natural_loop| {
+            (Reverse(natural_loop.header_depth), natural_loop.header)
+        })
+    {
+        loops.sort_unstable_by_key(|natural_loop| {
+            (Reverse(natural_loop.header_depth), natural_loop.header)
+        });
+    }
     loops
 }
 
