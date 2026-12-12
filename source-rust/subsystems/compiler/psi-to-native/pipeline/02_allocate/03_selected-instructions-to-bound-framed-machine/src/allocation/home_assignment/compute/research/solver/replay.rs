@@ -29,7 +29,7 @@ fn list(values: &[usize]) -> String {
         .join(".")
 }
 
-fn problem(fields: &[&str]) -> (Problem, Vec<usize>) {
+pub(super) fn problem(fields: &[&str]) -> (Problem, Vec<usize>) {
     let mut views = Vec::new();
     for entry in fields[2].split_whitespace() {
         let parts = entry.split(':').collect::<Vec<_>>();
@@ -176,6 +176,59 @@ fn trace(fields: &[&str], problem: &Problem, output: &mut impl Write) {
     assert_eq!(previous, Some(width(problem).0));
 }
 
+// These edges describe factor scopes only. They impose no new constraints.
+fn factor_graphs(fields: &[&str], problem: &Problem, output: &mut impl Write) {
+    let ids = fields[2]
+        .split_whitespace()
+        .map(|id| id.parse::<usize>().unwrap())
+        .collect::<Vec<_>>();
+    let position = |id| ids.iter().position(|&entry| entry == id).unwrap();
+    let links = fields[5]
+        .split_whitespace()
+        .chain(fields[6].split_whitespace())
+        .map(|item| {
+            let [left, right, _] = numbers(item).try_into().unwrap();
+            (left, right)
+        })
+        .collect::<Vec<_>>();
+    let project = |rows: &[(usize, usize)]| {
+        rows.iter()
+            .map(|&(left, right)| (position(left), position(right)))
+            .collect::<Vec<_>>()
+    };
+    let test = |count, parts: &[&[(usize, usize)]]| {
+        let edges = parts
+            .iter()
+            .flat_map(|part| part.iter().copied())
+            .filter(|(left, right)| left != right)
+            .collect::<Vec<_>>();
+        let graph = Graph::new((0..count).collect(), &edges);
+        let proof = graph.classify();
+        assert!(graph.check(&proof));
+        matches!(proof, Certificate::Order(_))
+    };
+    let edges = project(&pairs(fields[4]));
+    let equalities = project(&links);
+    let early = project(&pairs(fields[7]));
+    let copies = project(&pairs(fields[8]));
+    let count = problem.domains.len();
+    writeln!(
+        output,
+        "{},{},{},{},{},{},{}",
+        fields[0],
+        fields[1],
+        test(ids.len(), &[&edges, &equalities]),
+        test(ids.len(), &[&edges, &copies]),
+        test(ids.len(), &[&edges, &equalities, &copies, &early]),
+        test(count, &[&problem.interference, &problem.copies]),
+        test(
+            count,
+            &[&problem.interference, &problem.copies, &problem.early]
+        )
+    )
+    .unwrap();
+}
+
 fn audit(directory: &Path) {
     let input = fs::read_to_string(directory.join("graphs.csv")).unwrap();
     let programs = fs::read_to_string(directory.join("problems.csv")).unwrap();
@@ -187,10 +240,16 @@ fn audit(directory: &Path) {
     let mut used = vec![false; graphs.len()];
     let mut output = fs::File::create(directory.join("merges.csv")).unwrap();
     writeln!(output,"machine,attempt,step,kind,operands_site,merged,vertices,edges,chordal,change,order_or_cycle,induced_path").unwrap();
+    let mut factors = fs::File::create(directory.join("factors.csv")).unwrap();
+    writeln!(
+        factors,
+        "machine,attempt,plus_equality,plus_copies,all_pairs,quotient_copies,quotient_pairs"
+    )
+    .unwrap();
     let mut results = fs::File::create(directory.join("certificates.csv")).unwrap();
     writeln!(
         results,
-        "machine,domains,production_saved,production_broken,status,opt_saved,opt_broken,nodes,homes"
+        "machine,domains,production_saved,production_broken,status,opt_saved,opt_broken,nodes,homes,lower_saved,lower_broken,elapsed_ns"
     )
     .unwrap();
     for line in programs.lines().skip(1) {
@@ -210,14 +269,18 @@ fn audit(directory: &Path) {
         assert!(!std::mem::replace(&mut used[index], true));
         let (problem, homes) = problem(&fields);
         trace(graph, &problem, &mut output);
+        factor_graphs(graph, &problem, &mut factors);
         if fields[1] != "0" {
             continue;
         }
         let (saved, broken) = problem
             .score(&homes)
             .expect("invalid production assignment");
+        let started = std::time::Instant::now();
         let answer = super::certificate::certify(&problem, &homes);
+        let elapsed = started.elapsed().as_nanos();
         let proven = if let Some(cost) = answer.cost {
+            assert!(answer.lower <= cost);
             assert_eq!(problem.score(&answer.homes), Some(cost));
             format!("{},{}", cost.0, cost.1)
         } else {
@@ -225,12 +288,14 @@ fn audit(directory: &Path) {
         };
         writeln!(
             results,
-            "{},{},{saved},{broken},{},{proven},{},{}",
+            "{},{},{saved},{broken},{},{proven},{},{},{},{},{elapsed}",
             fields[0],
             problem.domains.len(),
             answer.status,
             answer.nodes,
-            list(&answer.homes)
+            list(&answer.homes),
+            answer.lower.0,
+            answer.lower.1
         )
         .unwrap();
     }
@@ -263,5 +328,58 @@ fn replay_allocation_capture() {
     for directory in cases {
         println!("replay {}", directory.display());
         audit(&directory);
+    }
+}
+
+#[test]
+fn every_recorded_path_yields_its_induced_cycle() {
+    let cases = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/allocation_research/positive/structure/losses.csv"
+    ));
+    for line in cases.lines().skip(1) {
+        let fields = line.split(',').collect::<Vec<_>>();
+        let path = numbers(fields[7]);
+        let cycle = numbers(fields[8]);
+        let size = path.len();
+        assert!(size >= 5);
+        let mut edges = (1..size)
+            .map(|index| (index - 1, index))
+            .collect::<Vec<_>>();
+        let before = Graph::new(path.clone(), &edges);
+        assert_eq!(before.lift(&cycle, path[0], path[size - 1]), path);
+        edges.last_mut().unwrap().1 = 0;
+        let after = Graph::new(path[..size - 1].to_vec(), &edges);
+        let witness = cycle
+            .iter()
+            .map(|id| after.ids.iter().position(|item| item == id).unwrap())
+            .collect();
+        assert!(after.check(&Certificate::Hole(witness)));
+    }
+}
+
+#[test]
+fn captured_cost_gaps_have_legal_minimizers() {
+    let fixtures = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/allocation_research/positive/structure/gaps.csv"
+    ));
+    for row in fixtures.lines().skip(1) {
+        let fields = row.split(',').collect::<Vec<_>>();
+        let (instance, production) = problem(&fields[2..10]);
+        let expected = (fields[10].parse().unwrap(), fields[11].parse().unwrap());
+        let optimum = numbers(fields[12]);
+        assert_eq!(instance.score(&optimum), Some(expected));
+        assert!(instance.score(&production).unwrap() > expected);
+        let proof = super::certificate::certify(&instance, &production);
+        assert_eq!(
+            proof.cost,
+            Some(expected),
+            "{} {} {}",
+            fields[0],
+            fields[1],
+            fields[2]
+        );
+        assert_eq!(instance.score(&proof.homes), Some(expected));
     }
 }

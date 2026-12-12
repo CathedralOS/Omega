@@ -329,6 +329,7 @@ pub(super) fn report(problem: &Problem, production: Option<&[usize]>) -> String 
     {
         let answer = certificate::certify(problem, homes);
         if let Some(cost) = answer.cost {
+            assert!(answer.lower <= cost);
             assert_eq!(problem.score(&answer.homes), Some(cost));
             ("optimal", Some(cost), answer.nodes)
         } else {
@@ -361,50 +362,7 @@ mod tests {
             "/tests/fixtures/allocation_research/positive/prism/witnesses.csv"
         ));
         let fields = csv.lines().nth(1).unwrap().split(',').collect::<Vec<_>>();
-        let units = |field: &str| {
-            field
-                .split_terminator('.')
-                .map(|unit| unit.parse::<u16>().unwrap())
-                .collect::<Vec<_>>()
-        };
-        let indices = |field: &str| {
-            field
-                .split('.')
-                .map(|id| id.parse::<usize>().unwrap())
-                .collect::<Vec<_>>()
-        };
-        let edges = |field: &str| {
-            field
-                .split_whitespace()
-                .map(|pair| {
-                    let endpoints = indices(pair);
-                    (endpoints[0], endpoints[1])
-                })
-                .collect::<Vec<_>>()
-        };
-        let mut views = Vec::new();
-        for row in fields[2].split_whitespace() {
-            let parts = row.split(':').collect::<Vec<_>>();
-            let index = parts[0].parse::<usize>().unwrap();
-            views.resize_with(index + 1, || View {
-                read: Vec::new(),
-                write: Vec::new(),
-                saved: Vec::new(),
-            });
-            views[index] = View {
-                read: units(parts[1]),
-                write: units(parts[2]),
-                saved: units(parts[3]),
-            };
-        }
-        let problem = Problem {
-            views,
-            domains: fields[3].split_whitespace().map(indices).collect(),
-            interference: edges(fields[4]),
-            early: edges(fields[5]),
-            copies: edges(fields[6]),
-        };
-        let mut assignment = indices(fields[7]);
+        let (problem, mut assignment) = super::replay::problem(&fields);
         assert!(problem.valid());
         assert_eq!(problem.score(&assignment), Some((0, 31)));
         assert_eq!(solve(&problem).1, Some((0, 21)));

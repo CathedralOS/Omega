@@ -4,6 +4,7 @@ use super::{Cost, MAX_TRIALS, Problem, View, interferes, overlap};
 pub(super) struct Answer {
     pub status: &'static str,
     pub cost: Option<Cost>,
+    pub lower: Cost,
     pub homes: Vec<usize>,
     pub nodes: usize,
 }
@@ -159,12 +160,16 @@ fn saved_bound(problem: &Problem, lists: &Lists, cliques: &[Vec<usize>]) -> (usi
     (forced.len() + extra, forced)
 }
 
+// Keep every unary cost. Relax the remaining pairwise preferences to a
+// spanning forest. Missing rows (including duplicate edges) cost zero in
+// this relaxation only. They are always charged by the final scorer.
 fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
     let mut floor = 0;
-    let mut votes = lists
+    let mut costs = lists
         .iter()
-        .map(|choices| vec![0; choices.len()])
+        .map(|row| vec![0; row.len()])
         .collect::<Vec<_>>();
+    let mut neighbors = vec![Vec::new(); lists.len()];
     for &(left, right) in &problem.copies {
         if left == right {
             continue;
@@ -176,20 +181,133 @@ fn copy_costs(problem: &Problem, lists: &Lists) -> (usize, Vec<Vec<usize>>) {
         };
         if lists[source].len() == 1 {
             for (index, &view) in lists[target].iter().enumerate() {
-                votes[target][index] += usize::from(view != lists[source][0]);
+                costs[target][index] += usize::from(view != lists[source][0]);
             }
-        } else if !lists[left].iter().any(|view| lists[right].contains(view)) {
+        } else if lists[left].iter().any(|view| lists[right].contains(view)) {
+            neighbors[left].push(right);
+            neighbors[right].push(left);
+        } else {
             floor += 1;
         }
     }
-    for row in &mut votes {
+    let mut order = Vec::new();
+    let mut parent = vec![usize::MAX; lists.len()];
+    for root in 0..lists.len() {
+        if parent[root] != usize::MAX {
+            continue;
+        }
+        parent[root] = root;
+        let mut stack = vec![root];
+        while let Some(vertex) = stack.pop() {
+            order.push(vertex);
+            for &peer in &neighbors[vertex] {
+                if parent[peer] == usize::MAX {
+                    parent[peer] = vertex;
+                    stack.push(peer);
+                }
+            }
+        }
+    }
+
+    // Condition each subtree on its parent's view. The child can match
+    // that view or pay one broken preference and use its cheapest view.
+    let message = |source: usize, target: usize, row: &[usize]| {
+        let broken = row.iter().min().unwrap() + 1;
+        lists[target]
+            .iter()
+            .map(|view| {
+                lists[source]
+                    .iter()
+                    .position(|choice| choice == view)
+                    .map_or(broken, |index| broken.min(row[index]))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut incoming = vec![Vec::new(); lists.len()];
+    for &child in order.iter().rev() {
+        let above = parent[child];
+        if above == child {
+            floor += costs[child].iter().min().unwrap();
+        } else {
+            incoming[child] = message(child, above, &costs[child]);
+            for (total, charge) in costs[above].iter_mut().zip(&incoming[child]) {
+                *total += charge;
+            }
+        }
+    }
+    // Send the complement back down, subtracting the child's own message
+    // first. Each row now contains full conditional tree costs.
+    for child in order {
+        let above = parent[child];
+        if child == above {
+            continue;
+        }
+        let rest = costs[above]
+            .iter()
+            .zip(&incoming[child])
+            .map(|(total, charge)| total - charge)
+            .collect::<Vec<_>>();
+        let outside = message(above, child, &rest);
+        for (total, charge) in costs[child].iter_mut().zip(outside) {
+            *total += charge;
+        }
+    }
+    for row in &mut costs {
         let minimum = *row.iter().min().unwrap();
-        floor += minimum;
         for cost in row {
             *cost -= minimum;
         }
     }
-    (floor, votes)
+    (floor, costs)
+}
+
+// Restrict an interchangeable palette to a canonical prefix. A permutation
+// of these marked views preserves every list, hard relation and copy cost.
+// With disjoint equal-size marks the incumbent bounds the prefix length.
+fn restrict_palette(problem: &Problem, lists: &mut Lists, symmetry: &[Vec<bool>], budget: usize) {
+    let mut palette = lists
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|&index| !problem.views[index].saved.is_empty())
+        .collect::<Vec<_>>();
+    palette.sort_unstable();
+    palette.dedup();
+    let Some(&first) = palette.first() else {
+        return;
+    };
+    for (offset, &left) in palette.iter().enumerate() {
+        if lists
+            .iter()
+            .any(|row| row.contains(&left) != row.contains(&first))
+            || palette[..offset].iter().any(|&right| {
+                !symmetry[left][right]
+                    || overlap(&problem.views[left].saved, &problem.views[right].saved)
+            })
+        {
+            return;
+        }
+    }
+    let available = budget / problem.views[first].saved.len();
+    if available < palette.len() {
+        for choices in lists {
+            choices.retain(|view| !palette[available..].contains(view));
+        }
+    }
+}
+
+// An early-write pair is a clique edge for the save bound only if every
+// permitted pair of views is distinct and writes disjoint marked units.
+fn separates_marks(problem: &Problem, lists: &Lists, definition: usize, used: usize) -> bool {
+    definition != used
+        && lists[definition].iter().all(|&left| {
+            lists[used].iter().all(|&right| {
+                let writes = &problem.views[left];
+                let reads = &problem.views[right];
+                overlap(&writes.write, &reads.read)
+                    || (left != right && !overlap(&writes.saved, &reads.saved))
+            })
+        })
 }
 
 // Swap only views with identical relations to the active palette. Their
@@ -222,6 +340,9 @@ fn symmetry(problem: &Problem) -> Vec<Vec<bool>> {
     palette.sort_unstable();
     palette.dedup();
     let mut table = vec![vec![false; problem.views.len()]; problem.views.len()];
+    if palette.len() > 128 {
+        return table;
+    }
     for (offset, &left) in palette.iter().enumerate() {
         for &right in &palette[..offset] {
             let others = palette
@@ -287,8 +408,9 @@ impl Search<'_> {
                     .filter(|&&peer| lists[peer].len() > 1)
                     .count();
                 (
-                    row.len(),
+                    votes == 0 && penalties[*index].iter().all(|&cost| cost == 0),
                     std::cmp::Reverse(votes),
+                    row.len(),
                     std::cmp::Reverse(degree),
                 )
             });
@@ -347,6 +469,7 @@ pub(super) fn certify(problem: &Problem, homes: &[usize]) -> Answer {
     let empty = |status| Answer {
         status,
         cost: None,
+        lower: (0, 0),
         homes: Vec::new(),
         nodes: 0,
     };
@@ -359,6 +482,7 @@ pub(super) fn certify(problem: &Problem, homes: &[usize]) -> Answer {
     let direct = |status| Answer {
         status,
         cost: Some(best),
+        lower: best,
         homes: homes.to_vec(),
         nodes: 0,
     };
@@ -366,7 +490,10 @@ pub(super) fn certify(problem: &Problem, homes: &[usize]) -> Answer {
         return direct("zero");
     }
     let count = problem.domains.len();
-    if count > 512 || problem.views.len() > 1024 {
+    if count > 512
+        || problem.views.len() > 1024
+        || problem.domains.iter().map(Vec::len).sum::<usize>() > 32768
+    {
         return empty("unsupported");
     }
     let mut lists = problem.domains.clone();
@@ -376,6 +503,12 @@ pub(super) fn certify(problem: &Problem, homes: &[usize]) -> Answer {
     for &(left, right) in &problem.interference {
         neighbors[left].push(right);
         neighbors[right].push(left);
+    }
+    for &(definition, used) in &problem.early {
+        if separates_marks(problem, &lists, definition, used) {
+            neighbors[definition].push(used);
+            neighbors[used].push(definition);
+        }
     }
     for row in &mut neighbors {
         row.sort_unstable();
@@ -391,12 +524,14 @@ pub(super) fn certify(problem: &Problem, homes: &[usize]) -> Answer {
     if (saved, broken) == best {
         return direct("bound");
     }
+    let symmetry = symmetry(problem);
+    restrict_palette(problem, &mut lists, &symmetry, best.0);
     let mut search = Search {
         problem,
         neighbors,
         cliques,
         incidence,
-        symmetry: symmetry(problem),
+        symmetry,
         best,
         homes: homes.to_vec(),
         nodes: 0,
@@ -412,6 +547,7 @@ pub(super) fn certify(problem: &Problem, homes: &[usize]) -> Answer {
     Answer {
         status,
         cost: complete.then_some(search.best),
+        lower: (saved, broken),
         homes: search.homes,
         nodes: search.nodes,
     }
