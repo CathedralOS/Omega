@@ -1,0 +1,788 @@
+// Loop-local MIN next-use distance for values competing at a failed definition.
+// Mirrors `allocation/assignment/runtime_spill/recovery/next_use.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+use candidates.omg as cand;
+
+public const U32_MAX_COST: u32 = 4294967295u32;
+public const U64_MAX_COST: u64 = 18446744073709551615u64;
+
+public data BlockPointDomain [copy] {
+    block_id: u32;
+    start: u32;
+    end: u32;
+}
+
+public data LiveRangeFragment [copy] {
+    block_id: u32;
+    start: u32;
+    end: u32;
+}
+
+public data EdgeTransfer [copy] {
+    source: u32;
+    target: u32;
+    argument: u32;
+}
+
+public data EdgeConnector [copy] {
+    source: u32;
+    target: u32;
+}
+
+public data LoopExitEdge [copy] {
+    source: u32;
+    target: u32;
+    exits: u32;
+}
+
+public data PressureSite [copy] {
+    found: bool;
+    block_id: u32;
+    block_start: u32;
+    block_end: u32;
+    point: u32;
+}
+
+public data NextUseDistance [copy] {
+    live_at_site: bool;
+    exits: u32;
+    steps: u64;
+}
+
+public data DistanceEntry [copy] {
+    visited: bool;
+    settled: bool;
+    exits: u32;
+    steps: u64;
+}
+
+data CostPair [copy] {
+    exits: u32;
+    steps: u64;
+}
+
+data NextOcc [copy] {
+    found: bool;
+    point: u32;
+    reads: bool;
+}
+
+public machine access_reads(
+    access: u8
+) -> bool {
+    access == |cand|::ACCESS_USE || access == |cand|::ACCESS_USE_DEF
+}
+
+public machine access_writes(
+    access: u8
+) -> bool {
+    access == |cand|::ACCESS_DEF || access == |cand|::ACCESS_USE_DEF
+}
+
+machine cost_less(
+    a_exits: u32,
+    a_steps: u64,
+    b_exits: u32,
+    b_steps: u64
+) -> bool {
+    a_exits < b_exits || (a_exits == b_exits && a_steps < b_steps)
+}
+
+machine cost_min(
+    a: CostPair,
+    b_exits: u32,
+    b_steps: u64
+) -> CostPair {
+    match cost_less(b_exits, b_steps, a.exits, a.steps) {
+        true -> CostPair { exits: b_exits, steps: b_steps },
+        _ -> a
+    }
+}
+
+machine sat_add_u32(
+    a: u32,
+    b: u32
+) -> u32 {
+    match b > U32_MAX_COST - a {
+        true -> U32_MAX_COST,
+        _ -> a + b
+    }
+}
+
+machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match b > U64_MAX_COST - a {
+        true -> U64_MAX_COST,
+        _ -> a + b
+    }
+}
+
+machine span_u64(
+    end_pt: u32,
+    start_pt: u32
+) -> u64 {
+    match end_pt >= start_pt {
+        true -> (end_pt - start_pt) as u64,
+        _ -> 0u64
+    }
+}
+
+// Mirrors `range_for` O(1) direct index with linear fallback.
+public machine range_for_index(
+    reg_ids: @[u32],
+    reg: u32
+) -> |cb|::OptU64 {
+    let direct: u64 = reg as u64;
+    transition direct < reg_ids.length {
+        true ->
+            match reg_ids[direct] == reg {
+                true -> |cb|::OptU64 { some: true, value: direct },
+                _ -> linear_loop(reg_ids, reg, 0u64)
+            },
+        _ -> linear_loop(reg_ids, reg, 0u64)
+    }
+
+    machine linear_loop(
+        ids: @[u32],
+        target: u32,
+        idx: u64
+    ) -> |cb|::OptU64
+        requires idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            true ->
+                match ids[idx] == target {
+                    true -> |cb|::OptU64 { some: true, value: idx },
+                    _ -> linear_loop(ids, target, idx + 1u64)
+                },
+            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        }
+    }
+}
+
+// Mirrors block_id-domain lookup: O(1) direct slot at `block_id as u64`, linear fallback.
+public machine find_block_domain(
+    block_domains: @[BlockPointDomain],
+    block_id: u32
+) -> |cb|::OptU64 {
+    let direct: u64 = block_id as u64;
+    transition direct < block_domains.length {
+        true ->
+            match block_domains[direct].block_id == block_id {
+                true -> |cb|::OptU64 { some: true, value: direct },
+                _ -> scan(block_domains, block_id, 0u64)
+            },
+        _ -> scan(block_domains, block_id, 0u64)
+    }
+
+    machine scan(
+        domains: @[BlockPointDomain],
+        target: u32,
+        idx: u64
+    ) -> |cb|::OptU64
+        requires idx <= domains.length
+        terminates by domains.length - idx
+    {
+        transition idx < domains.length {
+            true ->
+                match domains[idx].block_id == target {
+                    true -> |cb|::OptU64 { some: true, value: idx },
+                    _ -> scan(domains, target, idx + 1u64)
+                },
+            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        }
+    }
+}
+
+public machine find_block_domain_for_point(
+    block_domains: @[BlockPointDomain],
+    point: u32
+) -> |cb|::OptU64 {
+    scan(block_domains, point, 0u64)
+
+    machine scan(
+        domains: @[BlockPointDomain],
+        pt: u32,
+        idx: u64
+    ) -> |cb|::OptU64
+        requires idx <= domains.length
+        terminates by domains.length - idx
+    {
+        transition idx < domains.length {
+            true -> {
+                let d: BlockPointDomain = domains[idx];
+                match d.start <= pt && pt < d.end {
+                    true -> |cb|::OptU64 { some: true, value: idx },
+                    _ -> scan(domains, pt, idx + 1u64)
+                }
+            },
+            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+        }
+    }
+}
+
+public machine exits_on_edge(
+    loop_exits: @[LoopExitEdge],
+    source: u32,
+    target: u32
+) -> u32 {
+    scan(loop_exits, source, target, 0u64)
+
+    machine scan(
+        edges: @[LoopExitEdge],
+        src: u32,
+        tgt: u32,
+        idx: u64
+    ) -> u32
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            true -> {
+                let e: LoopExitEdge = edges[idx];
+                match e.source == src && e.target == tgt {
+                    true -> e.exits,
+                    _ -> scan(edges, src, tgt, idx + 1u64)
+                }
+            },
+            _ -> 0u32
+        }
+    }
+}
+
+// Mirrors `PressureSite::at_definition`: selects the deepest loop-nested
+// writing occurrence of the failed range (breaking ties by earliest point).
+public machine pressure_site_at_definition(
+    block_domains: @[BlockPointDomain],
+    loop_depths: @[u32],
+    failed_occurrences: @[|cand|::RegOccurrence]
+) -> PressureSite {
+    let none_site: PressureSite = PressureSite {
+        found: false,
+        block_id: 0u32,
+        block_start: 0u32,
+        block_end: 0u32,
+        point: 0u32
+    };
+    scan(block_domains, loop_depths, failed_occurrences, 0u64, 0u32, none_site)
+
+    machine scan(
+        domains: @[BlockPointDomain],
+        depths: @[u32],
+        occs: @[|cand|::RegOccurrence],
+        idx: u64,
+        best_depth: u32,
+        best: PressureSite
+    ) -> PressureSite
+        requires idx <= occs.length
+        terminates by occs.length - idx
+    {
+        transition idx < occs.length {
+            true -> {
+                let occ: |cand|::RegOccurrence = occs[idx];
+                match access_writes(occ.access) {
+                    true -> {
+                        let dom_opt: |cb|::OptU64 = find_block_domain_for_point(domains, occ.point);
+                        transition dom_opt.some && dom_opt.value < domains.length {
+                            true -> {
+                                let d: BlockPointDomain = domains[dom_opt.value];
+                                let b_idx: u64 = d.block_id as u64;
+                                transition b_idx < depths.length {
+                                    true -> {
+                                        let depth: u32 = depths[b_idx];
+                                        let better: bool = depth > 0u32 && (!best.found || depth > best_depth || (depth == best_depth && occ.point < best.point));
+                                        match better {
+                                            true -> {
+                                                let cand_site: PressureSite = PressureSite {
+                                                    found: true,
+                                                    block_id: d.block_id,
+                                                    block_start: d.start,
+                                                    block_end: d.end,
+                                                    point: occ.point
+                                                };
+                                                scan(domains, depths, occs, idx + 1u64, depth, cand_site)
+                                            },
+                                            _ -> scan(domains, depths, occs, idx + 1u64, best_depth, best)
+                                        }
+                                    },
+                                    _ -> scan(domains, depths, occs, idx + 1u64, best_depth, best)
+                                }
+                            },
+                            _ -> scan(domains, depths, occs, idx + 1u64, best_depth, best)
+                        }
+                    },
+                    _ -> scan(domains, depths, occs, idx + 1u64, best_depth, best)
+                }
+            },
+            _ -> best
+        }
+    }
+}
+
+machine fragment_covers_site(
+    fragments: @[LiveRangeFragment],
+    block_id: u32,
+    point: u32,
+    idx: u64
+) -> bool
+    requires idx <= fragments.length
+    terminates by fragments.length - idx
+{
+    transition idx < fragments.length {
+        true -> {
+            let f: LiveRangeFragment = fragments[idx];
+            match f.block_id == block_id && f.start <= point && point < f.end {
+                true -> true,
+                _ -> fragment_covers_site(fragments, block_id, point, idx + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine find_next_occurrence(
+    occurrences: @[|cand|::RegOccurrence],
+    start: u32,
+    domain_end: u32,
+    is_initial_step: bool,
+    site_point: u32,
+    idx: u64,
+    best: NextOcc
+) -> NextOcc
+    requires idx <= occurrences.length
+    terminates by occurrences.length - idx
+{
+    transition idx < occurrences.length {
+        true -> {
+            let o: |cand|::RegOccurrence = occurrences[idx];
+            let reads: bool = access_reads(o.access);
+            let in_window: bool = o.point >= start && o.point < domain_end;
+            let allowed: bool = !is_initial_step || o.point != site_point || reads;
+            match in_window && allowed {
+                true -> {
+                    // Minimize `(o.point, !reads)`: earlier point wins; at equal point, reading wins.
+                    let better: bool = !best.found || o.point < best.point || (o.point == best.point && reads && !best.reads);
+                    match better {
+                        true ->
+                            find_next_occurrence(
+                                occurrences,
+                                start,
+                                domain_end,
+                                is_initial_step,
+                                site_point,
+                                idx + 1u64,
+                                NextOcc { found: true, point: o.point, reads: reads }
+                            ),
+                        _ -> find_next_occurrence(occurrences, start, domain_end, is_initial_step, site_point, idx + 1u64, best)
+                    }
+                },
+                _ -> find_next_occurrence(occurrences, start, domain_end, is_initial_step, site_point, idx + 1u64, best)
+            }
+        },
+        _ -> best
+    }
+}
+
+machine scan_edge_transfers(
+    edge_transfers: @[EdgeTransfer],
+    loop_exits: @[LoopExitEdge],
+    block_id: u32,
+    virtual_register: u32,
+    exits: u32,
+    end_steps: u64,
+    idx: u64,
+    best: CostPair
+) -> CostPair
+    requires idx <= edge_transfers.length
+    terminates by edge_transfers.length - idx
+{
+    transition idx < edge_transfers.length {
+        true -> {
+            let t: EdgeTransfer = edge_transfers[idx];
+            match t.source == block_id && t.argument == virtual_register {
+                true -> {
+                    let next_exits: u32 = sat_add_u32(exits, exits_on_edge(loop_exits, block_id, t.target));
+                    scan_edge_transfers(
+                        edge_transfers,
+                        loop_exits,
+                        block_id,
+                        virtual_register,
+                        exits,
+                        end_steps,
+                        idx + 1u64,
+                        cost_min(best, next_exits, end_steps)
+                    )
+                },
+                _ -> scan_edge_transfers(edge_transfers, loop_exits, block_id, virtual_register, exits, end_steps, idx + 1u64, best)
+            }
+        },
+        _ -> best
+    }
+}
+
+machine has_outgoing_connector(
+    edge_connectors: @[EdgeConnector],
+    block_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= edge_connectors.length
+    terminates by edge_connectors.length - idx
+{
+    transition idx < edge_connectors.length {
+        true ->
+            match edge_connectors[idx].source == block_id {
+                true -> true,
+                _ -> has_outgoing_connector(edge_connectors, block_id, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine has_transfers_for_reg(
+    edge_transfers: @[EdgeTransfer],
+    virtual_register: u32,
+    idx: u64
+) -> bool
+    requires idx <= edge_transfers.length
+    terminates by edge_transfers.length - idx
+{
+    transition idx < edge_transfers.length {
+        true ->
+            match edge_transfers[idx].argument == virtual_register {
+                true -> true,
+                _ -> has_transfers_for_reg(edge_transfers, virtual_register, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine reset_entries(
+    entries: @mutable [DistanceEntry],
+    count: u64,
+    idx: u64
+)
+    requires count <= entries.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            entries[idx] = DistanceEntry {
+                visited: false,
+                settled: false,
+                exits: U32_MAX_COST,
+                steps: U64_MAX_COST
+            };
+            reset_entries(entries, count, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine relax_connectors(
+    block_domains: @[BlockPointDomain],
+    loop_exits: @[LoopExitEdge],
+    edge_connectors: @[EdgeConnector],
+    block_id: u32,
+    exits: u32,
+    end_steps: u64,
+    best: CostPair,
+    entries: @mutable [DistanceEntry],
+    idx: u64
+)
+    requires block_domains.length <= entries.length && idx <= edge_connectors.length
+    terminates by edge_connectors.length - idx
+{
+    transition idx < edge_connectors.length {
+        true -> {
+            let e: EdgeConnector = edge_connectors[idx];
+            relax_one_connector(block_domains, loop_exits, e, block_id, exits, end_steps, best, entries);
+            relax_connectors(block_domains, loop_exits, edge_connectors, block_id, exits, end_steps, best, entries, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine relax_one_connector(
+    block_domains: @[BlockPointDomain],
+    loop_exits: @[LoopExitEdge],
+    e: EdgeConnector,
+    block_id: u32,
+    exits: u32,
+    end_steps: u64,
+    best: CostPair,
+    entries: @mutable [DistanceEntry]
+)
+    requires block_domains.length <= entries.length
+{
+    match e.source == block_id {
+        true -> {
+            let target_opt: |cb|::OptU64 = find_block_domain(block_domains, e.target);
+            transition target_opt.some && target_opt.value < block_domains.length {
+                true -> {
+                    let target_dom: BlockPointDomain = block_domains[target_opt.value];
+                    let cost_exits: u32 = sat_add_u32(exits, exits_on_edge(loop_exits, block_id, target_dom.block_id));
+                    match cost_less(cost_exits, end_steps, best.exits, best.steps) {
+                        true -> {
+                            let cur: DistanceEntry = entries[target_opt.value];
+                            match !cur.settled && (!cur.visited || cost_less(cost_exits, end_steps, cur.exits, cur.steps)) {
+                                true -> {
+                                    entries[target_opt.value] = DistanceEntry {
+                                        visited: true,
+                                        settled: false,
+                                        exits: cost_exits,
+                                        steps: end_steps
+                                    };
+                                },
+                                _ -> {
+                                }
+                            }
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine pick_min_unsettled(
+    entries: @[DistanceEntry],
+    count: u64,
+    idx: u64,
+    found: bool,
+    best_idx: u64,
+    best_exits: u32,
+    best_steps: u64
+) -> |cb|::OptU64
+    requires count <= entries.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let e: DistanceEntry = entries[idx];
+            match e.visited && !e.settled && (!found || cost_less(e.exits, e.steps, best_exits, best_steps)) {
+                true -> pick_min_unsettled(entries, count, idx + 1u64, true, idx, e.exits, e.steps),
+                _ -> pick_min_unsettled(entries, count, idx + 1u64, found, best_idx, best_exits, best_steps)
+            }
+        },
+        _ -> |cb|::OptU64 { some: found, value: best_idx }
+    }
+}
+
+machine dijkstra_loop(
+    site_block: u32,
+    site_point: u32,
+    virtual_register: u32,
+    block_domains: @[BlockPointDomain],
+    loop_exits: @[LoopExitEdge],
+    edge_transfers: @[EdgeTransfer],
+    has_transfers: bool,
+    occurrences: @[|cand|::RegOccurrence],
+    edge_connectors: @[EdgeConnector],
+    entries: @mutable [DistanceEntry],
+    remaining: u64,
+    best: CostPair
+) -> CostPair
+    requires block_domains.length <= entries.length && remaining <= block_domains.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            let next_opt: |cb|::OptU64 = pick_min_unsettled(entries, block_domains.length, 0u64, false, 0u64, U32_MAX_COST, U64_MAX_COST);
+            transition next_opt.some && next_opt.value < block_domains.length {
+                true -> {
+                    let cur: DistanceEntry = entries[next_opt.value];
+                    match !cost_less(cur.exits, cur.steps, best.exits, best.steps) {
+                        true -> best,
+                        _ -> {
+                            entries[next_opt.value] = DistanceEntry {
+                                visited: true,
+                                settled: true,
+                                exits: cur.exits,
+                                steps: cur.steps
+                            };
+                            let dom: BlockPointDomain = block_domains[next_opt.value];
+                            let is_initial_zero: bool = dom.block_id == site_block && cur.steps == 0u64;
+                            let next_occ: NextOcc = find_next_occurrence(
+                                occurrences,
+                                dom.start,
+                                dom.end,
+                                is_initial_zero,
+                                site_point,
+                                0u64,
+                                NextOcc { found: false, point: 0u32, reads: false }
+                            );
+                            match next_occ.found {
+                                true -> {
+                                    let updated_best: CostPair = match next_occ.reads {
+                                        true -> cost_min(best, cur.exits, sat_add_u64(cur.steps, span_u64(next_occ.point, dom.start))),
+                                        _ -> best
+                                    };
+                                    dijkstra_loop(
+                                        site_block,
+                                        site_point,
+                                        virtual_register,
+                                        block_domains,
+                                        loop_exits,
+                                        edge_transfers,
+                                        has_transfers,
+                                        occurrences,
+                                        edge_connectors,
+                                        entries,
+                                        remaining - 1u64,
+                                        updated_best
+                                    )
+                                },
+                                _ -> {
+                                    let end_steps: u64 = sat_add_u64(cur.steps, span_u64(dom.end, dom.start));
+                                    let updated_best: CostPair = match has_transfers {
+                                        true ->
+                                            scan_edge_transfers(edge_transfers, loop_exits, dom.block_id, virtual_register, cur.exits, end_steps, 0u64, best),
+                                        _ -> best
+                                    };
+                                    relax_connectors(
+                                        block_domains,
+                                        loop_exits,
+                                        edge_connectors,
+                                        dom.block_id,
+                                        cur.exits,
+                                        end_steps,
+                                        updated_best,
+                                        entries,
+                                        0u64
+                                    );
+                                    dijkstra_loop(
+                                        site_block,
+                                        site_point,
+                                        virtual_register,
+                                        block_domains,
+                                        loop_exits,
+                                        edge_transfers,
+                                        has_transfers,
+                                        occurrences,
+                                        edge_connectors,
+                                        entries,
+                                        remaining - 1u64,
+                                        updated_best
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> best
+            }
+        },
+        _ -> best
+    }
+}
+
+// Mirrors `PressureSite::distance`: returns `(live_at_site, exits, steps)` with
+// an immediate fast path when an occurrence in the starting block_id resolves the
+// query or when no outgoing edge connectors leave the starting block_id.
+public machine next_use_distance(
+    site: PressureSite,
+    virtual_register: u32,
+    block_domains: @[BlockPointDomain],
+    loop_exits: @[LoopExitEdge],
+    edge_transfers: @[EdgeTransfer],
+    fragments: @[LiveRangeFragment],
+    occurrences: @[|cand|::RegOccurrence],
+    edge_connectors: @[EdgeConnector],
+    entries: @mutable [DistanceEntry]
+) -> NextUseDistance
+    requires block_domains.length <= entries.length
+{
+    match !site.found || !fragment_covers_site(fragments, site.block_id, site.point, 0u64) {
+        true -> NextUseDistance {
+                live_at_site: false,
+                exits: U32_MAX_COST,
+                steps: U64_MAX_COST
+            },
+        _ -> {
+            let start_dom_opt: |cb|::OptU64 = find_block_domain(block_domains, site.block_id);
+            transition start_dom_opt.some && start_dom_opt.value < block_domains.length {
+                true -> {
+                    let start_dom: BlockPointDomain = block_domains[start_dom_opt.value];
+                    let first_occ: NextOcc = find_next_occurrence(
+                        occurrences,
+                        site.point,
+                        start_dom.end,
+                        true,
+                        site.point,
+                        0u64,
+                        NextOcc { found: false, point: 0u32, reads: false }
+                    );
+                    match first_occ.found {
+                        true ->
+                            match first_occ.reads {
+                                true -> NextUseDistance {
+                                        live_at_site: true,
+                                        exits: 0u32,
+                                        steps: span_u64(first_occ.point, site.point)
+                                    },
+                                _ -> NextUseDistance { live_at_site: true, exits: U32_MAX_COST, steps: U64_MAX_COST }
+                            },
+                        _ -> {
+                            let end_steps: u64 = span_u64(start_dom.end, site.point);
+                            let init_best: CostPair = scan_edge_transfers(
+                                edge_transfers,
+                                loop_exits,
+                                site.block_id,
+                                virtual_register,
+                                0u32,
+                                end_steps,
+                                0u64,
+                                CostPair { exits: U32_MAX_COST, steps: U64_MAX_COST }
+                            );
+                            match !has_outgoing_connector(edge_connectors, site.block_id, 0u64) {
+                                true -> NextUseDistance {
+                                        live_at_site: true,
+                                        exits: init_best.exits,
+                                        steps: init_best.steps
+                                    },
+                                _ -> {
+                                    let dom_len: u64 = block_domains.length;
+                                    reset_entries(entries, dom_len, 0u64);
+                                    relax_connectors(block_domains, loop_exits, edge_connectors, site.block_id, 0u32, end_steps, init_best, entries, 0u64);
+                                    let has_transfers: bool = has_transfers_for_reg(edge_transfers, virtual_register, 0u64);
+                                    let final_best: CostPair = dijkstra_loop(
+                                        site.block_id,
+                                        site.point,
+                                        virtual_register,
+                                        block_domains,
+                                        loop_exits,
+                                        edge_transfers,
+                                        has_transfers,
+                                        occurrences,
+                                        edge_connectors,
+                                        entries,
+                                        dom_len,
+                                        init_best
+                                    );
+                                    NextUseDistance {
+                                        live_at_site: true,
+                                        exits: final_best.exits,
+                                        steps: final_best.steps
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> NextUseDistance { live_at_site: true, exits: U32_MAX_COST, steps: U64_MAX_COST }
+            }
+        }
+    }
+}
