@@ -8,9 +8,8 @@ execution authority.
 */
 
 use ::wire::digest_encoder::content_identity;
-use service_surface::{
-    ServiceDomainMembership, ServiceMembershipProjection, ServiceSynchronousInvocation,
-};
+use service_surface::ServiceMembershipSubject;
+use std::collections::HashSet;
 
 const PROVIDER_PLAN_DOMAIN: &[u8] = b"omega.provider-plan.blake3.v8\0";
 
@@ -61,15 +60,28 @@ impl<'a> ProviderPlanInput<'a> {
         }
         let method_count = reader.count()?;
         let mut methods = Vec::with_capacity(method_count);
+        let mut seen_method_requirements: Option<HashSet<&'a str>> =
+            (method_count > 8).then(|| HashSet::with_capacity(method_count));
+        let mut prev_projections: Vec<&'a str> = Vec::new();
+        let mut cur_projections: Vec<&'a str> = Vec::new();
+        let mut prev_membership_steps: Vec<BorrowedMembershipStep<'a>> = Vec::new();
+        let mut cur_membership_steps: Vec<BorrowedMembershipStep<'a>> = Vec::new();
+        let mut prev_sync_steps: Vec<BorrowedSyncStep<'a>> = Vec::new();
+        let mut cur_sync_steps: Vec<BorrowedSyncStep<'a>> = Vec::new();
+        let mut prev_call_operands: Vec<(u32, u8, &'a str)> = Vec::new();
+        let mut cur_call_operands: Vec<(u32, u8, &'a str)> = Vec::new();
         for _ in 0..method_count {
             let name = reader.nonempty_string()?;
             reader.nonempty_string()?;
             reader.package()?;
             let requirement = reader.nonempty_string()?;
             let key = (name, requirement);
-            if methods.last().is_some_and(|previous| *previous >= key)
-                || methods.iter().any(|(_, previous)| *previous == requirement)
-            {
+            let duplicate_requirement = if let Some(seen) = &mut seen_method_requirements {
+                !seen.insert(requirement)
+            } else {
+                methods.iter().any(|(_, previous)| *previous == requirement)
+            };
+            if methods.last().is_some_and(|previous| *previous >= key) || duplicate_requirement {
                 return Err("provider plan schema repeats or reorders a method");
             }
             methods.push(key);
@@ -102,30 +114,40 @@ impl<'a> ProviderPlanInput<'a> {
                 previous_domain = Some(domain);
                 reader.carry()?;
             }
-            reader.domain_memberships(parameter_count, has_result)?;
+            reader.domain_memberships(
+                parameter_count,
+                has_result,
+                &mut prev_membership_steps,
+                &mut cur_membership_steps,
+            )?;
             reader.skip_strings()?;
-            reader.synchronous_invocations(parameter_count)?;
+            reader.synchronous_invocations(
+                parameter_count,
+                &mut prev_sync_steps,
+                &mut cur_sync_steps,
+            )?;
             reader.tag(1)?;
             reader.tag(1)?;
             // The service method records its caller-stack byte count before the termination flag.
             reader.number()?;
             reader.tag(1)?;
-            let mut previous_premise = None;
+            let mut previous_premise: Option<(&'a str, u64)> = None;
+            prev_projections.clear();
             for _ in 0..reader.count()? {
                 let profile = reader.nonempty_string()?;
                 if reader.tag(1)? != 1 {
                     return Err("unknown provider plan progress subject");
                 }
                 let parameter = reader.number()?;
-                let projections = reader.strings()?;
-                let key = (profile, parameter, projections);
-                if previous_premise
-                    .as_ref()
-                    .is_some_and(|previous| *previous >= key)
+                reader.strings_into(&mut cur_projections)?;
+                if let Some((prev_profile, prev_parameter)) = previous_premise
+                    && (prev_profile, prev_parameter, prev_projections.as_slice())
+                        >= (profile, parameter, cur_projections.as_slice())
                 {
                     return Err("provider plan progress premises repeat or reorder");
                 }
-                previous_premise = Some(key);
+                previous_premise = Some((profile, parameter));
+                std::mem::swap(&mut prev_projections, &mut cur_projections);
                 let mut previous_route = None;
                 for _ in 0..reader.count()? {
                     let key = (reader.tag(1)?, reader.nonempty_string()?);
@@ -135,7 +157,11 @@ impl<'a> ProviderPlanInput<'a> {
                     previous_route = Some(key);
                 }
             }
-            reader.calling_applications(requirement)?;
+            reader.calling_applications(
+                requirement,
+                &mut prev_call_operands,
+                &mut cur_call_operands,
+            )?;
         }
         // The service contract commits one SHA-256 type signature per method
         // after the complete method roster. The digest above authenticates
@@ -143,7 +169,11 @@ impl<'a> ProviderPlanInput<'a> {
         reader.take(methods.len() * 32)?;
         let row_count = reader.count()?;
         let mut rows = Vec::with_capacity(row_count);
-        let mut previous_row_key = None;
+        let mut seen_row_requirements: Option<HashSet<&'a str>> =
+            (row_count > 8).then(|| HashSet::with_capacity(row_count));
+        let mut previous_row_key: Option<(&'a str, &'a str)> = None;
+        let mut prev_partition: Vec<u64> = Vec::new();
+        let mut cur_partition: Vec<u64> = Vec::new();
         let mut covered = vec![false; methods.len()];
         let mut covered_count = 0usize;
         for _ in 0..row_count {
@@ -159,25 +189,30 @@ impl<'a> ProviderPlanInput<'a> {
                 _ => unreachable!(),
             };
             let partition_count = reader.count()?;
-            let mut partition = Vec::with_capacity(partition_count);
+            cur_partition.clear();
+            cur_partition.reserve(partition_count);
             for _ in 0..partition_count {
-                partition.push(reader.number()?);
+                cur_partition.push(reader.number()?);
             }
-            let key = (name, requirement, partition);
-            let method_index = if previous_row_key
-                .as_ref()
-                .is_some_and(|previous| *previous >= key)
-                || rows
-                    .iter()
+            let out_of_order = previous_row_key.is_some_and(|(prev_name, prev_req)| {
+                (prev_name, prev_req, prev_partition.as_slice())
+                    >= (name, requirement, cur_partition.as_slice())
+            });
+            let duplicate_requirement = if let Some(seen) = &mut seen_row_requirements {
+                !seen.insert(requirement)
+            } else {
+                rows.iter()
                     .any(|previous: &ProviderPlanInputRow<'_>| previous.requirement == requirement)
-            {
+            };
+            let method_index = if out_of_order || duplicate_requirement {
                 return Err("provider plan rows repeat, reorder, or escape the schema");
             } else if let Ok(index) = methods.binary_search(&(name, declared_requirement)) {
                 index
             } else {
                 return Err("provider plan rows repeat, reorder, or escape the schema");
             };
-            previous_row_key = Some(key);
+            previous_row_key = Some((name, requirement));
+            std::mem::swap(&mut prev_partition, &mut cur_partition);
             reader.number()?;
             let binding_tag = reader.tag(7)?;
             let checked_adapter = match binding_tag {
@@ -260,6 +295,66 @@ impl<'a> ProviderPlanInput<'a> {
     }
 }
 
+/// Variant order matches `ContentPlaceSegment<true>` (`ServiceMembershipProjection`):
+/// `Field` (0), `Case` (1), `FixedIndex` (2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum BorrowedMembershipStep<'a> {
+    Field(&'a str),
+    Case(&'a str),
+    FixedIndex(u64),
+}
+
+/// Variant order matches `semantic_vocabulary::InvocationStep`:
+/// `Field`, `FixedIndex`, `Case`, `Referent`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum BorrowedSyncStep<'a> {
+    Field(&'a str),
+    FixedIndex(u64),
+    Case(&'a str),
+    Referent,
+}
+
+/// Variant order matches `semantic_vocabulary::SynchronousInvocation<String>`:
+/// `Parameter`, `Service`, `ProjectedParameter`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BorrowedSyncEntry<'a> {
+    Parameter(u32),
+    Service(&'a str),
+    ProjectedParameter(u32),
+}
+
+fn cmp_borrowed_sync_entry(
+    left: (BorrowedSyncEntry<'_>, &[BorrowedSyncStep<'_>]),
+    right: (BorrowedSyncEntry<'_>, &[BorrowedSyncStep<'_>]),
+) -> std::cmp::Ordering {
+    use BorrowedSyncEntry as Entry;
+    match (left.0, right.0) {
+        (Entry::Parameter(a), Entry::Parameter(b)) => a.cmp(&b),
+        (Entry::Parameter(_), _) => std::cmp::Ordering::Less,
+        (_, Entry::Parameter(_)) => std::cmp::Ordering::Greater,
+        (Entry::Service(a), Entry::Service(b)) => a.cmp(b),
+        (Entry::Service(_), Entry::ProjectedParameter(_)) => std::cmp::Ordering::Less,
+        (Entry::ProjectedParameter(_), Entry::Service(_)) => std::cmp::Ordering::Greater,
+        (Entry::ProjectedParameter(a), Entry::ProjectedParameter(b)) => {
+            a.cmp(&b).then_with(|| left.1.cmp(right.1))
+        }
+    }
+}
+
+fn has_membership_subject(
+    subject: ServiceMembershipSubject,
+    parameter_count: usize,
+    has_result: bool,
+) -> bool {
+    match subject {
+        ServiceMembershipSubject::Input(parameter_index)
+        | ServiceMembershipSubject::NormalInput(parameter_index) => {
+            (parameter_index as usize) < parameter_count
+        }
+        ServiceMembershipSubject::NormalResult => has_result,
+    }
+}
+
 struct Reader<'a> {
     bytes: &'a [u8],
     offset: usize,
@@ -307,13 +402,14 @@ impl<'a> Reader<'a> {
         }
         Ok(value)
     }
-    fn strings(&mut self) -> Result<Vec<&'a str>, &'static str> {
+    fn strings_into(&mut self, out: &mut Vec<&'a str>) -> Result<(), &'static str> {
         let count = self.count()?;
-        let mut values = Vec::with_capacity(count);
+        out.clear();
+        out.reserve(count);
         for _ in 0..count {
-            values.push(self.string()?);
+            out.push(self.string()?);
         }
-        Ok(values)
+        Ok(())
     }
     fn skip_strings(&mut self) -> Result<usize, &'static str> {
         let count = self.count()?;
@@ -350,17 +446,21 @@ impl<'a> Reader<'a> {
         &mut self,
         parameter_count: usize,
         has_result: bool,
+        prev_steps: &mut Vec<BorrowedMembershipStep<'a>>,
+        cur_steps: &mut Vec<BorrowedMembershipStep<'a>>,
     ) -> Result<(), &'static str> {
-        let mut previous = None;
+        let mut previous: Option<(ServiceMembershipSubject, &'a str)> = None;
+        prev_steps.clear();
         for _ in 0..self.count()? {
-            let mut subject = service_surface::ServiceMembershipSubject::NormalResult;
+            let mut subject = ServiceMembershipSubject::NormalResult;
             let selector_count = self.count()?;
-            let mut path = Vec::with_capacity(selector_count);
+            cur_steps.clear();
+            cur_steps.reserve(selector_count);
             for ordinal in 0..selector_count {
-                path.push(match self.tag(5)? {
-                    1 => ServiceMembershipProjection::Field(self.nonempty_string()?.to_owned()),
-                    2 => ServiceMembershipProjection::Case(self.nonempty_string()?.to_owned()),
-                    3 => ServiceMembershipProjection::FixedIndex(self.number()?),
+                cur_steps.push(match self.tag(5)? {
+                    1 => BorrowedMembershipStep::Field(self.nonempty_string()?),
+                    2 => BorrowedMembershipStep::Case(self.nonempty_string()?),
+                    3 => BorrowedMembershipStep::FixedIndex(self.number()?),
                     tag @ (4 | 5) if ordinal == 0 => {
                         let index = u32::from_le_bytes(
                             self.take(4)?
@@ -368,74 +468,123 @@ impl<'a> Reader<'a> {
                                 .map_err(|_| "membership parameter width")?,
                         );
                         subject = if tag == 4 {
-                            service_surface::ServiceMembershipSubject::Input(index)
+                            ServiceMembershipSubject::Input(index)
                         } else {
-                            service_surface::ServiceMembershipSubject::NormalInput(index)
+                            ServiceMembershipSubject::NormalInput(index)
                         };
                         continue;
                     }
                     _ => return Err("invalid provider membership selector"),
                 });
             }
-            let row = ServiceDomainMembership {
-                subject,
-                path,
-                domain: self.nonempty_string()?.to_owned(),
-            };
-            if !row.has_subject(parameter_count, has_result) {
+            let domain = self.nonempty_string()?;
+            if !has_membership_subject(subject, parameter_count, has_result) {
                 return Err("membership outside method signature");
             }
-            if previous.as_ref().is_some_and(|prior| prior >= &row) {
+            if let Some((prev_subject, prev_domain)) = previous
+                && (prev_subject, prev_steps.as_slice(), prev_domain)
+                    >= (subject, cur_steps.as_slice(), domain)
+            {
                 return Err("provider plan domain memberships repeat or reorder");
             }
-            previous = Some(row);
+            previous = Some((subject, domain));
+            std::mem::swap(prev_steps, cur_steps);
         }
         Ok(())
     }
 
-    fn synchronous_invocations(&mut self, parameter_count: usize) -> Result<(), &'static str> {
+    fn synchronous_invocations(
+        &mut self,
+        parameter_count: usize,
+        prev_steps: &mut Vec<BorrowedSyncStep<'a>>,
+        cur_steps: &mut Vec<BorrowedSyncStep<'a>>,
+    ) -> Result<(), &'static str> {
         let entry_count = self.count()?;
-        let mut entries = Vec::with_capacity(entry_count);
+        let mut previous: Option<BorrowedSyncEntry<'a>> = None;
+        prev_steps.clear();
+        let mut unordered = false;
+        let mut first_param_error: Option<&'static str> = None;
         for _ in 0..entry_count {
-            entries.push(match self.tag(3)? {
-                1 => ServiceSynchronousInvocation::Parameter(u32::from_le_bytes(
-                    self.take(4)?
-                        .try_into()
-                        .map_err(|_| "provider invocation position width")?,
-                )),
-                2 => ServiceSynchronousInvocation::Service(self.nonempty_string()?.to_owned()),
+            cur_steps.clear();
+            let entry = match self.tag(3)? {
+                1 => {
+                    let position = u32::from_le_bytes(
+                        self.take(4)?
+                            .try_into()
+                            .map_err(|_| "provider invocation position width")?,
+                    );
+                    if first_param_error.is_none() && position as usize >= parameter_count {
+                        first_param_error = Some(
+                            "synchronous invocation refers to a parameter outside the signature",
+                        );
+                    }
+                    BorrowedSyncEntry::Parameter(position)
+                }
+                2 => BorrowedSyncEntry::Service(self.nonempty_string()?),
                 3 => {
-                    use semantic_vocabulary::InvocationPathSegment as Step;
                     let parameter = u32::from_le_bytes(
                         self.take(4)?
                             .try_into()
                             .map_err(|_| "provider invocation position width")?,
                     );
-                    let path_count = self.count()?;
-                    let mut path = Vec::with_capacity(path_count);
-                    for _ in 0..path_count {
-                        path.push(match self.tag(4)? {
-                            1 => Step::Field(self.nonempty_string()?.to_owned()),
-                            2 => Step::FixedIndex(u64::from_le_bytes(
+                    let step_count = self.count()?;
+                    cur_steps.reserve(step_count);
+                    for _ in 0..step_count {
+                        cur_steps.push(match self.tag(4)? {
+                            1 => BorrowedSyncStep::Field(self.nonempty_string()?),
+                            2 => BorrowedSyncStep::FixedIndex(u64::from_le_bytes(
                                 self.take(8)?
                                     .try_into()
                                     .map_err(|_| "provider invocation index width")?,
                             )),
-                            3 => Step::Case(self.nonempty_string()?.to_owned()),
-                            4 => Step::Referent,
+                            3 => BorrowedSyncStep::Case(self.nonempty_string()?),
+                            4 => BorrowedSyncStep::Referent,
                             _ => return Err("unknown synchronous invocation path segment"),
                         });
                     }
-                    ServiceSynchronousInvocation::ProjectedParameter { parameter, path }
+                    if first_param_error.is_none() {
+                        if parameter as usize >= parameter_count {
+                            first_param_error = Some(
+                                "synchronous invocation refers to a parameter outside the signature",
+                            );
+                        } else if cur_steps.is_empty() {
+                            first_param_error = Some(
+                                "synchronous invocation needs a nonempty projection with named fields and cases",
+                            );
+                        }
+                    }
+                    BorrowedSyncEntry::ProjectedParameter(parameter)
                 }
                 _ => return Err("unknown provider plan synchronous invocation"),
-            });
+            };
+            if let Some(prev) = previous
+                && cmp_borrowed_sync_entry(
+                    (prev, prev_steps.as_slice()),
+                    (entry, cur_steps.as_slice()),
+                ) != std::cmp::Ordering::Less
+            {
+                unordered = true;
+            }
+            previous = Some(entry);
+            std::mem::swap(prev_steps, cur_steps);
         }
-        ServiceSynchronousInvocation::validate_entries(&entries, parameter_count)
+        if unordered {
+            return Err("synchronous invocations are unordered or repeated");
+        }
+        if let Some(err) = first_param_error {
+            return Err(err);
+        }
+        Ok(())
     }
 
-    fn calling_applications(&mut self, requirement: &str) -> Result<(), &'static str> {
-        let mut previous_application = None;
+    fn calling_applications(
+        &mut self,
+        requirement: &str,
+        prev_operands: &mut Vec<(u32, u8, &'a str)>,
+        cur_operands: &mut Vec<(u32, u8, &'a str)>,
+    ) -> Result<(), &'static str> {
+        let mut previous_application: Option<(&'a str, &'a str)> = None;
+        prev_operands.clear();
         for _ in 0..self.count()? {
             let actual_requirement = self.nonempty_string()?;
             if actual_requirement != requirement {
@@ -443,7 +592,8 @@ impl<'a> Reader<'a> {
             }
             let declaring_application = self.nonempty_string()?;
             let operand_count = self.count()?;
-            let mut operands = Vec::with_capacity(operand_count);
+            cur_operands.clear();
+            cur_operands.reserve(operand_count);
             let mut previous_ordinal = None;
             for _ in 0..operand_count {
                 let ordinal = u32::try_from(self.number()?)
@@ -454,12 +604,15 @@ impl<'a> Reader<'a> {
                 previous_ordinal = Some(ordinal);
                 let kind = self.tag(semantic_vocabulary::CallingOperandKind::Proof as u8)?;
                 let identity = self.nonempty_string()?;
-                operands.push((ordinal, kind, identity));
+                cur_operands.push((ordinal, kind, identity));
             }
-            let key = (actual_requirement, declaring_application, operands);
-            if previous_application
-                .as_ref()
-                .is_some_and(|previous| previous >= &key)
+            if let Some((prev_req, prev_decl)) = previous_application
+                && (prev_req, prev_decl, prev_operands.as_slice())
+                    >= (
+                        actual_requirement,
+                        declaring_application,
+                        cur_operands.as_slice(),
+                    )
             {
                 return Err("provider calling applications repeat or reorder");
             }
@@ -473,8 +626,136 @@ impl<'a> Reader<'a> {
             if commitment == [0; 32] {
                 return Err("provider calling commitment is zero");
             }
-            previous_application = Some(key);
+            previous_application = Some((actual_requirement, declaring_application));
+            std::mem::swap(prev_operands, cur_operands);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod borrowed_order_tests {
+    use super::{
+        BorrowedMembershipStep, BorrowedSyncEntry, BorrowedSyncStep, cmp_borrowed_sync_entry,
+    };
+    use service_surface::{ServiceMembershipProjection, ServiceSynchronousInvocation};
+
+    #[test]
+    fn borrowed_membership_step_ord_matches_service_membership_projection() {
+        let samples = [
+            (
+                BorrowedMembershipStep::Field("a"),
+                ServiceMembershipProjection::Field("a".into()),
+            ),
+            (
+                BorrowedMembershipStep::Field("b"),
+                ServiceMembershipProjection::Field("b".into()),
+            ),
+            (
+                BorrowedMembershipStep::Case("a"),
+                ServiceMembershipProjection::Case("a".into()),
+            ),
+            (
+                BorrowedMembershipStep::Case("b"),
+                ServiceMembershipProjection::Case("b".into()),
+            ),
+            (
+                BorrowedMembershipStep::FixedIndex(0),
+                ServiceMembershipProjection::FixedIndex(0),
+            ),
+            (
+                BorrowedMembershipStep::FixedIndex(2),
+                ServiceMembershipProjection::FixedIndex(2),
+            ),
+        ];
+        for (b_left, o_left) in &samples {
+            for (b_right, o_right) in &samples {
+                assert_eq!(b_left.cmp(b_right), o_left.cmp(o_right));
+            }
+        }
+    }
+
+    #[test]
+    fn borrowed_sync_entry_ord_matches_service_synchronous_invocation() {
+        use semantic_vocabulary::InvocationPathSegment as Step;
+        let samples: Vec<(
+            (BorrowedSyncEntry<'static>, Vec<BorrowedSyncStep<'static>>),
+            ServiceSynchronousInvocation,
+        )> = vec![
+            (
+                (BorrowedSyncEntry::Parameter(0), Vec::new()),
+                ServiceSynchronousInvocation::Parameter(0),
+            ),
+            (
+                (BorrowedSyncEntry::Parameter(1), Vec::new()),
+                ServiceSynchronousInvocation::Parameter(1),
+            ),
+            (
+                (BorrowedSyncEntry::Service("a"), Vec::new()),
+                ServiceSynchronousInvocation::Service("a".into()),
+            ),
+            (
+                (BorrowedSyncEntry::Service("b"), Vec::new()),
+                ServiceSynchronousInvocation::Service("b".into()),
+            ),
+            (
+                (
+                    BorrowedSyncEntry::ProjectedParameter(0),
+                    vec![BorrowedSyncStep::Field("x")],
+                ),
+                ServiceSynchronousInvocation::ProjectedParameter {
+                    parameter: 0,
+                    path: vec![Step::Field("x".into())],
+                },
+            ),
+            (
+                (
+                    BorrowedSyncEntry::ProjectedParameter(0),
+                    vec![BorrowedSyncStep::FixedIndex(1)],
+                ),
+                ServiceSynchronousInvocation::ProjectedParameter {
+                    parameter: 0,
+                    path: vec![Step::FixedIndex(1)],
+                },
+            ),
+            (
+                (
+                    BorrowedSyncEntry::ProjectedParameter(0),
+                    vec![BorrowedSyncStep::Case("k")],
+                ),
+                ServiceSynchronousInvocation::ProjectedParameter {
+                    parameter: 0,
+                    path: vec![Step::Case("k".into())],
+                },
+            ),
+            (
+                (
+                    BorrowedSyncEntry::ProjectedParameter(0),
+                    vec![BorrowedSyncStep::Referent],
+                ),
+                ServiceSynchronousInvocation::ProjectedParameter {
+                    parameter: 0,
+                    path: vec![Step::Referent],
+                },
+            ),
+            (
+                (
+                    BorrowedSyncEntry::ProjectedParameter(1),
+                    vec![BorrowedSyncStep::Field("a")],
+                ),
+                ServiceSynchronousInvocation::ProjectedParameter {
+                    parameter: 1,
+                    path: vec![Step::Field("a".into())],
+                },
+            ),
+        ];
+        for ((le, ls), lo) in &samples {
+            for ((re, rs), ro) in &samples {
+                assert_eq!(
+                    cmp_borrowed_sync_entry((*le, ls.as_slice()), (*re, rs.as_slice())),
+                    lo.cmp(ro)
+                );
+            }
+        }
     }
 }
