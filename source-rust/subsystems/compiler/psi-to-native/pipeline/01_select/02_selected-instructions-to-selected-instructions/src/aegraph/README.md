@@ -16,6 +16,37 @@ Two consumers can also drop the same intermediate together. For example, `2 * in
 
 Production selection now [compares target encodings](../../README.md#how-the-selector-compares-encoded-sizes). The older sum-of-latency experiments below remain separate. In the rejoined Arm64 diamond, two fused multiply-adds and an XOR use twelve bytes. Sharing one multiply between two adds and the XOR uses sixteen. The latter wins the latency sum by one cycle. The latency tests still measure this distinction. The production regression checks the shorter sequence and the corresponding x86-64 sharing case.
 
+## Comparing Omega and NOLTIS on the same tiles
+
+An add can absorb a shift or an immediate. Choosing the cheaper form for one result can leave another result paying for a shared operand. [The paired test](noltis.rs) exposes this choice to the production extractor, a reference implementation of [NOLTIS, section 4](https://llvm.org/pubs/2008-CGO-DagISel.pdf) and the [independent byte oracle](byte_oracle.rs). All three see the same graph and alternatives. The target encoder prices each instruction with the usual fixed low registers. The verifier walks all three plans from the roots and charges each selected producer once.
+
+The experiment measures extraction before placement. It excludes saturation, copies, fallback to the input, register allocation and final code size. The generated cases deliberately concentrate competing fusions. Their frequencies cannot estimate a win rate on SPEC CPU2006 or identify the paper's unsolved or suboptimal cases.
+
+Each graph starts with two shifts (`a << 1` and `b << 2`) and a pair of literals from (5, 11), (5, 511) or (513, 515). Of the four possible sums of one shift and one literal, demand any subset that uses all four operands. This gives seven subsets. Independently for each operand, optionally demand its XOR with a fresh input. Only the register form of XOR is in this tile set, so each extra use forces its operand to be computed. Each sum permits a register add, add-immediate or shifted add. Three literal pairs, seven sum subsets and sixteen XOR masks give 336 cases per target. The literal widths vary the x86-64 immediate cost. All three pairs have equal costs on Arm64.
+
+The reference runs tree DP, reconstructs the cover, evaluates every overlap against that same first cover, fixes strictly profitable cuts together and retiles. Each fusion covers just one operation below the root. Its descendants are free inputs, so Listing 3 only needs the covering instructions. Listing 4 charges each replacement at the same root, subtracting the original outside inputs. A tile already rooted at the shared node contributes its cost once and needs no cut. Figure 3 checks the published 11 to 8 example separately.
+
+### Paired results
+
+The first run breaks equal tree costs in insertion order (ordinary add, immediate, shifted). The second reverses that order for NOLTIS alone. Both runs use the same cases. A win means only that selector attained the certified minimum.
+
+| Target and NOLTIS tie order | Both optimal | Omega wins | NOLTIS wins | Both miss | Exact bytes | Omega bytes | NOLTIS bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| x86-64, either | 157 | 179 | 0 | 0 | 12,968 | 12,968 | 13,744 |
+| Arm64, insertion | 234 | 51 | 51 | 0 | 9,960 | 10,176 | 10,176 |
+| Arm64, reversed | 285 | 0 | 0 | 51 | 9,960 | 10,176 | 10,176 |
+
+On Arm64 all output instructions cost four bytes. In each run, each selector paid for one extra producer in 48 cases and two in three cases. Reversing the tie order moved every NOLTIS miss onto an Omega miss. For example, demand all four sums and both literal XORs (sum mask 15, XOR mask 12). The two literals already have to be materialized. Four shifted adds use them directly. Including the two XORs gives eight instructions, or 32 bytes. Omega and the reversed reference also materialize both shifts, costing 40 bytes. Requiring the shifts instead (XOR mask 3) reverses which reference order wins.
+
+On x86-64 the 179 reference misses cost 776 bytes. Against the exact witness, 101 paid extra only for output instructions, 38 only for producers and 21 for both. The remaining 19 saved producer bytes but lost more on outputs. For the same masks 15 and 12 with literals 5 and 11, each local cut can appear to eliminate a literal even though its XOR still needs it. Both shifts become fixed. Their six and seven bytes explain the full gap from 38 to 51. With masks 15 and 15 and literals 513 and 515, all operands are required. Four long immediates cost three extra bytes each compared with using the available registers.
+
+The test stores each case's excess over the minimum, allows production improvements and checks both reference orders. The sum mask uses bit `2 * shift_index + literal_index`. XOR mask bits in order select the two shifts and then the two literals. For every miss the test reports the difference from the oracle witness in producer and output bytes. Those two differences can offset each other. Selector numbers 0, 1 and 2 mean Omega, insertion order and reversed order.
+
+```sh
+timeout 400 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::noltis -- --nocapture < /dev/null
+```
+
+
 ## Earlier decision
 
 Keep local tree DP and the single sharing-aware proposal enabled. Keep `region-lookback` off by default. Defer independent per-producer search, exact production extraction and a larger set of alternatives per class.
@@ -166,7 +197,7 @@ For the three-way comparison I used a single release driver with temporary contr
 
 ## Limits of the search
 
-The current extractor compares summed latency plus a register penalty, then latency and reciprocal throughput. Emission separately checks legality and output copies, then compares latency, instruction count and peak live values. A lowering of the first score need not pass the second check. If larger workloads expose losses, rank all legal schedules together including copies and measure the effect on spills. Compare independent materialization choices to that same objective before investing in broader search. A [NOLTIS-style](https://llvm.org/pubs/2008-CGO-DagISel.pdf) decision would need to track which operations fused instructions cover. The current throughput tie-breaker does not force a cut in the graph.
+The earlier latency experiment compared summed latency plus a register penalty, then latency and reciprocal throughput. The current extractor ranks complete schedules by encoded bytes first when all legal choices have known prices. Emission separately checks legality and output copies. The [paired test](#comparing-omega-and-noltis-on-the-same-tiles) records the operations absorbed by each fusion explicitly. Extending it to arbitrary saturated graphs would require tracking that information through rewrites.
 
 Keep loads, stores, calls, flags and trapping operations behind the existing safety boundaries. The [self-hosted target-operations pass](../../../../../../../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/02_target-operations-to-target-operations/aegraph_dp.omg) is a separate implementation. Its multiply-add branch counts a match. Changing its counter would not demonstrate a changed instruction. Verify emission before claiming parity there.
 

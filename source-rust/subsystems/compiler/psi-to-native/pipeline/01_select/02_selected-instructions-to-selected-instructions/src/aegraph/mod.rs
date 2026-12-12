@@ -53,6 +53,8 @@ pub(crate) mod egraph;
 #[cfg(test)]
 mod encoded_cost_tests;
 mod known_bits;
+#[cfg(test)]
+mod noltis;
 mod placement;
 #[cfg(test)]
 mod region_benchmarks;
