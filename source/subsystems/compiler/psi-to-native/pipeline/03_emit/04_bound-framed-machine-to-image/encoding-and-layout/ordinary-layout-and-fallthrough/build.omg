@@ -1,0 +1,8 @@
+use ordinary_fixups_and_fallthrough_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "ordinary_layout_and_fallthrough" };
+    _ = builder.tests.group::<|test|::OrdinaryLayoutAndFallthroughTests::run>();
+}

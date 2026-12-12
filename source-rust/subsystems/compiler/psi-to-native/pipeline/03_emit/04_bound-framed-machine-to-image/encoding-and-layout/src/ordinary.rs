@@ -35,37 +35,64 @@ pub(crate) fn derive_order(
 ) -> Result<Vec<&EncodedLayoutBlock>, Error> {
     let invalid = || Error::UnsupportedFunctionShape(function.machine);
     let count = function.blocks.len();
-    let mut positions: Vec<_> = function
+    if count == 0 {
+        return Err(invalid());
+    }
+    if count == 1 {
+        let block = &function.blocks[0];
+        if block.id != function.entry_block
+            || (policy == SelectedFunctionLayoutPolicy::SingleEntryBlockV1
+                && !matches!(block.terminator, EncodedLayoutTerminator::Return { .. }))
+            || conditional_branch_descriptor(block).is_some()
+        {
+            return Err(invalid());
+        }
+        return Ok(vec![block]);
+    }
+    let blocks_dense = function
         .blocks
         .iter()
         .enumerate()
-        .map(|(position, block)| (block.id, position))
-        .collect();
-    if !positions.is_sorted_by_key(|(identity, _)| *identity) {
-        positions.sort_unstable_by_key(|(identity, _)| *identity);
-    }
-    if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        .all(|(position, block)| block.id.0 as usize == position);
+    let positions = (!blocks_dense).then(|| {
+        let mut positions: Vec<_> = function
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(position, block)| (block.id, position))
+            .collect();
+        if !positions.is_sorted_by_key(|(identity, _)| *identity) {
+            positions.sort_unstable_by_key(|(identity, _)| *identity);
+        }
+        positions
+    });
+    if let Some(positions) = positions.as_deref()
+        && positions.windows(2).any(|pair| pair[0].0 == pair[1].0)
+    {
         return Err(invalid());
     }
-    let position_of = |identity| {
-        positions
-            .binary_search_by_key(&identity, |(identity, _)| *identity)
-            .ok()
-            .map(|position| positions[position].1)
+    let position_of = |identity: selected_instructions::SelectedBlockId| {
+        if let Some(positions) = positions.as_deref() {
+            positions
+                .binary_search_by_key(&identity, |(identity, _)| *identity)
+                .ok()
+                .map(|position| positions[position].1)
+        } else {
+            let idx = identity.0 as usize;
+            (idx < count).then_some(idx)
+        }
     };
     let entry = position_of(function.entry_block).ok_or_else(invalid)?;
-    if policy == SelectedFunctionLayoutPolicy::SingleEntryBlockV1
-        && (count != 1
-            || !matches!(
-                function.blocks[entry].terminator,
-                EncodedLayoutTerminator::Return { .. }
-            ))
-    {
+    if policy == SelectedFunctionLayoutPolicy::SingleEntryBlockV1 {
         return Err(invalid());
     }
     let mut following = vec![None; count];
     let mut preceding = vec![None; count];
+    let mut has_jumps = false;
     for (source, block) in function.blocks.iter().enumerate() {
+        if matches!(block.terminator, EncodedLayoutTerminator::Jump { .. }) {
+            has_jumps = true;
+        }
         let successor =
             conditional_branch_descriptor(block).map(|descriptor| descriptor.when_fallthrough);
         if let Some(successor) = successor {
@@ -79,157 +106,159 @@ pub(crate) fn derive_order(
     if preceding[entry].is_some() {
         return Err(invalid());
     }
-    let mut in_degree = vec![0usize; count];
-    let mut jump_target = vec![None; count];
-    for (source, block) in function.blocks.iter().enumerate() {
-        let mut count_edge = |successor: &EncodedLayoutSuccessor| {
-            if let Some(destination) = position_of(successor.block) {
-                in_degree[destination] += 1;
-                Some(destination)
-            } else {
-                None
-            }
-        };
-        match &block.terminator {
-            EncodedLayoutTerminator::Return { .. } | EncodedLayoutTerminator::Stop { .. } => {}
-            EncodedLayoutTerminator::Jump { successor, .. } => {
-                jump_target[source] = count_edge(successor);
-            }
-            EncodedLayoutTerminator::ConditionalBranch {
-                when_nonzero,
-                when_zero,
-                ..
-            } => {
-                count_edge(when_nonzero);
-                count_edge(when_zero);
-            }
-            EncodedLayoutTerminator::ConditionalBranchZero {
-                when_zero,
-                when_nonzero,
-                ..
-            } => {
-                count_edge(when_zero);
-                count_edge(when_nonzero);
-            }
-            EncodedLayoutTerminator::ConditionalBranchU64LessThan {
-                when_less,
-                when_not_less,
-                ..
-            }
-            | EncodedLayoutTerminator::ConditionalBranchI64LessThan {
-                when_less,
-                when_not_less,
-                ..
-            }
-            | EncodedLayoutTerminator::ConditionalBranchU64GreaterOrEqual {
-                when_not_less,
-                when_less,
-                ..
-            }
-            | EncodedLayoutTerminator::ConditionalBranchI64GreaterOrEqual {
-                when_not_less,
-                when_less,
-                ..
-            } => {
-                count_edge(when_less);
-                count_edge(when_not_less);
-            }
-            EncodedLayoutTerminator::ConditionalBranchU64LessOrEqual {
-                when_less_or_equal,
-                when_greater,
-                ..
-            }
-            | EncodedLayoutTerminator::ConditionalBranchU64GreaterThan {
-                when_greater,
-                when_less_or_equal,
-                ..
-            } => {
-                count_edge(when_less_or_equal);
-                count_edge(when_greater);
-            }
-        }
-    }
-    let mut chain_head: Vec<usize> = (0..count).collect();
-    let mut chain_tail: Vec<usize> = (0..count).collect();
-    let mut init_visited = vec![false; count];
-    for root in 0..count {
-        if preceding[root].is_none() {
-            let mut cur = root;
-            init_visited[cur] = true;
-            while let Some(next) = following[cur] {
-                if std::mem::replace(&mut init_visited[next], true) {
-                    return Err(invalid());
+    let mut visited = vec![false; count];
+    if has_jumps {
+        let mut in_degree = vec![0usize; count];
+        let mut jump_target = vec![None; count];
+        for (source, block) in function.blocks.iter().enumerate() {
+            let mut count_edge = |successor: &EncodedLayoutSuccessor| {
+                if let Some(destination) = position_of(successor.block) {
+                    in_degree[destination] += 1;
+                    Some(destination)
+                } else {
+                    None
                 }
-                cur = next;
+            };
+            match &block.terminator {
+                EncodedLayoutTerminator::Return { .. } | EncodedLayoutTerminator::Stop { .. } => {}
+                EncodedLayoutTerminator::Jump { successor, .. } => {
+                    jump_target[source] = count_edge(successor);
+                }
+                EncodedLayoutTerminator::ConditionalBranch {
+                    when_nonzero,
+                    when_zero,
+                    ..
+                } => {
+                    count_edge(when_nonzero);
+                    count_edge(when_zero);
+                }
+                EncodedLayoutTerminator::ConditionalBranchZero {
+                    when_zero,
+                    when_nonzero,
+                    ..
+                } => {
+                    count_edge(when_zero);
+                    count_edge(when_nonzero);
+                }
+                EncodedLayoutTerminator::ConditionalBranchU64LessThan {
+                    when_less,
+                    when_not_less,
+                    ..
+                }
+                | EncodedLayoutTerminator::ConditionalBranchI64LessThan {
+                    when_less,
+                    when_not_less,
+                    ..
+                }
+                | EncodedLayoutTerminator::ConditionalBranchU64GreaterOrEqual {
+                    when_not_less,
+                    when_less,
+                    ..
+                }
+                | EncodedLayoutTerminator::ConditionalBranchI64GreaterOrEqual {
+                    when_not_less,
+                    when_less,
+                    ..
+                } => {
+                    count_edge(when_less);
+                    count_edge(when_not_less);
+                }
+                EncodedLayoutTerminator::ConditionalBranchU64LessOrEqual {
+                    when_less_or_equal,
+                    when_greater,
+                    ..
+                }
+                | EncodedLayoutTerminator::ConditionalBranchU64GreaterThan {
+                    when_greater,
+                    when_less_or_equal,
+                    ..
+                } => {
+                    count_edge(when_less_or_equal);
+                    count_edge(when_greater);
+                }
             }
-            chain_head[cur] = root;
-            chain_tail[root] = cur;
         }
-    }
-    let link_jump = |source: usize,
-                     destination: usize,
-                     following: &mut [Option<usize>],
-                     preceding: &mut [Option<usize>],
-                     chain_head: &mut [usize],
-                     chain_tail: &mut [usize]| {
-        if following[source].is_some()
-            || destination == entry
-            || destination == source
-            || preceding[destination].is_some()
-            || chain_head[source] == destination
-        {
-            return;
+        let mut chain_head: Vec<usize> = (0..count).collect();
+        let mut chain_tail: Vec<usize> = (0..count).collect();
+        for root in 0..count {
+            if preceding[root].is_none() {
+                let mut cur = root;
+                visited[cur] = true;
+                while let Some(next) = following[cur] {
+                    if std::mem::replace(&mut visited[next], true) {
+                        return Err(invalid());
+                    }
+                    cur = next;
+                }
+                chain_head[cur] = root;
+                chain_tail[root] = cur;
+            }
         }
-        let head = chain_head[source];
-        let tail = chain_tail[destination];
-        following[source] = Some(destination);
-        preceding[destination] = Some(source);
-        chain_tail[head] = tail;
-        chain_head[tail] = head;
-    };
-    for (source, &target) in jump_target.iter().enumerate() {
-        if let Some(destination) = target
-            && in_degree[destination] == 1
-        {
-            link_jump(
-                source,
-                destination,
-                &mut following,
-                &mut preceding,
-                &mut chain_head,
-                &mut chain_tail,
-            );
+        let link_jump = |source: usize,
+                         destination: usize,
+                         following: &mut [Option<usize>],
+                         preceding: &mut [Option<usize>],
+                         chain_head: &mut [usize],
+                         chain_tail: &mut [usize]| {
+            if following[source].is_some()
+                || destination == entry
+                || destination == source
+                || preceding[destination].is_some()
+                || chain_head[source] == destination
+            {
+                return;
+            }
+            let head = chain_head[source];
+            let tail = chain_tail[destination];
+            following[source] = Some(destination);
+            preceding[destination] = Some(source);
+            chain_tail[head] = tail;
+            chain_head[tail] = head;
+        };
+        for (source, &target) in jump_target.iter().enumerate() {
+            if let Some(destination) = target
+                && in_degree[destination] == 1
+            {
+                link_jump(
+                    source,
+                    destination,
+                    &mut following,
+                    &mut preceding,
+                    &mut chain_head,
+                    &mut chain_tail,
+                );
+            }
         }
-    }
-    for (source, &target) in jump_target.iter().enumerate() {
-        if let Some(destination) = target
-            && preceding[source].is_none()
-        {
-            link_jump(
-                source,
-                destination,
-                &mut following,
-                &mut preceding,
-                &mut chain_head,
-                &mut chain_tail,
-            );
+        for (source, &target) in jump_target.iter().enumerate() {
+            if let Some(destination) = target
+                && preceding[source].is_none()
+            {
+                link_jump(
+                    source,
+                    destination,
+                    &mut following,
+                    &mut preceding,
+                    &mut chain_head,
+                    &mut chain_tail,
+                );
+            }
         }
-    }
-    for (source, &target) in jump_target.iter().enumerate() {
-        if let Some(destination) = target {
-            link_jump(
-                source,
-                destination,
-                &mut following,
-                &mut preceding,
-                &mut chain_head,
-                &mut chain_tail,
-            );
+        for (source, &target) in jump_target.iter().enumerate() {
+            if let Some(destination) = target {
+                link_jump(
+                    source,
+                    destination,
+                    &mut following,
+                    &mut preceding,
+                    &mut chain_head,
+                    &mut chain_tail,
+                );
+            }
         }
+        visited.fill(false);
     }
     let roots = std::iter::once(entry)
         .chain((0..count).filter(|index| *index != entry && preceding[*index].is_none()));
-    let mut visited = vec![false; count];
     let mut order = Vec::with_capacity(count);
     for root in roots {
         let mut current = Some(root);
@@ -382,19 +411,16 @@ fn resolve_row(
         (
             SelectedFormMachineDisposition::RetainedV1,
             SelectedFormEncodingState::UnresolvedNormalizedForeignCall { fixup },
-        ) => Ok((
-            bytes.to_vec(),
-            None,
-            None,
-            Some(Box::new(validate_foreign_fixup(
-                architecture,
-                instruction,
-                instruction_offset,
-                bytes,
-                fixup.as_ref().clone(),
-            )?)),
-            None,
-        )),
+        ) => {
+            validate_foreign_fixup(architecture, instruction, instruction_offset, bytes, fixup)?;
+            Ok((
+                bytes.to_vec(),
+                None,
+                None,
+                Some(Box::new(fixup.as_ref().clone())),
+                None,
+            ))
+        }
         (
             SelectedFormMachineDisposition::RetainedV1,
             SelectedFormEncodingState::UnresolvedImageAddress { fixup },
@@ -508,8 +534,8 @@ fn validate_foreign_fixup(
     instruction: &EncodedLayoutRow,
     instruction_offset: u64,
     bytes: &[u8],
-    fixup: SelectedFormNormalizedForeignCallFixup,
-) -> Result<SelectedFormNormalizedForeignCallFixup, Error> {
+    fixup: &SelectedFormNormalizedForeignCallFixup,
+) -> Result<(), Error> {
     let EncodedLayoutOperation::NormalizedForeignCall { boundary, ordinal } = instruction.kind
     else {
         return unexpected(instruction.id);
@@ -551,7 +577,7 @@ fn validate_foreign_fixup(
         fixup.opcode_row_offset,
         &fixup.callbacks,
     )?;
-    Ok(fixup)
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

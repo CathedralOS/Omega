@@ -1,0 +1,490 @@
+// Self-host Omega port of encoding-and-layout/src/ordinary.rs (fixup & callback
+// materialization validation) and encoding-and-layout/src/x86_fallthrough.rs::elide.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const OL_OK: u8 = 0u8;
+public const OL_ERR_UNEXPECTED: u8 = 1u8;
+public const OL_ERR_OFFSET_OVERFLOW: u8 = 2u8;
+public const OL_ERR_ARTIFACT_MISMATCH: u8 = 3u8;
+public const OL_ERR_MALFORMED_BRANCH: u8 = 4u8;
+public const OL_ERR_BUDGET_EVALS: u8 = 5u8;
+public const OL_ERR_BUDGET_CANDIDATES: u8 = 6u8;
+public const OL_ERR_BUDGET_COMMITS: u8 = 7u8;
+
+public const ARCH_X86_64: u8 = 0u8;
+public const ARCH_AARCH64: u8 = 1u8;
+public const ARCH_WASM: u8 = 2u8;
+
+public const IMG_X86_REL32: u8 = 0u8;
+public const IMG_AARCH64_PAGE_ADDR: u8 = 1u8;
+
+public const INT_KIND_X86_CALL_REL32: u8 = 0u8;
+public const INT_KIND_X86_JMP_REL32: u8 = 1u8;
+public const INT_KIND_AARCH64_BL26: u8 = 2u8;
+public const INT_KIND_AARCH64_B26: u8 = 3u8;
+
+public const FOR_KIND_X86_REL32: u8 = 0u8;
+public const FOR_KIND_AARCH64_BL26: u8 = 1u8;
+
+public const FOR_STATE_IMPORT: u8 = 0u8;
+public const FOR_STATE_FIXED_ACTIVATION: u8 = 1u8;
+
+public const CB_ENC_X86_REL32: u8 = 0u8;
+public const CB_ENC_AARCH64_PAGE_ADDR: u8 = 1u8;
+
+public const CB_DEST_REGISTER: u8 = 0u8;
+public const CB_DEST_RECORD_FIELD: u8 = 1u8;
+public const CB_DEST_OUTGOING_STACK: u8 = 2u8;
+
+public const AARCH64_BL_PLACEHOLDER: u32 = 0x94000000u32;
+public const AARCH64_B_PLACEHOLDER: u32 = 0x14000000u32;
+public const AARCH64_ADRP_IMM_MASK: u32 = 0x60ffffe0u32;
+public const AARCH64_ADD_IMM12_MASK: u32 = 0x003ffc00u32;
+
+public data ImageFixupCheck [copy] {
+    kind: u8;
+    reference_id: u64;
+    expected_reference_id: u64;
+    patch_offset: u64;
+    page_offset_patch: u64;
+}
+
+public data InternalFixupCheck [copy] {
+    kind: u8;
+    state_is_unresolved_zero_v1: bool;
+    callee: u64;
+    expected_callee: u64;
+    has_expected_callee: bool;
+    addend: i64;
+    opcode_row_offset: u16;
+    patch_row_offset: u16;
+    reference_row_offset: u16;
+    patch_byte_width: u8;
+}
+
+public data CallbackMaterializationRow [copy] {
+    destination_kind: u8;
+    code_row_offset: u16;
+    code_byte_count: u16;
+    encoding_kind: u8;
+    patch_row_offset: u16;
+    page_offset_patch_row_offset: u16;
+}
+
+public data ForeignFixupCheck [copy] {
+    kind: u8;
+    state: u8;
+    boundary: u64;
+    ordinal: u32;
+    expected_boundary: u64;
+    expected_ordinal: u32;
+    is_foreign_op: bool;
+    addend: i64;
+    opcode_row_offset: u16;
+    patch_row_offset: u16;
+    reference_row_offset: u16;
+    patch_byte_width: u8;
+}
+
+public data WorkBudget [copy] {
+    rule_evaluations: u64;
+    candidates: u64;
+    commits: u64;
+}
+
+public data WorkUsage [copy] {
+    iterations: u64;
+    rule_evaluations: u64;
+    candidates: u64;
+    commits: u64;
+}
+
+public data FallthroughBlock [copy] {
+    block_id: u32;
+    has_last_jump: bool;
+    jump_bytes_len: u64;
+    jump_target_block: u32;
+    jump_displacement: i64;
+    form_matches: bool;
+    effects_match: bool;
+    read_target_matches: bool;
+}
+
+public data ElideResult [copy] {
+    error: u8;
+    usage: WorkUsage;
+    needs_reflow: bool;
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires offset <= MAX_U64 - 4u64 && offset + 4u64 <= bytes.length
+{
+    let b0: u32 = bytes[offset] as u32;
+    let b1: u32 = bytes[offset + 1u64] as u32;
+    let b2: u32 = bytes[offset + 2u64] as u32;
+    let b3: u32 = bytes[offset + 3u64] as u32;
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+// 1:1 port of ordinary::validate_image_address_fixup.
+public machine validate_image_address_fixup(
+    row_len: u64,
+    fixup: ImageFixupCheck
+) -> u8 {
+    let fields_inside: bool = match fixup.kind == IMG_X86_REL32 {
+        true ->
+            match fixup.patch_offset <= MAX_U64 - 4u64 {
+                true -> fixup.patch_offset + 4u64 == row_len,
+                _ -> false
+            },
+        _ ->
+            match fixup.kind == IMG_AARCH64_PAGE_ADDR && fixup.patch_offset <= MAX_U64 - 4u64 && fixup.page_offset_patch <= MAX_U64 - 4u64 {
+                true -> fixup.patch_offset + 4u64 == fixup.page_offset_patch && fixup.page_offset_patch + 4u64 == row_len,
+                _ -> false
+            }
+    };
+    match fixup.reference_id == fixup.expected_reference_id && fields_inside {
+        true -> OL_OK,
+        _ -> OL_ERR_UNEXPECTED
+    }
+}
+
+// 1:1 port of ordinary::validate_unresolved_field.
+public machine validate_unresolved_field(
+    instruction_offset: u64,
+    bytes: @[u8],
+    patch_row_offset: u16,
+    patch_byte_width: u8,
+    opcode_row_offset: u16,
+    reference_row_offset: u16,
+    placeholder_word: u32
+) -> u8 {
+    let patch_start: u64 = patch_row_offset as u64;
+    let patch_width: u64 = patch_byte_width as u64;
+    transition patch_width == 4u64 && patch_start <= MAX_U64 - 4u64 && patch_start + 4u64 <= bytes.length {
+        true -> {
+            let word: u32 = read_le_u32(bytes, patch_start);
+            match word != placeholder_word {
+                true -> OL_ERR_UNEXPECTED,
+                _ -> {
+                    let row_len: u64 = bytes.length;
+                    match instruction_offset <= MAX_U64 - row_len {
+                        true -> {
+                            let row_end: u64 = instruction_offset + row_len;
+                            let op_off: u64 = opcode_row_offset as u64;
+                            let ref_off: u64 = reference_row_offset as u64;
+                            match instruction_offset <= MAX_U64 - op_off && instruction_offset <= MAX_U64 - ref_off {
+                                true ->
+                                    match instruction_offset + op_off < row_end && instruction_offset + ref_off <= row_end {
+                                        true -> OL_OK,
+                                        _ -> OL_ERR_UNEXPECTED
+                                    },
+                                _ -> OL_ERR_UNEXPECTED
+                            }
+                        },
+                        _ -> OL_ERR_OFFSET_OVERFLOW
+                    }
+                }
+            }
+        },
+        _ -> OL_ERR_UNEXPECTED
+    }
+}
+
+// 1:1 port of ordinary::validate_internal_fixup.
+public machine validate_internal_fixup(
+    arch: u8,
+    instruction_offset: u64,
+    bytes: @[u8],
+    fixup: InternalFixupCheck
+) -> u8 {
+    match !fixup.has_expected_callee || !fixup.state_is_unresolved_zero_v1 || fixup.callee != fixup.expected_callee || fixup.addend != 0i64 {
+        true -> OL_ERR_UNEXPECTED,
+        _ ->
+            match arch == ARCH_X86_64 && (fixup.kind == INT_KIND_X86_CALL_REL32 || fixup.kind == INT_KIND_X86_JMP_REL32) {
+                true ->
+                    validate_unresolved_field(
+                        instruction_offset,
+                        bytes,
+                        fixup.patch_row_offset,
+                        fixup.patch_byte_width,
+                        fixup.opcode_row_offset,
+                        fixup.reference_row_offset,
+                        0u32
+                    ),
+                _ ->
+                    match arch == ARCH_AARCH64 && fixup.kind == INT_KIND_AARCH64_BL26 {
+                        true ->
+                            validate_unresolved_field(
+                                instruction_offset,
+                                bytes,
+                                fixup.patch_row_offset,
+                                fixup.patch_byte_width,
+                                fixup.opcode_row_offset,
+                                fixup.reference_row_offset,
+                                AARCH64_BL_PLACEHOLDER
+                            ),
+                        _ ->
+                            match arch == ARCH_AARCH64 && fixup.kind == INT_KIND_AARCH64_B26 {
+                                true ->
+                                    validate_unresolved_field(
+                                        instruction_offset,
+                                        bytes,
+                                        fixup.patch_row_offset,
+                                        fixup.patch_byte_width,
+                                        fixup.opcode_row_offset,
+                                        fixup.reference_row_offset,
+                                        AARCH64_B_PLACEHOLDER
+                                    ),
+                                _ -> OL_ERR_UNEXPECTED
+                            }
+                    }
+            }
+    }
+}
+
+// 1:1 port of ordinary::validate_callback_materializations.
+machine validate_callbacks_loop(
+    arch: u8,
+    bytes: @[u8],
+    opcode_row_offset: u64,
+    callbacks: @[CallbackMaterializationRow],
+    idx: u64,
+    cursor: u64
+) -> u8
+    requires idx <= callbacks.length
+    terminates by callbacks.length - idx
+{
+    transition idx < callbacks.length {
+        true -> {
+            let cb: CallbackMaterializationRow = callbacks[idx];
+            let code_off: u64 = cb.code_row_offset as u64;
+            let code_len: u64 = cb.code_byte_count as u64;
+            let mat_end: u64 = code_off + code_len;
+            match code_off != cursor || mat_end > bytes.length || mat_end > opcode_row_offset {
+                true -> OL_ERR_UNEXPECTED,
+                _ ->
+                    match arch == ARCH_X86_64 && cb.encoding_kind == CB_ENC_X86_REL32 {
+                        true -> {
+                            let p_off: u64 = cb.patch_row_offset as u64;
+                            transition cursor <= MAX_U64 - 3u64 && p_off == cursor + 3u64 && p_off <= MAX_U64 - 4u64 && p_off + 4u64 <= mat_end
+                                    && p_off + 4u64 <= bytes.length {
+                                true ->
+                                    match read_le_u32(bytes, p_off) == 0u32 {
+                                        true -> validate_callbacks_loop(arch, bytes, opcode_row_offset, callbacks, idx + 1u64, mat_end),
+                                        _ -> OL_ERR_UNEXPECTED
+                                    },
+                                _ -> OL_ERR_UNEXPECTED
+                            }
+                        },
+                        _ ->
+                            match arch == ARCH_AARCH64 && cb.encoding_kind == CB_ENC_AARCH64_PAGE_ADDR {
+                                true -> {
+                                    let p_off: u64 = cb.patch_row_offset as u64;
+                                    let pageoff: u64 = cb.page_offset_patch_row_offset as u64;
+                                    transition cb.destination_kind != CB_DEST_OUTGOING_STACK && p_off == cursor && cursor <= MAX_U64 - 8u64 && pageoff == cursor + 4u64
+                                            && cursor + 8u64 <= mat_end && cursor + 8u64 <= bytes.length {
+                                        true -> {
+                                            let page_word: u32 = read_le_u32(bytes, cursor);
+                                            let off_word: u32 = read_le_u32(bytes, cursor + 4u64);
+                                            match (page_word & AARCH64_ADRP_IMM_MASK) == 0u32 && (off_word & AARCH64_ADD_IMM12_MASK) == 0u32 {
+                                                true -> validate_callbacks_loop(arch, bytes, opcode_row_offset, callbacks, idx + 1u64, mat_end),
+                                                _ -> OL_ERR_UNEXPECTED
+                                            }
+                                        },
+                                        _ -> OL_ERR_UNEXPECTED
+                                    }
+                                },
+                                _ -> OL_ERR_UNEXPECTED
+                            }
+                    }
+            }
+        },
+        _ ->
+            match opcode_row_offset == cursor {
+                true -> OL_OK,
+                _ -> OL_ERR_UNEXPECTED
+            }
+    }
+}
+
+// 1:1 port of ordinary::validate_foreign_fixup.
+public machine validate_foreign_fixup(
+    arch: u8,
+    instruction_offset: u64,
+    bytes: @[u8],
+    fixup: ForeignFixupCheck,
+    callbacks: @[CallbackMaterializationRow]
+) -> u8 {
+    match !fixup.is_foreign_op || (fixup.state == FOR_STATE_FIXED_ACTIVATION && callbacks.length > 0u64) || fixup.boundary != fixup.expected_boundary
+            || fixup.ordinal != fixup.expected_ordinal || fixup.addend != 0i64 {
+        true -> OL_ERR_UNEXPECTED,
+        _ -> {
+            let ph_ok: bool = (arch == ARCH_X86_64 && fixup.kind == FOR_KIND_X86_REL32) || (arch == ARCH_AARCH64 && fixup.kind == FOR_KIND_AARCH64_BL26);
+            match !ph_ok {
+                true -> OL_ERR_UNEXPECTED,
+                _ -> {
+                    let placeholder: u32 = match arch == ARCH_X86_64 {
+                        true -> 0u32,
+                        _ -> AARCH64_BL_PLACEHOLDER
+                    };
+                    let field_status: u8 = validate_unresolved_field(
+                        instruction_offset,
+                        bytes,
+                        fixup.patch_row_offset,
+                        fixup.patch_byte_width,
+                        fixup.opcode_row_offset,
+                        fixup.reference_row_offset,
+                        placeholder
+                    );
+                    match field_status != OL_OK {
+                        true -> field_status,
+                        _ -> validate_callbacks_loop(arch, bytes, fixup.opcode_row_offset as u64, callbacks, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of x86_fallthrough::elide (single function pass with work budget enforcement).
+machine elide_blocks_loop(
+    blocks: @mutable [FallthroughBlock],
+    idx: u64,
+    budget: WorkBudget,
+    usage: WorkUsage,
+    needs_reflow: bool
+) -> ElideResult
+    requires idx >= 1u64 && idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition idx < blocks.length {
+        true -> {
+            transition usage.rule_evaluations < MAX_U64 {
+                true -> {
+                    let next_evals: u64 = usage.rule_evaluations + 1u64;
+                    let u1: WorkUsage = WorkUsage {
+                        iterations: usage.iterations,
+                        rule_evaluations: next_evals,
+                        candidates: usage.candidates,
+                        commits: usage.commits
+                    };
+                    match next_evals > budget.rule_evaluations {
+                        true -> ElideResult {
+                                error: OL_ERR_BUDGET_EVALS,
+                                usage: u1,
+                                needs_reflow: needs_reflow
+                            },
+                        _ -> {
+                            let next_id: u32 = blocks[idx].block_id;
+                            let prev: FallthroughBlock = blocks[idx - 1u64];
+                            match !prev.has_last_jump || prev.jump_bytes_len == 0u64 || prev.jump_target_block != next_id {
+                                true -> elide_blocks_loop(blocks, idx + 1u64, budget, u1, needs_reflow),
+                                _ -> {
+                                    transition u1.candidates < MAX_U64 {
+                                        true -> {
+                                            let next_cand: u64 = u1.candidates + 1u64;
+                                            let u2: WorkUsage = WorkUsage {
+                                                iterations: u1.iterations,
+                                                rule_evaluations: u1.rule_evaluations,
+                                                candidates: next_cand,
+                                                commits: u1.commits
+                                            };
+                                            match next_cand > budget.candidates {
+                                                true -> ElideResult {
+                                                        error: OL_ERR_BUDGET_CANDIDATES,
+                                                        usage: u2,
+                                                        needs_reflow: needs_reflow
+                                                    },
+                                                _ ->
+                                                    match !prev.form_matches || prev.jump_displacement != 0i64 || !prev.effects_match || !prev.read_target_matches {
+                                                        true -> ElideResult {
+                                                                error: OL_ERR_MALFORMED_BRANCH,
+                                                                usage: u2,
+                                                                needs_reflow: needs_reflow
+                                                            },
+                                                        _ -> {
+                                                            transition u2.commits < MAX_U64 {
+                                                                true -> {
+                                                                    let next_comm: u64 = u2.commits + 1u64;
+                                                                    let u3: WorkUsage = WorkUsage {
+                                                                        iterations: u2.iterations,
+                                                                        rule_evaluations: u2.rule_evaluations,
+                                                                        candidates: u2.candidates,
+                                                                        commits: next_comm
+                                                                    };
+                                                                    match next_comm > budget.commits {
+                                                                        true ->
+                                                                            ElideResult {
+                                                                                error: OL_ERR_BUDGET_COMMITS,
+                                                                                usage: u3,
+                                                                                needs_reflow: needs_reflow
+                                                                            },
+                                                                        _ -> {
+                                                                            blocks[idx - 1u64] = FallthroughBlock {
+                                                                                block_id: prev.block_id,
+                                                                                has_last_jump: prev.has_last_jump,
+                                                                                jump_bytes_len: 0u64,
+                                                                                jump_target_block: prev.jump_target_block,
+                                                                                jump_displacement: prev.jump_displacement,
+                                                                                form_matches: prev.form_matches,
+                                                                                effects_match: prev.effects_match,
+                                                                                read_target_matches: prev.read_target_matches
+                                                                            };
+                                                                            elide_blocks_loop(blocks, idx + 1u64, budget, u3, true)
+                                                                        }
+                                                                    }
+                                                                },
+                                                                _ -> ElideResult {
+                                                                        error: OL_ERR_BUDGET_COMMITS,
+                                                                        usage: u2,
+                                                                        needs_reflow: needs_reflow
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        },
+                                        _ -> ElideResult {
+                                                error: OL_ERR_BUDGET_CANDIDATES,
+                                                usage: u1,
+                                                needs_reflow: needs_reflow
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> ElideResult {
+                        error: OL_ERR_BUDGET_EVALS,
+                        usage: usage,
+                        needs_reflow: needs_reflow
+                    }
+            }
+        },
+        _ -> ElideResult { error: OL_OK, usage: usage, needs_reflow: needs_reflow }
+    }
+}
+
+public machine elide_fallthrough_jumps(
+    blocks: @mutable [FallthroughBlock],
+    budget: WorkBudget
+) -> ElideResult {
+    let init: WorkUsage = WorkUsage {
+        iterations: 1u64,
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        commits: 0u64
+    };
+    transition blocks.length <= 1u64 {
+        true -> ElideResult { error: OL_OK, usage: init, needs_reflow: false },
+        _ -> elide_blocks_loop(blocks, 1u64, budget, init, false)
+    }
+}
