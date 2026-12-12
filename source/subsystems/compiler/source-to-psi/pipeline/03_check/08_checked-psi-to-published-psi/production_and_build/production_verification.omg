@@ -276,9 +276,7 @@ machine scan_source_call_sites(
     source_call_sites: @[SourceCallSiteRow],
     caller_symbol: u32,
     call_expression_id: u32
-) -> SiteScanOutcome
-    terminates?
-{
+) -> SiteScanOutcome {
     let empty_outcome: SiteScanOutcome = SiteScanOutcome {
         match_count: 0u32,
         matched_machine_id: ABSENT_INDEX,
@@ -293,7 +291,8 @@ machine scan_source_call_sites(
         site_index: u64,
         accumulated: SiteScanOutcome
     ) -> SiteScanOutcome
-        terminates?
+        requires site_index <= sites.length
+        terminates by sites.length - site_index
     {
         transition site_index >= sites.length {
             true -> accumulated,
@@ -323,7 +322,7 @@ machine scan_source_call_sites(
                         }
                     }
                 };
-                scan_loop(sites, caller, expression_id, site_index +% 1u64, updated)
+                scan_loop(sites, caller, expression_id, site_index + 1u64, updated)
             }
         }
     }
@@ -333,9 +332,7 @@ machine find_emitted_invocation(
     emitted_invocations: @[EmittedModuleInvocationRow],
     caller_machine_id: u32,
     site_id: u32
-) -> EmittedLookupOutcome
-    terminates?
-{
+) -> EmittedLookupOutcome {
     find_loop(emitted_invocations, caller_machine_id, site_id, 0u64)
 
     machine find_loop(
@@ -344,7 +341,8 @@ machine find_emitted_invocation(
         target_site: u32,
         emitted_index: u64
     ) -> EmittedLookupOutcome
-        terminates?
+        requires emitted_index <= rows.length
+        terminates by rows.length - emitted_index
     {
         transition emitted_index >= rows.length {
             true -> {
@@ -355,7 +353,7 @@ machine find_emitted_invocation(
                 let candidate: EmittedModuleInvocationRow = rows[emitted_index];
                 transition candidate.caller_machine_id == machine_id && candidate.site_id == target_site {
                     true -> EmittedLookupOutcome { found: true, row: candidate },
-                    false -> find_loop(rows, machine_id, target_site, emitted_index +% 1u64)
+                    false -> find_loop(rows, machine_id, target_site, emitted_index + 1u64)
                 }
             }
         }
@@ -380,9 +378,7 @@ public machine authenticate_source_invocation(
     context: AcceptedInvocationContext,
     source_call_sites: @[SourceCallSiteRow],
     emitted_invocations: @[EmittedModuleInvocationRow]
-) -> InvocationAuthenticationResult
-    terminates?
-{
+) -> InvocationAuthenticationResult {
     transition request.source_owner_id != context.source_owner_id {
         true -> invocation_error(PRODUCTION_ERR_CUSTODY_MISMATCH, context.caller_symbol),
         false -> {
@@ -404,9 +400,7 @@ machine verify_owner_and_sites(
     context: AcceptedInvocationContext,
     source_call_sites: @[SourceCallSiteRow],
     emitted_invocations: @[EmittedModuleInvocationRow]
-) -> InvocationAuthenticationResult
-    terminates?
-{
+) -> InvocationAuthenticationResult {
     let owner_matches: bool = context.caller_is_entry && context.is_invocation && context.source_records_digest == context.program_records_digest
         && context.module_digest == context.program_module_digest;
     transition owner_matches == false {
@@ -426,9 +420,7 @@ machine verify_call_custody(
     context: AcceptedInvocationContext,
     site_scan: SiteScanOutcome,
     emitted_invocations: @[EmittedModuleInvocationRow]
-) -> InvocationAuthenticationResult
-    terminates?
-{
+) -> InvocationAuthenticationResult {
     let custody_intact: bool = context.target_machine_symbol_present && context.requester_symbol_valid && context.caller_generated_from == request.requester_symbol
         && context.has_invocation_scope && context.has_evidence_seals;
     transition custody_intact == false {
@@ -458,9 +450,7 @@ machine verify_emitted_or_description(
     context: AcceptedInvocationContext,
     site_scan: SiteScanOutcome,
     emitted_invocations: @[EmittedModuleInvocationRow]
-) -> InvocationAuthenticationResult
-    terminates?
-{
+) -> InvocationAuthenticationResult {
     transition site_scan.match_count == 1u32 {
         true -> {
             transition site_scan.matched_machine_id != request.entry_machine_id {
@@ -540,9 +530,7 @@ machine scan_reach_parameter_origin(
     reach_parameters: @[StaticReachParameterRow],
     entry_machine_id: u32,
     requirement_machine_id: u32
-) -> OriginScanOutcome
-    terminates?
-{
+) -> OriginScanOutcome {
     mutable empty_row: StaticReachParameterRow;
     let initial: OriginScanOutcome = OriginScanOutcome { match_count: 0u32, row: empty_row };
     origin_loop(reach_parameters, entry_machine_id, requirement_machine_id, 0u64, initial)
@@ -554,7 +542,8 @@ machine scan_reach_parameter_origin(
         parameter_index: u64,
         accumulated: OriginScanOutcome
     ) -> OriginScanOutcome
-        terminates?
+        requires parameter_index <= rows.length
+        terminates by rows.length - parameter_index
     {
         transition parameter_index >= rows.length {
             true -> accumulated,
@@ -574,7 +563,7 @@ machine scan_reach_parameter_origin(
                         }
                     }
                 };
-                origin_loop(rows, owner_id, requirement_id, parameter_index +% 1u64, updated)
+                origin_loop(rows, owner_id, requirement_id, parameter_index + 1u64, updated)
             }
         }
     }
@@ -584,9 +573,7 @@ machine scan_member_instance(
     member_instances: @[StaticSchemaMemberInstanceRow],
     parameter_symbol: u32,
     requirement_machine_id: u32
-) -> InstanceScanOutcome
-    terminates?
-{
+) -> InstanceScanOutcome {
     mutable empty_row: StaticSchemaMemberInstanceRow;
     let initial: InstanceScanOutcome = InstanceScanOutcome { match_count: 0u32, row: empty_row };
     instance_loop(member_instances, parameter_symbol, requirement_machine_id, 0u64, initial)
@@ -598,7 +585,8 @@ machine scan_member_instance(
         instance_index: u64,
         accumulated: InstanceScanOutcome
     ) -> InstanceScanOutcome
-        terminates?
+        requires instance_index <= rows.length
+        terminates by rows.length - instance_index
     {
         transition instance_index >= rows.length {
             true -> accumulated,
@@ -618,7 +606,7 @@ machine scan_member_instance(
                         }
                     }
                 };
-                instance_loop(rows, binder, requirement_id, instance_index +% 1u64, updated)
+                instance_loop(rows, binder, requirement_id, instance_index + 1u64, updated)
             }
         }
     }
@@ -627,10 +615,14 @@ machine scan_member_instance(
 machine sort_and_dedup_u32_slice(
     values: @mutable [u32],
     item_count: u64
-) -> u64
-    terminates?
-{
-    sort_outer(values, item_count, 1u64);
+) -> u64 {
+    match values.length > 1u64 {
+        true -> {
+            sort_outer(values, item_count, 1u64);
+        },
+        false -> {
+        }
+    };
     dedup_loop(values, item_count, 0u64, 0u64)
 
     machine shift_down(
@@ -638,7 +630,7 @@ machine sort_and_dedup_u32_slice(
         insert_slot: u64,
         candidate_value: u32
     )
-        terminates?
+        terminates by insert_slot
     {
         transition insert_slot == 0u64 {
             true -> {
@@ -677,7 +669,8 @@ machine sort_and_dedup_u32_slice(
         limit: u64,
         sort_index: u64
     )
-        terminates?
+        requires sort_index <= slots.length
+        terminates by slots.length - sort_index
     {
         transition sort_index >= limit || sort_index >= slots.length {
             true -> {
@@ -685,7 +678,7 @@ machine sort_and_dedup_u32_slice(
             false -> {
                 let candidate_value: u32 = slots[sort_index];
                 shift_down(slots, sort_index, candidate_value);
-                sort_outer(slots, limit, sort_index +% 1u64)
+                sort_outer(slots, limit, sort_index + 1u64)
             }
         }
     }
@@ -696,7 +689,8 @@ machine sort_and_dedup_u32_slice(
         scan_index: u64,
         unique_count: u64
     ) -> u64
-        terminates?
+        requires scan_index <= slots.length
+        terminates by slots.length - scan_index
     {
         transition scan_index >= limit || scan_index >= slots.length {
             true -> unique_count,
@@ -713,12 +707,12 @@ machine sort_and_dedup_u32_slice(
                     }
                 };
                 transition is_duplicate {
-                    true -> dedup_loop(slots, limit, scan_index +% 1u64, unique_count),
+                    true -> dedup_loop(slots, limit, scan_index + 1u64, unique_count),
                     false -> {
                         transition unique_count < slots.length {
                             true -> {
                                 slots[unique_count] = current_value;
-                                dedup_loop(slots, limit, scan_index +% 1u64, unique_count +% 1u64)
+                                dedup_loop(slots, limit, scan_index + 1u64, unique_count +% 1u64)
                             },
                             false -> unique_count
                         }
@@ -737,9 +731,7 @@ public machine resolve_generic_service_reach(
     member_instances: @[StaticSchemaMemberInstanceRow],
     direct_parameters_out: @mutable [u32],
     members_out: @mutable [GenericReachMemberResult]
-) -> GenericReachResolutionResult
-    terminates?
-{
+) -> GenericReachResolutionResult {
     let resolved: GenericReachResolutionResult = resolve_step(
         entry_machine_id,
         required_machines,
@@ -774,7 +766,8 @@ public machine resolve_generic_service_reach(
         direct_count: u64,
         member_count: u64
     ) -> GenericReachResolutionResult
-        terminates?
+        requires requirement_index <= requirements.length
+        terminates by requirements.length - requirement_index
     {
         transition requirement_index >= requirements.length {
             true -> GenericReachResolutionResult {
@@ -818,7 +811,7 @@ public machine resolve_generic_service_reach(
                                             instances,
                                             direct_out,
                                             member_out,
-                                            requirement_index +% 1u64,
+                                            requirement_index + 1u64,
                                             next_direct,
                                             member_count
                                         )
@@ -882,7 +875,7 @@ public machine resolve_generic_service_reach(
                                                             instances,
                                                             direct_out,
                                                             member_out,
-                                                            requirement_index +% 1u64,
+                                                            requirement_index + 1u64,
                                                             direct_count,
                                                             next_members
                                                         )
@@ -919,9 +912,7 @@ public machine collect_declared_boundary_requirements(
     boundary_rows: @[BoundaryDeclarationRow],
     generated_accessor_bitmap: @[u64],
     declared_out: @mutable [DeclaredBoundaryRequirementRow]
-) -> BoundaryRequirementCollectionResult
-    terminates?
-{
+) -> BoundaryRequirementCollectionResult {
     transition module_boundary_count != boundary_rows.length {
         true -> BoundaryRequirementCollectionResult {
                 status: PRODUCTION_ERR_BOUNDARY_COUNT_MISMATCH,
@@ -937,7 +928,8 @@ public machine collect_declared_boundary_requirements(
         row_index: u64,
         declared_count: u64
     ) -> BoundaryRequirementCollectionResult
-        terminates?
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
     {
         transition row_index >= rows.length {
             true -> BoundaryRequirementCollectionResult { status: PRODUCTION_OK, declared_count: declared_count },
@@ -957,7 +949,7 @@ public machine collect_declared_boundary_requirements(
                                             status: PRODUCTION_ERR_PRIMITIVE_INVALID,
                                             declared_count: declared_count
                                         },
-                                    false -> collect_step(rows, accessor_bitmap, output_rows, row_index +% 1u64, declared_count)
+                                    false -> collect_step(rows, accessor_bitmap, output_rows, row_index + 1u64, declared_count)
                                 }
                             },
                             false -> {
@@ -979,7 +971,7 @@ public machine collect_declared_boundary_requirements(
                                             },
                                             false -> declared_count
                                         };
-                                        collect_step(rows, accessor_bitmap, output_rows, row_index +% 1u64, next_count)
+                                        collect_step(rows, accessor_bitmap, output_rows, row_index + 1u64, next_count)
                                     },
                                     false -> {
                                         transition row.source_kind != BOUNDARY_SOURCE_TRAIT_REQUIREMENT || row.slot_owner_is_boundary == false {
@@ -1013,7 +1005,7 @@ public machine collect_declared_boundary_requirements(
                                                             },
                                                             false -> declared_count
                                                         };
-                                                        collect_step(rows, accessor_bitmap, output_rows, row_index +% 1u64, next_count)
+                                                        collect_step(rows, accessor_bitmap, output_rows, row_index + 1u64, next_count)
                                                     }
                                                 }
                                             }
@@ -1047,13 +1039,18 @@ public machine verify_requirement_review(
     declaration_arena_index: u32,
     declaration_generation: u32,
     sorted_reviews: @[RequirementReviewRow]
-) -> RequirementReviewResult
-    terminates?
-{
+) -> RequirementReviewResult {
     transition is_known_trait_signature == false {
         true -> RequirementReviewResult { status: PRODUCTION_ERR_REVIEW_FOREIGN, metadata_digest: 0u64 },
         false -> {
-            let start_index: u64 = lower_bound_review(sorted_reviews, declaration_arena_index, declaration_generation, 0u64, sorted_reviews.length);
+            let start_index: u64 = lower_bound_review(
+                sorted_reviews,
+                declaration_arena_index,
+                declaration_generation,
+                0u64,
+                sorted_reviews.length,
+                sorted_reviews.length
+            );
             transition start_index >= sorted_reviews.length {
                 true -> RequirementReviewResult { status: PRODUCTION_ERR_REVIEW_ABSENT, metadata_digest: 0u64 },
                 false -> {
@@ -1067,7 +1064,7 @@ public machine verify_requirement_review(
                                 declaration_arena_index,
                                 declaration_generation,
                                 first_row.metadata_digest,
-                                start_index +% 1u64
+                                start_index + 1u64
                             )
                     }
                 }
@@ -1080,11 +1077,12 @@ public machine verify_requirement_review(
         target_arena_index: u32,
         target_generation: u32,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> low,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -1093,8 +1091,8 @@ public machine verify_requirement_review(
                     false -> {
                         let row: RequirementReviewRow = reviews[midpoint];
                         transition review_key_is_less(row.declaration_arena_index, row.declaration_generation, target_arena_index, target_generation) {
-                            true -> lower_bound_review(reviews, target_arena_index, target_generation, midpoint +% 1u64, high),
-                            false -> lower_bound_review(reviews, target_arena_index, target_generation, low, midpoint)
+                            true -> lower_bound_review(reviews, target_arena_index, target_generation, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            false -> lower_bound_review(reviews, target_arena_index, target_generation, low, midpoint, remaining_steps - 1u64)
                         }
                     }
                 }
@@ -1109,7 +1107,8 @@ public machine verify_requirement_review(
         expected_digest: u64,
         scan_index: u64
     ) -> RequirementReviewResult
-        terminates?
+        requires scan_index <= reviews.length
+        terminates by reviews.length - scan_index
     {
         transition scan_index >= reviews.length {
             true -> RequirementReviewResult { status: PRODUCTION_OK, metadata_digest: expected_digest },
@@ -1124,7 +1123,7 @@ public machine verify_requirement_review(
                                     status: PRODUCTION_ERR_REVIEW_COMPETING,
                                     metadata_digest: 0u64
                                 },
-                            false -> verify_duplicate_agreement(reviews, target_arena_index, target_generation, expected_digest, scan_index +% 1u64)
+                            false -> verify_duplicate_agreement(reviews, target_arena_index, target_generation, expected_digest, scan_index + 1u64)
                         }
                     }
                 }
@@ -1136,20 +1135,19 @@ public machine verify_requirement_review(
 machine find_unsafe_atom(
     sorted_unsafe_identities: @[UnsafeServiceIdentityRow],
     target_identity: u64
-) -> u32
-    terminates?
-{
-    search_loop(sorted_unsafe_identities, target_identity, 0u64, sorted_unsafe_identities.length)
+) -> u32 {
+    search_loop(sorted_unsafe_identities, target_identity, 0u64, sorted_unsafe_identities.length, sorted_unsafe_identities.length)
 
     machine search_loop(
         identities: @[UnsafeServiceIdentityRow],
         identity: u64,
         low: u64,
-        high: u64
+        high: u64,
+        remaining_steps: u64
     ) -> u32
-        terminates?
+        terminates by remaining_steps
     {
-        transition low >= high {
+        transition low >= high || remaining_steps == 0u64 {
             true -> ABSENT_INDEX,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -1161,8 +1159,8 @@ machine find_unsafe_atom(
                             true -> entry.unsafe_atom_code,
                             false -> {
                                 transition entry.service_identity < identity {
-                                    true -> search_loop(identities, identity, midpoint +% 1u64, high),
-                                    false -> search_loop(identities, identity, low, midpoint)
+                                    true -> search_loop(identities, identity, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    false -> search_loop(identities, identity, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
                         }
@@ -1178,9 +1176,7 @@ public machine classify_unsafe_services(
     sorted_unsafe_identities: @[UnsafeServiceIdentityRow],
     published_services: @[PublishedServiceRow],
     service_unsafe_atoms_out: @mutable [u32]
-) -> UnsafeServicesResult
-    terminates?
-{
+) -> UnsafeServicesResult {
     transition sorted_unsafe_identities.length == 0u64 {
         true -> UnsafeServicesResult {
                 status: PRODUCTION_OK,
@@ -1197,7 +1193,8 @@ public machine classify_unsafe_services(
         service_index: u64,
         matched_unsafe_count: u64
     ) -> UnsafeServicesResult
-        terminates?
+        requires service_index <= services.length
+        terminates by services.length - service_index
     {
         transition service_index >= services.length {
             true -> UnsafeServicesResult {
@@ -1227,7 +1224,7 @@ public machine classify_unsafe_services(
                             true -> matched_unsafe_count +% 1u64,
                             false -> matched_unsafe_count
                         };
-                        classify_step(identities, services, atoms_out, service_index +% 1u64, next_matched)
+                        classify_step(identities, services, atoms_out, service_index + 1u64, next_matched)
                     }
                 }
             }
@@ -1240,9 +1237,7 @@ public machine resolve_build_backing(
     conformances: @[ConformanceBackingRow],
     package_identity: u64,
     declaration_path_hash: u64
-) -> BuildBackingResolutionResult
-    terminates?
-{
+) -> BuildBackingResolutionResult {
     mutable empty_row: ConformanceBackingRow;
     let initial: BackingScanOutcome = BackingScanOutcome { match_count: 0u32, row: empty_row };
     let scanned: BackingScanOutcome = scan_backings(conformances, package_identity, declaration_path_hash, 0u64, initial);
@@ -1288,7 +1283,8 @@ public machine resolve_build_backing(
         conformance_index: u64,
         accumulated: BackingScanOutcome
     ) -> BackingScanOutcome
-        terminates?
+        requires conformance_index <= rows.length
+        terminates by rows.length - conformance_index
     {
         transition conformance_index >= rows.length {
             true -> accumulated,
@@ -1308,7 +1304,7 @@ public machine resolve_build_backing(
                         }
                     }
                 };
-                scan_backings(rows, target_package, target_path_hash, conformance_index +% 1u64, updated)
+                scan_backings(rows, target_package, target_path_hash, conformance_index + 1u64, updated)
             }
         }
     }

@@ -3,8 +3,7 @@ use supply_resolution.omg as resolution;
 
 public trait Stage08ProviderSupplyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_applied_receiver_isolation_and_explicit_roots()
     satisfies Stage08ProviderSupplyTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors Rust test `a_provider_for_one_receiver_does_not_supply_another_receiver_or_the_template`.
     let slot_symbol: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 1u32, generation: 1u32 };
@@ -148,7 +146,6 @@ public machine test_applied_receiver_isolation_and_explicit_roots()
 public machine test_unplanned_demands_and_boundary_classification()
     satisfies Stage08ProviderSupplyTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors Rust test `only_scheduled_activations_need_a_runtime_provider`.
     let clean_summary: |validation|::ModuleDemandSummary = |validation|::ModuleDemandSummary {
@@ -228,7 +225,6 @@ public machine test_unplanned_demands_and_boundary_classification()
 public machine test_single_pass_choose_supply_and_fixed_point_reachability()
     satisfies Stage08ProviderSupplyTests::run
     crashes? Trap
-    terminates?
 {
     // Verify single-pass precedence: Build > NativeBinding > TargetDefault.
     let supplies_build_wins: [|resolution|::ProviderSupplyCandidate; 3] = [
@@ -488,7 +484,6 @@ public machine test_single_pass_choose_supply_and_fixed_point_reachability()
 public machine test_reached_native_bindings_and_package_review_inventory()
     satisfies Stage08ProviderSupplyTests::run
     crashes? Trap
-    terminates?
 {
     let slot_symbol: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 5u32, generation: 1u32 };
     let req_first: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 6u32, generation: 1u32 };

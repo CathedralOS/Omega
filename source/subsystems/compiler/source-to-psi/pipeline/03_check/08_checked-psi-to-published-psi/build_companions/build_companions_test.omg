@@ -3,8 +3,7 @@ use locator_shapes.omg;
 
 public trait Stage08BuildCompanionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -40,7 +39,6 @@ machine assert_equal_u64(
 public machine test_protocol_classification_and_companion_authority()
     satisfies Stage08BuildCompanionsTests::run
     crashes? Trap
-    terminates?
 {
     // Authorized SandboxOutput::write in SandboxStreams companion file.
     let sandbox_write: |protocol_classification|::BoundaryProtocolInput = |protocol_classification|::BoundaryProtocolInput {
@@ -91,7 +89,6 @@ public machine test_protocol_classification_and_companion_authority()
 public machine test_native_actions_provider_options_and_designated_operands()
     satisfies Stage08BuildCompanionsTests::run
     crashes? Trap
-    terminates?
 {
     assert_equal_u32(
         |protocol_classification|::verify_native_action_agreement(
@@ -207,7 +204,6 @@ public machine test_native_actions_provider_options_and_designated_operands()
 public machine test_native_locator_shape_graph_and_cycle_detection()
     satisfies Stage08BuildCompanionsTests::run
     crashes? Trap
-    terminates?
 {
     // Type 0: Scalar; Type 1: FixedArray of Type 0; Type 2: Record with Scalar + Structural(Type 1) + SharedBytes.
     mutable types: [|locator_shapes|::StructuralTypeDescriptor; 3];
@@ -327,7 +323,6 @@ public machine test_native_locator_shape_graph_and_cycle_detection()
 public machine test_native_formation_ownership_deduplication()
     satisfies Stage08BuildCompanionsTests::run
     crashes? Trap
-    terminates?
 {
     mutable incoming: [|locator_shapes|::NativeFormationRow; 3];
     incoming[0u64] = |locator_shapes|::NativeFormationRow { request_digest: 100u64, formation_digest: 500u64 };

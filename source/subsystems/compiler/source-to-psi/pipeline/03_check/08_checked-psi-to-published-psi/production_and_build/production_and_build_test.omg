@@ -3,8 +3,7 @@ use build_custody.omg;
 
 public trait Stage08ProductionAndBuildTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -54,7 +53,6 @@ machine assert_true(
 public machine test_invocation_site_and_portable_custody()
     satisfies Stage08ProductionAndBuildTests::run
     crashes? Trap
-    terminates?
 {
     let ok_custody: |production_verification|::ProducedProgramCustody = |production_verification|::ProducedProgramCustody {
         artifact_custody_identity: 9001u64,
@@ -193,7 +191,6 @@ public machine test_invocation_site_and_portable_custody()
 public machine test_generic_service_reach_and_boundary_requirements()
     satisfies Stage08ProductionAndBuildTests::run
     crashes? Trap
-    terminates?
 {
     mutable required_machines: [u32; 3];
     required_machines[0u64] = 20u32;
@@ -348,7 +345,6 @@ public machine test_generic_service_reach_and_boundary_requirements()
 public machine test_requirement_review_unsafe_services_and_build_backing()
     satisfies Stage08ProductionAndBuildTests::run
     crashes? Trap
-    terminates?
 {
     mutable reviews: [|production_verification|::RequirementReviewRow; 3];
     reviews[0u64] = |production_verification|::RequirementReviewRow {
@@ -440,7 +436,6 @@ public machine test_requirement_review_unsafe_services_and_build_backing()
 public machine test_build_receiver_and_companion_validation()
     satisfies Stage08ProductionAndBuildTests::run
     crashes? Trap
-    terminates?
 {
     let source_entry: |build_custody|::SourceBuildEntrySummary = |build_custody|::SourceBuildEntrySummary {
         parent_valid: true,
