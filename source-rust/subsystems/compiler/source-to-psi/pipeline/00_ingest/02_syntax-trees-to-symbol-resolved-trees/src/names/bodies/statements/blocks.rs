@@ -113,9 +113,11 @@ impl BlockScopeRouting<'_> {
         let expression::ExpressionNode::Block(found) = *self.expressions.expression(block) else {
             return;
         };
-        let mut sequence = prefix.to_vec();
-        let start = sequence.len();
-        sequence.extend_from_slice(self.statements.span_or_empty(found.statements));
+        let block_statements = self.statements.span_or_empty(found.statements);
+        let start = prefix.len();
+        let mut sequence = Vec::with_capacity(start + block_statements.len());
+        sequence.extend_from_slice(prefix);
+        sequence.extend_from_slice(block_statements);
         for index in start..sequence.len() {
             let (prior, next) = sequence.split_at_mut(index);
             let scope = MachineScope {
@@ -147,9 +149,11 @@ impl BlockScopeRouting<'_> {
             self.child_types,
             found.tail,
         );
-        self.statements
-            .span_mut_or_empty(found.statements)
-            .clone_from_slice(&sequence[start..]);
+        if !found.statements.is_empty() {
+            self.statements
+                .span_mut_or_empty(found.statements)
+                .clone_from_slice(&sequence[start..]);
+        }
         self.sequence(machine, parameters, state, &sequence, start);
         self.blocks_in(machine, parameters, state, &sequence, found.tail);
     }

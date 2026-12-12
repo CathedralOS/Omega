@@ -195,26 +195,28 @@ pub(in crate::names) fn assign_statement_symbols(
                     &call.target,
                 )
             };
-            crate::names::expressions::assign_static_arguments_type_symbols(
-                symbols,
-                machine,
-                parameters,
-                state_symbol,
-                expression_table,
-                child_type_references,
-                &call.machine_arguments,
-            );
-            assign_call_machine_argument_symbols(
-                symbols,
-                machine,
-                state_symbol,
-                expression_table,
-                child_type_references,
-                &call.target,
-                call.target_symbol,
-                !call.receiver.is_empty(),
-                &mut call.storage.machine_arguments,
-            );
+            if !call.machine_arguments.is_empty() {
+                crate::names::expressions::assign_static_arguments_type_symbols(
+                    symbols,
+                    machine,
+                    parameters,
+                    state_symbol,
+                    expression_table,
+                    child_type_references,
+                    &call.machine_arguments,
+                );
+                assign_call_machine_argument_symbols(
+                    symbols,
+                    machine,
+                    state_symbol,
+                    expression_table,
+                    child_type_references,
+                    &call.target,
+                    call.target_symbol,
+                    !call.receiver.is_empty(),
+                    &mut call.storage.machine_arguments,
+                );
+            }
         }
         crate::source_resolved::statement::Statement::ProofOutputBindingStatement(binding) => {
             binding.machine_symbol = machine.symbol;
@@ -279,194 +281,200 @@ pub(in crate::names) fn assign_statement_symbols(
                 BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression,
                 TableMembershipExpression,
             };
-            let original_guard = transition
-                .source_guard
-                .clone()
-                .unwrap_or_else(|| transition.guard.clone());
             if !transition.patterns.is_empty() {
+                let original_guard = transition
+                    .source_guard
+                    .clone()
+                    .unwrap_or_else(|| transition.guard.clone());
                 transition.source_guard = Some(original_guard.clone());
-            }
-            let mut selected_guard = None;
-            for retained in transition.patterns.iter_mut() {
-                if retained.pattern.application_type.is_valid() {
-                    crate::names::type_references::reassign_type_reference_symbols_and_values(
+                let mut selected_guard = None;
+                for retained in transition.patterns.iter_mut() {
+                    if retained.pattern.application_type.is_valid() {
+                        crate::names::type_references::reassign_type_reference_symbols_and_values(
+                            symbols,
+                            machine,
+                            parameters,
+                            state_symbol,
+                            expression_table,
+                            child_type_references,
+                            retained.pattern.application_type,
+                        );
+                    }
+                    assign_expr!(retained.subject);
+                    crate::names::expressions::assign_pattern_head_symbols(
                         symbols,
                         machine,
                         parameters,
                         state_symbol,
                         expression_table,
                         child_type_references,
-                        retained.pattern.application_type,
+                        retained.pattern.head,
                     );
-                }
-                assign_expr!(retained.subject);
-                crate::names::expressions::assign_pattern_head_symbols(
-                    symbols,
-                    machine,
-                    parameters,
-                    state_symbol,
-                    expression_table,
-                    child_type_references,
-                    retained.pattern.head,
-                );
-                if let Some((head, application)) = crate::names::lookup::normalize_payload_free_head(
-                    symbols,
-                    expression_table,
-                    retained.pattern.head,
-                ) {
-                    retained.pattern.head = head;
-                    if !retained.pattern.application_type.is_valid() {
-                        retained.pattern.application_type = application;
-                    }
-                }
-                let head = expression_table
-                    .name_path_node(retained.pattern.head)
-                    .copied();
-                let selected = head.map(|head| head.symbol).unwrap_or_default();
-                for position in 0..retained.pattern.fields.count() {
-                    let handle = retained.pattern.fields.handle_at(position);
-                    let field =
-                        &expression_table.match_fields(retained.pattern.fields)[position as usize];
-                    let symbol = crate::names::expression_paths::pattern_field_symbol(
-                        symbols,
-                        selected,
-                        field.member.as_str(),
-                    );
-                    expression_table.match_field_mut(handle).field_symbol = symbol;
-                }
-                assign_expr!(retained.pattern.condition);
-                if retained.pattern.subject_binding.is_valid() && !retained.pattern.guard.is_valid()
-                {
-                    continue;
-                }
-                let mut scalar_value = false;
-                let domain =
-                    selected.is_valid() && symbols.get(selected).kind == SymbolKind::Domain;
-                let has_domain_test = domain
-                    && crate::names::expressions::leading_domain_membership(
-                        expression_table,
-                        retained.pattern.condition,
-                        selected,
-                    )
-                    .is_some_and(|test| test.is_pattern && test.value == retained.subject);
-                let test = if has_domain_test {
-                    None
-                } else if selected.is_valid()
-                    && matches!(
-                        symbols.get(selected).kind,
-                        SymbolKind::Variant | SymbolKind::Domain
-                    )
-                {
-                    let is_case = symbols.get(selected).kind == SymbolKind::Variant;
-                    Some(expression_table.insert(ExpressionNode::Membership(
-                        TableMembershipExpression {
-                            is_pattern: true,
-                            value: retained.subject,
-                            domain: head.expect("selected pattern head").members,
-                            domain_arguments: arena::HandleSpan::empty(),
-                            domain_symbol: if is_case {
-                                SymbolHandle::invalid()
-                            } else {
-                                selected
-                            },
-                            case_type_symbol: if is_case {
-                                symbols.get(selected).parent
-                            } else {
-                                SymbolHandle::invalid()
-                            },
-                            case_symbol: if is_case {
-                                selected
-                            } else {
-                                SymbolHandle::invalid()
-                            },
-                        },
-                    )))
-                } else if !retained.is_structural && retained.pattern.head.is_valid() {
-                    scalar_value = true;
-                    let test =
-                        expression_table.insert(ExpressionNode::Binary(TableBinaryExpression {
-                            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                            negation: false,
-                            left: retained.subject,
-                            operator: BinaryOperator::Equal,
-                            right: retained.pattern.head,
-                        }));
-                    // A scalar pattern selects ordinary equality at its
-                    // head. Retain that source question so policy and
-                    // user declarations use the same selection owner.
-                    expression_table
-                        .set_source_span(test, expression_table.source_span(retained.pattern.head));
-                    if let Some(exposure) =
-                        expression_table.authored_expression_exposure(retained.pattern.head)
+                    if let Some((head, application)) =
+                        crate::names::lookup::normalize_payload_free_head(
+                            symbols,
+                            expression_table,
+                            retained.pattern.head,
+                        )
                     {
-                        expression_table.set_authored_expression_exposure(test, exposure);
+                        retained.pattern.head = head;
+                        if !retained.pattern.application_type.is_valid() {
+                            retained.pattern.application_type = application;
+                        }
                     }
-                    if let Some(partition) =
-                        expression_table.compiler_selection_partition(retained.pattern.head)
+                    let head = expression_table
+                        .name_path_node(retained.pattern.head)
+                        .copied();
+                    let selected = head.map(|head| head.symbol).unwrap_or_default();
+                    for position in 0..retained.pattern.fields.count() {
+                        let handle = retained.pattern.fields.handle_at(position);
+                        let field = &expression_table.match_fields(retained.pattern.fields)
+                            [position as usize];
+                        let symbol = crate::names::expression_paths::pattern_field_symbol(
+                            symbols,
+                            selected,
+                            field.member.as_str(),
+                        );
+                        expression_table.match_field_mut(handle).field_symbol = symbol;
+                    }
+                    assign_expr!(retained.pattern.condition);
+                    if retained.pattern.subject_binding.is_valid()
+                        && !retained.pattern.guard.is_valid()
                     {
-                        expression_table.set_compiler_selection_partition(test, partition);
+                        continue;
                     }
-                    Some(test)
-                } else {
-                    None
-                };
-                let axis = if let Some(test) = test {
-                    if matches!(
-                        expression_table.expression(retained.pattern.condition),
-                        ExpressionNode::Boolean(true)
-                    ) {
-                        test
+                    let mut scalar_value = false;
+                    let domain =
+                        selected.is_valid() && symbols.get(selected).kind == SymbolKind::Domain;
+                    let has_domain_test = domain
+                        && crate::names::expressions::leading_domain_membership(
+                            expression_table,
+                            retained.pattern.condition,
+                            selected,
+                        )
+                        .is_some_and(|test| test.is_pattern && test.value == retained.subject);
+                    let test = if has_domain_test {
+                        None
+                    } else if selected.is_valid()
+                        && matches!(
+                            symbols.get(selected).kind,
+                            SymbolKind::Variant | SymbolKind::Domain
+                        )
+                    {
+                        let is_case = symbols.get(selected).kind == SymbolKind::Variant;
+                        Some(expression_table.insert(ExpressionNode::Membership(
+                            TableMembershipExpression {
+                                is_pattern: true,
+                                value: retained.subject,
+                                domain: head.expect("selected pattern head").members,
+                                domain_arguments: arena::HandleSpan::empty(),
+                                domain_symbol: if is_case {
+                                    SymbolHandle::invalid()
+                                } else {
+                                    selected
+                                },
+                                case_type_symbol: if is_case {
+                                    symbols.get(selected).parent
+                                } else {
+                                    SymbolHandle::invalid()
+                                },
+                                case_symbol: if is_case {
+                                    selected
+                                } else {
+                                    SymbolHandle::invalid()
+                                },
+                            },
+                        )))
+                    } else if !retained.is_structural && retained.pattern.head.is_valid() {
+                        scalar_value = true;
+                        let test = expression_table.insert(ExpressionNode::Binary(
+                            TableBinaryExpression {
+                                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                                negation: false,
+                                left: retained.subject,
+                                operator: BinaryOperator::Equal,
+                                right: retained.pattern.head,
+                            },
+                        ));
+                        // A scalar pattern selects ordinary equality at its
+                        // head. Retain that source question so policy and
+                        // user declarations use the same selection owner.
+                        expression_table.set_source_span(
+                            test,
+                            expression_table.source_span(retained.pattern.head),
+                        );
+                        if let Some(exposure) =
+                            expression_table.authored_expression_exposure(retained.pattern.head)
+                        {
+                            expression_table.set_authored_expression_exposure(test, exposure);
+                        }
+                        if let Some(partition) =
+                            expression_table.compiler_selection_partition(retained.pattern.head)
+                        {
+                            expression_table.set_compiler_selection_partition(test, partition);
+                        }
+                        Some(test)
                     } else {
+                        None
+                    };
+                    let axis = if let Some(test) = test {
+                        if matches!(
+                            expression_table.expression(retained.pattern.condition),
+                            ExpressionNode::Boolean(true)
+                        ) {
+                            test
+                        } else {
+                            expression_table.insert(ExpressionNode::Binary(TableBinaryExpression {
+                                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                                negation: false,
+                                left: test,
+                                operator: BinaryOperator::And,
+                                right: retained.pattern.condition,
+                            }))
+                        }
+                    } else {
+                        retained.pattern.condition
+                    };
+                    if scalar_value {
+                        // The comparison now owns the value expression and its
+                        // source choice. Later readers consume that condition;
+                        // only case/domain patterns retain a nominal head.
+                        retained.pattern.head = ExpressionHandle::invalid();
+                        retained.pattern.condition = axis;
+                    } else if domain {
+                        // Both dispatch forms keep the checked membership test on
+                        // the arm. A bare domain head requests no field bindings.
+                        retained.pattern.condition = axis;
+                        if !retained.is_structural {
+                            retained.pattern.has_rest = true;
+                        }
+                    }
+                    selected_guard = Some(if let Some(prior) = selected_guard {
                         expression_table.insert(ExpressionNode::Binary(TableBinaryExpression {
                             policy: numerics::arithmetic::ArithmeticDomain::Exact,
                             negation: false,
-                            left: test,
+                            left: prior,
                             operator: BinaryOperator::And,
-                            right: retained.pattern.condition,
+                            right: axis,
                         }))
-                    }
-                } else {
-                    retained.pattern.condition
-                };
-                if scalar_value {
-                    // The comparison now owns the value expression and its
-                    // source choice. Later readers consume that condition;
-                    // only case/domain patterns retain a nominal head.
-                    retained.pattern.head = ExpressionHandle::invalid();
-                    retained.pattern.condition = axis;
-                } else if domain {
-                    // Both dispatch forms keep the checked membership test on
-                    // the arm. A bare domain head requests no field bindings.
-                    retained.pattern.condition = axis;
-                    if !retained.is_structural {
-                        retained.pattern.has_rest = true;
-                    }
+                    } else {
+                        axis
+                    });
                 }
-                selected_guard = Some(if let Some(prior) = selected_guard {
-                    expression_table.insert(ExpressionNode::Binary(TableBinaryExpression {
-                        policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                        negation: false,
-                        left: prior,
-                        operator: BinaryOperator::And,
-                        right: axis,
-                    }))
-                } else {
-                    axis
-                });
-            }
-            if let Some(test) = selected_guard {
-                transition.guard = TransitionGuard::When(match original_guard {
-                    TransitionGuard::Always => test,
-                    TransitionGuard::When(predicate) => {
-                        expression_table.insert(ExpressionNode::Binary(TableBinaryExpression {
-                            policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                            negation: false,
-                            left: test,
-                            operator: BinaryOperator::And,
-                            right: predicate,
-                        }))
-                    }
-                });
+                if let Some(test) = selected_guard {
+                    transition.guard = TransitionGuard::When(match original_guard {
+                        TransitionGuard::Always => test,
+                        TransitionGuard::When(predicate) => {
+                            expression_table.insert(ExpressionNode::Binary(TableBinaryExpression {
+                                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                                negation: false,
+                                left: test,
+                                operator: BinaryOperator::And,
+                                right: predicate,
+                            }))
+                        }
+                    });
+                }
             }
 
             if let TransitionGuard::When(expression) = &mut transition.guard {
