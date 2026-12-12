@@ -3697,6 +3697,90 @@ mod tests {
     }
 
     #[test]
+    fn immediate_products_preserve_the_original_checked_operands() {
+        use SelectedInstructionKind as Kind;
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+        let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([39; 32]);
+        for factor in [
+            i64::from(i32::MIN) - 1,
+            i64::from(i32::MIN),
+            -129,
+            -128,
+            17,
+            48,
+            127,
+            129,
+            i64::from(i32::MAX),
+            i64::from(i32::MAX) + 2,
+            i64::from(u32::MAX),
+        ] {
+            for (left, right) in [(0, 1), (1, 0)] {
+                for checked in [false, true] {
+                    let build = |node, destination| {
+                        rows.build_instruction(
+                            node,
+                            VirtualRegisterId(destination),
+                            SelectedInstructionId(destination - 1),
+                            SelectedInstructionProvenance::default(),
+                            |child| Some(VirtualRegisterId(child.0)),
+                        )
+                        .unwrap()
+                    };
+                    let literal = build(ENode::Const(factor as u64), 1);
+                    let mut product = build(ENode::Mul(EClassId(left), EClassId(right)), 2);
+                    if checked {
+                        product.kind = Kind::ExactMultiplyI64 {
+                            obligation,
+                            accepted_fact,
+                        };
+                    }
+                    let (mut function, env, keys, class) = build_single_block_fn(
+                        target,
+                        1,
+                        2,
+                        vec![literal, product],
+                        VirtualRegisterId(2),
+                    );
+                    optimize_function_aegraph(&mut function, &env, &keys, class, None);
+                    selected_instructions::verify_selected_function_invariants(&function).unwrap();
+                    let selected = &function.blocks[0].instructions;
+                    let Ok(immediate) = i32::try_from(factor) else {
+                        assert!(!selected.iter().any(|row| matches!(
+                            row.kind,
+                            Kind::ExactMultiplyI64Immediate { .. }
+                                | Kind::WrappingMultiplyI64Immediate { .. }
+                        )));
+                        continue;
+                    };
+                    let expected = if checked {
+                        Kind::ExactMultiplyI64Immediate {
+                            immediate,
+                            obligation,
+                            accepted_fact,
+                        }
+                    } else {
+                        Kind::WrappingMultiplyI64Immediate { immediate }
+                    };
+                    assert_eq!(selected.len(), 1, "factor {factor} {selected:?}");
+                    assert_eq!(selected[0].kind, expected, "factor {factor}");
+                    assert_eq!(
+                        selected[0].operands[0].virtual_register,
+                        VirtualRegisterId(0)
+                    );
+                    assert_eq!(
+                        selected[0].operands[1].virtual_register,
+                        VirtualRegisterId(2)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn aegraph_dp_prefers_add_shifted_left_over_mul_by_3_5_9_on_both_isas() {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             for (multiplier, expected_shift) in [(3u64, 1u8), (5, 2), (9, 3)] {
