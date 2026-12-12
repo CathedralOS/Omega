@@ -1,0 +1,166 @@
+/*
+    Stage 02 closed generic-data application prechecks, type-only scope bypass,
+    borrow-first const argument dispatch, and monomorphizability cache
+    (`declarations/generic_data/const_evaluation/arguments.rs`).
+*/
+
+public const APP_PREP_SKIP_NOT_GENERIC_DATA: u8 = 0u8;
+public const APP_PREP_SKIP_ARITY: u8 = 1u8;
+public const APP_PREP_SKIP_CONST_OPERATOR: u8 = 2u8;
+public const APP_PREP_PROCEED: u8 = 3u8;
+
+public const SCOPE_PLAN_SKIP_SCOPE_TYPE_ONLY: u8 = 0u8;
+public const SCOPE_PLAN_BUILD_SCOPE: u8 = 1u8;
+public const SCOPE_PLAN_ERR_CONST_EXPR_FOR_TYPE_PARAM: u8 = 2u8;
+
+public const ARG_NODE_NAMED: u8 = 0u8;
+public const ARG_NODE_CONST_EXPR: u8 = 1u8;
+public const ARG_NODE_OTHER: u8 = 2u8;
+
+public const SPELLING_NONE: u8 = 0u8;
+public const SPELLING_CANONICAL: u8 = 1u8;
+public const SPELLING_INTEGER: u8 = 2u8;
+public const SPELLING_BOOL: u8 = 3u8;
+
+public const CONST_ARG_ALREADY_CANONICAL: u8 = 0u8;
+public const CONST_ARG_REPLACE_BOOL_ATOM: u8 = 1u8;
+public const CONST_ARG_LOOKUP_SELECTED_CONST: u8 = 2u8;
+public const CONST_ARG_EVAL_EXPR: u8 = 3u8;
+public const CONST_ARG_SKIP_OTHER: u8 = 4u8;
+
+public const MONO_CACHE_UNKNOWN: u8 = 0u8;
+public const MONO_CACHE_FALSE: u8 = 1u8;
+public const MONO_CACHE_TRUE: u8 = 2u8;
+
+public data ApplicationScopePlan [copy] {
+    action: u8;
+    const_param_count: u64;
+}
+
+/*
+    Borrow-first precheck for `prepare_closed_application`: rejects non-generic
+    nodes, non-generic-data heads, arity mismatches, and pending const-operator
+    expressions before cloning `base_name`, `lifetime_arguments`, or argument
+    handle spans.
+*/
+public machine classify_closed_application_precheck(
+    is_generic: bool,
+    has_base_info: bool,
+    arg_count: u64,
+    param_count: u64,
+    has_type_equations: bool,
+    has_pending_const_op: bool
+) -> u8 {
+    match is_generic && has_base_info {
+        false -> APP_PREP_SKIP_NOT_GENERIC_DATA,
+        true ->
+            match arg_count > param_count || (arg_count < param_count && !has_type_equations) {
+                true -> APP_PREP_SKIP_ARITY,
+                false ->
+                    match has_pending_const_op {
+                        true -> APP_PREP_SKIP_CONST_OPERATOR,
+                        false -> APP_PREP_PROCEED
+                    }
+            }
+    }
+}
+
+machine scan_scope_plan_step(
+    param_is_const: @[bool],
+    arg_is_const_expr: @[bool],
+    limit: u64,
+    idx: u64,
+    const_count: u64
+) -> ApplicationScopePlan
+    requires limit <= param_is_const.length
+    requires limit <= arg_is_const_expr.length
+    requires idx <= limit
+    requires const_count <= idx
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true ->
+            match const_count == 0u64 {
+                true -> ApplicationScopePlan {
+                        action: SCOPE_PLAN_SKIP_SCOPE_TYPE_ONLY,
+                        const_param_count: 0u64
+                    },
+                false -> ApplicationScopePlan {
+                        action: SCOPE_PLAN_BUILD_SCOPE,
+                        const_param_count: const_count
+                    }
+            },
+        false ->
+            match param_is_const[idx] {
+                true -> scan_scope_plan_step(param_is_const, arg_is_const_expr, limit, idx + 1u64, const_count + 1u64),
+                false ->
+                    match arg_is_const_expr[idx] {
+                        true -> ApplicationScopePlan {
+                                action: SCOPE_PLAN_ERR_CONST_EXPR_FOR_TYPE_PARAM,
+                                const_param_count: 0u64
+                            },
+                        false -> scan_scope_plan_step(param_is_const, arg_is_const_expr, limit, idx + 1u64, const_count)
+                    }
+            }
+    }
+}
+
+/*
+    Decides whether `prepare_closed_application` can skip building the
+    `application_scope` map for pure type-generic applications while still
+    refusing `ConstExpression` arguments passed to type parameters.
+*/
+public machine plan_application_scope_and_type_args(
+    param_is_const: @[bool],
+    arg_is_const_expr: @[bool]
+) -> ApplicationScopePlan {
+    match param_is_const.length <= arg_is_const_expr.length {
+        true -> scan_scope_plan_step(param_is_const, arg_is_const_expr, param_is_const.length, 0u64, 0u64),
+        false -> scan_scope_plan_step(param_is_const, arg_is_const_expr, arg_is_const_expr.length, 0u64, 0u64)
+    }
+}
+
+/*
+    Classifies a const-parameter argument node by reference before cloning
+    `TypeReferenceNode` or `Identifier`.
+*/
+public machine classify_const_argument_node(
+    node_kind: u8,
+    spelling_kind: u8,
+    expected_is_bool: bool
+) -> u8 {
+    match node_kind == ARG_NODE_NAMED {
+        true ->
+            match spelling_kind == SPELLING_CANONICAL || spelling_kind == SPELLING_INTEGER {
+                true -> CONST_ARG_ALREADY_CANONICAL,
+                false ->
+                    match spelling_kind == SPELLING_BOOL && expected_is_bool {
+                        true -> CONST_ARG_REPLACE_BOOL_ATOM,
+                        false -> CONST_ARG_LOOKUP_SELECTED_CONST
+                    }
+            },
+        false ->
+            match node_kind == ARG_NODE_CONST_EXPR {
+                true -> CONST_ARG_EVAL_EXPR,
+                false -> CONST_ARG_SKIP_OTHER
+            }
+    }
+}
+
+/*
+    Caches the `base_is_fully_monomorphizable` decision across type-equation
+    completion and the final admissibility check.
+*/
+public machine resolve_monomorphizable_cache(
+    cached_state: u8,
+    fresh_result: bool
+) -> u8 {
+    match cached_state == MONO_CACHE_UNKNOWN {
+        false -> cached_state,
+        true ->
+            match fresh_result {
+                true -> MONO_CACHE_TRUE,
+                false -> MONO_CACHE_FALSE
+            }
+    }
+}
