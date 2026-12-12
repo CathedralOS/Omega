@@ -372,3 +372,58 @@ public machine validate_proposition_application(
         }
     }
 }
+
+public const MEMBERSHIP_LOWER_DIRECT_ATOMIC: u32 = 0u32;
+public const MEMBERSHIP_LOWER_EXPAND_ALIAS: u32 = 1u32;
+public const MEMBERSHIP_LOWER_REJECT_ALIAS_ARGS: u32 = 2u32;
+
+public const MATCH_PATTERN_STORAGE_EMPTY: u32 = 0u32;
+public const MATCH_PATTERN_STORAGE_INLINE_SINGLE: u32 = 1u32;
+public const MATCH_PATTERN_STORAGE_HEAP_MULTI: u32 = 2u32;
+
+// Mirrors `domain_membership.rs::lower_domain_membership_expression`:
+// non-alias domains lower atomically without cloning names or expanding aliases.
+public machine classify_domain_membership_lowering(
+    is_domain_alias: bool,
+    argument_count: u64
+) -> u32 {
+    match is_domain_alias {
+        false -> MEMBERSHIP_LOWER_DIRECT_ATOMIC,
+        true ->
+            match argument_count > 0u64 {
+                true -> MEMBERSHIP_LOWER_REJECT_ALIAS_ARGS,
+                false -> MEMBERSHIP_LOWER_EXPAND_ALIAS
+            }
+    }
+}
+
+// Mirrors `domain_membership.rs::is_pending_data_subject_name`:
+// only probe `data_definition_by_symbol` when the parent symbol is a valid Data declaration.
+public machine should_probe_pending_data_subject_parent(
+    parent_is_valid: bool,
+    parent_symbol_kind: u8
+) -> bool {
+    parent_is_valid && parent_symbol_kind == EQ_SYM_DATA
+}
+
+// Mirrors `match_dispatch.rs::lower_match` arm pattern storage selection:
+// 0 patterns stay empty, 1 pattern uses a stack array, 2+ allocate a vector.
+public machine classify_match_arm_pattern_storage(
+    pattern_count: u64
+) -> u32 {
+    match pattern_count == 0u64 {
+        true -> MATCH_PATTERN_STORAGE_EMPTY,
+        false ->
+            match pattern_count == 1u64 {
+                true -> MATCH_PATTERN_STORAGE_INLINE_SINGLE,
+                false -> MATCH_PATTERN_STORAGE_HEAP_MULTI
+            }
+    }
+}
+
+// Mirrors `match_dispatch.rs::lower_destructure_pattern` empty written-fields skip.
+public machine should_lower_destructure_fields(
+    written_field_count: u64
+) -> bool {
+    written_field_count > 0u64
+}

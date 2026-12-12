@@ -66,15 +66,20 @@ fn case_membership_test(
     let [.., type_name, case_name] = domain_members else {
         return None;
     };
-    if !type_symbol.is_valid() || !case_symbol.is_valid() {
+    if !type_symbol.is_valid()
+        || !case_symbol.is_valid()
+        || program.symbols.get(type_symbol).kind != symbols::SymbolKind::Data
+    {
         return None;
     }
 
     let data_definition = program.data_definition_by_symbol(type_symbol)?;
     let exact_case_belongs_to_type = program
-.data_members(data_definition.members)
-.iter()
-.any(|member| matches!(member, resolved::data::DataMember::Variant(variant) if variant.symbol == case_symbol));
+        .data_members(data_definition.members)
+        .iter()
+        .any(|member| {
+            matches!(member, resolved::data::DataMember::Variant(variant) if variant.symbol == case_symbol)
+        });
     if !exact_case_belongs_to_type {
         return None;
     }
@@ -124,23 +129,57 @@ fn domain_definition(
         })
 }
 
+fn is_pending_data_subject_name(
+    program: &resolved::SymbolResolvedTrees,
+    symbol: SymbolHandle,
+) -> bool {
+    if !symbol.is_valid() {
+        return false;
+    }
+    let parent = program.symbols.get(symbol).parent;
+    if !parent.is_valid() || program.symbols.get(parent).kind != symbols::SymbolKind::Data {
+        return false;
+    }
+    program
+        .data_definition_by_symbol(parent)
+        .is_some_and(|definition| {
+            definition.predicate_subject_symbol == symbol && !definition.requires_facts.is_empty()
+        })
+}
+
 fn is_pending_data_subject(
     program: &resolved::SymbolResolvedTrees,
     target: &typed::TypedTrees,
     mut value: typed::expression::ExpressionHandle,
 ) -> bool {
-    let mut visited = Vec::new();
-    while value.is_valid() && !visited.contains(&value) {
-        visited.push(value);
+    if !value.is_valid() {
+        return false;
+    }
+    match target.expression_table.expression(value) {
+        typed::expression::ExpressionNode::Name(path) => {
+            return is_pending_data_subject_name(program, path.symbol);
+        }
+        typed::expression::ExpressionNode::SavedSubject(_)
+        | typed::expression::ExpressionNode::Borrow(_)
+        | typed::expression::ExpressionNode::Cast(_) => {}
+        _ => return false,
+    }
+    let mut visited_inline = [value; 8];
+    let mut visited_inline_len = 0usize;
+    let mut visited_overflow = Vec::new();
+    while value.is_valid()
+        && !visited_inline[..visited_inline_len].contains(&value)
+        && !visited_overflow.contains(&value)
+    {
+        if visited_inline_len < visited_inline.len() {
+            visited_inline[visited_inline_len] = value;
+            visited_inline_len += 1;
+        } else {
+            visited_overflow.push(value);
+        }
         match target.expression_table.expression(value) {
             typed::expression::ExpressionNode::Name(path) => {
-                return path.symbol.is_valid()
-                    && program
-                        .data_definition_by_symbol(program.symbols.get(path.symbol).parent)
-                        .is_some_and(|definition| {
-                            definition.predicate_subject_symbol == path.symbol
-                                && !definition.requires_facts.is_empty()
-                        });
+                return is_pending_data_subject_name(program, path.symbol);
             }
             typed::expression::ExpressionNode::SavedSubject(saved) => {
                 if !expression_table(target).contains_value_capture(saved.capture) {
@@ -172,7 +211,17 @@ pub(crate) fn lower_domain_membership_expression(
         .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
         .with_source_span(target.expression_table.source_span(value)));
     }
-    if domain_definition.alias.is_some() && !arguments.is_empty() {
+    if domain_definition.alias.is_none() {
+        return lower_atomic_domain_membership_expression(
+            program,
+            target,
+            value,
+            domain_symbol,
+            carrier,
+            arguments,
+        );
+    }
+    if !arguments.is_empty() {
         return Err(
             Diagnostic::error("a fixed domain alias takes no index arguments")
                 .with_refusal_kind(diagnostics::TypingRefusalKind::DomainIndexArityMismatch),
@@ -184,9 +233,9 @@ pub(crate) fn lower_domain_membership_expression(
         domain_symbol,
         vec![domain_definition.name.clone()],
     )?;
-    let mut lowered = Vec::with_capacity(expanded.len());
+    let mut combined = None;
     for atom in expanded {
-        lowered.push(lower_atomic_domain_membership_expression(
+        let lowered = lower_atomic_domain_membership_expression(
             program,
             target,
             value,
@@ -195,21 +244,20 @@ pub(crate) fn lower_domain_membership_expression(
             atom.application
                 .as_ref()
                 .map_or(arguments, |(_, indices)| indices.as_slice()),
-        )?);
+        )?;
+        combined = Some(append_conjunction_term(target, combined, lowered));
     }
-    let predicate = combine_conjunction(target, lowered)?;
+    let predicate = finish_conjunction(target, combined);
     // The expanded leaves may be carrier-generic. Keep the declared
     // subject of the written alias on the resulting test as well.
-    if domain_definition.alias.is_some() {
-        target.expression_table.retain_executable_domain_test(
-            predicate,
-            typed::expression::ExecutableDomainTest {
-                subject: value,
-                domain: domain_symbol,
-                application: Default::default(),
-            },
-        );
-    }
+    target.expression_table.retain_executable_domain_test(
+        predicate,
+        typed::expression::ExecutableDomainTest {
+            subject: value,
+            domain: domain_symbol,
+            application: Default::default(),
+        },
+    );
     Ok(predicate)
 }
 
@@ -241,9 +289,13 @@ fn lower_atomic_domain_membership_expression(
                 )
                 .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
             })?;
-        let indices = target
-            .type_reference_table
-            .insert_type_reference_handles(arguments.iter().copied());
+        let indices = if arguments.is_empty() {
+            HandleSpan::empty()
+        } else {
+            target
+                .type_reference_table
+                .insert_type_reference_handles(arguments.iter().copied())
+        };
         (instance, _) = crate::types::type_reference::selected_domain_application(
             target,
             domain_symbol,
@@ -275,7 +327,7 @@ fn lower_atomic_domain_membership_expression(
         instance,
         substitution.as_mut(),
     )?;
-    let mut lowered_facts = Vec::new();
+    let mut combined = None;
 
     for fact in program.proof_facts(domain_definition.facts) {
         let lowered = match fact {
@@ -311,12 +363,15 @@ fn lower_atomic_domain_membership_expression(
                         })?;
                         expression_table_mut(target)
                             .set_source_span(generated, source.source_span(*expression));
-                        expression_table_mut(target).attach_authored_selection_occurrences(
-                            generated,
-                            source
-                                .authored_selection_occurrences(*expression)
-                                .collect::<Vec<_>>(),
-                        );
+                        let mut occurrences = source
+                            .authored_selection_occurrences(*expression)
+                            .peekable();
+                        if occurrences.peek().is_some() {
+                            expression_table_mut(target).attach_authored_selection_occurrences(
+                                generated,
+                                occurrences.collect::<Vec<_>>(),
+                            );
+                        }
                         generated
                     }
                     _ => lower_expression_handle_from_table_with_symbol_substitution(
@@ -347,9 +402,24 @@ fn lower_atomic_domain_membership_expression(
                     case_symbol,
                 ) {
                     case_membership
+                } else if membership.domain_arguments.is_empty() {
+                    lower_domain_membership_expression(
+                        program,
+                        target,
+                        nested_value,
+                        membership.domain_symbol,
+                        None,
+                        &[],
+                    )?
                 } else {
-                    let arguments = program.child_type_references(membership.domain_arguments)
-                        .iter().map(|argument| crate::types::type_reference::lower_type_reference_into_trees_with_exposure(program, target, argument, None))
+                    let arguments = program
+                        .child_type_references(membership.domain_arguments)
+                        .iter()
+                        .map(|argument| {
+                            crate::types::type_reference::lower_type_reference_into_trees_with_exposure(
+                                program, target, argument, None,
+                            )
+                        })
                         .collect::<Result<Vec<_>, _>>()?;
                     lower_domain_membership_expression(
                         program,
@@ -362,10 +432,10 @@ fn lower_atomic_domain_membership_expression(
                 }
             }
         };
-        lowered_facts.push(lowered);
+        combined = Some(append_conjunction_term(target, combined, lowered));
     }
 
-    let predicate = combine_conjunction(target, lowered_facts)?;
+    let predicate = finish_conjunction(target, combined);
     let predicate = match substitution {
         Some(mut application) => application
             .expression(target, predicate)
@@ -474,29 +544,31 @@ fn case_symbols_for_domain_fact(
     (data.symbol, case_symbol)
 }
 
-fn combine_conjunction(
+fn append_conjunction_term(
     target: &mut typed::TypedTrees,
-    lowered_facts: Vec<typed::expression::ExpressionHandle>,
-) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
-    let mut lowered_facts = lowered_facts.into_iter();
-    let Some(mut combined) = lowered_facts.next() else {
-        return Ok(
-            expression_table_mut(target).insert(typed::expression::ExpressionNode::Boolean(true))
-        );
-    };
-
-    for fact in lowered_facts {
-        combined = expression_table_mut(target).insert(typed::expression::ExpressionNode::Binary(
-            typed::expression::TableBinaryExpression {
+    combined: Option<typed::expression::ExpressionHandle>,
+    term: typed::expression::ExpressionHandle,
+) -> typed::expression::ExpressionHandle {
+    match combined {
+        None => term,
+        Some(left) => expression_table_mut(target).insert(
+            typed::expression::ExpressionNode::Binary(typed::expression::TableBinaryExpression {
                 policy: numerics::arithmetic::ArithmeticDomain::Exact,
                 policy_operands: None,
                 negation: false,
-                left: combined,
+                left,
                 operator: typed::expression::BinaryOperator::And,
-                right: fact,
-            },
-        ));
+                right: term,
+            }),
+        ),
     }
+}
 
-    Ok(combined)
+fn finish_conjunction(
+    target: &mut typed::TypedTrees,
+    combined: Option<typed::expression::ExpressionHandle>,
+) -> typed::expression::ExpressionHandle {
+    combined.unwrap_or_else(|| {
+        expression_table_mut(target).insert(typed::expression::ExpressionNode::Boolean(true))
+    })
 }

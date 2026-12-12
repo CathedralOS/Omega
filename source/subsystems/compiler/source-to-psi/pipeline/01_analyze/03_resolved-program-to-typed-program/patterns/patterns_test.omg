@@ -374,3 +374,24 @@ public machine test_indexed_record_and_parent_sum_variant_fast_paths()
     let missing_variant: |dp|::VariantLookupResult = |dp|::lookup_variant_in_owner_sum(@positions[..], @definitions[..], @members[..], 2u32, 99u32);
     require_true(missing_variant.status == |dp|::VARIANT_LOOKUP_MISSING && !missing_variant.used_parent_fast_path);
 }
+
+public machine test_domain_membership_and_match_dispatch_fast_paths()
+    satisfies Stage03PatternsTests::run
+    crashes? Trap
+{
+    require_true(|eqp|::classify_domain_membership_lowering(false, 0u64) == |eqp|::MEMBERSHIP_LOWER_DIRECT_ATOMIC);
+    require_true(|eqp|::classify_domain_membership_lowering(false, 2u64) == |eqp|::MEMBERSHIP_LOWER_DIRECT_ATOMIC);
+    require_true(|eqp|::classify_domain_membership_lowering(true, 0u64) == |eqp|::MEMBERSHIP_LOWER_EXPAND_ALIAS);
+    require_true(|eqp|::classify_domain_membership_lowering(true, 1u64) == |eqp|::MEMBERSHIP_LOWER_REJECT_ALIAS_ARGS);
+
+    require_true(|eqp|::should_probe_pending_data_subject_parent(true, |eqp|::EQ_SYM_DATA));
+    require_true(!|eqp|::should_probe_pending_data_subject_parent(true, |eqp|::EQ_SYM_OTHER));
+    require_true(!|eqp|::should_probe_pending_data_subject_parent(false, |eqp|::EQ_SYM_DATA));
+
+    require_true(|eqp|::classify_match_arm_pattern_storage(0u64) == |eqp|::MATCH_PATTERN_STORAGE_EMPTY);
+    require_true(|eqp|::classify_match_arm_pattern_storage(1u64) == |eqp|::MATCH_PATTERN_STORAGE_INLINE_SINGLE);
+    require_true(|eqp|::classify_match_arm_pattern_storage(3u64) == |eqp|::MATCH_PATTERN_STORAGE_HEAP_MULTI);
+
+    require_true(!|eqp|::should_lower_destructure_fields(0u64));
+    require_true(|eqp|::should_lower_destructure_fields(2u64));
+}
