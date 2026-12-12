@@ -4,8 +4,7 @@ use statement_payloads_and_instances.omg as spi;
 
 public trait StatementPayloadsAndInstancesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_assembly_edges_and_gating()
     satisfies StatementPayloadsAndInstancesTests::run
     crashes? Trap
-    terminates?
 {
     let src_edges: [|spi|::AssemblyBlockEdge; 3] = [
         |spi|::AssemblyBlockEdge {
@@ -70,7 +68,6 @@ machine test_assembly_edges_and_gating()
 machine test_entry_and_instance_walks()
     satisfies StatementPayloadsAndInstancesTests::run
     crashes? Trap
-    terminates?
 {
     let src_states: [u32; 2] = [101u32, 102u32];
     let inst_states: [u32; 2] = [201u32, 202u32];

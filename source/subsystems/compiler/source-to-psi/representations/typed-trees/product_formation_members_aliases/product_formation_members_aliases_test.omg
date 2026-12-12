@@ -4,8 +4,7 @@ use product_formation_members_aliases.omg as pfma;
 
 public trait ProductFormationMembersAliasesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_member_selectors_and_lifetime_bindings()
     satisfies ProductFormationMembersAliasesTests::run
     crashes? Trap
-    terminates?
 {
     let good_sel: |pfma|::MemberSelectorPacket = |pfma|::MemberSelectorPacket {
         has_head: true,
@@ -88,7 +86,6 @@ machine test_member_selectors_and_lifetime_bindings()
 machine test_domain_qualifications_and_type_aliases()
     satisfies ProductFormationMembersAliasesTests::run
     crashes? Trap
-    terminates?
 {
     let good_dom: |pfma|::DomainQualificationPacket = |pfma|::DomainQualificationPacket {
         base_is_type: true,

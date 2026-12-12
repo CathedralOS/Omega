@@ -2,8 +2,7 @@ use operator_spellings.omg as ops;
 
 public trait OperatorSpellingsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_parameter_and_actual_filters()
     satisfies OperatorSpellingsTests::run
     crashes? Trap
-    terminates?
 {
     let any_f: |ops|::ParameterFilter = |ops|::ParameterFilter { kind: |ops|::FILTER_ANY, expected_symbol: 0u64 };
     let qual_f: |ops|::ParameterFilter = |ops|::ParameterFilter {
@@ -91,7 +89,6 @@ machine test_parameter_and_actual_filters()
 machine test_boundary_mask_and_policy_merge()
     satisfies OperatorSpellingsTests::run
     crashes? Trap
-    terminates?
 {
     let spellings: [u32; 3] = [1u32, 9u32, 15u32];
     let mask: u32 = |ops|::build_boundary_operator_mask(@spellings[..], 0u64, 0u32);

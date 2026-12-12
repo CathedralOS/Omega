@@ -4,8 +4,7 @@ use witness_storage_sizing.omg as witness_sizing;
 
 public trait CallableAndCapturedTablesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

@@ -4,8 +4,7 @@ use product_operand_captures.omg as poc;
 
 public trait ProductOperandCapturesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_roles_and_selected_scope_heads()
     satisfies ProductOperandCapturesTests::run
     crashes? Trap
-    terminates?
 {
     // RootGrantSubject resolves Conformance -> Provider, State -> Requirement, other -> error.
     let prov: |poc|::RoleResult = |poc|::resolve_product_declaration_role(|poc|::ROLE_ROOT_GRANT_SUBJECT, |poc|::SYM_CONFORMANCE, true);
@@ -89,7 +87,6 @@ machine test_roles_and_selected_scope_heads()
 machine test_argument_paths_and_capture_validation()
     satisfies ProductOperandCapturesTests::run
     crashes? Trap
-    terminates?
 {
     // Tree: root 0 has children [1, 2] and member 3; child 2 has member 3 (symbol 555).
     let nodes: [|poc|::ArgumentNode; 4] = [

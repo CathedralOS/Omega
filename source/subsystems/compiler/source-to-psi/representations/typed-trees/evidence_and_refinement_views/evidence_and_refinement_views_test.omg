@@ -4,8 +4,7 @@ use evidence_and_refinement_views.omg as erv;
 
 public trait EvidenceAndRefinementViewsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_lexical_paths_evidence_ordinals_and_candidate_merging()
     satisfies EvidenceAndRefinementViewsTests::run
     crashes? Trap
-    terminates?
 {
     // Tree: 30 -> 20 -> 10; Cycle: 50 <-> 51; Orphan: 60 -> 0.
     let parents: [|erv|::SymbolParentRow; 5] = [
@@ -81,7 +79,6 @@ machine test_lexical_paths_evidence_ordinals_and_candidate_merging()
 machine test_refinement_narrowing_and_service_ceilings()
     satisfies EvidenceAndRefinementViewsTests::run
     crashes? Trap
-    terminates?
 {
     let base: |erv|::OperationalSummary = |erv|::OperationalSummary {
         suspends: true,

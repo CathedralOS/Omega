@@ -2,8 +2,7 @@ use applied_trait_scopes.omg as scopes;
 
 public trait AppliedTraitScopesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_project_type_reference_chained_frames()
     satisfies AppliedTraitScopesTests::run
     crashes? Trap
-    terminates?
 {
     // Type refs:
     // 0: invalid sentinel
@@ -58,7 +56,6 @@ machine test_project_type_reference_chained_frames()
 machine test_capture_selection_and_refinement_walk()
     satisfies AppliedTraitScopesTests::run
     crashes? Trap
-    terminates?
 {
     let candidates: [|scopes|::CapturedCandidate; 3] = [
         |scopes|::CapturedCandidate {

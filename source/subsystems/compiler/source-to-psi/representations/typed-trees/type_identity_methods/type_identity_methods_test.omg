@@ -4,8 +4,7 @@ use type_identity_methods.omg as tim;
 
 public trait TypeIdentityMethodsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_field_owner_unwrapping_and_formal_domain_restatement()
     satisfies TypeIdentityMethodsTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: Constrained(dom 50/500, Declared) -> Node 1
     // Node 1: LayoutStorage -> Node 2
@@ -102,7 +100,6 @@ machine test_field_owner_unwrapping_and_formal_domain_restatement()
 machine test_generic_instances_member_correspondence_and_lifetimes()
     satisfies TypeIdentityMethodsTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|tim|::GenericInstanceRow; 4] = [
         |tim|::GenericInstanceRow {

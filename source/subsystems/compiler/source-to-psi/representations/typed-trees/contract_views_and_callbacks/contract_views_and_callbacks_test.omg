@@ -4,8 +4,7 @@ use contract_views_and_callbacks.omg as cvc;
 
 public trait ContractViewsAndCallbacksTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_contract_view_liveness_counts_and_removal()
     satisfies ContractViewsAndCallbacksTests::run
     crashes? Trap
-    terminates?
 {
     let trait_row: |cvc|::CallableOwnerRow = |cvc|::CallableOwnerRow {
         kind: |cvc|::OWNER_TRAIT,
@@ -90,7 +88,6 @@ machine test_contract_view_liveness_counts_and_removal()
 machine test_static_callback_roster_validation()
     satisfies ContractViewsAndCallbacksTests::run
     crashes? Trap
-    terminates?
 {
     let empty_params: [u32; 0] = [];
     let empty_rows: [|cvc|::CallbackRosterRow; 0] = [];

@@ -4,8 +4,7 @@ use retained_custody_and_census.omg as rcc;
 
 public trait RetainedCustodyAndCensusTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_outbound_retained_custody()
     satisfies RetainedCustodyAndCensusTests::run
     crashes? Trap
-    terminates?
 {
     // Borrowed @buffer -> owned PendingWrite (no owned input, no matching lifetime): REFUSED.
     let borrowed_only: [|rcc|::CustodyInputRow; 1] = [|rcc|::CustodyInputRow { borrowed: true, lifetime_id: 1u32, has_content_domain: true, owned_domain_id: |rcc|::NO_DOMAIN }];
@@ -64,7 +62,6 @@ machine test_outbound_retained_custody()
 machine test_multipage_expression_census()
     satisfies RetainedCustodyAndCensusTests::run
     crashes? Trap
-    terminates?
 {
     mutable heads: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let empty_node: |rcc|::VisitedChainNode = |rcc|::VisitedChainNode {

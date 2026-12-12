@@ -4,8 +4,7 @@ use boundary_and_numeric_declarations.omg as bnd;
 
 public trait BoundaryAndNumericDeclarationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_boundary_completion_and_calling_vocab()
     satisfies BoundaryAndNumericDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     let exit_ok: |bnd|::ProcessExitCandidate = |bnd|::ProcessExitCandidate {
         is_boundary: true,
@@ -121,7 +119,6 @@ machine test_boundary_completion_and_calling_vocab()
 machine test_numeric_conversions_policies_and_owner_walk()
     satisfies BoundaryAndNumericDeclarationsTests::run
     crashes? Trap
-    terminates?
 {
     let conv_i32_f64: bool = |bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
     let conv_f32_f32: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_F32, 32u16, |bnd|::PRIM_F32, 32u16);

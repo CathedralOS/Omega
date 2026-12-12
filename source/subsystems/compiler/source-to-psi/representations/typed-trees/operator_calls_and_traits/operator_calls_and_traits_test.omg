@@ -4,8 +4,7 @@ use operator_calls_and_traits.omg as oct;
 
 public trait OperatorCallsAndTraitsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_named_operator_arity_path_and_unique_selection()
     satisfies OperatorCallsAndTraitsTests::run
     crashes? Trap
-    terminates?
 {
     // Static namespace kinds.
     require_true(|oct|::is_static_namespace_kind(|oct|::SYM_MODULE));
@@ -89,7 +87,6 @@ machine test_named_operator_arity_path_and_unique_selection()
 machine test_boundary_trait_and_operand_eligibility()
     satisfies OperatorCallsAndTraitsTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|oct|::boundary_trait_requirement_eligible(true, 0u64, 0u64, 5u32, 5u32, true, false, true));
     require_true(|oct|::boundary_trait_requirement_eligible(true, 0u64, 0u64, 5u32, 5u32, false, true, true));

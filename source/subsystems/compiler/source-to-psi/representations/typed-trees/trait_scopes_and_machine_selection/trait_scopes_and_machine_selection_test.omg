@@ -4,8 +4,7 @@ use trait_scopes_and_machine_selection.omg as tsms;
 
 public trait TraitScopesAndMachineSelectionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_trait_scope_requests_witnesses_and_closed_uniqueness()
     satisfies TraitScopesAndMachineSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // Request skip guard.
     require_true(!|tsms|::signature_needs_applied_request(0u64, 0u64, 0u64, 0u64));
@@ -90,7 +88,6 @@ machine test_trait_scope_requests_witnesses_and_closed_uniqueness()
 machine test_machine_callable_origin_authentication()
     satisfies TraitScopesAndMachineSelectionTests::run
     crashes? Trap
-    terminates?
 {
     let direct: |tsms|::MachineOriginPacket = |tsms|::MachineOriginPacket {
         invocation_valid: true,

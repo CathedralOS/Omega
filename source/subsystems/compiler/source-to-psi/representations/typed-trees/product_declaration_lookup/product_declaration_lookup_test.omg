@@ -4,8 +4,7 @@ use product_declaration_lookup.omg as pdl;
 
 public trait ProductDeclarationLookupTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_bare_operand_and_sorted_name_ranges()
     satisfies ProductDeclarationLookupTests::run
     crashes? Trap
-    terminates?
 {
     let bare_ok: |pdl|::BareOperandPacket = |pdl|::BareOperandPacket {
         has_application: false,
@@ -63,7 +61,6 @@ machine test_bare_operand_and_sorted_name_ranges()
 machine test_request_author_custody_and_operand_eq()
     satisfies ProductDeclarationLookupTests::run
     crashes? Trap
-    terminates?
 {
     let authors: [|pdl|::AuthorSpanRow; 4] = [
         |pdl|::AuthorSpanRow {

@@ -4,8 +4,7 @@ use record_values_and_regions.omg as rvr;
 
 public trait RecordValuesAndRegionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 machine test_boundary_slot_views_and_const_chains()
     satisfies RecordValuesAndRegionsTests::run
     crashes? Trap
-    terminates?
 {
     let parents_ok: [|rvr|::InheritedParentRow; 2] = [
         |rvr|::InheritedParentRow {
@@ -131,7 +129,6 @@ machine test_boundary_slot_views_and_const_chains()
 machine test_region_scope_signature_and_abstract_invariance()
     satisfies RecordValuesAndRegionsTests::run
     crashes? Trap
-    terminates?
 {
     // Frame 0: machine invocation (2 subs, 1 lifetime); Frame 1: trait frame (0 subs, 0 lifetimes).
     let frames_abs: [|rvr|::RegionFrameSummary; 2] = [

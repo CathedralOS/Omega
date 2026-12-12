@@ -2,8 +2,7 @@ use trait_and_machine_tables.omg as tables;
 
 public trait TraitAndMachineTablesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -24,7 +23,6 @@ machine require_true(
 machine test_implementation_value_identity_helpers()
     satisfies TraitAndMachineTablesTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|tables|::row_is_value_transparent(|tables|::ROW_REFERENCE));
     require_true(|tables|::row_is_value_transparent(|tables|::ROW_TRAIT_DEFAULT));
@@ -73,7 +71,6 @@ machine test_implementation_value_identity_helpers()
 machine test_machine_holding_state_selection()
     satisfies TraitAndMachineTablesTests::run
     crashes? Trap
-    terminates?
 {
     let candidates: [|tables|::StateCandidate; 3] = [
         |tables|::StateCandidate {
