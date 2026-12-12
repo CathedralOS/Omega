@@ -123,13 +123,29 @@ pub struct TerminalCallableTerminationPremise {
 
 impl TerminalCallableCatalog {
     pub fn declaration_envelope(&self, contract: ContractId) -> Option<&TerminalCallableEnvelope> {
-        let position = self
-            .declaration_envelopes
-            .partition_point(|row| row.contract < contract);
-        let row = self.declaration_envelopes.get(position)?;
+        let rows = &self.declaration_envelopes;
+        let first = rows.first()?;
+        if contract < first.contract {
+            return None;
+        }
+        if contract == first.contract {
+            return rows
+                .get(1)
+                .is_none_or(|next| next.contract != contract)
+                .then_some(&first.envelope);
+        }
+        let last_index = rows.len() - 1;
+        let last = &rows[last_index];
+        if contract > last.contract {
+            return None;
+        }
+        if contract == last.contract {
+            return (rows[last_index - 1].contract != contract).then_some(&last.envelope);
+        }
+        let position = rows.partition_point(|row| row.contract < contract);
+        let row = rows.get(position)?;
         if row.contract != contract
-            || self
-                .declaration_envelopes
+            || rows
                 .get(position + 1)
                 .is_some_and(|next| next.contract == contract)
         {

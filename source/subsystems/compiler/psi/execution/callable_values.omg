@@ -178,24 +178,66 @@ public machine catalog_declaration_envelope_index(
 ) -> u64
     requires len <= rows.length
 {
-    let position: u64 = decl_env_partition_point(rows, 0u64, len, contract);
-    transition position < len {
-        false -> CATALOG_NOT_FOUND,
-        true -> {
-            transition rows[position].contract != contract {
+    match len == 0u64 {
+        true -> CATALOG_NOT_FOUND,
+        false -> {
+            let first_contract: u32 = rows[0u64].contract;
+            match contract < first_contract {
                 true -> CATALOG_NOT_FOUND,
-                false -> {
-                    let next_position: u64 = position + 1u64;
-                    transition next_position < len {
-                        true -> {
-                            transition rows[next_position].contract == contract {
+                false ->
+                    match contract == first_contract {
+                        true ->
+                            match len > 1u64 {
+                                true ->
+                                    match rows[1u64].contract == contract {
+                                        true -> CATALOG_NOT_FOUND,
+                                        false -> 0u64
+                                    },
+                                false -> 0u64
+                            },
+                        false ->
+                            match len == 1u64 {
                                 true -> CATALOG_NOT_FOUND,
-                                false -> position
+                                false -> {
+                                    let last_pos: u64 = len - 1u64;
+                                    let last_contract: u32 = rows[last_pos].contract;
+                                    match contract > last_contract {
+                                        true -> CATALOG_NOT_FOUND,
+                                        false ->
+                                            match contract == last_contract {
+                                                true ->
+                                                    match rows[last_pos - 1u64].contract == contract {
+                                                        true -> CATALOG_NOT_FOUND,
+                                                        false -> last_pos
+                                                    },
+                                                false -> {
+                                                    let position: u64 = decl_env_partition_point(rows, 0u64, len, contract);
+                                                    transition position < len {
+                                                        false -> CATALOG_NOT_FOUND,
+                                                        true -> {
+                                                            transition rows[position].contract != contract {
+                                                                true -> CATALOG_NOT_FOUND,
+                                                                false -> {
+                                                                    let next_position: u64 = position + 1u64;
+                                                                    transition next_position < len {
+                                                                        true -> {
+                                                                            transition rows[next_position].contract == contract {
+                                                                                true -> CATALOG_NOT_FOUND,
+                                                                                false -> position
+                                                                            }
+                                                                        },
+                                                                        false -> position
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
                             }
-                        },
-                        false -> position
                     }
-                }
             }
         }
     }

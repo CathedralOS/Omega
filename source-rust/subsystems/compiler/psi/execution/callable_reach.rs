@@ -88,17 +88,28 @@ fn join_ordered<T: Ord>(values: &mut Vec<T>, mut incoming: Vec<T>) {
     if values.windows(2).all(|pair| pair[0] < pair[1]) {
         if incoming.len() == 1 {
             let item = incoming.pop().unwrap();
-            if values.last().is_none_or(|last| *last < item) {
+            if let Some(last) = values.last() {
+                match last.cmp(&item) {
+                    std::cmp::Ordering::Less => values.push(item),
+                    std::cmp::Ordering::Equal => {}
+                    std::cmp::Ordering::Greater => {
+                        if let Err(insert_index) = values.binary_search(&item) {
+                            values.insert(insert_index, item);
+                        }
+                    }
+                }
+            } else {
                 values.push(item);
-            } else if let Err(insert_index) = values.binary_search(&item) {
-                values.insert(insert_index, item);
             }
             return;
         }
-        if incoming
-            .iter()
-            .all(|item| values.binary_search(item).is_ok())
-        {
+        let first = &values[0];
+        let last = &values[values.len() - 1];
+        if incoming.iter().all(|item| {
+            item >= first
+                && item <= last
+                && (item == first || item == last || values.binary_search(item).is_ok())
+        }) {
             return;
         }
     }
@@ -170,8 +181,25 @@ impl ReachableCallableInvocations {
         caller: MachineId,
         site: CallableInvocationSite,
     ) -> Option<&ReachableCallableInvocation> {
+        let first = self.invocations.first()?;
+        let key = (caller, site);
+        let first_key = (first.caller, first.invocation.site);
+        if key < first_key {
+            return None;
+        }
+        if key == first_key {
+            return Some(first);
+        }
+        let last = &self.invocations[self.invocations.len() - 1];
+        let last_key = (last.caller, last.invocation.site);
+        if key > last_key {
+            return None;
+        }
+        if key == last_key {
+            return Some(last);
+        }
         self.invocations
-            .binary_search_by_key(&(caller, site), |row| (row.caller, row.invocation.site))
+            .binary_search_by_key(&key, |row| (row.caller, row.invocation.site))
             .ok()
             .map(|position| &self.invocations[position])
     }
@@ -181,7 +209,17 @@ impl ReachableCallableInvocations {
         caller: MachineId,
         operation: OperationId,
     ) -> Result<Option<&ReachableCallableInvocation>, &'static str> {
-        let start = self.invocations.partition_point(|row| row.caller < caller);
+        let Some(first) = self.invocations.first() else {
+            return Ok(None);
+        };
+        if caller < first.caller || caller > self.invocations[self.invocations.len() - 1].caller {
+            return Ok(None);
+        }
+        let start = if caller == first.caller {
+            0
+        } else {
+            self.invocations.partition_point(|row| row.caller < caller)
+        };
         let mut matches = self.invocations[start..]
             .iter()
             .take_while(|row| row.caller == caller)

@@ -56,6 +56,13 @@ pub(crate) fn find_by_identity<Row, Id: Ord + Copy>(
     id: Id,
     identity: impl Fn(&Row) -> Id,
 ) -> Option<&Row> {
+    let first = rows.first()?;
+    if identity(first) == id {
+        return Some(first);
+    }
+    if rows.len() == 1 {
+        return None;
+    }
     // In ascending rows, the first with this identity, as the scan finds
     // it. A binary search may land on any of several duplicates, and a table
     // still being built may hold duplicates until it is checked.

@@ -182,16 +182,26 @@ public machine callable_reach_test(
 
     let s_found: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 2u32, 30u64);
     require_true(s_found.status == |cr|::LOOKUP_FOUND && s_found.index == 2u64);
+    let s_first: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 1u32, 10u64);
+    require_true(s_first.status == |cr|::LOOKUP_FOUND && s_first.index == 0u64);
+    let s_last: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 3u32, 40u64);
+    require_true(s_last.status == |cr|::LOOKUP_FOUND && s_last.index == 3u64);
     let s_miss: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 2u32, 25u64);
     require_true(s_miss.status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 0u32, 1u64).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 9u32, 1u64).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_site_lookup(@bufs.invocations[..], 0u64, 1u32, 10u64).status == |cr|::LOOKUP_NOT_FOUND);
 
-    // Operation lookup: unique for caller 1 op 100, ambiguous for caller 2 op 200, missing for caller 3 op 999.
+    // Operation lookup: unique for caller 1 op 100, ambiguous for caller 2 op 200, missing for caller 3 op 999 / out-of-range callers.
     let op_ok: |cr|::LookupResult = |cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 1u32, 100u32);
     require_true(op_ok.status == |cr|::LOOKUP_FOUND && op_ok.index == 0u64);
     let op_amb: |cr|::LookupResult = |cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 2u32, 200u32);
     require_true(op_amb.status == |cr|::LOOKUP_AMBIGUOUS);
     let op_miss: |cr|::LookupResult = |cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 3u32, 999u32);
     require_true(op_miss.status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 0u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 9u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_operation_lookup(@bufs.invocations[..], 0u64, 1u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
 }
 
 // Test 2: Catalog 1-based lookups, unique declaration_envelope lookup, and structural_widens_from.
@@ -262,7 +272,10 @@ public machine callable_values_test(
     require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 5u32) == 0u64);
     require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 8u32) == |cv|::CATALOG_NOT_FOUND);
     require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 12u32) == 3u64);
+    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 1u32) == |cv|::CATALOG_NOT_FOUND);
     require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 9u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 4u64, 99u32) == |cv|::CATALOG_NOT_FOUND);
+    require_true(|cv|::catalog_declaration_envelope_index(@bufs.decl_envs[..], 0u64, 5u32) == |cv|::CATALOG_NOT_FOUND);
 }
 
 // Test 3: Nominal root multiplicity, 6 invocation-local owner refusals, and retained root resolution.
