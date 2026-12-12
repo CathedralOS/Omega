@@ -18,7 +18,6 @@ use cli/standalone_core.omg as sa_cor;
 use cli/project_loader.omg as loader;
 use cli/project_loader_pool.omg as pl_pool;
 use cli/project_loader_stream.omg as pl_stm;
-use cli/cleanup_ir.omg as cln_ir;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {system}/filesystem.omg as fs;
 use cli/live_runner_helpers.omg as lr_hlp;
@@ -115,8 +114,7 @@ machine ledger_record_machine(
     let from_sid: u64 = |lr_pol|::excl_ledger_intern(l, pkg_id, fhash, ph, nh);
     match from_sid > 0 && from_sid < 4096 {
         true -> rec_body(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, is_ent, fidx, pkg_id, fhash, did, d, from_sid, l),
-        _ -> {
-        }
+        _ -> {}
     };
     machine rec_body(
         src: @[u8],
@@ -157,8 +155,7 @@ machine ledger_record_machine(
                 l.node_fidx[from_sid] = (fidx & 65535) as u16;
                 l.node_pos[from_sid] = (d.name_start & 4294967295u64) as u32;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match is_ent {
             true -> {
@@ -170,8 +167,7 @@ machine ledger_record_machine(
                         "main"
                     ) {
                     true -> |lr_pol|::excl_ledger_add_seed(l, from_sid),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
         };
         walk_edges(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, did, from_sid, l, 0);
@@ -197,8 +193,7 @@ machine ledger_record_machine(
     {
         transition k < ef.prov_edge_count && k < 1024 {
             true -> step_e(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, did, from_sid, l, k),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step_e(
@@ -223,8 +218,7 @@ machine ledger_record_machine(
         let to_d: u64 = ef.prov_to[k] as u64;
         match (ef.prov_from[k] as u64) == did && to_d > 0 && to_d < |arena|::MAX_DECLS {
             true -> add_target(src, prog, sidx, prov, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, from_sid, to_d, l),
-            _ -> {
-            }
+            _ -> {}
         };
         walk_edges(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, did, from_sid, l, k + 1);
     }
@@ -251,8 +245,7 @@ machine ledger_record_machine(
         let pd: u64 = td.parent_decl;
         match pd > 0 && pd < |arena|::MAX_DECLS && prog.decls[pd].kind == |arena|::DECL_BOUNDARY && to_sid > 0 && to_sid < 4096 {
             true -> mark_bnd_and_prov(src, prog, sidx, prov, batch_excl_svc_mask, excl_std_mask, fidx, pkg_id, fhash, from_sid, to_d, to_sid, pd, l),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine mark_bnd_and_prov(
@@ -295,14 +288,12 @@ machine ledger_record_machine(
                 l.node_fidx[to_sid] = (fidx & 65535) as u16;
                 l.node_pos[to_sid] = (prog.decls[to_d].name_start & 4294967295u64) as u32;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let pl: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, prov, pd, 0);
         match pl.found && !pl.ambiguous && pl.prov_kind == |arena|::PROV_CHECKED && pl.prov_decl > 0 && pl.prov_decl < |arena|::MAX_DECLS {
             true -> link_sat_rows(src, prog, sidx, pkg_id, fhash, pl.prov_decl, to_d, to_sid, l, 1),
-            _ -> {
-            }
+            _ -> {}
         };
     }
     machine link_sat_rows(
@@ -322,8 +313,7 @@ machine ledger_record_machine(
     {
         transition r <= prog.sat_row_count && r < |arena|::MAX_SAT_ROWS {
             true -> step_sr(src, prog, sidx, pkg_id, fhash, sat_did, req_op, from_sid, l, r),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_sr(
             src: @[u8],
@@ -346,8 +336,7 @@ machine ledger_record_machine(
                     let isid: u64 = |lr_pol|::ledger_intern_ref(src, prog, sidx, pkg_id, fhash, row.impl_decl, l);
                     |lr_pol|::excl_ledger_add_edge(l, from_sid, isid);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             link_sat_rows(src, prog, sidx, pkg_id, fhash, sat_did, req_op, from_sid, l, r + 1);
         }
@@ -379,8 +368,7 @@ machine do_mid_flush(
                 true -> {
                     stats.total_code_bytes = stats.total_code_bytes + out.len;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             stats.out_overflowed = true;
             |emit|::reset_output(out);
@@ -424,15 +412,13 @@ machine emit_machine(
                 true -> {
                     stats.pass4_machines = stats.pass4_machines + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match stats.file_pass_cnt[fidx] < 65535 {
                 true -> {
                     stats.file_pass_cnt[fidx] = stats.file_pass_cnt[fidx] + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         },
@@ -481,8 +467,7 @@ machine check_machine(
     let chk0: bool = |cli|::cli_stream_opt_and_check_prov(src, prog, prov, did, do_emit, disable_opt, ir, cs, ef);
     match chk0 && excl_active {
         true -> ledger_record_machine(src, prog, sidx, prov, ef, batch_excl_svc_mask, excl_std_mask, is_ent, fidx, pkg_id, fhash, did, ledger),
-        _ -> {
-        }
+        _ -> {}
     };
     transition !chk0 {
         true -> defer_check_failure(did, cs, |diag|::check_error_carrier(prog, ir, cs), retry),
@@ -507,12 +492,10 @@ machine check_machine(
                     true -> {
                         retry.pending_count = retry.pending_count + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         true
     }
@@ -549,26 +532,22 @@ machine check_machine(
                     true -> {
                         retry.pending_count = retry.pending_count - 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match retry.round_passed < |arena|::MAX_DECLS {
             true -> {
                 retry.round_passed = retry.round_passed + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match stats.pass3_machines < 1000000000 {
             true -> {
                 stats.pass3_machines = stats.pass3_machines + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition do_emit {
             true -> blocks? emit_machine(pool, src, sidx, fidx, pkg_id, fhash, did, target, prog, ir, cs, out, stats, link, fk, fp, ft),
@@ -577,8 +556,7 @@ machine check_machine(
                     true -> {
                         stats.file_pass_cnt[fidx] = stats.file_pass_cnt[fidx] + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 true
             }
@@ -629,8 +607,7 @@ machine lower_machine(
     cs.err_kind = 0;
     cs.err_pos = 0;
     let is_ent: bool = fidx == pool.entry_pool_fidx && prog.decls[did].parent_decl == 0 && |lr_hlp|::is_entry_decl(pool, src, prog.decls[did]);
-    // Cleanup can insert calls. Bind progress evidence to the final body.
-    let lowered: bool = |cli|::cli_stream_lower_one_prov(src, prog, ms, prov, did, ts, ir) && |cln_ir|::fixup_cleanup_ir(prog, ir);
+    let lowered: bool = |cli|::cli_stream_lower_one_prov(src, prog, ms, prov, did, ts, ir);
     transition !lowered {
         true -> {
             match retry.pending[did] != 0 {
@@ -640,12 +617,10 @@ machine lower_machine(
                         true -> {
                             retry.pending_count = retry.pending_count - 1;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let ld: |ptab|::Decl = prog.decls[did];
             let detail: bool = ir.err_kind == 0 && ir.err_diag != 0;
@@ -664,15 +639,13 @@ machine lower_machine(
                 true -> {
                     stats.pass2_machines = stats.pass2_machines + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match is_ent {
                 true -> {
                     stats.main_did = did;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             blocks? check_machine(
                 pool,
@@ -1335,8 +1308,7 @@ machine index_item(
                 true -> {
                     let _f: bool = |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             |lr_hlp|::PolStreamStep {
                 cont: false,
@@ -2102,15 +2074,13 @@ machine run_one_file(
                 true -> {
                     stats.pass2_files = stats.pass2_files + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match file_failed && stats.fail_files < |loader|::MAX_LOADED_FILES {
                 true -> {
                     stats.fail_files = stats.fail_files + 1;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         },

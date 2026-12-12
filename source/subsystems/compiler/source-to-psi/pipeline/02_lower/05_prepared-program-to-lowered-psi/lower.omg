@@ -3,6 +3,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_cleanup.omg as cleanup;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
@@ -1061,7 +1062,11 @@ machine lower_machine_core(
             _ -> |psi|::fail_machine_diagnostic(ir, 191, d.name_start)
         };
         prog.mods.active_fid = saved_fid;
-        ok
+        transition {
+            !ok -> false,
+            |cleanup|::finish_cleanups(src, prog, ir) -> true,
+            _ -> fail_if_unset(ir, d.name_start)
+        }
     }
 
     machine fail_if_unset_c(
