@@ -54,22 +54,31 @@ public machine validate_content_projection_home(
 machine find_first_domain_projection(
     sorted_projections: @[DomainProjectionRow],
     target_domain_symbol: u32,
-    low: u64,
-    high: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    terminates?
+    requires low_index <= sorted_projections.length && remaining_span <= sorted_projections.length - low_index
+    ensures result <= sorted_projections.length
+    terminates by remaining_span
 {
-    transition low >= high {
-        true -> low,
+    transition remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            let middle: u64 = low +% ((high - low) >> 1u64);
-            transition middle >= sorted_projections.length {
-                true -> sorted_projections.length,
-                false ->
-                    match sorted_projections[middle].domain_symbol < target_domain_symbol {
-                        true -> find_first_domain_projection(sorted_projections, target_domain_symbol, middle +% 1u64, high),
-                        false -> find_first_domain_projection(sorted_projections, target_domain_symbol, low, middle)
+            let remaining_after_mid: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span <= remaining_after_mid && half_span <= sorted_projections.length - low_index {
+                true -> {
+                    let middle: u64 = low_index + half_span;
+                    transition middle < sorted_projections.length {
+                        true ->
+                            match sorted_projections[middle].domain_symbol < target_domain_symbol {
+                                true -> find_first_domain_projection(sorted_projections, target_domain_symbol, middle + 1u64, remaining_after_mid - half_span),
+                                false -> find_first_domain_projection(sorted_projections, target_domain_symbol, low_index, half_span)
+                            },
+                        false -> sorted_projections.length
                     }
+                },
+                false -> sorted_projections.length
             }
         }
     }
@@ -81,18 +90,19 @@ machine check_domain_projection_run(
     target_domain_symbol: u32,
     first_publisher: u32
 ) -> u32
-    terminates?
+    requires row_index <= sorted_projections.length
+    terminates by sorted_projections.length - row_index
 {
-    transition row_index >= sorted_projections.length {
-        true -> PROJECTION_STATUS_OK,
-        false -> {
+    transition row_index < sorted_projections.length {
+        false -> PROJECTION_STATUS_OK,
+        true -> {
             let row: DomainProjectionRow = sorted_projections[row_index];
             match row.domain_symbol == target_domain_symbol {
                 false -> PROJECTION_STATUS_OK,
                 true ->
                     match first_publisher != TARGET_ABSENT && first_publisher != row.projection_symbol {
                         true -> PROJECTION_STATUS_DUPLICATE_PUBLISHER,
-                        false -> check_domain_projection_run(sorted_projections, row_index +% 1u64, target_domain_symbol, row.projection_symbol)
+                        false -> check_domain_projection_run(sorted_projections, row_index + 1u64, target_domain_symbol, row.projection_symbol)
                     }
             }
         }
@@ -106,9 +116,7 @@ public machine validate_exact_domain_projection_uniqueness(
     domain_symbol: u32,
     prior_publisher_symbol: u32,
     sorted_projections: @[DomainProjectionRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     match domain_has_parameters {
         true -> PROJECTION_STATUS_OK,
         false -> {
@@ -123,15 +131,16 @@ machine all_candidates_share_owner(
     expected_owner: u32,
     candidate_index: u64
 ) -> bool
-    terminates?
+    requires candidate_index <= candidates.length
+    terminates by candidates.length - candidate_index
 {
-    transition candidate_index >= candidates.length {
-        true -> true,
-        false -> {
+    transition candidate_index < candidates.length {
+        false -> true,
+        true -> {
             let row: StaticCallCandidateRow = candidates[candidate_index];
             match (row.has_declaration_owner == false) && row.namespace_parent_symbol == expected_owner {
                 false -> false,
-                true -> all_candidates_share_owner(candidates, expected_owner, candidate_index +% 1u64)
+                true -> all_candidates_share_owner(candidates, expected_owner, candidate_index + 1u64)
             }
         }
     }
@@ -142,14 +151,15 @@ machine all_candidates_match_symbol(
     expected_symbol: u32,
     candidate_index: u64
 ) -> bool
-    terminates?
+    requires candidate_index <= candidates.length
+    terminates by candidates.length - candidate_index
 {
-    transition candidate_index >= candidates.length {
-        true -> true,
-        false ->
+    transition candidate_index < candidates.length {
+        false -> true,
+        true ->
             match candidates[candidate_index].candidate_symbol == expected_symbol {
                 false -> false,
-                true -> all_candidates_match_symbol(candidates, expected_symbol, candidate_index +% 1u64)
+                true -> all_candidates_match_symbol(candidates, expected_symbol, candidate_index + 1u64)
             }
     }
 }
@@ -161,9 +171,7 @@ public machine resolve_static_namespace_call(
     receiver_is_module: bool,
     lexical_head_valid: bool,
     is_source_special_builtin: bool
-) -> StaticCallDecision
-    terminates?
-{
+) -> StaticCallDecision {
     let has_declared_owner: bool = match candidates.length == 0u64 {
         true -> false,
         false -> {

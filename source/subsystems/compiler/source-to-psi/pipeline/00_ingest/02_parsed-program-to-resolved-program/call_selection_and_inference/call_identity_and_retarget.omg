@@ -217,11 +217,12 @@ machine find_retarget_replacement(
     member_name_hash: u64,
     local_receiver: bool
 ) -> u32
-    terminates?
+    requires rule_index <= rules.length
+    terminates by rules.length - rule_index
 {
-    transition rule_index >= rules.length {
-        true -> CALL_SELECTION_ABSENT,
-        false -> {
+    transition rule_index < rules.length {
+        false -> CALL_SELECTION_ABSENT,
+        true -> {
             let rule: RetargetRuleRow = rules[rule_index];
             let matches_target: bool = rule.match_target_symbol == CALL_SELECTION_ABSENT || rule.match_target_symbol == target_symbol;
             let matches_receiver: bool = rule.match_receiver_symbol == CALL_SELECTION_ABSENT || rule.match_receiver_symbol == receiver_symbol;
@@ -229,7 +230,7 @@ machine find_retarget_replacement(
             let matches_local: bool = !rule.require_local_receiver || local_receiver;
             transition matches_target && matches_receiver && matches_member && matches_local {
                 true -> rule.replacement_symbol,
-                false -> find_retarget_replacement(rules, rule_index +% 1u64, target_symbol, receiver_symbol, member_name_hash, local_receiver)
+                false -> find_retarget_replacement(rules, rule_index + 1u64, target_symbol, receiver_symbol, member_name_hash, local_receiver)
             }
         }
     }
@@ -241,12 +242,13 @@ machine sparse_visited_clear(
     touched_index: u64,
     touched_count: u64
 )
-    terminates?
+    requires touched_index <= touched_words.length
+    terminates by touched_words.length - touched_index
 {
-    transition touched_index >= touched_count || touched_index >= touched_words.length {
-        true -> {
-        },
+    transition touched_index < touched_count && touched_index < touched_words.length {
         false -> {
+        },
+        true -> {
             let word_slot: u64 = touched_words[touched_index] as u64;
             match word_slot < visited_words.length {
                 true -> {
@@ -255,8 +257,25 @@ machine sparse_visited_clear(
                 false -> {
                 }
             };
-            sparse_visited_clear(visited_words, touched_words, touched_index +% 1u64, touched_count)
+            sparse_visited_clear(visited_words, touched_words, touched_index + 1u64, touched_count)
         }
+    }
+}
+
+machine compute_drain_step_budget(
+    initial_depth: u64,
+    expression_count: u64,
+    stack_capacity: u64
+) -> u64 {
+    match expression_count <= 4294967295u64 && stack_capacity <= 4294967294u64 {
+        true -> {
+            let worst_pushes: u64 = expression_count * (stack_capacity + 1u64);
+            match initial_depth <= 18446744073709551615u64 - worst_pushes {
+                true -> initial_depth + worst_pushes,
+                false -> 18446744073709551615u64
+            }
+        },
+        false -> 18446744073709551615u64
     }
 }
 
@@ -274,9 +293,7 @@ public machine retarget_machine_calls(
     visited_words: @mutable [u64],
     touched_words: @mutable [u32],
     expression_stack: @mutable [u32]
-) -> RetargetWalkSummary
-    terminates?
-{
+) -> RetargetWalkSummary {
     let after_declarations: WalkCounters = drain_declaration_expressions(
         declaration_expressions,
         0u64,
@@ -294,22 +311,26 @@ public machine retarget_machine_calls(
     );
     sparse_visited_clear(visited_words, touched_words, 0u64, after_declarations.touched_count);
     let statement_end: u64 = statement_start +% statement_count;
-    let final_counters: WalkCounters = walk_statements(
-        statement_start,
-        statement_end,
-        statements,
-        transitions,
-        expressions,
-        argument_expressions,
-        rules,
-        visited_words,
-        touched_words,
-        0u64,
-        expression_stack,
-        after_declarations.visited_count,
-        after_declarations.retargeted_count,
-        true
-    );
+    let final_counters: WalkCounters = match statement_start <= statements.length {
+        true ->
+            walk_statements(
+                statement_start,
+                statement_end,
+                statements,
+                transitions,
+                expressions,
+                argument_expressions,
+                rules,
+                visited_words,
+                touched_words,
+                0u64,
+                expression_stack,
+                after_declarations.visited_count,
+                after_declarations.retargeted_count,
+                true
+            ),
+        false -> after_declarations
+    };
     RetargetWalkSummary {
         visited_expression_count: clamp_u64_to_u32(final_counters.visited_count),
         retargeted_site_count: clamp_u64_to_u32(final_counters.retargeted_count)
@@ -322,11 +343,12 @@ public machine retarget_machine_calls(
         stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        requires argument_index <= argument_table.length
+        terminates by argument_table.length - argument_index
     {
-        transition argument_index >= argument_end || argument_index >= argument_table.length {
-            true -> stack_depth,
-            false -> {
+        transition argument_index < argument_end && argument_index < argument_table.length {
+            false -> stack_depth,
+            true -> {
                 let next_depth: u64 = match stack_depth < stack.length {
                     true -> {
                         stack[stack_depth] = argument_table[argument_index];
@@ -334,7 +356,7 @@ public machine retarget_machine_calls(
                     },
                     false -> stack_depth
                 };
-                push_argument_slice(argument_table, argument_index +% 1u64, argument_end, stack, next_depth)
+                push_argument_slice(argument_table, argument_index + 1u64, argument_end, stack, next_depth)
             }
         }
     }
@@ -351,11 +373,12 @@ public machine retarget_machine_calls(
         stack: @mutable [u32],
         stack_depth: u64,
         visited_count: u64,
-        retargeted_count: u64
+        retargeted_count: u64,
+        remaining_steps: u64
     ) -> WalkCounters
-        terminates?
+        terminates by remaining_steps
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || remaining_steps == 0u64 {
             true -> WalkCounters {
                     touched_count: touched_count,
                     visited_count: visited_count,
@@ -363,6 +386,7 @@ public machine retarget_machine_calls(
                 },
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
+                let next_steps: u64 = remaining_steps - 1u64;
                 transition top_slot >= stack.length {
                     true -> WalkCounters {
                             touched_count: touched_count,
@@ -386,7 +410,8 @@ public machine retarget_machine_calls(
                                     stack,
                                     top_slot,
                                     visited_count,
-                                    retargeted_count
+                                    retargeted_count,
+                                    next_steps
                                 ),
                             false -> {
                                 let word_index: u64 = expression_slot >> 6u64;
@@ -409,7 +434,8 @@ public machine retarget_machine_calls(
                                             stack,
                                             top_slot,
                                             visited_count,
-                                            retargeted_count
+                                            retargeted_count,
+                                            next_steps
                                         ),
                                     false -> {
                                         let next_touched: u64 = match visited[word_index] == 0u64 && touched_count < touched.length {
@@ -477,7 +503,10 @@ public machine retarget_machine_calls(
                                         };
                                         let argument_start: u64 = node.argument_start as u64;
                                         let argument_end: u64 = argument_start +% (node.argument_count as u64);
-                                        let next_depth: u64 = push_argument_slice(argument_table, argument_start, argument_end, stack, after_receiver);
+                                        let next_depth: u64 = match argument_start <= argument_table.length {
+                                            true -> push_argument_slice(argument_table, argument_start, argument_end, stack, after_receiver),
+                                            false -> after_receiver
+                                        };
                                         drain_expression_stack(
                                             statement_table,
                                             transition_table,
@@ -490,7 +519,8 @@ public machine retarget_machine_calls(
                                             stack,
                                             next_depth,
                                             visited_count +% 1u64,
-                                            next_retargeted
+                                            next_retargeted,
+                                            next_steps
                                         )
                                     }
                                 }
@@ -517,15 +547,16 @@ public machine retarget_machine_calls(
         visited_count: u64,
         retargeted_count: u64
     ) -> WalkCounters
-        terminates?
+        requires declaration_index <= declarations.length
+        terminates by declarations.length - declaration_index
     {
-        transition declaration_index >= declarations.length {
-            true -> WalkCounters {
+        transition declaration_index < declarations.length {
+            false -> WalkCounters {
                     touched_count: touched_count,
                     visited_count: visited_count,
                     retargeted_count: retargeted_count
                 },
-            false -> {
+            true -> {
                 let depth: u64 = match stack.length > 0u64 {
                     true -> {
                         stack[0u64] = declarations[declaration_index];
@@ -533,6 +564,7 @@ public machine retarget_machine_calls(
                     },
                     false -> 0u64
                 };
+                let step_budget: u64 = compute_drain_step_budget(depth, expression_table.length, stack.length);
                 let step: WalkCounters = drain_expression_stack(
                     statement_table,
                     transition_table,
@@ -545,11 +577,12 @@ public machine retarget_machine_calls(
                     stack,
                     depth,
                     visited_count,
-                    retargeted_count
+                    retargeted_count,
+                    step_budget
                 );
                 drain_declaration_expressions(
                     declarations,
-                    declaration_index +% 1u64,
+                    declaration_index + 1u64,
                     statement_table,
                     transition_table,
                     expression_table,
@@ -582,15 +615,16 @@ public machine retarget_machine_calls(
         retargeted_count: u64,
         clear_per_statement: bool
     ) -> WalkCounters
-        terminates?
+        requires statement_index <= statement_table.length
+        terminates by statement_table.length - statement_index
     {
-        transition statement_index >= statement_end || statement_index >= statement_table.length {
-            true -> WalkCounters {
+        transition statement_index < statement_end && statement_index < statement_table.length {
+            false -> WalkCounters {
                     touched_count: touched_count,
                     visited_count: visited_count,
                     retargeted_count: retargeted_count
                 },
-            false -> {
+            true -> {
                 let active_touched: u64 = match clear_per_statement {
                     true -> {
                         sparse_visited_clear(visited, touched, 0u64, touched_count);
@@ -684,6 +718,7 @@ public machine retarget_machine_calls(
                     },
                     false -> depth_primary
                 };
+                let step_budget: u64 = compute_drain_step_budget(depth_secondary, expression_table.length, stack.length);
                 let step: WalkCounters = drain_expression_stack(
                     statement_table,
                     transition_table,
@@ -696,10 +731,11 @@ public machine retarget_machine_calls(
                     stack,
                     depth_secondary,
                     visited_count,
-                    after_transition_retarget
+                    after_transition_retarget,
+                    step_budget
                 );
                 walk_statements(
-                    statement_index +% 1u64,
+                    statement_index + 1u64,
                     statement_end,
                     statement_table,
                     transition_table,

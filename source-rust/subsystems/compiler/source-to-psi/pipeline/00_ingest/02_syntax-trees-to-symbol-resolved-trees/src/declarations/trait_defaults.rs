@@ -52,20 +52,170 @@ use syntax_trees::item::{
 use syntax_trees::statement::StatementNode;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
+const EMPTY_DEFAULT_BUCKET: usize = usize::MAX;
+
+fn fnv1a_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn hash_default_key(path: &str, ordinal: usize) -> u64 {
+    let hash = fnv1a_bytes(0xcbf2_9ce4_8422_2325, path.as_bytes());
+    fnv1a_bytes(hash, &(ordinal as u64).to_le_bytes())
+}
+
+fn hash_requirement_key(key: ((u32, u32), usize)) -> u64 {
+    let mut hash = fnv1a_bytes(0xcbf2_9ce4_8422_2325, &key.0.0.to_le_bytes());
+    hash = fnv1a_bytes(hash, &key.0.1.to_le_bytes());
+    fnv1a_bytes(hash, &(key.1 as u64).to_le_bytes())
+}
+
+#[derive(Default)]
+struct FlatExistingDefaults {
+    entries: Vec<(String, usize)>,
+    buckets: Vec<usize>,
+}
+
+impl FlatExistingDefaults {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.buckets.fill(EMPTY_DEFAULT_BUCKET);
+    }
+
+    fn grow(&mut self) {
+        let next_capacity = self.buckets.len().saturating_mul(2).max(16);
+        self.buckets.clear();
+        self.buckets.resize(next_capacity, EMPTY_DEFAULT_BUCKET);
+        let mask = next_capacity - 1;
+        for (entry_index, (path, ordinal)) in self.entries.iter().enumerate() {
+            let mut slot = (hash_default_key(path.as_str(), *ordinal) as usize) & mask;
+            while self.buckets[slot] != EMPTY_DEFAULT_BUCKET {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn contains(&self, path: &str, ordinal: usize) -> bool {
+        if self.buckets.is_empty() {
+            return false;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash_default_key(path, ordinal) as usize) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == EMPTY_DEFAULT_BUCKET {
+                return false;
+            }
+            let (existing_path, existing_ordinal) = &self.entries[existing_index];
+            if *existing_ordinal == ordinal && existing_path.as_str() == path {
+                return true;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, path: String, ordinal: usize) -> bool {
+        if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.grow();
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash_default_key(path.as_str(), ordinal) as usize) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == EMPTY_DEFAULT_BUCKET {
+                let entry_index = self.entries.len();
+                self.entries.push((path, ordinal));
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            let (existing_path, existing_ordinal) = &self.entries[existing_index];
+            if *existing_ordinal == ordinal && existing_path == &path {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+#[derive(Default)]
+struct FlatRequirementKeySet {
+    entries: Vec<((u32, u32), usize)>,
+    buckets: Vec<usize>,
+}
+
+impl FlatRequirementKeySet {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.buckets.fill(EMPTY_DEFAULT_BUCKET);
+    }
+
+    fn grow(&mut self) {
+        let next_capacity = self.buckets.len().saturating_mul(2).max(16);
+        self.buckets.clear();
+        self.buckets.resize(next_capacity, EMPTY_DEFAULT_BUCKET);
+        let mask = next_capacity - 1;
+        for (entry_index, &key) in self.entries.iter().enumerate() {
+            let mut slot = (hash_requirement_key(key) as usize) & mask;
+            while self.buckets[slot] != EMPTY_DEFAULT_BUCKET {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, key: ((u32, u32), usize)) -> bool {
+        if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.grow();
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash_requirement_key(key) as usize) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == EMPTY_DEFAULT_BUCKET {
+                let entry_index = self.entries.len();
+                self.entries.push(key);
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            if self.entries[existing_index] == key {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 type TraitSubstitution = Vec<(String, TypeReferenceHandle)>;
 
 fn build_substitution(
     parameters: &[String],
     arguments: impl IntoIterator<Item = TypeReferenceHandle>,
 ) -> TraitSubstitution {
-    let mut rows = Vec::with_capacity(parameters.len());
-    for (name, handle) in parameters.iter().zip(arguments) {
-        match rows.binary_search_by(|(existing, _): &(String, TypeReferenceHandle)| {
-            existing.as_str().cmp(name.as_str())
-        }) {
-            Ok(index) => rows[index].1 = handle,
-            Err(index) => rows.insert(index, (name.clone(), handle)),
+    let mut rows: Vec<(String, TypeReferenceHandle)> = parameters
+        .iter()
+        .zip(arguments)
+        .map(|(name, handle)| (name.clone(), handle))
+        .collect();
+    if rows.len() > 1 {
+        if !rows.is_sorted_by(|(left, _), (right, _)| left.as_str() <= right.as_str()) {
+            rows.sort_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
         }
+        let mut write_index = 0usize;
+        for read_index in 0..rows.len() {
+            if write_index > 0 && rows[write_index - 1].0 == rows[read_index].0 {
+                rows[write_index - 1].1 = rows[read_index].1;
+            } else {
+                if write_index != read_index {
+                    rows.swap(write_index, read_index);
+                }
+                write_index += 1;
+            }
+        }
+        rows.truncate(write_index);
     }
     rows
 }
@@ -242,9 +392,9 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
 
     let mut diagnostics = Vec::new();
     let mut visiting = Vec::new();
-    let mut seen = Vec::new();
+    let mut seen = FlatRequirementKeySet::default();
     let mut requirements = Vec::new();
-    let mut existing_defaults: Vec<(String, usize)> = Vec::new();
+    let mut existing_defaults = FlatExistingDefaults::default();
     for conformance in conformances {
         let Some(trait_symbol) = selection
             .trait_lookup(syntax, &conformance.declaration.trait_name)
@@ -325,12 +475,9 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                     ..
                 } = member
                 {
-                    let key = (
-                        declaring_trait.as_str(syntax).to_string(),
-                        *requirement_ordinal,
-                    );
-                    if let Err(index) = existing_defaults.binary_search(&key) {
-                        existing_defaults.insert(index, key);
+                    let declaring_path = declaring_trait.as_str(syntax);
+                    if !existing_defaults.contains(declaring_path, *requirement_ordinal) {
+                        existing_defaults.insert(declaring_path.to_string(), *requirement_ordinal);
                     }
                 }
             }
@@ -346,12 +493,9 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                             selection.declaration_path(requirement.declaring_trait),
                         )
                     });
-                let found = existing_defaults.binary_search_by(|(path, ordinal)| {
-                    path.as_str()
-                        .cmp(declaring_path.as_ref())
-                        .then_with(|| ordinal.cmp(&requirement.requirement_ordinal))
-                });
-                if found.is_ok() {
+                if existing_defaults
+                    .contains(declaring_path.as_ref(), requirement.requirement_ordinal)
+                {
                     continue;
                 }
                 let signature = instantiate_default_signature(
@@ -384,9 +528,7 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
                     requirement_ordinal: requirement.requirement_ordinal,
                     machine,
                 });
-                if let Err(index) = found {
-                    existing_defaults.insert(index, (owned_path, requirement.requirement_ordinal));
-                }
+                existing_defaults.insert(owned_path, requirement.requirement_ordinal);
                 added = true;
             }
         }
@@ -589,7 +731,7 @@ fn collect_requirement_instances(
     substitution: &TraitSubstitution,
     traits: &crate::tables::HandleMap<symbols::Symbol, TraitDefaultsInput>,
     visiting: &mut Vec<SymbolHandle>,
-    seen: &mut Vec<((u32, u32), usize)>,
+    seen: &mut FlatRequirementKeySet,
     output: &mut Vec<RequirementInstance>,
 ) {
     if visiting.contains(&owner) {
@@ -606,8 +748,7 @@ fn collect_requirement_instances(
             (owner.arena_index(), owner.generation()),
             declaration.ordinal,
         );
-        if let Err(index) = seen.binary_search(&key) {
-            seen.insert(index, key);
+        if seen.insert(key) {
             output.push(RequirementInstance {
                 declaring_trait: owner,
                 requirement_ordinal: declaration.ordinal,
