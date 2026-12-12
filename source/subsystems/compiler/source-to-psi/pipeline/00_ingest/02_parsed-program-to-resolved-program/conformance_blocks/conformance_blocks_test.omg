@@ -17,15 +17,13 @@ public trait ConformanceBlocksTests {
     machine run(
         workspace: @mutable ConformanceBlocksWorkspace
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ConformanceBlocksTestFunction = machine(workspace: @mutable ConformanceBlocksWorkspace) crashes? Trap terminates?;
+public data ConformanceBlocksTestFunction = machine(workspace: @mutable ConformanceBlocksWorkspace) crashes? Trap;
 
 public machine with_conformance_blocks_workspace<const Test: ConformanceBlocksTestFunction>()
     crashes? Trap
-    terminates?
 {
     mutable workspace: ConformanceBlocksWorkspace;
     Test(@mutable workspace);
@@ -35,7 +33,6 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    terminates?
 {
     match condition {
         true -> {
@@ -51,7 +48,6 @@ machine make_symbol(
     generation: u32
 ) -> |symbol_map|::SymbolHandle
     reaches none
-    terminates?
 {
     |symbol_map|::SymbolHandle { arena_index: arena_index, generation: generation }
 }
@@ -61,7 +57,6 @@ public machine test_flat_symbol_map_insert_lookup_and_keep_first(
 )
     satisfies ConformanceBlocksTests::run
     crashes? Trap
-    terminates?
 {
     let cleared_count: u64 = |symbol_map|::flat_symbol_map_clear(@mutable workspace.trait_buckets[..]);
 
@@ -158,7 +153,6 @@ public machine test_trait_catalog_diamond_and_cycle_closure_and_hidden_names(
 )
     satisfies ConformanceBlocksTests::run
     crashes? Trap
-    terminates?
 {
     // Inheritance diamond with a back-edge cycle:
     // Base (req 10, name 1, params 1) -> Leaf (cycle guard)
@@ -320,7 +314,6 @@ public machine test_conformance_plan_binding_and_named_requirement_resolution(
 )
     satisfies ConformanceBlocksTests::run
     crashes? Trap
-    terminates?
 {
     let req_compare: |symbol_map|::SymbolHandle = make_symbol(100u32, 1u32);
     let state_compare: |symbol_map|::SymbolHandle = make_symbol(200u32, 1u32);
@@ -401,7 +394,6 @@ public machine test_conformance_overload_shape_matching_and_completeness(
 )
     satisfies ConformanceBlocksTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|norm|::realizations_are_complete_for_shape_filter(true, false, true, 3u64));
     require_true(|norm|::realizations_are_complete_for_shape_filter(false, true, true, 3u64));
@@ -449,7 +441,6 @@ public machine test_conformance_duplicate_missing_and_binding_fast_path(
 )
     satisfies ConformanceBlocksTests::run
     crashes? Trap
-    terminates?
 {
     let existing: [|norm|::NormalizedRowKey; 2] = [
         |norm|::NormalizedRowKey { declaring_trait_id: 10u32, requirement_id: 100u32 },

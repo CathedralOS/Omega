@@ -201,14 +201,29 @@ public machine reconcile_copy_targets(
     }
 }
 
+machine compute_closure_step_budget(
+    initial_depth: u64,
+    trait_count: u64,
+    stack_capacity: u64
+) -> u64 {
+    match trait_count <= 4294967295u64 && stack_capacity <= 4294967294u64 {
+        true -> {
+            let worst_pushes: u64 = trait_count * (stack_capacity + 1u64);
+            match initial_depth <= 18446744073709551615u64 - worst_pushes {
+                true -> initial_depth + worst_pushes,
+                false -> 18446744073709551615u64
+            }
+        },
+        false -> 18446744073709551615u64
+    }
+}
+
 // Mirrors groups.rs::finalize_expression_groups candidate deduplication and copy reconciliation.
 public machine group_expression_candidates(
     custody_table: @[SymbolCustodyRow],
     candidates: @[ExpressionCandidateRow],
     groups_out: @mutable [GroupedOccurrenceRow]
-) -> GroupingResult
-    terminates?
-{
+) -> GroupingResult {
     group_loop(custody_table, candidates, 0u64, groups_out, 0u64)
 
     machine find_group_slot(
@@ -217,17 +232,18 @@ public machine group_expression_candidates(
         group_index: u64,
         candidate: ExpressionCandidateRow
     ) -> u64
-        terminates?
+        requires group_index <= groups.length
+        terminates by groups.length - group_index
     {
-        transition group_index >= group_count || group_index >= groups.length {
-            true -> group_count,
-            false -> {
+        transition group_index < group_count && group_index < groups.length {
+            false -> group_count,
+            true -> {
                 let row: GroupedOccurrenceRow = groups[group_index];
                 let matches_key: bool = row.source_span_key == candidate.source_span_key && row.exposure == candidate.exposure && row.selection_kind == candidate.selection_kind
                     && row.compiler_partition == candidate.compiler_partition && row.operator_question == candidate.operator_question;
                 transition matches_key {
                     true -> group_index,
-                    false -> find_group_slot(groups, group_count, group_index +% 1u64, candidate)
+                    false -> find_group_slot(groups, group_count, group_index + 1u64, candidate)
                 }
             }
         }
@@ -240,15 +256,16 @@ public machine group_expression_candidates(
         groups: @mutable [GroupedOccurrenceRow],
         group_count: u64
     ) -> GroupingResult
-        terminates?
+        requires candidate_index <= candidate_table.length
+        terminates by candidate_table.length - candidate_index
     {
-        transition candidate_index >= candidate_table.length {
-            true -> GroupingResult {
+        transition candidate_index < candidate_table.length {
+            false -> GroupingResult {
                     status: GROUP_STATUS_OK,
                     group_count: clamp_u64_to_u32(group_count),
                     failing_expression_id: LEDGER_ABSENT
                 },
-            false -> {
+            true -> {
                 let candidate: ExpressionCandidateRow = candidate_table[candidate_index];
                 let existing_slot: u64 = find_group_slot(groups, group_count, 0u64, candidate);
                 transition existing_slot < group_count && existing_slot < groups.length {
@@ -280,7 +297,7 @@ public machine group_expression_candidates(
                                             target: reconciled.chosen,
                                             member_count: existing.member_count +% 1u32
                                         };
-                                        group_loop(custody, candidate_table, candidate_index +% 1u64, groups, group_count)
+                                        group_loop(custody, candidate_table, candidate_index + 1u64, groups, group_count)
                                     }
                                 }
                             }
@@ -303,7 +320,7 @@ public machine group_expression_candidates(
                             },
                             false -> group_count
                         };
-                        group_loop(custody, candidate_table, candidate_index +% 1u64, groups, next_count)
+                        group_loop(custody, candidate_table, candidate_index + 1u64, groups, next_count)
                     }
                 }
             }
@@ -323,9 +340,7 @@ public machine resolve_trait_operation_record_fields(
     work_stack: @mutable [u32],
     closure_scratch: @mutable [ClosureMemberEntry],
     fields: @mutable [OperationRecordFieldRow]
-) -> FieldResolutionSummary
-    terminates?
-{
+) -> FieldResolutionSummary {
     let needs_resolution: bool = has_unresolved_field(fields, 0u64);
     transition !needs_resolution {
         true -> FieldResolutionSummary {
@@ -340,7 +355,19 @@ public machine resolve_trait_operation_record_fields(
                 true -> 0u64,
                 false -> {
                     work_stack[0u64] = root_trait_index;
-                    collect_closure_loop(traits, trait_members, parent_trait_indices, visited_traits, seen_members, work_stack, 1u64, closure_scratch, 0u64)
+                    let step_budget: u64 = compute_closure_step_budget(1u64, traits.length, work_stack.length);
+                    collect_closure_loop(
+                        traits,
+                        trait_members,
+                        parent_trait_indices,
+                        visited_traits,
+                        seen_members,
+                        work_stack,
+                        1u64,
+                        closure_scratch,
+                        0u64,
+                        step_budget
+                    )
                 }
             };
             resolve_fields_loop(closure_scratch, closure_count, fields, 0u64, 0u64)
@@ -351,14 +378,15 @@ public machine resolve_trait_operation_record_fields(
         field_table: @[OperationRecordFieldRow],
         field_index: u64
     ) -> bool
-        terminates?
+        requires field_index <= field_table.length
+        terminates by field_table.length - field_index
     {
-        transition field_index >= field_table.length {
-            true -> false,
-            false -> {
+        transition field_index < field_table.length {
+            false -> false,
+            true -> {
                 transition field_table[field_index].existing_field_symbol == LEDGER_ABSENT {
                     true -> true,
-                    false -> has_unresolved_field(field_table, field_index +% 1u64)
+                    false -> has_unresolved_field(field_table, field_index + 1u64)
                 }
             }
         }
@@ -368,14 +396,15 @@ public machine resolve_trait_operation_record_fields(
         bitmap: @mutable [u64],
         word_index: u64
     )
-        terminates?
+        requires word_index <= bitmap.length
+        terminates by bitmap.length - word_index
     {
-        transition word_index >= bitmap.length {
-            true -> {
-            },
+        transition word_index < bitmap.length {
             false -> {
+            },
+            true -> {
                 bitmap[word_index] = 0u64;
-                clear_bitmap(bitmap, word_index +% 1u64)
+                clear_bitmap(bitmap, word_index + 1u64)
             }
         }
     }
@@ -389,11 +418,12 @@ public machine resolve_trait_operation_record_fields(
         closure_out: @mutable [ClosureMemberEntry],
         closure_count: u64
     ) -> u64
-        terminates?
+        requires member_index <= members.length
+        terminates by members.length - member_index
     {
-        transition member_index >= member_end || member_index >= members.length {
-            true -> closure_count,
-            false -> {
+        transition member_index < member_end && member_index < members.length {
+            false -> closure_count,
+            true -> {
                 let member: TraitClosureMemberRow = members[member_index];
                 let slot: u64 = member.member_symbol as u64;
                 let word_index: u64 = slot >> 6u64;
@@ -419,7 +449,7 @@ public machine resolve_trait_operation_record_fields(
                         }
                     }
                 };
-                append_trait_members(declaring_trait_symbol, members, member_index +% 1u64, member_end, seen, closure_out, next_count)
+                append_trait_members(declaring_trait_symbol, members, member_index + 1u64, member_end, seen, closure_out, next_count)
             }
         }
     }
@@ -431,11 +461,12 @@ public machine resolve_trait_operation_record_fields(
         stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        requires edge_index <= parent_edges.length
+        terminates by parent_edges.length - edge_index
     {
-        transition edge_index >= edge_end || edge_index >= parent_edges.length {
-            true -> stack_depth,
-            false -> {
+        transition edge_index < edge_end && edge_index < parent_edges.length {
+            false -> stack_depth,
+            true -> {
                 let next_depth: u64 = match stack_depth < stack.length {
                     true -> {
                         stack[stack_depth] = parent_edges[edge_index];
@@ -443,7 +474,7 @@ public machine resolve_trait_operation_record_fields(
                     },
                     false -> stack_depth
                 };
-                push_parents(parent_edges, edge_index +% 1u64, edge_end, stack, next_depth)
+                push_parents(parent_edges, edge_index + 1u64, edge_end, stack, next_depth)
             }
         }
     }
@@ -457,21 +488,35 @@ public machine resolve_trait_operation_record_fields(
         stack: @mutable [u32],
         stack_depth: u64,
         closure_out: @mutable [ClosureMemberEntry],
-        closure_count: u64
+        closure_count: u64,
+        remaining_steps: u64
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || remaining_steps == 0u64 {
             true -> closure_count,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
+                let next_steps: u64 = remaining_steps - 1u64;
                 transition top_slot >= stack.length {
                     true -> closure_count,
                     false -> {
                         let trait_index: u32 = stack[top_slot];
                         let trait_slot: u64 = trait_index as u64;
                         transition trait_index == LEDGER_ABSENT || trait_slot >= trait_table.length {
-                            true -> collect_closure_loop(trait_table, member_table, parent_edges, visited, seen, stack, top_slot, closure_out, closure_count),
+                            true ->
+                                collect_closure_loop(
+                                    trait_table,
+                                    member_table,
+                                    parent_edges,
+                                    visited,
+                                    seen,
+                                    stack,
+                                    top_slot,
+                                    closure_out,
+                                    closure_count,
+                                    next_steps
+                                ),
                             false -> {
                                 let word_index: u64 = trait_slot >> 6u64;
                                 let bit_mask: u64 = 1u64 << (trait_slot & 63u64);
@@ -490,22 +535,27 @@ public machine resolve_trait_operation_record_fields(
                                             stack,
                                             top_slot,
                                             closure_out,
-                                            closure_count
+                                            closure_count,
+                                            next_steps
                                         ),
                                     false -> {
                                         visited[word_index] = visited[word_index] | bit_mask;
                                         let node: TraitClosureNode = trait_table[trait_slot];
                                         let member_start: u64 = node.member_start as u64;
                                         let member_end: u64 = member_start +% (node.member_count as u64);
-                                        let next_closure_count: u64 = append_trait_members(
-                                            node.trait_symbol,
-                                            member_table,
-                                            member_start,
-                                            member_end,
-                                            seen,
-                                            closure_out,
-                                            closure_count
-                                        );
+                                        let next_closure_count: u64 = match member_start <= member_table.length {
+                                            true ->
+                                                append_trait_members(
+                                                    node.trait_symbol,
+                                                    member_table,
+                                                    member_start,
+                                                    member_end,
+                                                    seen,
+                                                    closure_out,
+                                                    closure_count
+                                                ),
+                                            false -> closure_count
+                                        };
                                         let after_refines: u64 = match node.refines_trait_index != LEDGER_ABSENT && top_slot < stack.length {
                                             true -> {
                                                 stack[top_slot] = node.refines_trait_index;
@@ -515,7 +565,10 @@ public machine resolve_trait_operation_record_fields(
                                         };
                                         let edge_start: u64 = node.parent_edge_start as u64;
                                         let edge_end: u64 = edge_start +% (node.parent_edge_count as u64);
-                                        let next_depth: u64 = push_parents(parent_edges, edge_start, edge_end, stack, after_refines);
+                                        let next_depth: u64 = match edge_start <= parent_edges.length {
+                                            true -> push_parents(parent_edges, edge_start, edge_end, stack, after_refines),
+                                            false -> after_refines
+                                        };
                                         collect_closure_loop(
                                             trait_table,
                                             member_table,
@@ -525,7 +578,8 @@ public machine resolve_trait_operation_record_fields(
                                             stack,
                                             next_depth,
                                             closure_out,
-                                            next_closure_count
+                                            next_closure_count,
+                                            next_steps
                                         )
                                     }
                                 }
@@ -546,11 +600,12 @@ public machine resolve_trait_operation_record_fields(
         target_name_hash: u64,
         accumulated: FieldMatchSummary
     ) -> FieldMatchSummary
-        terminates?
+        requires entry_index <= closure.length
+        terminates by closure.length - entry_index
     {
-        transition entry_index >= closure_count || entry_index >= closure.length {
-            true -> accumulated,
-            false -> {
+        transition entry_index < closure_count && entry_index < closure.length {
+            false -> accumulated,
+            true -> {
                 let entry: ClosureMemberEntry = closure[entry_index];
                 let matches: bool = entry.member_name_hash == target_name_hash && (!require_qualifier || entry.declaring_trait_symbol == qualifier_trait);
                 let updated: FieldMatchSummary = match matches {
@@ -564,7 +619,7 @@ public machine resolve_trait_operation_record_fields(
                                 }
                         }
                 };
-                match_field_in_closure(closure, closure_count, entry_index +% 1u64, require_qualifier, qualifier_trait, target_name_hash, updated)
+                match_field_in_closure(closure, closure_count, entry_index + 1u64, require_qualifier, qualifier_trait, target_name_hash, updated)
             }
         }
     }
@@ -576,18 +631,19 @@ public machine resolve_trait_operation_record_fields(
         field_index: u64,
         resolved_count: u64
     ) -> FieldResolutionSummary
-        terminates?
+        requires field_index <= field_table.length
+        terminates by field_table.length - field_index
     {
-        transition field_index >= field_table.length {
-            true -> FieldResolutionSummary {
+        transition field_index < field_table.length {
+            false -> FieldResolutionSummary {
                     status: FIELD_RESOLVE_OK,
                     failing_field_index: LEDGER_ABSENT,
                     resolved_count: clamp_u64_to_u32(resolved_count)
                 },
-            false -> {
+            true -> {
                 let field: OperationRecordFieldRow = field_table[field_index];
                 transition field.existing_field_symbol != LEDGER_ABSENT {
-                    true -> resolve_fields_loop(closure, closure_count, field_table, field_index +% 1u64, resolved_count),
+                    true -> resolve_fields_loop(closure, closure_count, field_table, field_index + 1u64, resolved_count),
                     false -> {
                         let empty_match: FieldMatchSummary = FieldMatchSummary { match_count: 0u32, first_member_symbol: LEDGER_ABSENT };
                         let found: FieldMatchSummary = match_field_in_closure(
@@ -624,7 +680,7 @@ public machine resolve_trait_operation_record_fields(
                                                     field_name_hash: field.field_name_hash,
                                                     resolved_field_symbol: found.first_member_symbol
                                                 };
-                                                resolve_fields_loop(closure, closure_count, field_table, field_index +% 1u64, resolved_count +% 1u64)
+                                                resolve_fields_loop(closure, closure_count, field_table, field_index + 1u64, resolved_count +% 1u64)
                                             }
                                         }
                                     }
@@ -652,7 +708,7 @@ public machine resolve_trait_operation_record_fields(
                                             },
                                             false -> resolved_count
                                         };
-                                        resolve_fields_loop(closure, closure_count, field_table, field_index +% 1u64, next_resolved)
+                                        resolve_fields_loop(closure, closure_count, field_table, field_index + 1u64, next_resolved)
                                     }
                                 }
                             }
@@ -668,9 +724,7 @@ public machine resolve_trait_operation_record_fields(
 public machine finalize_normalized_static_operands(
     occurrences: @mutable [RecordedSelectionOccurrence],
     operands: @[NormalizedStaticOperandRow]
-) -> StaticOperandFinalizeResult
-    terminates?
-{
+) -> StaticOperandFinalizeResult {
     finalize_loop(occurrences, operands, 0u64, 0u64)
 
     machine find_matching_occurrence(
@@ -680,11 +734,12 @@ public machine finalize_normalized_static_operands(
         match_count: u32,
         first_slot: u32
     ) -> FieldMatchSummary
-        terminates?
+        requires occurrence_index <= occurrence_table.length
+        terminates by occurrence_table.length - occurrence_index
     {
-        transition occurrence_index >= occurrence_table.length {
-            true -> FieldMatchSummary { match_count: match_count, first_member_symbol: first_slot },
-            false -> {
+        transition occurrence_index < occurrence_table.length {
+            false -> FieldMatchSummary { match_count: match_count, first_member_symbol: first_slot },
+            true -> {
                 let row: RecordedSelectionOccurrence = occurrence_table[occurrence_index];
                 let matches: bool = row.source_span_key == operand.source_span_key && row.selection_kind == SELECTION_KIND_STATIC_ARGUMENT && row.exposure == operand.exposure
                     && (!operand.has_exposure || row.compiler_partition == operand.compiler_partition);
@@ -696,7 +751,7 @@ public machine finalize_normalized_static_operands(
                     true -> clamp_u64_to_u32(occurrence_index),
                     false -> first_slot
                 };
-                find_matching_occurrence(occurrence_table, occurrence_index +% 1u64, operand, next_count, next_slot)
+                find_matching_occurrence(occurrence_table, occurrence_index + 1u64, operand, next_count, next_slot)
             }
         }
     }
@@ -707,16 +762,17 @@ public machine finalize_normalized_static_operands(
         operand_index: u64,
         finalized_count: u64
     ) -> StaticOperandFinalizeResult
-        terminates?
+        requires operand_index <= operand_table.length
+        terminates by operand_table.length - operand_index
     {
-        transition operand_index >= operand_table.length {
-            true ->
+        transition operand_index < operand_table.length {
+            false ->
                 StaticOperandFinalizeResult {
                     status: FINALIZE_OPERAND_OK,
                     failing_operand_index: LEDGER_ABSENT,
                     finalized_count: clamp_u64_to_u32(finalized_count)
                 },
-            false -> {
+            true -> {
                 let operand: NormalizedStaticOperandRow = operand_table[operand_index];
                 let found: FieldMatchSummary = find_matching_occurrence(occurrence_table, 0u64, operand, 0u32, LEDGER_ABSENT);
                 transition found.match_count == 0u32 {
@@ -758,12 +814,12 @@ public machine finalize_normalized_static_operands(
                                                         symbol_or_late_binding: operand.resolved_entry_symbol
                                                     }
                                                 };
-                                                finalize_loop(occurrence_table, operand_table, operand_index +% 1u64, finalized_count +% 1u64)
+                                                finalize_loop(occurrence_table, operand_table, operand_index + 1u64, finalized_count +% 1u64)
                                             },
                                             false -> {
                                                 let already_matches: bool = row.target.target_kind == TARGET_KIND_RESOLVED && row.target.symbol_or_late_binding == operand.resolved_entry_symbol;
                                                 transition already_matches {
-                                                    true -> finalize_loop(occurrence_table, operand_table, operand_index +% 1u64, finalized_count),
+                                                    true -> finalize_loop(occurrence_table, operand_table, operand_index + 1u64, finalized_count),
                                                     false ->
                                                         StaticOperandFinalizeResult {
                                                             status: FINALIZE_OPERAND_CONFLICTING_TARGET,

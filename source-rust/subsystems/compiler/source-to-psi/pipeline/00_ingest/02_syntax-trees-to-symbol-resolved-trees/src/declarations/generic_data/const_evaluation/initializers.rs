@@ -190,7 +190,9 @@ pub(crate) fn fold_closed_scalar_initializers(
     if !demanded {
         return Ok(());
     }
-    constants.sort_unstable_by_key(|(key, _)| *key);
+    if constants.len() > 1 && !constants.is_sorted_by_key(|(key, _)| *key) {
+        constants.sort_unstable_by_key(|(key, _)| *key);
+    }
     let mut folds = Vec::new();
     folds.resize_with(constants.len(), || Fold::Unvisited);
     let mut stack = Vec::new();

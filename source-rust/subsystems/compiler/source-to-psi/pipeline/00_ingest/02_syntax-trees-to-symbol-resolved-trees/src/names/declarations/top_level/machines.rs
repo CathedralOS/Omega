@@ -478,7 +478,9 @@ pub(in crate::names) fn assign_machine_symbols(
             })
             .map(|template| (span_key(template.name.source_span()), template.symbol))
             .collect::<Vec<_>>();
-        templates.sort_by_key(|(key, _)| *key);
+        if templates.len() > 1 && !templates.is_sorted_by_key(|(key, _)| *key) {
+            templates.sort_by_key(|(key, _)| *key);
+        }
         let origins = machines
             .iter()
             .map(|machine| {
