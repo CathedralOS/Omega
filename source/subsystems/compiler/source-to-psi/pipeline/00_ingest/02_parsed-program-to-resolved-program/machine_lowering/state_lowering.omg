@@ -1,0 +1,222 @@
+// Stage 02 state lowering: transition-run hoisting with monotonic origin offset
+// adjustment, O(N) cursor origin matching, outcome-specific contract validation,
+// and boundary reference-struct parameter classification.
+
+public const STATE_EXPOSURE_PRIVATE: u8 = 0u8;
+public const STATE_EXPOSURE_PUBLIC: u8 = 1u8;
+
+public const CONTRACT_REQUIRES: u8 = 0u8;
+public const CONTRACT_ENSURES: u8 = 1u8;
+public const CONTRACT_ENSURES_RESULT_CASE: u8 = 2u8;
+public const CONTRACT_CRASHES_TRAP: u8 = 3u8;
+public const CONTRACT_CRASHES_ABORT: u8 = 4u8;
+
+public const CONTRACT_OK: u8 = 0u8;
+public const CONTRACT_ERR_NOT_TOP_LEVEL: u8 = 1u8;
+public const CONTRACT_ERR_BAD_PATH_LEN: u8 = 2u8;
+public const CONTRACT_ERR_WRONG_RESULT_SUM: u8 = 3u8;
+public const CONTRACT_ERR_UNKNOWN_CASE: u8 = 4u8;
+
+public data PendingRunState [copy] {
+    pending_len: u32;
+    has_run_start: bool;
+    run_start: u32;
+    origin_count: u32;
+}
+
+public data StatementChunkInfo [copy] {
+    total_statements: u32;
+    ends_in_transition: bool;
+    ends_dispatch: bool;
+    is_call_or_local: bool;
+}
+
+public data OriginMatchResult [copy] {
+    matched: bool;
+    origin_id: u32;
+    next_cursor: u32;
+}
+
+public machine state_signature_exposure(
+    public_signature: bool
+) -> u8 {
+    match public_signature {
+        true -> STATE_EXPOSURE_PUBLIC,
+        false -> STATE_EXPOSURE_PRIVATE
+    }
+}
+
+public machine is_reference_struct_parameter(
+    is_reference: bool,
+    is_exclusive: bool,
+    referee_is_named: bool
+) -> bool {
+    is_reference && !is_exclusive && referee_is_named
+}
+
+public machine validate_outcome_ensures_contract(
+    has_result_sum: bool,
+    path_member_count: u32,
+    result_name_matches: bool,
+    case_name_matches: bool
+) -> u8 {
+    match has_result_sum {
+        false -> CONTRACT_ERR_NOT_TOP_LEVEL,
+        true ->
+            match path_member_count == 2u32 {
+                false -> CONTRACT_ERR_BAD_PATH_LEN,
+                true ->
+                    match result_name_matches {
+                        false -> CONTRACT_ERR_WRONG_RESULT_SUM,
+                        true ->
+                            match case_name_matches {
+                                false -> CONTRACT_ERR_UNKNOWN_CASE,
+                                true -> CONTRACT_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine write_u32_at(
+    buf: @mutable [u32],
+    index: u64,
+    value: u32
+) {
+    transition index < buf.length {
+        true -> {
+            buf[index] = value;
+        },
+        false -> {
+        }
+    }
+}
+
+machine shift_origins_from_start(
+    origin_offsets: @mutable [u32],
+    index: u64,
+    limit: u64,
+    run_start: u32,
+    delta: u32,
+    shifted: u32
+) -> u32
+    requires index <= limit
+    terminates by limit - index
+{
+    match index < limit && index < origin_offsets.length {
+        false -> shifted,
+        true -> {
+            let current: u32 = origin_offsets[index];
+            let next_shifted: u32 = match current >= run_start {
+                true -> {
+                    origin_offsets[index] = current +% delta;
+                    shifted +% 1u32
+                },
+                false -> shifted
+            };
+            shift_origins_from_start(origin_offsets, index + 1u64, limit, run_start, delta, next_shifted)
+        }
+    }
+}
+
+public machine apply_statement_chunk(
+    state: PendingRunState,
+    chunk: StatementChunkInfo,
+    track_origins: bool,
+    origin_offsets: @mutable [u32],
+    origin_ids: @mutable [u32],
+    source_id: u32
+) -> PendingRunState {
+    let next_len: u32 = state.pending_len +% chunk.total_statements;
+    let mut_has_run: bool = match chunk.ends_in_transition {
+        true -> true,
+        false -> false
+    };
+    let lets_count: u32 = match chunk.total_statements > 0u32 {
+        true -> chunk.total_statements - 1u32,
+        false -> 0u32
+    };
+    let next_run_start: u32 = match chunk.ends_in_transition {
+        true ->
+            match state.has_run_start {
+                true -> {
+                    match lets_count > 0u32 && track_origins {
+                        true -> {
+                            _ = shift_origins_from_start(origin_offsets, 0u64, state.origin_count as u64, state.run_start, lets_count, 0u32);
+                            state.run_start
+                        },
+                        false -> state.run_start
+                    }
+                },
+                false -> state.pending_len +% lets_count
+            },
+        false -> 0u32
+    };
+    let final_has_run: bool = match chunk.ends_dispatch {
+        true -> false,
+        false -> mut_has_run
+    };
+    let next_origin_count: u32 = match track_origins && chunk.is_call_or_local && next_len > 0u32 {
+        true -> {
+            let slot: u64 = state.origin_count as u64;
+            write_u32_at(origin_offsets, slot, next_len - 1u32);
+            write_u32_at(origin_ids, slot, source_id);
+            state.origin_count +% 1u32
+        },
+        false -> state.origin_count
+    };
+    PendingRunState {
+        pending_len: next_len,
+        has_run_start: final_has_run,
+        run_start: next_run_start,
+        origin_count: next_origin_count
+    }
+}
+
+machine advance_origin_cursor(
+    origin_offsets: @[u32],
+    cursor: u32,
+    count: u32,
+    target_index: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 || cursor >= count {
+        true -> cursor,
+        false -> {
+            let idx: u64 = cursor as u64;
+            match idx < origin_offsets.length {
+                false -> cursor,
+                true ->
+                    match origin_offsets[idx] < target_index {
+                        true -> advance_origin_cursor(origin_offsets, cursor +% 1u32, count, target_index, remaining - 1u64),
+                        false -> cursor
+                    }
+            }
+        }
+    }
+}
+
+public machine match_statement_origin_at_cursor(
+    origin_offsets: @[u32],
+    origin_ids: @[u32],
+    count: u32,
+    cursor: u32,
+    target_index: u32
+) -> OriginMatchResult {
+    let budget: u64 = match count >= cursor {
+        true -> (count - cursor) as u64,
+        false -> 0u64
+    };
+    let pos: u32 = advance_origin_cursor(origin_offsets, cursor, count, target_index, budget);
+    let idx: u64 = pos as u64;
+    match pos < count && idx < origin_offsets.length && idx < origin_ids.length {
+        false -> OriginMatchResult { matched: false, origin_id: 0u32, next_cursor: pos },
+        true ->
+            match origin_offsets[idx] == target_index {
+                true -> OriginMatchResult { matched: true, origin_id: origin_ids[idx], next_cursor: pos },
+                false -> OriginMatchResult { matched: false, origin_id: 0u32, next_cursor: pos }
+            }
+    }
+}
