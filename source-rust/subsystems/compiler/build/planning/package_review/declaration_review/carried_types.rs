@@ -135,6 +135,7 @@ impl PolicySource<'_> {
                 }),
         );
         let mut visited = ArenaHandleVisitedSet::new();
+        let mut seen_symbols = ArenaHandleVisitedSet::new();
         for occurrence in collect_selected_program_type_occurrences(source, &owners) {
             if !visited.insert(
                 occurrence.reference.arena_index(),
@@ -145,6 +146,9 @@ impl PolicySource<'_> {
             for symbol in collect_type_symbol_dependencies(source, occurrence.reference) {
                 if !symbols.symbols().nodes().is_valid(symbol) {
                     return Err(unavailable("a stale declaration in a carried type"));
+                }
+                if !seen_symbols.insert(symbol.arena_index(), symbol.generation()) {
+                    continue;
                 }
                 if let Some(owner) = symbols.symbol_package_identity(symbol)
                     && owner != package
