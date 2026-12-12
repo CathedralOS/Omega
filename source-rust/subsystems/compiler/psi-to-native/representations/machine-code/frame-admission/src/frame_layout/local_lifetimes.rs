@@ -22,6 +22,42 @@ struct Lifetime {
     pinned: bool,
 }
 
+#[derive(Default)]
+struct LifetimeSolveScratch {
+    boundaries: Vec<u32>,
+    first_write: Vec<Option<bool>>,
+    live_in: Vec<bool>,
+    live_out: Vec<bool>,
+    pending: Vec<usize>,
+    block_end: Vec<Option<usize>>,
+    merged: Vec<(usize, usize)>,
+}
+
+impl LifetimeSolveScratch {
+    fn for_blocks(block_count: usize) -> Self {
+        Self {
+            boundaries: Vec::new(),
+            first_write: vec![None; block_count],
+            live_in: vec![false; block_count],
+            live_out: vec![false; block_count],
+            pending: Vec::new(),
+            block_end: vec![None; block_count],
+            merged: Vec::new(),
+        }
+    }
+
+    fn reset_for_segment(&mut self, block_count: usize) {
+        self.first_write.resize(block_count, None);
+        self.first_write.fill(None);
+        self.live_in.resize(block_count, false);
+        self.live_in.fill(false);
+        self.live_out.resize(block_count, false);
+        self.live_out.fill(false);
+        self.pending.clear();
+        self.block_end.resize(block_count, None);
+    }
+}
+
 impl Lifetime {
     fn disjoint(&self, other: &Self) -> bool {
         let mut right = other.occupied.iter().peekable();
@@ -36,100 +72,120 @@ impl Lifetime {
         true
     }
 
-    fn solve(&mut self, predecessors: &[Vec<usize>], offsets: &[usize], entry: usize) {
+    fn solve(
+        &mut self,
+        predecessors: &[Vec<usize>],
+        offsets: &[usize],
+        entry: usize,
+        scratch: &mut LifetimeSolveScratch,
+    ) {
         if self.pinned || self.accesses.is_empty() {
             return;
         }
-        self.accesses
-            .sort_by_key(|access| (access.block, access.point));
+        if !self
+            .accesses
+            .is_sorted_by_key(|access| (access.block, access.point))
+        {
+            self.accesses
+                .sort_by_key(|access| (access.block, access.point));
+        }
         // Split at access boundaries. All bytes in one segment have the same
         // transfer function, including partially overlapping loads and stores.
-        let mut boundaries: Vec<_> = self
-            .accesses
-            .iter()
-            .flat_map(|a| [a.start, a.end])
-            .collect();
-        boundaries.sort_unstable();
-        boundaries.dedup();
+        scratch.boundaries.clear();
+        scratch.boundaries.extend(
+            self.accesses
+                .iter()
+                .flat_map(|access| [access.start, access.end]),
+        );
+        if !scratch.boundaries.is_sorted() {
+            scratch.boundaries.sort_unstable();
+        }
+        scratch.boundaries.dedup();
+        let block_count = predecessors.len();
         // Bound compile-time scratch and work for unusually fragmented homes.
         // Retaining their original private storage preserves all semantics.
-        if boundaries
+        if scratch
+            .boundaries
             .len()
-            .saturating_mul(self.accesses.len() + predecessors.len())
+            .saturating_mul(self.accesses.len() + block_count)
             > 1_000_000
         {
             self.pinned = true;
             return;
         }
-        for &byte in &boundaries[..boundaries.len() - 1] {
-            let mut first_write = vec![None; predecessors.len()];
-            let mut live_in = vec![false; predecessors.len()];
-            let mut pending = Vec::new();
-            for a in self
+        let segment_count = scratch.boundaries.len().saturating_sub(1);
+        for segment_index in 0..segment_count {
+            let byte = scratch.boundaries[segment_index];
+            scratch.reset_for_segment(block_count);
+            for access in self
                 .accesses
                 .iter()
-                .filter(|a| a.start <= byte && byte < a.end)
+                .filter(|access| access.start <= byte && byte < access.end)
             {
-                if first_write[a.block].is_none() {
-                    first_write[a.block] = Some(a.write);
-                    if !a.write {
-                        live_in[a.block] = true;
-                        pending.push(a.block);
+                if scratch.first_write[access.block].is_none() {
+                    scratch.first_write[access.block] = Some(access.write);
+                    if !access.write {
+                        scratch.live_in[access.block] = true;
+                        scratch.pending.push(access.block);
                     }
                 }
             }
-            let mut live_out = vec![false; predecessors.len()];
-            while let Some(block) = pending.pop() {
-                for &pred in &predecessors[block] {
-                    live_out[pred] = true;
-                    if !live_in[pred] && first_write[pred].is_none() {
-                        live_in[pred] = true;
-                        pending.push(pred);
+            while let Some(block_index) = scratch.pending.pop() {
+                for &predecessor_index in &predecessors[block_index] {
+                    scratch.live_out[predecessor_index] = true;
+                    if !scratch.live_in[predecessor_index]
+                        && scratch.first_write[predecessor_index].is_none()
+                    {
+                        scratch.live_in[predecessor_index] = true;
+                        scratch.pending.push(predecessor_index);
                     }
                 }
             }
-            if live_in[entry] {
+            if scratch.live_in[entry] {
                 // Incoming bytes may have been established by the ABI.
                 self.pinned = true;
                 return;
             }
-            let mut end: Vec<_> = live_out
-                .iter()
-                .enumerate()
-                .map(|(b, live)| live.then(|| offsets[b + 1] - 1))
-                .collect();
-            for a in self
+            for block_index in 0..block_count {
+                scratch.block_end[block_index] =
+                    scratch.live_out[block_index].then(|| offsets[block_index + 1] - 1);
+            }
+            for access in self
                 .accesses
                 .iter()
                 .rev()
-                .filter(|a| a.start <= byte && byte < a.end)
+                .filter(|access| access.start <= byte && byte < access.end)
             {
-                let point = offsets[a.block] + a.point;
-                if a.write {
-                    self.occupied
-                        .push((point, end[a.block].take().unwrap_or(point)));
+                let point = offsets[access.block] + access.point;
+                if access.write {
+                    self.occupied.push((
+                        point,
+                        scratch.block_end[access.block].take().unwrap_or(point),
+                    ));
                 } else {
-                    end[a.block].get_or_insert(point);
+                    scratch.block_end[access.block].get_or_insert(point);
                 }
             }
-            for (b, end) in end.into_iter().enumerate() {
-                if let Some(end) = end {
-                    self.occupied.push((offsets[b], end));
+            for (block_index, end_point) in scratch.block_end.iter().copied().enumerate() {
+                if let Some(end_point) = end_point {
+                    self.occupied.push((offsets[block_index], end_point));
                 }
             }
         }
-        self.occupied.sort_unstable();
-        let mut merged: Vec<(usize, usize)> = Vec::new();
+        if !self.occupied.is_sorted() {
+            self.occupied.sort_unstable();
+        }
+        scratch.merged.clear();
         for (start, end) in self.occupied.drain(..) {
-            if let Some(last) = merged.last_mut()
+            if let Some(last) = scratch.merged.last_mut()
                 && start <= last.1.saturating_add(1)
             {
                 last.1 = last.1.max(end);
             } else {
-                merged.push((start, end));
+                scratch.merged.push((start, end));
             }
         }
-        self.occupied = merged;
+        std::mem::swap(&mut self.occupied, &mut scratch.merged);
     }
 }
 
@@ -204,7 +260,9 @@ pub fn local_storage_overlays(
     let Some(entry) = selected.block_index(selected.entry_block) else {
         return Vec::new();
     };
-    order.sort_unstable();
+    if !order.is_sorted() {
+        order.sort_unstable();
+    }
     let mut spans: Vec<_> = slots.iter().map(|_| Lifetime::default()).collect();
     use selected_instructions::{FrameSlotAccessKind as Kind, InstructionSlotRef};
     for (block, (body, selected_block)) in function.blocks.iter().zip(&selected.blocks).enumerate()
@@ -283,8 +341,9 @@ pub fn local_storage_overlays(
             }
         }
     }
+    let mut solve_scratch = LifetimeSolveScratch::for_blocks(predecessors.len());
     for span in &mut spans {
-        span.solve(&predecessors, &offsets, entry);
+        span.solve(&predecessors, &offsets, entry, &mut solve_scratch);
     }
     color(slots, &spans)
 }
@@ -293,27 +352,32 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
     let mut backing = vec![None; slots.len()];
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut candidates: Vec<_> = (0..slots.len())
-        .filter(|&i| !spans[i].pinned && !spans[i].occupied.is_empty())
+        .filter(|&slot_index| !spans[slot_index].pinned && !spans[slot_index].occupied.is_empty())
         .collect();
-    candidates.sort_unstable_by_key(|&i| {
+    let candidate_key = |&slot_index: &usize| {
         (
-            std::cmp::Reverse(slots[i].byte_size),
-            std::cmp::Reverse(slots[i].alignment),
-            i,
+            std::cmp::Reverse(slots[slot_index].byte_size),
+            std::cmp::Reverse(slots[slot_index].alignment),
+            slot_index,
         )
-    });
-    for i in candidates {
-        let span = &spans[i];
+    };
+    if !candidates.is_sorted_by_key(candidate_key) {
+        candidates.sort_unstable_by_key(candidate_key);
+    }
+    for candidate_slot_index in candidates {
+        let span = &spans[candidate_slot_index];
         if let Some(group) = groups.iter_mut().find(|members| {
             let home = &slots[members[0]];
-            home.byte_size >= slots[i].byte_size
-                && home.alignment >= slots[i].alignment
-                && members.iter().all(|&j| span.disjoint(&spans[j]))
+            home.byte_size >= slots[candidate_slot_index].byte_size
+                && home.alignment >= slots[candidate_slot_index].alignment
+                && members
+                    .iter()
+                    .all(|&member_slot_index| span.disjoint(&spans[member_slot_index]))
         }) {
-            backing[i] = Some(group[0]);
-            group.push(i);
+            backing[candidate_slot_index] = Some(group[0]);
+            group.push(candidate_slot_index);
         } else {
-            groups.push(vec![i]);
+            groups.push(vec![candidate_slot_index]);
         }
     }
     if groups.iter().all(|group| group.len() == 1) {
@@ -325,7 +389,7 @@ fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<u
 
 #[cfg(test)]
 mod tests {
-    use super::{Access, Lifetime};
+    use super::{Access, Lifetime, LifetimeSolveScratch};
 
     fn span(accesses: &[(usize, usize, u32, u32, bool)], predecessors: &[Vec<usize>]) -> Lifetime {
         let mut life = Lifetime::default();
@@ -339,7 +403,8 @@ mod tests {
             });
         }
         let offsets: Vec<_> = (0..=predecessors.len()).map(|b| b * 8).collect();
-        life.solve(predecessors, &offsets, 0);
+        let mut solve_scratch = LifetimeSolveScratch::for_blocks(predecessors.len());
+        life.solve(predecessors, &offsets, 0, &mut solve_scratch);
         life
     }
 
