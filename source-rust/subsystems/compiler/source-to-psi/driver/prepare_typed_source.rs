@@ -175,35 +175,40 @@ impl<'request> SourcePreparationRequest<'request> {
         accounting.release_constant_inputs();
         match result {
             Ok((program, values, mut demanded)) => {
-                let selected_declarations: Vec<_> = self
+                let provider_count: usize = self
+                    .admission
+                    .layout_scopes
+                    .iter()
+                    .map(|scope| scope.provider_declarations.len())
+                    .sum::<usize>()
+                    + providers.overrides.len()
+                    + providers.defaults.len();
+                let mut selected_declarations =
+                    Vec::with_capacity(provider_count + self.admission.entry_applications.len());
+                for selection in self
                     .admission
                     .layout_scopes
                     .iter()
                     .flat_map(|scope| scope.provider_declarations.iter())
                     .chain(providers.overrides)
                     .chain(providers.defaults)
-                    .map(|selection| {
-                        let provider = &selection.provider_type;
-                        SelectedDeclaration::Provider(SelectedProvider {
-                            declaration: provider.symbol,
-                            application: provider.applied.then(|| {
-                                provider_choice_inputs::source_application(provider.application)
-                            }),
-                        })
-                    })
-                    .chain(
-                        self.admission
-                            .entry_applications
-                            .iter()
-                            .copied()
-                            .map(SelectedDeclaration::MachineApplication),
-                    )
-                    .collect();
-                for selection in &selected_declarations {
-                    if let SelectedDeclaration::Provider(provider) = selection {
-                        demanded.include(provider.declaration);
-                    }
+                {
+                    let provider = &selection.provider_type;
+                    demanded.include(provider.symbol);
+                    selected_declarations.push(SelectedDeclaration::Provider(SelectedProvider {
+                        declaration: provider.symbol,
+                        application: provider.applied.then(|| {
+                            provider_choice_inputs::source_application(provider.application)
+                        }),
+                    }));
                 }
+                selected_declarations.extend(
+                    self.admission
+                        .entry_applications
+                        .iter()
+                        .copied()
+                        .map(SelectedDeclaration::MachineApplication),
+                );
                 Ok(SettledSource {
                     program,
                     accounting,

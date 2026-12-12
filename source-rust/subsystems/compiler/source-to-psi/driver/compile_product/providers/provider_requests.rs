@@ -48,47 +48,53 @@ pub(in super::super) fn prepare_product_applications(
     let applies = |request: &ProductDeclarationRequest| {
         select(request.operation) && has_product_application(request)
     };
-    if formations.iter().any(|(request, _)| applies(request))
-        || executed.iter().any(|event| applies(&event.request))
-    {
+    let has_formations = formations.iter().any(|(request, _)| applies(request));
+    let has_executed = executed.iter().any(|event| applies(&event.request));
+    if has_formations || has_executed {
         // Applying an operand mutates the consuming program, not the extracted
         // source declaration and lexical author lookups that authorized this batch.
         let lookups = crate::source_state::product_operand::ProductSourceLookups::new(typed);
-        for (request, author) in formations.iter().filter(|(request, _)| applies(request)) {
-            prepare_application_request(
-                typed,
-                &lookups,
-                request,
-                *author,
-                None,
-                ProductApplicationDemand::FormationOnly,
-            )?;
+        if has_formations {
+            for (request, author) in formations.iter().filter(|(request, _)| applies(request)) {
+                prepare_application_request(
+                    typed,
+                    &lookups,
+                    request,
+                    *author,
+                    None,
+                    ProductApplicationDemand::FormationOnly,
+                )?;
+            }
         }
-        for event in executed.iter().filter(|event| applies(&event.request)) {
-            let author = lookups
-                .resolve_author(
-                    &typed.symbols,
-                    event.selecting_machine.ok_or_else(|| {
+        if has_executed {
+            for event in executed.iter().filter(|event| applies(&event.request)) {
+                let author = lookups
+                    .resolve_author(
+                        &typed.symbols,
+                        event.selecting_machine.ok_or_else(|| {
+                            vec![
+                                Diagnostic::error(
+                                    "executed provider recipe lost its original author",
+                                )
+                                .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid),
+                            ]
+                        })?,
+                    )
+                    .map_err(|reason| {
                         vec![
-                            Diagnostic::error("executed provider recipe lost its original author")
+                            Diagnostic::error(reason)
                                 .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid),
                         ]
-                    })?,
-                )
-                .map_err(|reason| {
-                    vec![
-                        Diagnostic::error(reason)
-                            .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid),
-                    ]
-                })?;
-            prepare_application_request(
-                typed,
-                &lookups,
-                &event.request,
-                author,
-                event.static_environment.as_deref(),
-                ProductApplicationDemand::Selected,
-            )?;
+                    })?;
+                prepare_application_request(
+                    typed,
+                    &lookups,
+                    &event.request,
+                    author,
+                    event.static_environment.as_deref(),
+                    ProductApplicationDemand::Selected,
+                )?;
+            }
         }
     }
     Ok(())
@@ -149,6 +155,18 @@ fn formation_authors(
     declared: &[&Arc<ProductDeclarationRequest>],
     occurrences: &[crate::source_state::product_operand::ProductSelectionOccurrence],
 ) -> Result<Vec<(Arc<ProductDeclarationRequest>, SymbolHandle)>, Vec<Diagnostic>> {
+    if occurrences.is_empty() {
+        if let Some(&first_request) = declared.first() {
+            return Err(vec![
+                Diagnostic::error(
+                    "Product declaration recipe lost its original authored body occurrence",
+                )
+                .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing)
+                .with_source_span(first_request.source_span),
+            ]);
+        }
+        return Ok(Vec::new());
+    }
     let source_key = |span: source_text::SourceSpan| {
         let span = typed.symbols.rejoin_product_occurrence(span);
         (span.source_id.0, span.span.start, span.span.end)
@@ -157,7 +175,9 @@ fn formation_authors(
         .iter()
         .map(|occurrence| (source_key(occurrence.request.source_span), occurrence))
         .collect::<Vec<_>>();
-    occurrences.sort_unstable_by_key(|(span, _)| *span);
+    if occurrences.len() > 1 && !occurrences.is_sorted_by_key(|(span, _)| *span) {
+        occurrences.sort_unstable_by_key(|(span, _)| *span);
+    }
     let mut formations = Vec::with_capacity(declared.len());
     for &request in declared {
         let key = source_key(request.source_span);

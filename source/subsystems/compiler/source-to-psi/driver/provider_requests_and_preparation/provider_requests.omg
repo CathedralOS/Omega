@@ -1,0 +1,238 @@
+/*
+source-to-psi/driver/provider_requests_and_preparation/provider_requests.omg:
+1:1 Omega port of Product formation author resolution via span-sorted
+partition-point lookup and `has_product_application` classification from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_requests.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const OP_PROVIDER_SELECTION: u8 = 0u8;
+public const OP_BOUNDARY_ACCEPTANCE: u8 = 1u8;
+public const OP_TEST_GROUP_REGISTRATION: u8 = 2u8;
+public const OP_SERVICE_AUDIT: u8 = 3u8;
+
+public const FORMATION_OK: u8 = 0u8;
+public const FORMATION_OCCURRENCE_MISSING: u8 = 1u8;
+public const FORMATION_MULTIPLE_AUTHORS: u8 = 2u8;
+public const FORMATION_CAPACITY_EXCEEDED: u8 = 3u8;
+
+public const MAX_FORMATIONS: u64 = 8u64;
+
+public data RequestSpanKey [copy] {
+    source_id: u64;
+    span_start: u64;
+    span_end: u64;
+}
+
+public data DeclaredRequestSummary [copy] {
+    operation: u8;
+    span_key: RequestSpanKey;
+    request_fingerprint: u64;
+    has_applied_operand: bool;
+}
+
+public data SelectionOccurrenceRow [copy] {
+    span_key: RequestSpanKey;
+    request_fingerprint: u64;
+    authored_origin_symbol_id: u64;
+}
+
+public data FormationAuthorRow [copy] {
+    request_fingerprint: u64;
+    owner_symbol_id: u64;
+}
+
+public data FormationAuthorTable [copy] {
+    status: u8;
+    count: u64;
+    rows: [FormationAuthorRow; 8];
+}
+
+// Mirrors `has_product_application`.
+public machine has_product_application(
+    request: DeclaredRequestSummary
+) -> bool
+    reaches none
+{
+    let supports_application: bool = request.operation == OP_PROVIDER_SELECTION || request.operation == OP_BOUNDARY_ACCEPTANCE || request.operation == OP_TEST_GROUP_REGISTRATION;
+    supports_application && request.has_applied_operand
+}
+
+machine span_key_equals(
+    left: RequestSpanKey,
+    right: RequestSpanKey
+) -> bool
+    reaches none
+{
+    left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
+}
+
+machine span_key_less_than(
+    left: RequestSpanKey,
+    right: RequestSpanKey
+) -> bool
+    reaches none
+{
+    left.source_id < right.source_id || (left.source_id == right.source_id && (left.span_start < right.span_start || (left.span_start == right.span_start
+        && left.span_end < right.span_end)))
+}
+
+// Mirrors `formation_authors` over span-sorted `occurrences`:
+// binary-searches `partition_point` for each request's span, requires at least
+// one matching occurrence, and refuses competing lexical owners.
+public machine resolve_formation_authors(
+    declared: @[DeclaredRequestSummary],
+    sorted_occurrences: @[SelectionOccurrenceRow],
+    output: @mutable FormationAuthorTable
+) -> u8
+    reaches none
+{
+    output.status = FORMATION_OK;
+    output.count = 0u64;
+    let final_status: u8 = walk_declared(declared, 0u64, sorted_occurrences, output);
+    output.status = final_status;
+    final_status
+
+    machine partition_point_span(
+        occurrences: @[SelectionOccurrenceRow],
+        low_index: u64,
+        high_index: u64,
+        target_key: RequestSpanKey
+    ) -> u64
+        reaches none
+        requires low_index <= high_index && high_index <= occurrences.length
+        terminates by high_index - low_index
+    {
+        match low_index >= high_index {
+            true -> low_index,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                match span_key_less_than(occurrences[midpoint].span_key, target_key) {
+                    true -> {
+                        let next_low: u64 = midpoint + 1u64;
+                        match high_index - next_low < high_index - low_index {
+                            true -> partition_point_span(occurrences, next_low, high_index, target_key),
+                            false -> low_index
+                        }
+                    },
+                    false ->
+                        match midpoint - low_index < high_index - low_index {
+                            true -> partition_point_span(occurrences, low_index, midpoint, target_key),
+                            false -> low_index
+                        }
+                }
+            }
+        }
+    }
+
+    machine resolve_single_owner(
+        occurrences: @[SelectionOccurrenceRow],
+        occ_index: u64,
+        target_key: RequestSpanKey,
+        request_fingerprint: u64,
+        has_owner: bool,
+        owner_symbol_id: u64,
+        out_owner: @mutable u64
+    ) -> u8
+        reaches none
+        requires occ_index <= occurrences.length
+        terminates by occurrences.length - occ_index
+    {
+        match occ_index == occurrences.length {
+            true ->
+                match has_owner {
+                    true -> {
+                        $out_owner = owner_symbol_id;
+                        FORMATION_OK
+                    },
+                    false -> FORMATION_OCCURRENCE_MISSING
+                },
+            false -> {
+                let occ: SelectionOccurrenceRow = occurrences[occ_index];
+                match !span_key_equals(occ.span_key, target_key) {
+                    true ->
+                        match has_owner {
+                            true -> {
+                                $out_owner = owner_symbol_id;
+                                FORMATION_OK
+                            },
+                            false -> FORMATION_OCCURRENCE_MISSING
+                        },
+                    false ->
+                        match occ.request_fingerprint != request_fingerprint {
+                            true -> resolve_single_owner(occurrences, occ_index + 1u64, target_key, request_fingerprint, has_owner, owner_symbol_id, out_owner),
+                            false ->
+                                match !has_owner {
+                                    true ->
+                                        resolve_single_owner(
+                                            occurrences,
+                                            occ_index + 1u64,
+                                            target_key,
+                                            request_fingerprint,
+                                            true,
+                                            occ.authored_origin_symbol_id,
+                                            out_owner
+                                        ),
+                                    false ->
+                                        match occ.authored_origin_symbol_id != owner_symbol_id {
+                                            true -> FORMATION_MULTIPLE_AUTHORS,
+                                            false ->
+                                                resolve_single_owner(
+                                                    occurrences,
+                                                    occ_index + 1u64,
+                                                    target_key,
+                                                    request_fingerprint,
+                                                    true,
+                                                    owner_symbol_id,
+                                                    out_owner
+                                                )
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk_declared(
+        declared: @[DeclaredRequestSummary],
+        declared_index: u64,
+        sorted_occurrences: @[SelectionOccurrenceRow],
+        output: @mutable FormationAuthorTable
+    ) -> u8
+        reaches none
+        requires declared_index <= declared.length
+        terminates by declared.length - declared_index
+    {
+        match declared_index == declared.length {
+            true -> FORMATION_OK,
+            false -> {
+                let req: DeclaredRequestSummary = declared[declared_index];
+                let start: u64 = partition_point_span(sorted_occurrences, 0u64, sorted_occurrences.length, req.span_key);
+                let bounded_start: u64 = match start <= sorted_occurrences.length {
+                    true -> start,
+                    false -> sorted_occurrences.length
+                };
+                mutable owner_id: u64 = 0u64;
+                let status: u8 = resolve_single_owner(sorted_occurrences, bounded_start, req.span_key, req.request_fingerprint, false, 0u64, @mutable owner_id);
+                match status != FORMATION_OK {
+                    true -> status,
+                    false ->
+                        match output.count >= MAX_FORMATIONS {
+                            true -> FORMATION_CAPACITY_EXCEEDED,
+                            false -> {
+                                let write_index: u64 = output.count;
+                                output.rows[write_index] = FormationAuthorRow {
+                                    request_fingerprint: req.request_fingerprint,
+                                    owner_symbol_id: owner_id
+                                };
+                                output.count = write_index + 1u64;
+                                walk_declared(declared, declared_index + 1u64, sorted_occurrences, output)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,206 @@
+/*
+source-to-psi/driver/provider_requests_and_preparation/stage_and_preparation.omg:
+1:1 Omega port of stage-root selection validation (`stage_sources.rs`) and
+settled selected-declaration + demanded-provider collection
+(`prepare_typed_source.rs`) from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/stage_sources.rs`
+- `source-rust/subsystems/compiler/source-to-psi/driver/prepare_typed_source.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const STAGE_ROOTS_OK: u8 = 0u8;
+public const STAGE_ROOTS_MISSING: u8 = 1u8;
+public const STAGE_ROOTS_UNSELECTED: u8 = 2u8;
+
+public const SELECTED_KIND_PROVIDER: u8 = 0u8;
+public const SELECTED_KIND_MACHINE_APP: u8 = 1u8;
+
+public const MAX_SELECTED_DECLARATIONS: u64 = 16u64;
+
+public data SelectedDeclarationRow [copy] {
+    kind: u8;
+    declaration_id: u64;
+    has_application: bool;
+    application_id: u64;
+}
+
+public data SettledSelectionBatch [copy] {
+    selected_count: u64;
+    selected: [SelectedDeclarationRow; 16];
+    demanded_provider_count: u64;
+    demanded_providers: [u64; 16];
+}
+
+// Mirrors `ParsedStageSources::parse_using` and `into_request` root checks.
+public machine validate_stage_roots(
+    roots: @[u64],
+    selected_source_ids: @[u64],
+    primary_source_id: u64
+) -> u8
+    reaches none
+{
+    match roots.length == 0u64 {
+        true -> STAGE_ROOTS_MISSING,
+        false ->
+            match !contains_id(selected_source_ids, 0u64, primary_source_id) {
+                true -> STAGE_ROOTS_UNSELECTED,
+                false ->
+                    match all_selected(roots, 0u64, selected_source_ids) {
+                        true -> STAGE_ROOTS_OK,
+                        false -> STAGE_ROOTS_UNSELECTED
+                    }
+            }
+    }
+
+    machine contains_id(
+        haystack: @[u64],
+        item_index: u64,
+        needle: u64
+    ) -> bool
+        reaches none
+        requires item_index <= haystack.length
+        terminates by haystack.length - item_index
+    {
+        match item_index == haystack.length {
+            true -> false,
+            false ->
+                match haystack[item_index] == needle {
+                    true -> true,
+                    false -> contains_id(haystack, item_index + 1u64, needle)
+                }
+        }
+    }
+
+    machine all_selected(
+        roots: @[u64],
+        root_index: u64,
+        selected_source_ids: @[u64]
+    ) -> bool
+        reaches none
+        requires root_index <= roots.length
+        terminates by roots.length - root_index
+    {
+        match root_index == roots.length {
+            true -> true,
+            false ->
+                match !contains_id(selected_source_ids, 0u64, roots[root_index]) {
+                    true -> false,
+                    false -> all_selected(roots, root_index + 1u64, selected_source_ids)
+                }
+        }
+    }
+}
+
+// Mirrors single-pass `selected_declarations` + `demanded.include(provider.symbol)`
+// assembly in `SourcePreparationRequest::settle`.
+public machine collect_settled_selections(
+    scope_providers: @[SelectedDeclarationRow],
+    override_providers: @[SelectedDeclarationRow],
+    default_providers: @[SelectedDeclarationRow],
+    entry_application_ids: @[u64],
+    output: @mutable SettledSelectionBatch
+)
+    reaches none
+{
+    output.selected_count = 0u64;
+    output.demanded_provider_count = 0u64;
+    append_providers(scope_providers, 0u64, output);
+    append_providers(override_providers, 0u64, output);
+    append_providers(default_providers, 0u64, output);
+    append_entry_apps(entry_application_ids, 0u64, output)
+
+    machine demanded_contains(
+        output: @SettledSelectionBatch,
+        remaining: u64,
+        provider_id: u64
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_SELECTED_DECLARATIONS
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let item_index: u64 = remaining - 1u64;
+                match output.demanded_providers[item_index] == provider_id {
+                    true -> true,
+                    false -> demanded_contains(output, item_index, provider_id)
+                }
+            }
+        }
+    }
+
+    machine append_providers(
+        providers: @[SelectedDeclarationRow],
+        provider_index: u64,
+        output: @mutable SettledSelectionBatch
+    )
+        reaches none
+        requires provider_index <= providers.length
+        terminates by providers.length - provider_index
+    {
+        match provider_index == providers.length {
+            true -> {
+            },
+            false -> {
+                let row: SelectedDeclarationRow = providers[provider_index];
+                let bounded_demanded: u64 = match output.demanded_provider_count <= MAX_SELECTED_DECLARATIONS {
+                    true -> output.demanded_provider_count,
+                    false -> MAX_SELECTED_DECLARATIONS
+                };
+                match !demanded_contains(output, bounded_demanded, row.declaration_id) && output.demanded_provider_count < MAX_SELECTED_DECLARATIONS {
+                    true -> {
+                        let demand_index: u64 = output.demanded_provider_count;
+                        output.demanded_providers[demand_index] = row.declaration_id;
+                        output.demanded_provider_count = demand_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                match output.selected_count < MAX_SELECTED_DECLARATIONS {
+                    true -> {
+                        let write_index: u64 = output.selected_count;
+                        output.selected[write_index] = row;
+                        output.selected_count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                append_providers(providers, provider_index + 1u64, output)
+            }
+        }
+    }
+
+    machine append_entry_apps(
+        entry_application_ids: @[u64],
+        app_index: u64,
+        output: @mutable SettledSelectionBatch
+    )
+        reaches none
+        requires app_index <= entry_application_ids.length
+        terminates by entry_application_ids.length - app_index
+    {
+        match app_index == entry_application_ids.length {
+            true -> {
+            },
+            false -> {
+                match output.selected_count < MAX_SELECTED_DECLARATIONS {
+                    true -> {
+                        let write_index: u64 = output.selected_count;
+                        output.selected[write_index] = SelectedDeclarationRow {
+                            kind: SELECTED_KIND_MACHINE_APP,
+                            declaration_id: 0u64,
+                            has_application: true,
+                            application_id: entry_application_ids[app_index]
+                        };
+                        output.selected_count = write_index + 1u64;
+                    },
+                    false -> {
+                    }
+                };
+                append_entry_apps(entry_application_ids, app_index + 1u64, output)
+            }
+        }
+    }
+}
