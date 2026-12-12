@@ -1,0 +1,742 @@
+// Stage 03 call selection: unreceived call carrier classification, call overload
+// selection with anonymous numeric landing and explicit generic arity, duplicate
+// result-domain overload rejection, and iterative visible-trait closure.
+// Mirrors `declarations/constructor_applications/call_selection.rs`.
+
+public const CALL_SEL_ABSENT: u32 = 4294967295u32;
+
+public const CARRIER_STATUS_NONE: u32 = 0u32;
+public const CARRIER_STATUS_UNIQUE: u32 = 1u32;
+public const CARRIER_STATUS_REJECT: u32 = 2u32;
+
+public const OVERLOAD_STATUS_NONE: u32 = 0u32;
+public const OVERLOAD_STATUS_SELECTED: u32 = 1u32;
+public const OVERLOAD_STATUS_UNRESOLVED: u32 = 2u32;
+public const OVERLOAD_STATUS_AMBIGUOUS_ERROR: u32 = 3u32;
+
+public const CANDIDATE_KIND_TRAIT_REQUIREMENT: u32 = 0u32;
+public const CANDIDATE_KIND_CONFORMANCE_ROW: u32 = 1u32;
+public const CANDIDATE_KIND_ORDINARY_MACHINE: u32 = 2u32;
+
+public data UnreceivedCarrierCandidate [copy] {
+    has_type_parameters: bool;
+    has_data_owner: bool;
+    has_declaration_owner: bool;
+    parameter_count: u32;
+    return_type: u32;
+    bare_carrier_identity: u32;
+}
+
+public data UnreceivedCarrierResult [copy] {
+    status: u32;
+    return_type: u32;
+}
+
+public data OverloadCandidateRow [copy] {
+    kind: u32;
+    target_symbol: u32;
+    formal_start: u32;
+    formal_count: u32;
+    result_dispatch_set: u32;
+    type_parameter_count: u32;
+    has_invalid_owner: bool;
+    formals_depend_on_own_binders: bool;
+}
+
+public data FormalParamRow [copy] {
+    type_identity: u32;
+    fixed_nominal_head: u32;
+    is_numeric_scalar_destination: bool;
+}
+
+public data CallArgumentRow [copy] {
+    inferred_type_identity: u32;
+    fixed_nominal_head: u32;
+    has_anonymous_numeric_results: bool;
+}
+
+public data OverloadSelectionResult [copy] {
+    status: u32;
+    selected_symbol: u32;
+}
+
+public data OverloadGroupEntry [copy] {
+    bucket_key: u32;
+    ordinal: u32;
+    callable_identity: u32;
+}
+
+public data DuplicateOverloadResult [copy] {
+    found: bool;
+    earliest_ordinal: u32;
+    callable_identity: u32;
+}
+
+public data TraitParentEdge [copy] {
+    trait_symbol: u32;
+    parent_symbol: u32;
+}
+
+public data CompatibilityCheck [copy] {
+    compatible: bool;
+    used_anonymous: bool;
+}
+
+machine scan_unreceived_carrier(
+    candidates: @[UnreceivedCarrierCandidate],
+    argument_count: u32,
+    cursor: u64,
+    has_selected: bool,
+    selected_return: u32,
+    selected_carrier: u32
+) -> UnreceivedCarrierResult
+    requires cursor <= candidates.length
+    terminates by candidates.length - cursor
+{
+    transition cursor == candidates.length {
+        true -> {
+            transition has_selected {
+                true -> UnreceivedCarrierResult { status: CARRIER_STATUS_UNIQUE, return_type: selected_return },
+                false -> UnreceivedCarrierResult { status: CARRIER_STATUS_NONE, return_type: CALL_SEL_ABSENT }
+            }
+        },
+        false -> {
+            let row: UnreceivedCarrierCandidate = candidates[cursor];
+            let disallowed_owner: bool = row.has_type_parameters || row.has_data_owner || row.has_declaration_owner;
+            transition disallowed_owner {
+                true -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT },
+                false -> {
+                    let eligible: bool = (row.parameter_count == argument_count) && (row.return_type != CALL_SEL_ABSENT);
+                    transition eligible {
+                        false -> scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, has_selected, selected_return, selected_carrier),
+                        true -> {
+                            transition row.bare_carrier_identity == CALL_SEL_ABSENT {
+                                true -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT },
+                                false -> {
+                                    transition has_selected {
+                                        false ->
+                                            scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, true, row.return_type, row.bare_carrier_identity),
+                                        true -> {
+                                            transition selected_carrier == row.bare_carrier_identity {
+                                                true ->
+                                                    scan_unreceived_carrier(candidates, argument_count, cursor + 1u64, true, selected_return, selected_carrier),
+                                                false -> UnreceivedCarrierResult { status: CARRIER_STATUS_REJECT, return_type: CALL_SEL_ABSENT }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_unreceived_call_carrier(
+    candidates: @[UnreceivedCarrierCandidate],
+    argument_count: u32
+) -> UnreceivedCarrierResult {
+    scan_unreceived_carrier(candidates, argument_count, 0u64, false, CALL_SEL_ABSENT, CALL_SEL_ABSENT)
+}
+
+machine scan_excluded_by_operand(
+    formals: @[FormalParamRow],
+    arguments: @[CallArgumentRow],
+    formal_start: u64,
+    cursor: u64
+) -> bool
+    requires formal_start <= formals.length
+    requires cursor <= arguments.length
+    terminates by arguments.length - cursor
+{
+    transition cursor == arguments.length {
+        true -> false,
+        false -> {
+            let remaining: u64 = formals.length - formal_start;
+            transition cursor >= remaining {
+                true -> false,
+                false -> {
+                    let formal_idx: u64 = formal_start + cursor;
+                    let formal: FormalParamRow = formals[formal_idx];
+                    let arg: CallArgumentRow = arguments[cursor];
+                    let mismatch: bool = (formal.fixed_nominal_head != CALL_SEL_ABSENT) && (arg.fixed_nominal_head != CALL_SEL_ABSENT) && (arg.fixed_nominal_head != formal.fixed_nominal_head);
+                    transition mismatch {
+                        true -> true,
+                        false -> scan_excluded_by_operand(formals, arguments, formal_start, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine candidate_excluded_by_operand(
+    formals: @[FormalParamRow],
+    arguments: @[CallArgumentRow],
+    formal_start: u32
+) -> bool {
+    let start: u64 = formal_start as u64;
+    transition start > formals.length {
+        true -> false,
+        false -> scan_excluded_by_operand(formals, arguments, start, 0u64)
+    }
+}
+
+machine scan_candidate_compatibility(
+    formals: @[FormalParamRow],
+    arguments: @[CallArgumentRow],
+    formal_start: u64,
+    cursor: u64,
+    used_anonymous: bool
+) -> CompatibilityCheck
+    requires formal_start <= formals.length
+    requires cursor <= arguments.length
+    terminates by arguments.length - cursor
+{
+    transition cursor == arguments.length {
+        true -> CompatibilityCheck { compatible: true, used_anonymous: used_anonymous },
+        false -> {
+            let remaining: u64 = formals.length - formal_start;
+            transition cursor >= remaining {
+                true -> CompatibilityCheck { compatible: false, used_anonymous: used_anonymous },
+                false -> {
+                    let formal_idx: u64 = formal_start + cursor;
+                    let formal: FormalParamRow = formals[formal_idx];
+                    let arg: CallArgumentRow = arguments[cursor];
+                    let anon_lands: bool = arg.has_anonymous_numeric_results && formal.is_numeric_scalar_destination;
+                    transition anon_lands {
+                        true -> scan_candidate_compatibility(formals, arguments, formal_start, cursor + 1u64, true),
+                        false -> {
+                            let same_closed: bool = (arg.inferred_type_identity != CALL_SEL_ABSENT) && (formal.type_identity != CALL_SEL_ABSENT)
+                                && (arg.inferred_type_identity == formal.type_identity);
+                            transition same_closed {
+                                true -> scan_candidate_compatibility(formals, arguments, formal_start, cursor + 1u64, used_anonymous),
+                                false -> CompatibilityCheck { compatible: false, used_anonymous: used_anonymous }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_candidate_compatibility(
+    formals: @[FormalParamRow],
+    arguments: @[CallArgumentRow],
+    formal_start: u32
+) -> CompatibilityCheck {
+    let start: u64 = formal_start as u64;
+    transition start > formals.length {
+        true -> CompatibilityCheck { compatible: false, used_anonymous: false },
+        false -> scan_candidate_compatibility(formals, arguments, start, 0u64, false)
+    }
+}
+
+machine scan_overload_headers(
+    candidates: @[OverloadCandidateRow],
+    formals: @[FormalParamRow],
+    arguments: @[CallArgumentRow],
+    expected_dispatch: u32,
+    explicit_arity_present: bool,
+    explicit_arity: u32,
+    is_trait_receiver: bool,
+    cursor: u64,
+    has_generic_req: bool,
+    generic_req_symbol: u32,
+    surviving_non_generic_not_excluded: bool,
+    has_selected: bool,
+    selected_symbol: u32,
+    landed_anonymous: bool
+) -> OverloadSelectionResult
+    requires cursor <= candidates.length
+    terminates by candidates.length - cursor
+{
+    transition cursor == candidates.length {
+        true -> {
+            transition has_generic_req {
+                true -> {
+                    transition surviving_non_generic_not_excluded {
+                        true -> OverloadSelectionResult {
+                                status: OVERLOAD_STATUS_UNRESOLVED,
+                                selected_symbol: CALL_SEL_ABSENT
+                            },
+                        false -> OverloadSelectionResult {
+                                status: OVERLOAD_STATUS_SELECTED,
+                                selected_symbol: generic_req_symbol
+                            }
+                    }
+                },
+                false -> {
+                    transition has_selected {
+                        true -> OverloadSelectionResult {
+                                status: OVERLOAD_STATUS_SELECTED,
+                                selected_symbol: selected_symbol
+                            },
+                        false -> OverloadSelectionResult {
+                                status: OVERLOAD_STATUS_NONE,
+                                selected_symbol: CALL_SEL_ABSENT
+                            }
+                    }
+                }
+            }
+        },
+        false -> {
+            let row: OverloadCandidateRow = candidates[cursor];
+            let arity_and_dispatch_ok: bool = ((row.formal_count as u64) == arguments.length) && (row.result_dispatch_set == expected_dispatch);
+            transition arity_and_dispatch_ok {
+                false ->
+                    scan_overload_headers(
+                        candidates,
+                        formals,
+                        arguments,
+                        expected_dispatch,
+                        explicit_arity_present,
+                        explicit_arity,
+                        is_trait_receiver,
+                        cursor + 1u64,
+                        has_generic_req,
+                        generic_req_symbol,
+                        surviving_non_generic_not_excluded,
+                        has_selected,
+                        selected_symbol,
+                        landed_anonymous
+                    ),
+                true -> {
+                    transition row.has_invalid_owner {
+                        true -> OverloadSelectionResult {
+                                status: OVERLOAD_STATUS_UNRESOLVED,
+                                selected_symbol: CALL_SEL_ABSENT
+                            },
+                        false -> {
+                            let is_generic: bool = row.type_parameter_count > 0u32;
+                            transition explicit_arity_present {
+                                true -> {
+                                    let is_machine_owner: bool = (row.kind == CANDIDATE_KIND_CONFORMANCE_ROW) || (row.kind == CANDIDATE_KIND_ORDINARY_MACHINE);
+                                    transition is_machine_owner {
+                                        false -> OverloadSelectionResult {
+                                                status: OVERLOAD_STATUS_UNRESOLVED,
+                                                selected_symbol: CALL_SEL_ABSENT
+                                            },
+                                        true -> {
+                                            let matches_explicit: bool = is_generic && (row.type_parameter_count == explicit_arity);
+                                            transition matches_explicit {
+                                                false ->
+                                                    scan_overload_headers(
+                                                        candidates,
+                                                        formals,
+                                                        arguments,
+                                                        expected_dispatch,
+                                                        explicit_arity_present,
+                                                        explicit_arity,
+                                                        is_trait_receiver,
+                                                        cursor + 1u64,
+                                                        has_generic_req,
+                                                        generic_req_symbol,
+                                                        surviving_non_generic_not_excluded,
+                                                        has_selected,
+                                                        selected_symbol,
+                                                        landed_anonymous
+                                                    ),
+                                                true -> {
+                                                    transition row.formals_depend_on_own_binders {
+                                                        true -> OverloadSelectionResult {
+                                                                status: OVERLOAD_STATUS_UNRESOLVED,
+                                                                selected_symbol: CALL_SEL_ABSENT
+                                                            },
+                                                        false -> {
+                                                            let check: CompatibilityCheck = check_candidate_compatibility(formals, arguments, row.formal_start);
+                                                            transition check.compatible {
+                                                                false ->
+                                                                    scan_overload_headers(
+                                                                        candidates,
+                                                                        formals,
+                                                                        arguments,
+                                                                        expected_dispatch,
+                                                                        explicit_arity_present,
+                                                                        explicit_arity,
+                                                                        is_trait_receiver,
+                                                                        cursor + 1u64,
+                                                                        has_generic_req,
+                                                                        generic_req_symbol,
+                                                                        surviving_non_generic_not_excluded,
+                                                                        has_selected,
+                                                                        selected_symbol,
+                                                                        landed_anonymous
+                                                                    ),
+                                                                true -> {
+                                                                    let conflict: bool = has_selected && (selected_symbol != row.target_symbol);
+                                                                    transition conflict {
+                                                                        true -> {
+                                                                            let anon_conflict: bool = check.used_anonymous || landed_anonymous;
+                                                                            transition anon_conflict {
+                                                                                true ->
+                                                                                    OverloadSelectionResult {
+                                                                                        status: OVERLOAD_STATUS_UNRESOLVED,
+                                                                                        selected_symbol: CALL_SEL_ABSENT
+                                                                                    },
+                                                                                false ->
+                                                                                    OverloadSelectionResult {
+                                                                                        status: OVERLOAD_STATUS_AMBIGUOUS_ERROR,
+                                                                                        selected_symbol: CALL_SEL_ABSENT
+                                                                                    }
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            scan_overload_headers(
+                                                                                candidates,
+                                                                                formals,
+                                                                                arguments,
+                                                                                expected_dispatch,
+                                                                                explicit_arity_present,
+                                                                                explicit_arity,
+                                                                                is_trait_receiver,
+                                                                                cursor + 1u64,
+                                                                                has_generic_req,
+                                                                                generic_req_symbol,
+                                                                                surviving_non_generic_not_excluded,
+                                                                                true,
+                                                                                row.target_symbol,
+                                                                                check.used_anonymous
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition is_generic {
+                                        true -> {
+                                            let excluded: bool = candidate_excluded_by_operand(formals, arguments, row.formal_start);
+                                            transition excluded {
+                                                true ->
+                                                    scan_overload_headers(
+                                                        candidates,
+                                                        formals,
+                                                        arguments,
+                                                        expected_dispatch,
+                                                        explicit_arity_present,
+                                                        explicit_arity,
+                                                        is_trait_receiver,
+                                                        cursor + 1u64,
+                                                        has_generic_req,
+                                                        generic_req_symbol,
+                                                        surviving_non_generic_not_excluded,
+                                                        has_selected,
+                                                        selected_symbol,
+                                                        landed_anonymous
+                                                    ),
+                                                false -> {
+                                                    let cannot_select_generic: bool = !is_trait_receiver || has_generic_req;
+                                                    transition cannot_select_generic {
+                                                        true -> OverloadSelectionResult {
+                                                                status: OVERLOAD_STATUS_UNRESOLVED,
+                                                                selected_symbol: CALL_SEL_ABSENT
+                                                            },
+                                                        false ->
+                                                            scan_overload_headers(
+                                                                candidates,
+                                                                formals,
+                                                                arguments,
+                                                                expected_dispatch,
+                                                                explicit_arity_present,
+                                                                explicit_arity,
+                                                                is_trait_receiver,
+                                                                cursor + 1u64,
+                                                                true,
+                                                                row.target_symbol,
+                                                                surviving_non_generic_not_excluded,
+                                                                has_selected,
+                                                                selected_symbol,
+                                                                landed_anonymous
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let excluded: bool = candidate_excluded_by_operand(formals, arguments, row.formal_start);
+                                            let next_surviving: bool = surviving_non_generic_not_excluded || !excluded;
+                                            let check: CompatibilityCheck = check_candidate_compatibility(formals, arguments, row.formal_start);
+                                            transition check.compatible {
+                                                false ->
+                                                    scan_overload_headers(
+                                                        candidates,
+                                                        formals,
+                                                        arguments,
+                                                        expected_dispatch,
+                                                        explicit_arity_present,
+                                                        explicit_arity,
+                                                        is_trait_receiver,
+                                                        cursor + 1u64,
+                                                        has_generic_req,
+                                                        generic_req_symbol,
+                                                        next_surviving,
+                                                        has_selected,
+                                                        selected_symbol,
+                                                        landed_anonymous
+                                                    ),
+                                                true -> {
+                                                    let conflict: bool = has_selected && (selected_symbol != row.target_symbol);
+                                                    transition conflict {
+                                                        true -> {
+                                                            transition has_generic_req {
+                                                                true ->
+                                                                    scan_overload_headers(
+                                                                        candidates,
+                                                                        formals,
+                                                                        arguments,
+                                                                        expected_dispatch,
+                                                                        explicit_arity_present,
+                                                                        explicit_arity,
+                                                                        is_trait_receiver,
+                                                                        cursor + 1u64,
+                                                                        has_generic_req,
+                                                                        generic_req_symbol,
+                                                                        next_surviving,
+                                                                        has_selected,
+                                                                        selected_symbol,
+                                                                        landed_anonymous
+                                                                    ),
+                                                                false -> {
+                                                                    let anon_conflict: bool = check.used_anonymous || landed_anonymous;
+                                                                    transition anon_conflict {
+                                                                        true ->
+                                                                            OverloadSelectionResult {
+                                                                                status: OVERLOAD_STATUS_UNRESOLVED,
+                                                                                selected_symbol: CALL_SEL_ABSENT
+                                                                            },
+                                                                        false ->
+                                                                            OverloadSelectionResult {
+                                                                                status: OVERLOAD_STATUS_AMBIGUOUS_ERROR,
+                                                                                selected_symbol: CALL_SEL_ABSENT
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            scan_overload_headers(
+                                                                candidates,
+                                                                formals,
+                                                                arguments,
+                                                                expected_dispatch,
+                                                                explicit_arity_present,
+                                                                explicit_arity,
+                                                                is_trait_receiver,
+                                                                cursor + 1u64,
+                                                                has_generic_req,
+                                                                generic_req_symbol,
+                                                                next_surviving,
+                                                                true,
+                                                                row.target_symbol,
+                                                                check.used_anonymous
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_call_overload(
+    candidates: @[OverloadCandidateRow],
+    formals: @[FormalParamRow],
+    arguments: @[CallArgumentRow],
+    expected_dispatch: u32,
+    explicit_arity_present: bool,
+    explicit_arity: u32,
+    is_trait_receiver: bool
+) -> OverloadSelectionResult {
+    scan_overload_headers(
+        candidates,
+        formals,
+        arguments,
+        expected_dispatch,
+        explicit_arity_present,
+        explicit_arity,
+        is_trait_receiver,
+        0u64,
+        false,
+        CALL_SEL_ABSENT,
+        false,
+        false,
+        CALL_SEL_ABSENT,
+        false
+    )
+}
+
+machine scan_bucket_identity(
+    entries: @[OverloadGroupEntry],
+    cursor: u64,
+    end: u64,
+    identity: u32
+) -> bool
+    requires cursor <= end
+    requires end <= entries.length
+    terminates by end - cursor
+{
+    transition cursor == end {
+        true -> false,
+        false -> {
+            transition entries[cursor].callable_identity == identity {
+                true -> true,
+                false -> scan_bucket_identity(entries, cursor + 1u64, end, identity)
+            }
+        }
+    }
+}
+
+machine scan_duplicate_overloads(
+    entries: @[OverloadGroupEntry],
+    cursor: u64,
+    bucket_start: u64,
+    has_bucket: bool,
+    bucket_key: u32,
+    found: bool,
+    earliest_ordinal: u32,
+    dup_identity: u32
+) -> DuplicateOverloadResult
+    requires bucket_start <= cursor
+    requires cursor <= entries.length
+    terminates by entries.length - cursor
+{
+    transition cursor == entries.length {
+        true -> DuplicateOverloadResult {
+                found: found,
+                earliest_ordinal: earliest_ordinal,
+                callable_identity: dup_identity
+            },
+        false -> {
+            let row: OverloadGroupEntry = entries[cursor];
+            let same_bucket: bool = has_bucket && (row.bucket_key == bucket_key);
+            let active_start: u64 = match same_bucket {
+                true -> bucket_start,
+                false -> cursor
+            };
+            let is_valid_id: bool = row.callable_identity != CALL_SEL_ABSENT;
+            let better_ordinal: bool = !found || (row.ordinal < earliest_ordinal);
+            let is_dup: bool = same_bucket && is_valid_id && better_ordinal && scan_bucket_identity(entries, active_start, cursor, row.callable_identity);
+            transition is_dup {
+                true -> scan_duplicate_overloads(entries, cursor + 1u64, active_start, true, row.bucket_key, true, row.ordinal, row.callable_identity),
+                false -> scan_duplicate_overloads(entries, cursor + 1u64, active_start, true, row.bucket_key, found, earliest_ordinal, dup_identity)
+            }
+        }
+    }
+}
+
+// Single-pass duplicate result-domain overload check over entries pre-grouped by `(bucket_key, ordinal)`.
+public machine check_duplicate_result_overloads(
+    entries: @[OverloadGroupEntry]
+) -> DuplicateOverloadResult {
+    scan_duplicate_overloads(entries, 0u64, 0u64, false, 0u32, false, CALL_SEL_ABSENT, CALL_SEL_ABSENT)
+}
+
+machine scan_slice_u32(
+    values: @[u32],
+    cursor: u64,
+    count: u64,
+    target: u32
+) -> bool
+    requires cursor <= count
+    requires count <= values.length
+    terminates by count - cursor
+{
+    transition cursor == count {
+        true -> false,
+        false -> {
+            transition values[cursor] == target {
+                true -> true,
+                false -> scan_slice_u32(values, cursor + 1u64, count, target)
+            }
+        }
+    }
+}
+
+machine expand_trait_edges(
+    edges: @[TraitParentEdge],
+    current_trait: u32,
+    edge_cursor: u64,
+    visited_out: @mutable [u32],
+    visited_count: u64
+) -> u64
+    requires edge_cursor <= edges.length
+    requires visited_count <= visited_out.length
+    ensures result <= visited_out.length
+    ensures result >= visited_count
+    terminates by edges.length - edge_cursor
+{
+    transition edge_cursor == edges.length {
+        true -> visited_count,
+        false -> {
+            let edge: TraitParentEdge = edges[edge_cursor];
+            let matches: bool = (edge.trait_symbol == current_trait) && (edge.parent_symbol != CALL_SEL_ABSENT);
+            transition matches {
+                false -> expand_trait_edges(edges, current_trait, edge_cursor + 1u64, visited_out, visited_count),
+                true -> {
+                    let already: bool = scan_slice_u32(@visited_out[..], 0u64, visited_count, edge.parent_symbol);
+                    let can_push: bool = !already && (visited_count < visited_out.length);
+                    transition can_push {
+                        true -> {
+                            visited_out[visited_count] = edge.parent_symbol;
+                            expand_trait_edges(edges, current_trait, edge_cursor + 1u64, visited_out, visited_count + 1u64)
+                        },
+                        false -> expand_trait_edges(edges, current_trait, edge_cursor + 1u64, visited_out, visited_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bfs_visible_traits(
+    edges: @[TraitParentEdge],
+    visited_out: @mutable [u32],
+    read_cursor: u64,
+    visited_count: u64,
+    fuel: u64
+) -> u64
+    requires read_cursor <= visited_count
+    requires visited_count <= visited_out.length
+    terminates by fuel
+{
+    transition (fuel == 0u64) || (read_cursor == visited_count) {
+        true -> visited_count,
+        false -> {
+            let current: u32 = visited_out[read_cursor];
+            let next_count: u64 = expand_trait_edges(edges, current, 0u64, visited_out, visited_count);
+            bfs_visible_traits(edges, visited_out, read_cursor + 1u64, next_count, fuel - 1u64)
+        }
+    }
+}
+
+// Iterative zero-alloc visible-trait closure (mirrors `collect_visible_traits`).
+public machine collect_visible_traits_closure(
+    edges: @[TraitParentEdge],
+    start_trait: u32,
+    visited_out: @mutable [u32]
+) -> u64 {
+    transition (start_trait == CALL_SEL_ABSENT) || (visited_out.length == 0u64) {
+        true -> 0u64,
+        false -> {
+            let max_steps: u64 = visited_out.length;
+            visited_out[0u64] = start_trait;
+            bfs_visible_traits(edges, visited_out, 0u64, 1u64, max_steps)
+        }
+    }
+}

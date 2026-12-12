@@ -1,6 +1,7 @@
 use operand_unification_and_inference.omg;
 use package_construction_and_cohort.omg;
 use construction_destinations.omg;
+use call_selection.omg;
 
 public trait Stage03ConstructorApplicationsTests {
     machine run()
@@ -372,4 +373,155 @@ public machine test_block_tail_destination_demand()
     assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 0u32), true);
     assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 2u32), false);
     assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 3u32), false);
+}
+
+// 8. Unreceived call carrier accepts families agreeing on one bare carrier and rejects conflicting or generic families.
+public machine test_unreceived_call_carrier_classification()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let same_carrier: [|call_selection|::UnreceivedCarrierCandidate; 2] = [
+        |call_selection|::UnreceivedCarrierCandidate {
+            has_type_parameters: false,
+            has_data_owner: false,
+            has_declaration_owner: false,
+            parameter_count: 1u32,
+            return_type: 11u32,
+            bare_carrier_identity: 500u32
+        },
+        |call_selection|::UnreceivedCarrierCandidate {
+            has_type_parameters: false,
+            has_data_owner: false,
+            has_declaration_owner: false,
+            parameter_count: 1u32,
+            return_type: 12u32,
+            bare_carrier_identity: 500u32
+        }
+    ];
+    let ok: |call_selection|::UnreceivedCarrierResult = |call_selection|::classify_unreceived_call_carrier(@same_carrier[..], 1u32);
+    assert_equal_u32(ok.status, |call_selection|::CARRIER_STATUS_UNIQUE);
+    assert_equal_u32(ok.return_type, 11u32);
+
+    let conflict_carrier: [|call_selection|::UnreceivedCarrierCandidate; 2] = [
+        same_carrier[0u64],
+        |call_selection|::UnreceivedCarrierCandidate {
+            has_type_parameters: false,
+            has_data_owner: false,
+            has_declaration_owner: false,
+            parameter_count: 1u32,
+            return_type: 13u32,
+            bare_carrier_identity: 600u32
+        }
+    ];
+    let bad: |call_selection|::UnreceivedCarrierResult = |call_selection|::classify_unreceived_call_carrier(@conflict_carrier[..], 1u32);
+    assert_equal_u32(bad.status, |call_selection|::CARRIER_STATUS_REJECT);
+}
+
+// 9. Call overload selection chooses exact matches, defers anonymous numeric ambiguity, and reports concrete ambiguity.
+public machine test_call_overload_selection_and_ambiguity()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let candidates: [|call_selection|::OverloadCandidateRow; 2] = [
+        |call_selection|::OverloadCandidateRow {
+            kind: |call_selection|::CANDIDATE_KIND_ORDINARY_MACHINE,
+            target_symbol: 101u32,
+            formal_start: 0u32,
+            formal_count: 1u32,
+            result_dispatch_set: 7u32,
+            type_parameter_count: 0u32,
+            has_invalid_owner: false,
+            formals_depend_on_own_binders: false
+        },
+        |call_selection|::OverloadCandidateRow {
+            kind: |call_selection|::CANDIDATE_KIND_ORDINARY_MACHINE,
+            target_symbol: 102u32,
+            formal_start: 1u32,
+            formal_count: 1u32,
+            result_dispatch_set: 7u32,
+            type_parameter_count: 0u32,
+            has_invalid_owner: false,
+            formals_depend_on_own_binders: false
+        }
+    ];
+    let formals: [|call_selection|::FormalParamRow; 2] = [
+        |call_selection|::FormalParamRow {
+            type_identity: 32u32,
+            fixed_nominal_head: 32u32,
+            is_numeric_scalar_destination: true
+        },
+        |call_selection|::FormalParamRow {
+            type_identity: 64u32,
+            fixed_nominal_head: 64u32,
+            is_numeric_scalar_destination: true
+        }
+    ];
+    let exact_arg: [|call_selection|::CallArgumentRow; 1] = [|call_selection|::CallArgumentRow { inferred_type_identity: 64u32, fixed_nominal_head: 64u32, has_anonymous_numeric_results: false }];
+    let picked: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @candidates[..],
+        @formals[..],
+        @exact_arg[..],
+        7u32,
+        false,
+        0u32,
+        false
+    );
+    assert_equal_u32(picked.status, |call_selection|::OVERLOAD_STATUS_SELECTED);
+    assert_equal_u32(picked.selected_symbol, 102u32);
+
+    // Anonymous numeric literal can land in both u32 and u64 -> stays unresolved, not hard error.
+    let anon_arg: [|call_selection|::CallArgumentRow; 1] = [|call_selection|::CallArgumentRow { inferred_type_identity: |call_selection|::CALL_SEL_ABSENT, fixed_nominal_head: |call_selection|::CALL_SEL_ABSENT, has_anonymous_numeric_results: true }];
+    let deferred: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @candidates[..],
+        @formals[..],
+        @anon_arg[..],
+        7u32,
+        false,
+        0u32,
+        false
+    );
+    assert_equal_u32(deferred.status, |call_selection|::OVERLOAD_STATUS_UNRESOLVED);
+
+    // Two concrete candidates with the same formal type trigger hard ambiguity error.
+    let dup_formals: [|call_selection|::FormalParamRow; 2] = [formals[1u64], formals[1u64]];
+    let ambig: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
+        @candidates[..],
+        @dup_formals[..],
+        @exact_arg[..],
+        7u32,
+        false,
+        0u32,
+        false
+    );
+    assert_equal_u32(ambig.status, |call_selection|::OVERLOAD_STATUS_AMBIGUOUS_ERROR);
+}
+
+// 10. Duplicate result-domain overload check finds earliest colliding ordinal, and visible trait closure handles cycles.
+public machine test_duplicate_result_overloads_and_visible_trait_closure()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let entries: [|call_selection|::OverloadGroupEntry; 4] = [
+        |call_selection|::OverloadGroupEntry { bucket_key: 1u32, ordinal: 2u32, callable_identity: 900u32 },
+        |call_selection|::OverloadGroupEntry { bucket_key: 1u32, ordinal: 5u32, callable_identity: 900u32 },
+        |call_selection|::OverloadGroupEntry { bucket_key: 2u32, ordinal: 1u32, callable_identity: 800u32 },
+        |call_selection|::OverloadGroupEntry { bucket_key: 2u32, ordinal: 3u32, callable_identity: 800u32 }
+    ];
+    let dup: |call_selection|::DuplicateOverloadResult = |call_selection|::check_duplicate_result_overloads(@entries[..]);
+    assert_equal_bool(dup.found, true);
+    assert_equal_u32(dup.earliest_ordinal, 3u32);
+    assert_equal_u32(dup.callable_identity, 800u32);
+
+    // Cyclic trait refinement graph: 10 -> 20 -> 30 -> 10.
+    let edges: [|call_selection|::TraitParentEdge; 3] = [
+        |call_selection|::TraitParentEdge { trait_symbol: 10u32, parent_symbol: 20u32 },
+        |call_selection|::TraitParentEdge { trait_symbol: 20u32, parent_symbol: 30u32 },
+        |call_selection|::TraitParentEdge { trait_symbol: 30u32, parent_symbol: 10u32 }
+    ];
+    mutable visited: [u32; 6];
+    let count: u64 = |call_selection|::collect_visible_traits_closure(@edges[..], 10u32, @mutable visited[..]);
+    assert_equal_bool(count == 3u64, true);
+    assert_equal_u32(visited[0u64], 10u32);
+    assert_equal_u32(visited[1u64], 20u32);
+    assert_equal_u32(visited[2u64], 30u32);
 }
