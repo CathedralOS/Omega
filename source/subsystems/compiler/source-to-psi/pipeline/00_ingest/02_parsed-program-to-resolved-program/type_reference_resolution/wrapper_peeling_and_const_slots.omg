@@ -1,0 +1,277 @@
+// Stage 02 type reference lowering: plain wrapper peeling, const-argument
+// exposure classification, and receiving-application const-argument slot binding.
+
+public const SYNTAX_TYPE_REF: u8 = 0u8;
+public const SYNTAX_TYPE_CONSTRAINED: u8 = 1u8;
+public const SYNTAX_TYPE_FIXED_ARRAY: u8 = 2u8;
+public const SYNTAX_TYPE_SLICE: u8 = 3u8;
+public const SYNTAX_TYPE_NAMED: u8 = 4u8;
+public const SYNTAX_TYPE_GENERIC: u8 = 5u8;
+public const SYNTAX_TYPE_OTHER: u8 = 6u8;
+
+public const CONST_EXPOSURE_NONE: u8 = 0u8;
+public const CONST_EXPOSURE_PRIVATE: u8 = 1u8;
+public const CONST_EXPOSURE_PUBLIC: u8 = 2u8;
+
+public data SyntaxTypeNode [copy] {
+    kind: u8;
+    child: u32;
+    has_alias_app: bool;
+    has_const_norm: bool;
+    has_generic_origin: bool;
+    has_pending_const_args: bool;
+}
+
+public data PeelSummary [copy] {
+    peeled_count: u32;
+    inner_node: u32;
+}
+
+public data ConstSlotMatch [copy] {
+    selection_index: u32;
+    ordinal: u32;
+}
+
+public machine is_peelable_plain_wrapper(
+    node: SyntaxTypeNode
+) -> bool {
+    let has_metadata: bool = node.has_alias_app || node.has_const_norm || node.has_generic_origin || node.has_pending_const_args;
+    match has_metadata {
+        true -> false,
+        false -> node.kind == SYNTAX_TYPE_REF || node.kind == SYNTAX_TYPE_CONSTRAINED || node.kind == SYNTAX_TYPE_FIXED_ARRAY || node.kind == SYNTAX_TYPE_SLICE
+    }
+}
+
+machine peel_wrappers_loop(
+    nodes: @[SyntaxTypeNode],
+    current: u32,
+    out_stack: @mutable [u32],
+    written: u32,
+    remaining: u64
+) -> PeelSummary
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> PeelSummary { peeled_count: written, inner_node: current },
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < nodes.length {
+                false -> PeelSummary { peeled_count: written, inner_node: current },
+                true -> {
+                    let node: SyntaxTypeNode = nodes[idx];
+                    let slot: u64 = written as u64;
+                    match is_peelable_plain_wrapper(node) && slot < out_stack.length {
+                        false -> PeelSummary { peeled_count: written, inner_node: current },
+                        true -> {
+                            out_stack[slot] = current;
+                            peel_wrappers_loop(nodes, node.child, out_stack, written +% 1u32, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine peel_plain_type_wrappers(
+    nodes: @[SyntaxTypeNode],
+    root: u32,
+    out_stack: @mutable [u32]
+) -> PeelSummary {
+    let max_depth: u64 = match nodes.length <= out_stack.length {
+        true -> nodes.length,
+        false -> out_stack.length
+    };
+    let capped: u64 = match max_depth <= 4294967295u64 {
+        true -> max_depth,
+        false -> 4294967295u64
+    };
+    peel_wrappers_loop(nodes, root, out_stack, 0u32, capped)
+}
+
+public machine should_lower_const_arg_authored_expression(
+    authored_valid: bool,
+    is_derived: bool,
+    materialized_valid: bool
+) -> bool {
+    authored_valid && (!is_derived || materialized_valid)
+}
+
+public machine classify_const_arg_origin_exposure(
+    is_derived: bool,
+    owned_by_const_init: bool,
+    current_exposure: u8
+) -> u8 {
+    match is_derived {
+        true -> CONST_EXPOSURE_NONE,
+        false ->
+            match owned_by_const_init {
+                true -> CONST_EXPOSURE_PRIVATE,
+                false ->
+                    match current_exposure == CONST_EXPOSURE_NONE {
+                        true -> CONST_EXPOSURE_PRIVATE,
+                        false -> current_exposure
+                    }
+            }
+    }
+}
+
+public machine classify_const_arg_operator_exposure(
+    owned_by_const_init: bool,
+    current_exposure: u8
+) -> u8 {
+    match owned_by_const_init {
+        true -> CONST_EXPOSURE_PRIVATE,
+        false ->
+            match current_exposure == CONST_EXPOSURE_NONE {
+                true -> CONST_EXPOSURE_PRIVATE,
+                false -> current_exposure
+            }
+    }
+}
+
+machine write_slot_match_at(
+    out_matches: @mutable [ConstSlotMatch],
+    index: u64,
+    value: ConstSlotMatch
+) {
+    transition index < out_matches.length {
+        true -> {
+            out_matches[index] = value;
+        },
+        false -> {
+        }
+    }
+}
+
+machine match_pending_for_origin(
+    pending_origins: @[u64],
+    sel_idx: u64,
+    target_origin: u64,
+    ordinal: u32,
+    out_matches: @mutable [ConstSlotMatch],
+    written: u32
+) -> u32
+    requires sel_idx <= pending_origins.length
+    terminates by pending_origins.length - sel_idx
+{
+    match sel_idx < pending_origins.length {
+        false -> written,
+        true ->
+            match pending_origins[sel_idx] == target_origin {
+                false -> match_pending_for_origin(pending_origins, sel_idx + 1u64, target_origin, ordinal, out_matches, written),
+                true -> {
+                    let next_written: u32 = match sel_idx <= 4294967295u64 {
+                        true -> {
+                            write_slot_match_at(out_matches, written as u64, ConstSlotMatch { selection_index: sel_idx as u32, ordinal: ordinal });
+                            written +% 1u32
+                        },
+                        false -> written
+                    };
+                    match_pending_for_origin(pending_origins, sel_idx + 1u64, target_origin, ordinal, out_matches, next_written)
+                }
+            }
+    }
+}
+
+machine match_origins_for_arg(
+    norm_origins: @[u64],
+    origin_start: u64,
+    origin_offset: u64,
+    origin_count: u64,
+    pending_origins: @[u64],
+    selection_start: u64,
+    ordinal: u32,
+    out_matches: @mutable [ConstSlotMatch],
+    written: u32
+) -> u32
+    requires origin_offset <= origin_count
+    requires selection_start <= pending_origins.length
+    terminates by origin_count - origin_offset
+{
+    match origin_offset < origin_count {
+        false -> written,
+        true -> {
+            let norm_idx: u64 = origin_start +% origin_offset;
+            let next_written: u32 = match norm_idx < norm_origins.length {
+                true -> match_pending_for_origin(pending_origins, selection_start, norm_origins[norm_idx], ordinal, out_matches, written),
+                false -> written
+            };
+            match_origins_for_arg(
+                norm_origins,
+                origin_start,
+                origin_offset + 1u64,
+                origin_count,
+                pending_origins,
+                selection_start,
+                ordinal,
+                out_matches,
+                next_written
+            )
+        }
+    }
+}
+
+machine retain_slots_arg_loop(
+    arg_origin_starts: @[u32],
+    arg_origin_counts: @[u32],
+    norm_origins: @[u64],
+    pending_origins: @[u64],
+    selection_start: u64,
+    arg_idx: u64,
+    out_matches: @mutable [ConstSlotMatch],
+    written: u32
+) -> u32
+    requires arg_origin_starts.length == arg_origin_counts.length
+    requires arg_idx <= arg_origin_starts.length
+    requires selection_start <= pending_origins.length
+    terminates by arg_origin_starts.length - arg_idx
+{
+    match arg_idx < arg_origin_starts.length {
+        false -> written,
+        true -> {
+            let count: u64 = arg_origin_counts[arg_idx] as u64;
+            let next_written: u32 = match count > 0u64 && arg_idx <= 4294967295u64 {
+                true ->
+                    match_origins_for_arg(
+                        norm_origins,
+                        arg_origin_starts[arg_idx] as u64,
+                        0u64,
+                        count,
+                        pending_origins,
+                        selection_start,
+                        arg_idx as u32,
+                        out_matches,
+                        written
+                    ),
+                false -> written
+            };
+            retain_slots_arg_loop(
+                arg_origin_starts,
+                arg_origin_counts,
+                norm_origins,
+                pending_origins,
+                selection_start,
+                arg_idx + 1u64,
+                out_matches,
+                next_written
+            )
+        }
+    }
+}
+
+public machine retain_const_argument_slot_matches(
+    arg_origin_starts: @[u32],
+    arg_origin_counts: @[u32],
+    norm_origins: @[u64],
+    pending_origins: @[u64],
+    selection_start: u64,
+    out_matches: @mutable [ConstSlotMatch]
+) -> u32
+    requires arg_origin_starts.length == arg_origin_counts.length
+{
+    match selection_start >= pending_origins.length {
+        true -> 0u32,
+        false -> retain_slots_arg_loop(arg_origin_starts, arg_origin_counts, norm_origins, pending_origins, selection_start, 0u64, out_matches, 0u32)
+    }
+}

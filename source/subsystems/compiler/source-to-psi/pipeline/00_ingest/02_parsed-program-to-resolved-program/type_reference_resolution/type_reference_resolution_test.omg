@@ -1,6 +1,7 @@
 use trait_slot_classification.omg;
 use type_reference_queries.omg;
 use value_expression_and_slot_binding.omg as vesb;
+use wrapper_peeling_and_const_slots.omg as wpcs;
 
 public trait Stage02TypeReferenceResolutionTests {
     machine run()
@@ -410,4 +411,132 @@ public machine test_index_subject_precedence_and_single_segment_fast_path()
         static_value_kind: |vesb|::SYM_KIND_DATA
     };
     assert_equal_u32(|vesb|::resolve_index_subject(@type_params[..], ns_non_const), |vesb|::SYM_INVALID);
+}
+
+// 8. Plain type wrapper peeling stops at metadata-bearing wrappers and concrete leaves.
+public machine test_plain_type_wrapper_peeling()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Chain: 0 (Ref -> 1) -> 1 (Slice -> 2) -> 2 (Constrained with const norm -> 3) -> 3 (Named)
+    mutable nodes: [|wpcs|::SyntaxTypeNode; 4];
+    nodes[0u64] = |wpcs|::SyntaxTypeNode {
+        kind: |wpcs|::SYNTAX_TYPE_REF,
+        child: 1u32,
+        has_alias_app: false,
+        has_const_norm: false,
+        has_generic_origin: false,
+        has_pending_const_args: false
+    };
+    nodes[1u64] = |wpcs|::SyntaxTypeNode {
+        kind: |wpcs|::SYNTAX_TYPE_SLICE,
+        child: 2u32,
+        has_alias_app: false,
+        has_const_norm: false,
+        has_generic_origin: false,
+        has_pending_const_args: false
+    };
+    nodes[2u64] = |wpcs|::SyntaxTypeNode {
+        kind: |wpcs|::SYNTAX_TYPE_CONSTRAINED,
+        child: 3u32,
+        has_alias_app: false,
+        has_const_norm: true,
+        has_generic_origin: false,
+        has_pending_const_args: false
+    };
+    nodes[3u64] = |wpcs|::SyntaxTypeNode {
+        kind: |wpcs|::SYNTAX_TYPE_NAMED,
+        child: 0u32,
+        has_alias_app: false,
+        has_const_norm: false,
+        has_generic_origin: false,
+        has_pending_const_args: false
+    };
+
+    mutable stack: [u32; 4];
+    let stopped_at_meta: |wpcs|::PeelSummary = |wpcs|::peel_plain_type_wrappers(@nodes[..], 0u32, @mutable stack[..]);
+    assert_equal_u32(stopped_at_meta.peeled_count, 2u32);
+    assert_equal_u32(stopped_at_meta.inner_node, 2u32);
+    assert_equal_u32(stack[0u64], 0u32);
+    assert_equal_u32(stack[1u64], 1u32);
+
+    // Clearing metadata on node 2 allows peeling all the way down to concrete Named node 3.
+    nodes[2u64] = |wpcs|::SyntaxTypeNode {
+        kind: |wpcs|::SYNTAX_TYPE_CONSTRAINED,
+        child: 3u32,
+        has_alias_app: false,
+        has_const_norm: false,
+        has_generic_origin: false,
+        has_pending_const_args: false
+    };
+    let full_peel: |wpcs|::PeelSummary = |wpcs|::peel_plain_type_wrappers(@nodes[..], 0u32, @mutable stack[..]);
+    assert_equal_u32(full_peel.peeled_count, 3u32);
+    assert_equal_u32(full_peel.inner_node, 3u32);
+    assert_equal_u32(stack[2u64], 2u32);
+}
+
+// 9. Const-argument authored expression lowering and selection/operator exposure rules.
+public machine test_const_argument_lowering_exposure_rules()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(true, false, false), true);
+    assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(true, true, false), false);
+    assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(true, true, true), true);
+    assert_equal_bool(|wpcs|::should_lower_const_arg_authored_expression(false, false, true), false);
+
+    assert_equal_u8(|wpcs|::classify_const_arg_origin_exposure(true, false, |wpcs|::CONST_EXPOSURE_PUBLIC), |wpcs|::CONST_EXPOSURE_NONE);
+    assert_equal_u8(|wpcs|::classify_const_arg_origin_exposure(false, true, |wpcs|::CONST_EXPOSURE_PUBLIC), |wpcs|::CONST_EXPOSURE_PRIVATE);
+    assert_equal_u8(|wpcs|::classify_const_arg_origin_exposure(false, false, |wpcs|::CONST_EXPOSURE_PUBLIC), |wpcs|::CONST_EXPOSURE_PUBLIC);
+    assert_equal_u8(|wpcs|::classify_const_arg_origin_exposure(false, false, |wpcs|::CONST_EXPOSURE_NONE), |wpcs|::CONST_EXPOSURE_PRIVATE);
+    assert_equal_u8(|wpcs|::classify_const_arg_operator_exposure(true, |wpcs|::CONST_EXPOSURE_PUBLIC), |wpcs|::CONST_EXPOSURE_PRIVATE);
+    assert_equal_u8(|wpcs|::classify_const_arg_operator_exposure(false, |wpcs|::CONST_EXPOSURE_PUBLIC), |wpcs|::CONST_EXPOSURE_PUBLIC);
+}
+
+// 10. Receiving-application const-argument slot matching skips empty selection deltas cleanly.
+public machine test_const_argument_slot_matching()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Arg 0: no origins; Arg 1: origins [100, 200]; Arg 2: origin [300]
+    mutable arg_starts: [u32; 3];
+    arg_starts[0u64] = 0u32;
+    arg_starts[1u64] = 0u32;
+    arg_starts[2u64] = 2u32;
+
+    mutable arg_counts: [u32; 3];
+    arg_counts[0u64] = 0u32;
+    arg_counts[1u64] = 2u32;
+    arg_counts[2u64] = 1u32;
+
+    mutable norm_origins: [u64; 3];
+    norm_origins[0u64] = 100u64;
+    norm_origins[1u64] = 200u64;
+    norm_origins[2u64] = 300u64;
+
+    // Pending selections: index 0 is before selection_start (1), indices 1..4 are newly recorded.
+    mutable pending: [u64; 4];
+    pending[0u64] = 100u64;
+    pending[1u64] = 200u64;
+    pending[2u64] = 999u64;
+    pending[3u64] = 300u64;
+
+    mutable matches: [|wpcs|::ConstSlotMatch; 4];
+
+    // Empty delta (selection_start == pending.length) fast-paths to 0.
+    assert_equal_u32(
+        |wpcs|::retain_const_argument_slot_matches(@arg_starts[..], @arg_counts[..], @norm_origins[..], @pending[..], 4u64, @mutable matches[..]),
+        0u32
+    );
+
+    // Non-empty delta (selection_start == 1) matches pending[1] -> arg 1, pending[3] -> arg 2.
+    let found: u32 = |wpcs|::retain_const_argument_slot_matches(@arg_starts[..], @arg_counts[..], @norm_origins[..], @pending[..], 1u64, @mutable matches[..]);
+    assert_equal_u32(found, 2u32);
+    assert_equal_u32(matches[0u64].selection_index, 1u32);
+    assert_equal_u32(matches[0u64].ordinal, 1u32);
+    assert_equal_u32(matches[1u64].selection_index, 3u32);
+    assert_equal_u32(matches[1u64].ordinal, 2u32);
 }
