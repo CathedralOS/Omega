@@ -255,9 +255,19 @@ pub fn dominators(
     predecessors: impl Fn(BlockId) -> Option<Vec<BlockId>>,
 ) -> super::DominatorSets {
     let mut blocks: Vec<_> = block_ids.collect();
-    blocks.sort_unstable();
+    if blocks.len() > 1 && !blocks.is_sorted() {
+        blocks.sort_unstable();
+    }
     blocks.dedup();
-    let entry_position = blocks.binary_search(&entry).ok();
+    let find_block_position = |block: BlockId| -> Option<usize> {
+        if let Some(position) = (block.get() as usize).checked_sub(1)
+            && blocks.get(position).copied() == Some(block)
+        {
+            return Some(position);
+        }
+        blocks.binary_search(&block).ok()
+    };
+    let entry_position = find_block_position(entry);
     // The entry's incoming row and extra map rows were never consulted. Missing
     // nonentry rows or foreign predecessors retain the original invariant errors.
     let mut inc_offsets = Vec::with_capacity(blocks.len() + 1);
@@ -266,11 +276,8 @@ pub fn dominators(
     for &block in &blocks {
         if block != entry {
             for predecessor in predecessors(block).expect("all blocks indexed") {
-                inc_sources.push(
-                    blocks
-                        .binary_search(&predecessor)
-                        .expect("predecessor block is declared"),
-                );
+                inc_sources
+                    .push(find_block_position(predecessor).expect("predecessor block is declared"));
             }
         }
         inc_offsets.push(inc_sources.len());

@@ -244,14 +244,18 @@ pub fn reconstruct_psi_optimization_function_seed(
         });
     }
 
-    declared_places.sort_unstable();
+    if declared_places.len() > 1 && !declared_places.is_sorted() {
+        declared_places.sort_unstable();
+    }
     declared_places.dedup();
     let mut entry_claims = function
         .entry_claims
         .iter()
         .map(|claim| claim.claim)
         .collect::<Vec<_>>();
-    entry_claims.sort_unstable();
+    if entry_claims.len() > 1 && !entry_claims.is_sorted() {
+        entry_claims.sort_unstable();
+    }
     entry_claims.dedup();
 
     Ok(PsiOptimizationFunction {

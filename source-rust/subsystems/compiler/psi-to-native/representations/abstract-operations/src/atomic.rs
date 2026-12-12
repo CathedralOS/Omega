@@ -486,8 +486,107 @@ pub fn publication_synchronizes_with(
     false
 }
 
-fn lookup_sorted_rows<K: Copy + Ord, V>(rows: &[(K, V)], key: K) -> Option<&V> {
-    rows.binary_search_by_key(&key, |(candidate, _)| *candidate)
+const EMPTY_VISITED_BUCKET: usize = usize::MAX;
+
+struct Fnv1a64(u64);
+
+impl Fnv1a64 {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl std::hash::Hasher for Fnv1a64 {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
+fn hash_visited_state(block: BlockId, end: usize, location: &AbstractAtomicLocation) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = Fnv1a64::new();
+    block.hash(&mut hasher);
+    end.hash(&mut hasher);
+    location.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[derive(Default)]
+struct FlatVisitedLocations {
+    entries: Vec<(BlockId, usize, AbstractAtomicLocation)>,
+    buckets: Vec<usize>,
+}
+
+impl FlatVisitedLocations {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.buckets.fill(EMPTY_VISITED_BUCKET);
+    }
+
+    fn grow(&mut self) {
+        let next_capacity = self.buckets.len().saturating_mul(2).max(16);
+        self.buckets.clear();
+        self.buckets.resize(next_capacity, EMPTY_VISITED_BUCKET);
+        let mask = next_capacity - 1;
+        for (entry_index, (block, end, location)) in self.entries.iter().enumerate() {
+            let mut slot = (hash_visited_state(*block, *end, location) as usize) & mask;
+            while self.buckets[slot] != EMPTY_VISITED_BUCKET {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = entry_index;
+        }
+    }
+
+    fn insert(&mut self, block: BlockId, end: usize, location: &AbstractAtomicLocation) -> bool {
+        if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.grow();
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash_visited_state(block, end, location) as usize) & mask;
+        loop {
+            let existing_index = self.buckets[slot];
+            if existing_index == EMPTY_VISITED_BUCKET {
+                let entry_index = self.entries.len();
+                self.entries.push((block, end, location.clone()));
+                self.buckets[slot] = entry_index;
+                return true;
+            }
+            let (existing_block, existing_end, existing_location) = &self.entries[existing_index];
+            if *existing_block == block && *existing_end == end && existing_location == location {
+                return false;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+#[derive(Default)]
+struct ReachingWritesScratch {
+    reached: Vec<ReachingWrite>,
+    visited: FlatVisitedLocations,
+    pending: Vec<(
+        BlockId,
+        usize,
+        AbstractAtomicLocation,
+        Vec<(BlockId, usize, PlaceId)>,
+    )>,
+}
+
+fn lookup_block_row<V>(rows: &[(BlockId, V)], block: BlockId) -> Option<&V> {
+    if let Some(position) = (block.get() as usize).checked_sub(1)
+        && let Some((candidate, value)) = rows.get(position)
+        && *candidate == block
+    {
+        return Some(value);
+    }
+    rows.binary_search_by_key(&block, |(candidate, _)| *candidate)
         .ok()
         .map(|position| &rows[position].1)
 }
@@ -501,39 +600,57 @@ pub fn happens_before_atomic_coherence_violation(
     projections_may_alias: impl Fn(PlaceId, &[PathSegment], PlaceId, &[PathSegment]) -> bool,
     field_projection: impl Fn(PlaceId, &[PathSegment], StructuralFieldId) -> Option<Vec<PathSegment>>,
 ) -> Option<(BlockId, usize, AtomicCoherenceViolation)> {
+    let has_atomic_events = blocks.iter().any(|(_, operations)| {
+        operations
+            .iter()
+            .any(|operation| matches!(operation, AbstractOperation::AtomicEvent { .. }))
+    });
+    if !has_atomic_events {
+        return None;
+    }
+
     let mut block_index: Vec<(BlockId, &[&AbstractOperation])> = blocks
         .iter()
         .map(|(block, ops)| (*block, ops.as_slice()))
         .collect();
-    block_index.sort_unstable_by_key(|(block, _)| *block);
+    if block_index.len() > 1 && !block_index.is_sorted_by_key(|(block, _)| *block) {
+        block_index.sort_unstable_by_key(|(block, _)| *block);
+    }
     let mut predecessor_index: Vec<(BlockId, Vec<BlockId>)> = predecessors
         .iter()
         .map(|(block, incoming)| {
             let mut sorted = incoming.clone();
-            sorted.sort_unstable();
+            if sorted.len() > 1 && !sorted.is_sorted() {
+                sorted.sort_unstable();
+            }
             sorted.dedup();
             (*block, sorted)
         })
         .collect();
-    predecessor_index.sort_unstable_by_key(|(block, _)| *block);
+    if predecessor_index.len() > 1 && !predecessor_index.is_sorted_by_key(|(block, _)| *block) {
+        predecessor_index.sort_unstable_by_key(|(block, _)| *block);
+    }
 
     let mut events: Vec<(OperationId, (BlockId, usize, &AbstractAtomicEvent))> = Vec::new();
     for &(block, operations) in &block_index {
-        for (index, operation) in operations.iter().enumerate() {
+        for (operation_index, operation) in operations.iter().enumerate() {
             if let AbstractOperation::AtomicEvent {
                 psi_operation,
                 event,
                 ..
             } = *operation
             {
-                events.push((*psi_operation, (block, index, event)));
+                events.push((*psi_operation, (block, operation_index, event)));
             }
         }
     }
-    events.sort_unstable_by_key(|(operation, _)| *operation);
+    if events.len() > 1 && !events.is_sorted_by_key(|(operation, _)| *operation) {
+        events.sort_unstable_by_key(|(operation, _)| *operation);
+    }
 
+    let mut scratch = ReachingWritesScratch::default();
     for &(block, operations) in &block_index {
-        for (index, operation) in operations.iter().enumerate() {
+        for (operation_index, operation) in operations.iter().enumerate() {
             let AbstractOperation::AtomicEvent {
                 event,
                 reads_from,
@@ -543,22 +660,21 @@ pub fn happens_before_atomic_coherence_violation(
             else {
                 continue;
             };
-            let reached = event
-                .location()
-                .map(|location| {
-                    reaching_writes(
-                        &block_index,
-                        &predecessor_index,
-                        entry,
-                        block,
-                        index,
-                        location,
-                        &projection_before_edge,
-                        &projections_may_alias,
-                        &field_projection,
-                    )
-                })
-                .unwrap_or_default();
+            scratch.reached.clear();
+            if let Some(location) = event.location() {
+                reaching_writes(
+                    &block_index,
+                    &predecessor_index,
+                    entry,
+                    block,
+                    operation_index,
+                    location,
+                    &projection_before_edge,
+                    &projections_may_alias,
+                    &field_projection,
+                    &mut scratch,
+                );
+            }
             let rosters: [(
                 bool,
                 Option<&AtomicResidencyEdge>,
@@ -584,16 +700,16 @@ pub fn happens_before_atomic_coherence_violation(
                         event,
                         edge,
                         block,
-                        index,
+                        operation_index,
                         &events,
-                        &reached,
+                        &scratch.reached,
                         &block_dominates,
                     ),
                 };
                 refusal.map(coherence)
             });
             if let Some(violation) = violation {
-                return Some((block, index, violation));
+                return Some((block, operation_index, violation));
             }
         }
     }
@@ -614,40 +730,42 @@ fn reaching_writes(
     predecessors: &[(BlockId, Vec<BlockId>)],
     entry: BlockId,
     block: BlockId,
-    index: usize,
+    operation_index: usize,
     location: &AbstractAtomicLocation,
     projection_before_edge: &impl Fn(BlockId, BlockId, PlaceId) -> Option<(PlaceId, Vec<PathSegment>)>,
     projections_may_alias: &impl Fn(PlaceId, &[PathSegment], PlaceId, &[PathSegment]) -> bool,
     field_projection: &impl Fn(PlaceId, &[PathSegment], StructuralFieldId) -> Option<Vec<PathSegment>>,
-) -> Vec<ReachingWrite> {
-    let mut reached = Vec::new();
-    let mut visited: Vec<(BlockId, usize, AbstractAtomicLocation)> = Vec::new();
-    let mut pending = vec![(block, index, location.clone(), Vec::new())];
-    while let Some((block, end, location, mut ancestry)) = pending.pop() {
-        let visit_pos = visited.binary_search_by(|(vb, ve, vl)| {
-            vb.cmp(&block).then(ve.cmp(&end)).then(vl.cmp(&location))
-        });
-        let Err(insert_at) = visit_pos else {
+    scratch: &mut ReachingWritesScratch,
+) {
+    scratch.reached.clear();
+    scratch.visited.clear();
+    scratch.pending.clear();
+    scratch
+        .pending
+        .push((block, operation_index, location.clone(), Vec::new()));
+    while let Some((block, end, location, mut ancestry)) = scratch.pending.pop() {
+        if !scratch.visited.insert(block, end, &location) {
             continue;
-        };
-        visited.insert(insert_at, (block, end, location.clone()));
+        }
         let coordinate = (block, end, location.root);
         if ancestry.contains(&coordinate) {
-            reached.push(ReachingWrite::Unknown);
+            scratch.reached.push(ReachingWrite::Unknown);
             continue;
         }
         ancestry.push(coordinate);
-        let Some(&operations) = lookup_sorted_rows(blocks, block) else {
-            reached.push(ReachingWrite::Unknown);
+        let Some(&operations) = lookup_block_row(blocks, block) else {
+            scratch.reached.push(ReachingWrite::Unknown);
             continue;
         };
         let mut stopped = false;
-        for (index, operation) in operations[..end].iter().enumerate().rev() {
+        for (scan_index, operation) in operations[..end].iter().enumerate().rev() {
             if let AbstractOperation::AtomicEvent { event, .. } = operation
                 && event.joins_modification_order()
                 && event.location() == Some(&location)
             {
-                reached.push(ReachingWrite::Atomic(block, index));
+                scratch
+                    .reached
+                    .push(ReachingWrite::Atomic(block, scan_index));
                 stopped = true;
                 break;
             }
@@ -657,7 +775,7 @@ fn reaching_writes(
                 projections_may_alias,
                 field_projection,
             ) {
-                reached.push(
+                scratch.reached.push(
                     operation
                         .psi_operation()
                         .map_or(ReachingWrite::Unknown, ReachingWrite::Effect),
@@ -670,24 +788,24 @@ fn reaching_writes(
             continue;
         }
         if block == entry {
-            reached.push(ReachingWrite::Initial);
+            scratch.reached.push(ReachingWrite::Initial);
         }
-        let incoming = lookup_sorted_rows(predecessors, block).map(Vec::as_slice);
+        let incoming = lookup_block_row(predecessors, block).map(Vec::as_slice);
         if block != entry && incoming.is_none_or(<[BlockId]>::is_empty) {
-            reached.push(ReachingWrite::Unknown);
+            scratch.reached.push(ReachingWrite::Unknown);
         }
         for &predecessor in incoming.into_iter().flatten() {
             let Some((root, mut path)) = projection_before_edge(predecessor, block, location.root)
             else {
-                reached.push(ReachingWrite::Unknown);
+                scratch.reached.push(ReachingWrite::Unknown);
                 continue;
             };
-            let Some(&operations) = lookup_sorted_rows(blocks, predecessor) else {
-                reached.push(ReachingWrite::Unknown);
+            let Some(&operations) = lookup_block_row(blocks, predecessor) else {
+                scratch.reached.push(ReachingWrite::Unknown);
                 continue;
             };
             path.extend_from_slice(&location.path);
-            pending.push((
+            scratch.pending.push((
                 predecessor,
                 operations.len(),
                 AbstractAtomicLocation { root, path },
@@ -695,13 +813,14 @@ fn reaching_writes(
             ));
         }
     }
-    if reached.is_empty() {
-        reached.push(ReachingWrite::Unknown);
+    if scratch.reached.is_empty() {
+        scratch.reached.push(ReachingWrite::Unknown);
     } else {
-        reached.sort_unstable();
-        reached.dedup();
+        if scratch.reached.len() > 1 && !scratch.reached.is_sorted() {
+            scratch.reached.sort_unstable();
+        }
+        scratch.reached.dedup();
     }
-    reached
 }
 
 fn invalidates_location(
@@ -829,7 +948,9 @@ fn residency_edge_violation(
                 };
                 claimed_frontier.push(source);
             }
-            claimed_frontier.sort_unstable();
+            if claimed_frontier.len() > 1 && !claimed_frontier.is_sorted() {
+                claimed_frontier.sort_unstable();
+            }
             claimed_frontier.dedup();
             (claimed_frontier.as_slice() != reached)
                 .then_some(AtomicEdgeViolation::InvalidPathAlternatives)

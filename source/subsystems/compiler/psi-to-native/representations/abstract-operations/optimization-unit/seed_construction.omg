@@ -1,0 +1,592 @@
+// 1:1 Omega port of `optimization-unit/src/construction.rs` core seed
+// reconstruction: unit machine ordering, function block ordering, sequential
+// effect-token chaining across operations, and sorted/deduplicated
+// `declared_places` and `entry_claims` collection.
+
+public const SEED_OK: u8 = 0u8;
+public const SEED_ERR_MISSING_BLOCKS: u8 = 1u8;
+public const SEED_ERR_UNORDERED_BLOCK: u8 = 2u8;
+public const SEED_ERR_UNORDERED_MACHINE: u8 = 3u8;
+public const SEED_ERR_PARAM_INDEX_OVERFLOW: u8 = 4u8;
+public const SEED_ERR_NODE_INDEX_OVERFLOW: u8 = 5u8;
+public const SEED_ERR_CAPACITY_EXCEEDED: u8 = 6u8;
+
+public const MAX_SEED_ENTRIES: u64 = 64u64;
+const MAX_U32_INDEX: u64 = 4294967295u64;
+
+public data SeedOrderCheck [copy] {
+    status: u8;
+    offending_id: u64;
+}
+
+public data SeedBlockInput [copy] {
+    block_id: u64;
+    parameter_count: u64;
+    operation_count: u64;
+}
+
+public data SeedEntryClaim [copy] {
+    input_place: u64;
+    claim_id: u64;
+}
+
+public data SeedOperationPlace [copy] {
+    place_id: u64;
+    has_obligation: bool;
+}
+
+public data SeedNodeEffectLink [copy] {
+    block_id: u64;
+    node_index: u32;
+    effect_input: u64;
+    effect_output: u64;
+}
+
+public data SeedFunctionSummary [copy] {
+    status: u8;
+    offending_id: u64;
+    effect_token_end: u64;
+    declared_place_count: u64;
+    entry_claim_count: u64;
+    node_count: u64;
+    fact_count: u64;
+}
+
+public data SeedOutputBuffers {
+    declared_places: [u64; 64];
+    entry_claims: [u64; 64];
+    effect_links: [SeedNodeEffectLink; 64];
+}
+
+machine check_strictly_ascending_u64(
+    values: @[u64],
+    pair_index: u64,
+    error_code: u8
+) -> SeedOrderCheck
+    requires values.length > 1u64 && pair_index <= values.length - 1u64
+    terminates by values.length - 1u64 - pair_index
+{
+    transition pair_index < values.length - 1u64 {
+        true ->
+            match values[pair_index] >= values[pair_index + 1u64] {
+                true -> SeedOrderCheck { status: error_code, offending_id: values[pair_index + 1u64] },
+                false -> check_strictly_ascending_u64(values, pair_index + 1u64, error_code)
+            },
+        false -> SeedOrderCheck { status: SEED_OK, offending_id: 0u64 }
+    }
+}
+
+// Verifies strictly ascending `MachineId` order across functions in an
+// optimization unit (`construction.rs::reconstruct_psi_optimization_unit_with_inputs`).
+public machine validate_unit_machine_order(
+    machine_ids: @[u64]
+) -> SeedOrderCheck {
+    match machine_ids.length > 1u64 {
+        true -> check_strictly_ascending_u64(machine_ids, 0u64, SEED_ERR_UNORDERED_MACHINE),
+        false -> SeedOrderCheck { status: SEED_OK, offending_id: 0u64 }
+    }
+}
+
+machine check_block_order(
+    blocks: @[SeedBlockInput],
+    block_index: u64
+) -> SeedOrderCheck
+    requires
+    blocks.length > 1u64 && block_index <=
+    blocks.length - 1u64
+    terminates by
+    blocks.length - 1u64 - block_index
+{
+    transition block_index < blocks.length - 1u64 {
+        true ->
+            match blocks[block_index].block_id >= blocks[block_index + 1u64].block_id {
+                true -> SeedOrderCheck {
+                        status: SEED_ERR_UNORDERED_BLOCK,
+                        offending_id: blocks[block_index + 1u64].block_id
+                    },
+                false -> check_block_order(blocks, block_index + 1u64)
+            },
+        false -> SeedOrderCheck { status: SEED_OK, offending_id: 0u64 }
+    }
+}
+
+machine is_sorted_u64_prefix(
+    values: @[u64; 64],
+    scan_index: u64,
+    count: u64
+) -> bool
+    requires count <= MAX_SEED_ENTRIES && count > 1u64 && scan_index <= count - 1u64
+    terminates by count - 1u64 - scan_index
+{
+    transition scan_index < count - 1u64 {
+        true ->
+            match values[scan_index] > values[scan_index + 1u64] {
+                true -> false,
+                false -> is_sorted_u64_prefix(values, scan_index + 1u64, count)
+            },
+        false -> true
+    }
+}
+
+machine insert_u64_sorted(
+    values: @mutable [u64; 64],
+    hole_index: u64,
+    candidate: u64
+)
+    requires hole_index < MAX_SEED_ENTRIES
+    terminates by hole_index
+{
+    transition hole_index > 0u64 {
+        true -> {
+            let previous_value: u64 = values[hole_index - 1u64];
+            match previous_value > candidate {
+                true -> {
+                    values[hole_index] = previous_value;
+                    insert_u64_sorted(values, hole_index - 1u64, candidate)
+                },
+                false -> {
+                    values[hole_index] = candidate;
+                }
+            }
+        },
+        false -> {
+            values[0u64] = candidate;
+        }
+    }
+}
+
+machine insertion_sort_u64_prefix(
+    values: @mutable [u64; 64],
+    item_index: u64,
+    count: u64
+)
+    requires count <= MAX_SEED_ENTRIES && item_index <= count
+    terminates by count - item_index
+{
+    transition item_index < count {
+        true -> {
+            let candidate: u64 = values[item_index];
+            insert_u64_sorted(values, item_index, candidate);
+            insertion_sort_u64_prefix(values, item_index + 1u64, count)
+        },
+        false -> {
+        }
+    }
+}
+
+machine dedup_sorted_u64_prefix(
+    values: @mutable [u64; 64],
+    read_index: u64,
+    write_index: u64,
+    count: u64
+) -> u64
+    requires count <= MAX_SEED_ENTRIES && count >= 1u64 && write_index >= 1u64 && write_index <= read_index && read_index <= count
+    ensures result <= count
+    terminates by count - read_index
+{
+    transition read_index < count {
+        true -> {
+            let current_value: u64 = values[read_index];
+            match current_value == values[write_index - 1u64] {
+                true -> dedup_sorted_u64_prefix(values, read_index + 1u64, write_index, count),
+                false -> {
+                    values[write_index] = current_value;
+                    dedup_sorted_u64_prefix(values, read_index + 1u64, write_index + 1u64, count)
+                }
+            }
+        },
+        false -> write_index
+    }
+}
+
+// Guarded sort + dedup over a bounded `u64` prefix, mirroring
+// `if v.len() > 1 && !v.is_sorted() { v.sort_unstable(); } v.dedup();`.
+public machine sort_and_dedup_u64_prefix(
+    values: @mutable [u64; 64],
+    count: u64
+) -> u64
+    requires count <= MAX_SEED_ENTRIES
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            match !is_sorted_u64_prefix(values, 0u64, count) {
+                true -> {
+                    insertion_sort_u64_prefix(values, 1u64, count);
+                },
+                false -> {
+                }
+            };
+            dedup_sorted_u64_prefix(values, 1u64, 1u64, count)
+        }
+    }
+}
+
+data AppendOutcome [copy] {
+    status: u8;
+    next_count: u64;
+}
+
+machine append_u64_slice(
+    target: @mutable [u64; 64],
+    source: @[u64],
+    source_index: u64,
+    written_count: u64
+) -> AppendOutcome
+    requires source_index <= source.length && written_count <= MAX_SEED_ENTRIES
+    ensures result.next_count <= MAX_SEED_ENTRIES
+    terminates by source.length - source_index
+{
+    transition source_index < source.length {
+        true ->
+            match written_count < MAX_SEED_ENTRIES {
+                true -> {
+                    target [written_count] = source[source_index];
+                    append_u64_slice(target, source, source_index + 1u64, written_count + 1u64)
+                },
+                false -> AppendOutcome {
+                        status: SEED_ERR_CAPACITY_EXCEEDED,
+                        next_count: written_count
+                    }
+            },
+        false -> AppendOutcome { status: SEED_OK, next_count: written_count }
+    }
+}
+
+machine append_entry_claim_inputs(
+    target_places: @mutable [u64; 64],
+    target_claims: @mutable [u64; 64],
+    claims: @[SeedEntryClaim],
+    claim_index: u64,
+    place_count: u64
+) -> AppendOutcome
+    requires claim_index <= claims.length && claims.length <= MAX_SEED_ENTRIES && place_count <= MAX_SEED_ENTRIES
+    ensures result.next_count <= MAX_SEED_ENTRIES
+    terminates by claims.length - claim_index
+{
+    transition claim_index < claims.length {
+        true ->
+            match place_count < MAX_SEED_ENTRIES {
+                true -> {
+                    let row: SeedEntryClaim = claims[claim_index];
+                    target_places[place_count] = row.input_place;
+                    target_claims[claim_index] = row.claim_id;
+                    append_entry_claim_inputs(target_places, target_claims, claims, claim_index + 1u64, place_count + 1u64)
+                },
+                false -> AppendOutcome { status: SEED_ERR_CAPACITY_EXCEEDED, next_count: place_count }
+            },
+        false -> AppendOutcome { status: SEED_OK, next_count: place_count }
+    }
+}
+
+data OperationScanOutcome [copy] {
+    status: u8;
+    place_count: u64;
+    fact_count: u64;
+}
+
+machine append_operation_places_and_facts(
+    target_places: @mutable [u64; 64],
+    operations: @[SeedOperationPlace],
+    operation_index: u64,
+    place_count: u64,
+    fact_count: u64
+) -> OperationScanOutcome
+    requires operation_index <= operations.length && place_count <= MAX_SEED_ENTRIES && fact_count <= operation_index
+    ensures result.place_count <= MAX_SEED_ENTRIES
+    terminates by operations.length - operation_index
+{
+    transition operation_index < operations.length {
+        true -> {
+            let entry: SeedOperationPlace = operations[operation_index];
+            match entry.has_obligation {
+                true ->
+                    match entry.place_id != 0u64 {
+                        true ->
+                            match place_count < MAX_SEED_ENTRIES {
+                                true -> {
+                                    target_places[place_count] = entry.place_id;
+                                    append_operation_places_and_facts(target_places, operations, operation_index + 1u64, place_count + 1u64, fact_count + 1u64)
+                                },
+                                false -> OperationScanOutcome {
+                                        status: SEED_ERR_CAPACITY_EXCEEDED,
+                                        place_count: place_count,
+                                        fact_count: fact_count + 1u64
+                                    }
+                            },
+                        false -> append_operation_places_and_facts(target_places, operations, operation_index + 1u64, place_count, fact_count + 1u64)
+                    },
+                false ->
+                    match entry.place_id != 0u64 {
+                        true ->
+                            match place_count < MAX_SEED_ENTRIES {
+                                true -> {
+                                    target_places[place_count] = entry.place_id;
+                                    append_operation_places_and_facts(target_places, operations, operation_index + 1u64, place_count + 1u64, fact_count)
+                                },
+                                false -> OperationScanOutcome {
+                                        status: SEED_ERR_CAPACITY_EXCEEDED,
+                                        place_count: place_count,
+                                        fact_count: fact_count
+                                    }
+                            },
+                        false -> append_operation_places_and_facts(target_places, operations, operation_index + 1u64, place_count, fact_count)
+                    }
+            }
+        },
+        false -> OperationScanOutcome {
+                status: SEED_OK,
+                place_count: place_count,
+                fact_count: fact_count
+            }
+    }
+}
+
+data EffectChainOutcome [copy] {
+    status: u8;
+    next_node_count: u64;
+    next_effect_token: u64;
+}
+
+machine chain_block_effect_links(
+    links: @mutable [SeedNodeEffectLink; 64],
+    block_id: u64,
+    local_index: u64,
+    operation_count: u64,
+    node_count: u64,
+    effect_token: u64
+) -> EffectChainOutcome
+    requires local_index <= operation_count && operation_count <= MAX_SEED_ENTRIES && node_count <= MAX_SEED_ENTRIES && effect_token <= MAX_SEED_ENTRIES
+    ensures result.next_node_count <= MAX_SEED_ENTRIES && result.next_effect_token <= MAX_SEED_ENTRIES
+    terminates by operation_count - local_index
+{
+    transition local_index < operation_count {
+        true ->
+            match node_count < MAX_SEED_ENTRIES && effect_token < MAX_SEED_ENTRIES {
+                true -> {
+                    links[node_count] = SeedNodeEffectLink {
+                        block_id: block_id,
+                        node_index: local_index as u32,
+                        effect_input: effect_token,
+                        effect_output: effect_token + 1u64
+                    };
+                    chain_block_effect_links(links, block_id, local_index + 1u64, operation_count, node_count + 1u64, effect_token + 1u64)
+                },
+                false -> EffectChainOutcome {
+                        status: SEED_ERR_CAPACITY_EXCEEDED,
+                        next_node_count: node_count,
+                        next_effect_token: effect_token
+                    }
+            },
+        false -> EffectChainOutcome {
+                status: SEED_OK,
+                next_node_count: node_count,
+                next_effect_token: effect_token
+            }
+    }
+}
+
+machine chain_all_blocks(
+    links: @mutable [SeedNodeEffectLink; 64],
+    blocks: @[SeedBlockInput],
+    block_index: u64,
+    node_count: u64,
+    effect_token: u64
+) -> EffectChainOutcome
+    requires block_index <=
+    blocks.length && node_count <= MAX_SEED_ENTRIES && effect_token <= MAX_SEED_ENTRIES
+    ensures result.next_node_count <= MAX_SEED_ENTRIES && result.next_effect_token <= MAX_SEED_ENTRIES
+    terminates by
+    blocks.length - block_index
+{
+    transition block_index < blocks.length {
+        true -> {
+            let block: SeedBlockInput = blocks[block_index];
+            match block.parameter_count > MAX_U32_INDEX {
+                true -> EffectChainOutcome {
+                        status: SEED_ERR_PARAM_INDEX_OVERFLOW,
+                        next_node_count: node_count,
+                        next_effect_token: effect_token
+                    },
+                false ->
+                    match block.operation_count > MAX_U32_INDEX {
+                        true -> EffectChainOutcome {
+                                status: SEED_ERR_NODE_INDEX_OVERFLOW,
+                                next_node_count: node_count,
+                                next_effect_token: effect_token
+                            },
+                        false ->
+                            match block.operation_count > MAX_SEED_ENTRIES {
+                                true -> EffectChainOutcome {
+                                        status: SEED_ERR_CAPACITY_EXCEEDED,
+                                        next_node_count: node_count,
+                                        next_effect_token: effect_token
+                                    },
+                                false -> {
+                                    let stepped: EffectChainOutcome = chain_block_effect_links(
+                                        links,
+                                        block.block_id,
+                                        0u64,
+                                        block.operation_count,
+                                        node_count,
+                                        effect_token
+                                    );
+                                    match stepped.status != SEED_OK {
+                                        true -> stepped,
+                                        false -> chain_all_blocks(links, blocks, block_index + 1u64, stepped.next_node_count, stepped.next_effect_token)
+                                    }
+                                }
+                            }
+                    }
+            }
+        },
+        false -> EffectChainOutcome {
+                status: SEED_OK,
+                next_node_count: node_count,
+                next_effect_token: effect_token
+            }
+    }
+}
+
+machine seed_error(
+    status: u8,
+    offending_id: u64
+) -> SeedFunctionSummary {
+    SeedFunctionSummary {
+        status: status,
+        offending_id: offending_id,
+        effect_token_end: 0u64,
+        declared_place_count: 0u64,
+        entry_claim_count: 0u64,
+        node_count: 0u64,
+        fact_count: 0u64
+    }
+}
+
+// Reconstructs a function optimization seed from normalized block, parameter,
+// entry-claim, and operation summaries (`construction.rs::reconstruct_psi_optimization_function_seed`).
+public machine reconstruct_function_seed(
+    machine_id: u64,
+    function_parameter_count: u64,
+    blocks: @[SeedBlockInput],
+    structural_parameter_places: @[u64],
+    block_structural_parameter_places: @[u64],
+    has_structural_result: bool,
+    structural_result_place: u64,
+    entry_claims: @[SeedEntryClaim],
+    operations: @[SeedOperationPlace],
+    output: @mutable SeedOutputBuffers
+) -> SeedFunctionSummary {
+    match blocks.length == 0u64 {
+        true -> seed_error(SEED_ERR_MISSING_BLOCKS, machine_id),
+        false -> {
+            let order: SeedOrderCheck = match blocks.length > 1u64 {
+                true -> check_block_order(blocks, 0u64),
+                false -> SeedOrderCheck { status: SEED_OK, offending_id: 0u64 }
+            };
+            match order.status != SEED_OK {
+                true -> seed_error(order.status, order.offending_id),
+                false ->
+                    match function_parameter_count > MAX_U32_INDEX {
+                        true -> seed_error(SEED_ERR_PARAM_INDEX_OVERFLOW, machine_id),
+                        false ->
+                            match entry_claims.length > MAX_SEED_ENTRIES {
+                                true -> seed_error(SEED_ERR_CAPACITY_EXCEEDED, machine_id),
+                                false -> {
+                                    let chained: EffectChainOutcome = chain_all_blocks(@mutable output.effect_links, blocks, 0u64, 0u64, 0u64);
+                                    match chained.status != SEED_OK {
+                                        true -> seed_error(chained.status, machine_id),
+                                        false -> {
+                                            let step_params: AppendOutcome = append_u64_slice(
+                                                @mutable output.declared_places,
+                                                structural_parameter_places,
+                                                0u64,
+                                                0u64
+                                            );
+                                            match step_params.status != SEED_OK {
+                                                true -> seed_error(step_params.status, machine_id),
+                                                false -> {
+                                                    let step_claims: AppendOutcome = append_entry_claim_inputs(
+                                                        @mutable output.declared_places,
+                                                        @mutable output.entry_claims,
+                                                        entry_claims,
+                                                        0u64,
+                                                        step_params.next_count
+                                                    );
+                                                    match step_claims.status != SEED_OK {
+                                                        true -> seed_error(step_claims.status, machine_id),
+                                                        false -> {
+                                                            let step_result: AppendOutcome = match has_structural_result {
+                                                                true ->
+                                                                    match step_claims.next_count < MAX_SEED_ENTRIES {
+                                                                        true -> {
+                                                                            output.declared_places[step_claims.next_count] = structural_result_place;
+                                                                            AppendOutcome { status: SEED_OK, next_count: step_claims.next_count + 1u64 }
+                                                                        },
+                                                                        false ->
+                                                                            AppendOutcome {
+                                                                                status: SEED_ERR_CAPACITY_EXCEEDED,
+                                                                                next_count: step_claims.next_count
+                                                                            }
+                                                                    },
+                                                                false -> AppendOutcome { status: SEED_OK, next_count: step_claims.next_count }
+                                                            };
+                                                            match step_result.status != SEED_OK {
+                                                                true -> seed_error(step_result.status, machine_id),
+                                                                false -> {
+                                                                    let step_block_params: AppendOutcome = append_u64_slice(
+                                                                        @mutable output.declared_places,
+                                                                        block_structural_parameter_places,
+                                                                        0u64,
+                                                                        step_result.next_count
+                                                                    );
+                                                                    match step_block_params.status != SEED_OK {
+                                                                        true -> seed_error(step_block_params.status, machine_id),
+                                                                        false -> {
+                                                                            let step_ops: OperationScanOutcome = append_operation_places_and_facts(
+                                                                                @mutable output.declared_places,
+                                                                                operations,
+                                                                                0u64,
+                                                                                step_block_params.next_count,
+                                                                                0u64
+                                                                            );
+                                                                            match step_ops.status != SEED_OK {
+                                                                                true -> seed_error(step_ops.status, machine_id),
+                                                                                false -> {
+                                                                                    let unique_places: u64 = sort_and_dedup_u64_prefix(
+                                                                                        @mutable output.declared_places,
+                                                                                        step_ops.place_count
+                                                                                    );
+                                                                                    let unique_claims: u64 = sort_and_dedup_u64_prefix(
+                                                                                        @mutable output.entry_claims,
+                                                                                        entry_claims.length
+                                                                                    );
+                                                                                    SeedFunctionSummary {
+                                                                                        status: SEED_OK,
+                                                                                        offending_id: 0u64,
+                                                                                        effect_token_end: chained.next_effect_token,
+                                                                                        declared_place_count: unique_places,
+                                                                                        entry_claim_count: unique_claims,
+                                                                                        node_count: chained.next_node_count,
+                                                                                        fact_count: step_ops.fact_count
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
