@@ -363,10 +363,55 @@ impl Program<'_> {
         record: crate::read::authority::Opened,
         arm_body: &mut impl FnMut(&mut Self, ExpressionHandle) -> Checked<Proposition>,
     ) -> Checked<Proposition> {
+        struct CaseFailureLists {
+            case_count: usize,
+            head: Vec<u32>,
+            tail: Vec<u32>,
+            props: Vec<Proposition>,
+            next: Vec<u32>,
+        }
+        impl CaseFailureLists {
+            fn new(case_count: usize) -> Self {
+                Self {
+                    case_count,
+                    head: Vec::new(),
+                    tail: Vec::new(),
+                    props: Vec::new(),
+                    next: Vec::new(),
+                }
+            }
+            fn push(&mut self, case_index: usize, prop: Proposition) {
+                if self.head.is_empty() {
+                    self.head.resize(self.case_count, 0);
+                    self.tail.resize(self.case_count, 0);
+                }
+                let node_id = (self.props.len() + 1) as u32;
+                self.props.push(prop);
+                self.next.push(0);
+                let prev_tail = self.tail[case_index];
+                if prev_tail == 0 {
+                    self.head[case_index] = node_id;
+                } else {
+                    self.next[(prev_tail - 1) as usize] = node_id;
+                }
+                self.tail[case_index] = node_id;
+            }
+            fn extend_into(&self, case_index: usize, destination: &mut Vec<Proposition>) {
+                if self.head.is_empty() {
+                    return;
+                }
+                let mut cursor = self.head[case_index];
+                while cursor != 0 {
+                    let slot = (cursor - 1) as usize;
+                    destination.push(self.props[slot].clone());
+                    cursor = self.next[slot];
+                }
+            }
+        }
         let table = &self.typed.expression_table;
         let case_count = self.data_type(id, record.record())?.cases().len();
         let mut covered = vec![false; case_count];
-        let mut case_failures: Vec<Vec<Proposition>> = vec![Vec::new(); case_count];
+        let mut case_failures = CaseFailureLists::new(case_count);
         let mut clauses = Vec::new();
 
         for arm in arms {
@@ -384,8 +429,8 @@ impl Program<'_> {
             match pattern {
                 MatchPattern::Wildcard => {
                     let mut matched_any = false;
-                    for case in 0..case_count {
-                        if covered[case] {
+                    for (case, is_covered) in covered.iter_mut().enumerate() {
+                        if *is_covered {
                             continue;
                         }
                         matched_any = true;
@@ -394,19 +439,19 @@ impl Program<'_> {
                             case: self.data_type(id, record.record())?.cases()[case].id,
                         };
                         let mut premises = vec![membership];
-                        premises.extend(case_failures[case].iter().cloned());
+                        case_failures.extend_into(case, &mut premises);
                         if arm.guard.is_valid() {
                             let guard = self.with_enclosing_premises(&premises, |p| {
                                 p.clause(id, scope, arm.guard)
                             })?;
                             if guard != Proposition::Truth {
                                 premises.push(guard.clone());
-                                case_failures[case].push(negated(guard));
+                                case_failures.push(case, negated(guard));
                             } else {
-                                covered[case] = true;
+                                *is_covered = true;
                             }
                         } else {
-                            covered[case] = true;
+                            *is_covered = true;
                         }
                         let conclusion =
                             self.with_enclosing_premises(&premises, |p| arm_body(p, arm.value))?;
@@ -433,7 +478,7 @@ impl Program<'_> {
                         premises.push(Proposition::Falsehood);
                     }
                     premises.push(membership.clone());
-                    premises.extend(case_failures[case].iter().cloned());
+                    case_failures.extend_into(case, &mut premises);
                     let pattern_extra = self.read_sum_destructure_extra(
                         id,
                         scope,
@@ -463,7 +508,7 @@ impl Program<'_> {
                         if extra_parts.is_empty() {
                             covered[case] = true;
                         } else {
-                            case_failures[case].push(negate_conjunction(extra_parts, id)?);
+                            case_failures.push(case, negate_conjunction(extra_parts, id)?);
                         }
                     }
                 }
@@ -492,7 +537,7 @@ impl Program<'_> {
                         premises.push(Proposition::Falsehood);
                     }
                     premises.push(membership);
-                    premises.extend(case_failures[case].iter().cloned());
+                    case_failures.extend_into(case, &mut premises);
                     let mut extra_parts = Vec::new();
                     if arm.guard.is_valid() {
                         let guard = self.with_enclosing_premises(&premises, |p| {
@@ -510,7 +555,7 @@ impl Program<'_> {
                         if extra_parts.is_empty() {
                             covered[case] = true;
                         } else {
-                            case_failures[case].push(negate_conjunction(extra_parts, id)?);
+                            case_failures.push(case, negate_conjunction(extra_parts, id)?);
                         }
                     }
                 }

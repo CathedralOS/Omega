@@ -917,3 +917,87 @@ public machine evaluate_record_structural_dispatch(
         enclosing_pushes: enclosing_pushes
     }
 }
+
+// Appends one negated guard proposition ID onto `case_index`'s 1-based flat intrusive
+// FIFO linked list (`case_head`, `case_tail`, `case_counts`, `node_props`, `node_next`).
+public machine push_case_failure_intrusive(
+    case_index: u64,
+    prop_id: u64,
+    case_head: @mutable [u32],
+    case_tail: @mutable [u32],
+    case_counts: @mutable [u64],
+    node_props: @mutable [u64],
+    node_next: @mutable [u32],
+    node_count: u64
+) -> u64
+    requires case_index < case_head.length && case_index < case_tail.length && case_index < case_counts.length
+    requires node_count < node_props.length && node_count < node_next.length
+    ensures result <= node_count + 1u64
+{
+    match node_count < 1000000u64 {
+        false -> node_count,
+        true -> {
+            let node_id: u32 = (node_count + 1u64) as u32;
+            node_props[node_count] = prop_id;
+            node_next[node_count] = 0u32;
+            let prev_tail: u32 = case_tail[case_index];
+            match prev_tail == 0u32 {
+                true -> {
+                    case_head[case_index] = node_id;
+                },
+                false -> {
+                    let prev_slot: u64 = (prev_tail - 1u32) as u64;
+                    match prev_slot < node_next.length {
+                        true -> {
+                            node_next[prev_slot] = node_id;
+                        },
+                        false -> {
+                        }
+                    }
+                }
+            };
+            case_tail[case_index] = node_id;
+            case_counts[case_index] = case_counts[case_index] +% 1u64;
+            node_count + 1u64
+        }
+    }
+}
+
+machine collect_case_failures_loop(
+    cursor: u32,
+    node_props: @[u64],
+    node_next: @[u32],
+    out_props: @mutable [u64],
+    written: u64,
+    remaining_steps: u64
+) -> u64
+    requires written <= out_props.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || cursor == 0u32 {
+        true -> written,
+        false -> {
+            let slot: u64 = (cursor - 1u32) as u64;
+            match slot < node_props.length && slot < node_next.length && written < out_props.length {
+                true -> {
+                    out_props[written] = node_props[slot];
+                    collect_case_failures_loop(node_next[slot], node_props, node_next, out_props, written + 1u64, remaining_steps - 1u64)
+                },
+                false -> written
+            }
+        }
+    }
+}
+
+public machine collect_case_failures_fifo(
+    case_index: u64,
+    case_head: @[u32],
+    node_props: @[u64],
+    node_next: @[u32],
+    node_count: u64,
+    out_props: @mutable [u64]
+) -> u64
+    requires case_index < case_head.length
+{
+    collect_case_failures_loop(case_head[case_index], node_props, node_next, out_props, 0u64, node_count)
+}

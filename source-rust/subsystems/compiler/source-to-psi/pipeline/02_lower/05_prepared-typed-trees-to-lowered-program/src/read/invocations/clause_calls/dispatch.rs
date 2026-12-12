@@ -678,9 +678,65 @@ impl Program<'_> {
         let dispatch_origin = crate::SourceOrigin::of(transitions[0].source_span);
         match self.data_type(id, record.record())?.shape {
             StorageShape::Sum(ref cases) if !cases.is_empty() => {
+                struct DispatchCaseFailures {
+                    case_count: usize,
+                    head: Vec<u32>,
+                    tail: Vec<u32>,
+                    counts: Vec<usize>,
+                    props: Vec<Proposition>,
+                    next: Vec<u32>,
+                }
+                impl DispatchCaseFailures {
+                    fn new(case_count: usize) -> Self {
+                        Self {
+                            case_count,
+                            head: Vec::new(),
+                            tail: Vec::new(),
+                            counts: Vec::new(),
+                            props: Vec::new(),
+                            next: Vec::new(),
+                        }
+                    }
+                    fn len(&self, case_index: usize) -> usize {
+                        if self.counts.is_empty() {
+                            0
+                        } else {
+                            self.counts[case_index]
+                        }
+                    }
+                    fn push(&mut self, case_index: usize, prop: Proposition) {
+                        if self.head.is_empty() {
+                            self.head.resize(self.case_count, 0);
+                            self.tail.resize(self.case_count, 0);
+                            self.counts.resize(self.case_count, 0);
+                        }
+                        let node_id = (self.props.len() + 1) as u32;
+                        self.props.push(prop);
+                        self.next.push(0);
+                        let prev_tail = self.tail[case_index];
+                        if prev_tail == 0 {
+                            self.head[case_index] = node_id;
+                        } else {
+                            self.next[(prev_tail - 1) as usize] = node_id;
+                        }
+                        self.tail[case_index] = node_id;
+                        self.counts[case_index] += 1;
+                    }
+                    fn extend_into(&self, case_index: usize, destination: &mut Vec<Proposition>) {
+                        if self.head.is_empty() {
+                            return;
+                        }
+                        let mut cursor = self.head[case_index];
+                        while cursor != 0 {
+                            let slot = (cursor - 1) as usize;
+                            destination.push(self.props[slot].clone());
+                            cursor = self.next[slot];
+                        }
+                    }
+                }
                 let case_count = cases.len();
                 let mut covered = vec![false; case_count];
-                let mut case_failures: Vec<Vec<Proposition>> = vec![Vec::new(); case_count];
+                let mut case_failures = DispatchCaseFailures::new(case_count);
                 let mut arms = Vec::with_capacity(transitions.len());
 
                 for arm in transitions {
@@ -734,11 +790,11 @@ impl Program<'_> {
                                 "predicate body is not an exhaustive Boolean or guarded dispatch",
                             ));
                         };
-                        let has_failures = !case_failures[case].is_empty();
+                        let failure_count = case_failures.len(case);
+                        let has_failures = failure_count > 0;
                         let saved = self.enclosing_requires.len();
                         if has_failures {
-                            self.enclosing_requires
-                                .extend(case_failures[case].iter().cloned());
+                            case_failures.extend_into(case, &mut self.enclosing_requires);
                         }
                         let full_cond = self.clause(id, local_scope, guard_expr);
                         if has_failures {
@@ -777,9 +833,9 @@ impl Program<'_> {
                             return Ok(Vec::new());
                         }
                         let mut premise_parts =
-                            Vec::with_capacity(1 + case_failures[case].len() + extra_parts.len());
+                            Vec::with_capacity(1 + failure_count + extra_parts.len());
                         premise_parts.push(membership);
-                        premise_parts.extend(case_failures[case].iter().cloned());
+                        case_failures.extend_into(case, &mut premise_parts);
                         premise_parts.extend(extra_parts.iter().cloned());
                         let premise = crate::canonical::conjunction(premise_parts, id)?;
                         arms.push((DispatchTarget::Transition(arm.target), Some(premise)));
@@ -787,7 +843,7 @@ impl Program<'_> {
                             covered[case] = true;
                         } else {
                             let extra_prop = crate::canonical::conjunction(extra_parts, id)?;
-                            case_failures[case].push(negate_proposition_flat(extra_prop, id)?);
+                            case_failures.push(case, negate_proposition_flat(extra_prop, id)?);
                         }
                     } else if is_ordinary_fallback_arm(typed, arm)
                         || matches!(
@@ -795,18 +851,17 @@ impl Program<'_> {
                             [] | [_] if matches!(arm.guard, TransitionGuardNode::When(_))
                         )
                     {
-                        for case in 0..case_count {
-                            if covered[case] {
+                        for (case, is_covered) in covered.iter_mut().enumerate() {
+                            if *is_covered {
                                 continue;
                             }
                             let membership = Proposition::StructuralCaseMembership {
                                 subject: StructuralCaseSubject::new(root, path.clone()),
                                 case: self.data_type(id, record.record())?.cases()[case].id,
                             };
-                            let mut premise_parts =
-                                Vec::with_capacity(2 + case_failures[case].len());
+                            let mut premise_parts = Vec::with_capacity(2 + case_failures.len(case));
                             premise_parts.push(membership);
-                            premise_parts.extend(case_failures[case].iter().cloned());
+                            case_failures.extend_into(case, &mut premise_parts);
                             if let TransitionGuardNode::When(guard_expr) = arm.guard {
                                 let saved = self.enclosing_requires.len();
                                 self.enclosing_requires
@@ -819,19 +874,19 @@ impl Program<'_> {
                                         .map_err(|_| unsupported(budget_reason))?;
                                 match decided {
                                     Some(false) => continue,
-                                    Some(true) => covered[case] = true,
+                                    Some(true) => *is_covered = true,
                                     None => {
                                         if guard != Proposition::Truth {
                                             premise_parts.push(guard.clone());
-                                            case_failures[case]
-                                                .push(negate_proposition_flat(guard, id)?);
+                                            case_failures
+                                                .push(case, negate_proposition_flat(guard, id)?);
                                         } else {
-                                            covered[case] = true;
+                                            *is_covered = true;
                                         }
                                     }
                                 }
                             } else {
-                                covered[case] = true;
+                                *is_covered = true;
                             }
                             if closed_only {
                                 return Ok(Vec::new());
