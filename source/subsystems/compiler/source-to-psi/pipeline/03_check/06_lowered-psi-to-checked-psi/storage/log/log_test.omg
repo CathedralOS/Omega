@@ -7,8 +7,7 @@ use transfers_and_packages.omg as tp;
 
 public trait StorageLogTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -29,7 +28,6 @@ machine assert_true(
 public machine test_places_are_interned_valid_and_refusals()
     satisfies StorageLogTests::run
     crashes? Trap
-    terminates?
 {
     // Place 0 = Root(10) with sorted children [1 (Field 2), 2 (Field 5)].
     let roots: [|idx|::RootEntry; 1] = [|idx|::RootEntry { root_id: 10u64, place_id: 0u64 }];
@@ -85,7 +83,6 @@ public machine test_places_are_interned_valid_and_refusals()
 public machine test_native_write_ceiling_and_reaching_writes_index()
     satisfies StorageLogTests::run
     crashes? Trap
-    terminates?
 {
     let reach: [u64; 3] = [10u64, 25u64, 40u64];
     let c1: |idx|::WriteCeiling = |idx|::native_write_ceiling(true, @reach[..], true, 25u64, true, 99u64);
@@ -160,7 +157,6 @@ public machine test_native_write_ceiling_and_reaching_writes_index()
 public machine test_pure_value_projection_and_extent_descriptor_safety()
     satisfies StorageLogTests::run
     crashes? Trap
-    terminates?
 {
     let pure_path: [|tp|::ProjectionStep; 3] = [
         |tp|::ProjectionStep { seg_kind: |tp|::SEG_FIELD, is_fixed_array_parent: false },
@@ -252,7 +248,6 @@ public machine test_pure_value_projection_and_extent_descriptor_safety()
 public machine test_package_field_moves_and_call_identity_transfers()
     satisfies StorageLogTests::run
     crashes? Trap
-    terminates?
 {
     // Call identity transfer eligibility: Owned/Shared allowed; Mutable and float-meaning rejected.
     assert_true(|tp|::call_identity_transfer_eligible(false, true, 90u64, 10u64, 90u64, |tp|::ACCESS_SHARED, true, true));

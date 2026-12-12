@@ -54,7 +54,7 @@ machine segments_equal_at(
     requires a_off <= pool.length && len <= pool.length - a_off
     requires b_off <= pool.length && len <= pool.length - b_off
     requires i <= len
-    terminates?
+    terminates by len - i
 {
     match i < len {
         false -> true,
@@ -75,9 +75,7 @@ public machine segments_starts_with(
     child_len: u64,
     parent_off: u64,
     parent_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match parent_len <= child_len && child_off <= pool.length && child_len <= pool.length - child_off && parent_len <= pool.length - child_off
             && parent_off <= pool.length && parent_len <= pool.length - parent_off {
         false -> false,
@@ -90,9 +88,7 @@ public machine segments_contains_kind(
     off: u64,
     len: u64,
     kind: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match off <= pool.length && len <= pool.length - off {
         false -> false,
         true -> segments_contains_kind_step(pool, off, len, kind, 0u64)
@@ -107,7 +103,7 @@ machine segments_contains_kind_step(
     i: u64
 ) -> bool
     requires off <= pool.length && len <= pool.length - off && i <= len
-    terminates?
+    terminates by len - i
 {
     match i < len {
         false -> false,
@@ -124,9 +120,7 @@ public machine enclosing_allocation_len(
     pool: @[PathSegment],
     off: u64,
     len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match off <= pool.length && len <= pool.length - off {
         false -> 0u64,
         true -> last_referent_boundary(pool, off, len)
@@ -138,16 +132,22 @@ machine last_referent_boundary(
     off: u64,
     remaining: u64
 ) -> u64
-    requires off <= pool.length && remaining <= pool.length - off
-    terminates?
+    requires off <= pool.length
+    requires remaining <= pool.length - off
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> 0u64,
         false -> {
             let idx: u64 = remaining - 1u64;
-            match pool[off + idx].kind == SEG_REFERENT {
-                true -> remaining,
-                false -> last_referent_boundary(pool, off, idx)
+            let pos: u64 = off + idx;
+            match pos < pool.length {
+                false -> 0u64,
+                true ->
+                    match pool[pos].kind == SEG_REFERENT {
+                        true -> remaining,
+                        false -> last_referent_boundary(pool, off, idx)
+                    }
             }
         }
     }
@@ -158,9 +158,7 @@ public machine single_inline_pair_matches(
     pool: @[PathSegment],
     a: CapturedRegion,
     b: CapturedRegion
-) -> bool
-    terminates?
-{
+) -> bool {
     a.place_is_exact && b.place_is_exact && a.root == b.root && a.has_origin == b.has_origin && (!a.has_origin || a.origin_id == b.origin_id)
         && !segments_contains_kind(pool, a.seg_offset, a.seg_len, SEG_REFERENT) && !segments_contains_kind(pool, b.seg_offset, b.seg_len, SEG_REFERENT)
 }
@@ -181,7 +179,7 @@ machine first_diff_pos(
     requires a_off <= pool.length && min_len <= pool.length - a_off
     requires b_off <= pool.length && min_len <= pool.length - b_off
     requires i <= min_len
-    terminates?
+    terminates by min_len - i
 {
     match i < min_len {
         false -> NOT_FOUND,
@@ -203,7 +201,7 @@ machine all_inline_prefix(
     i: u64
 ) -> bool
     requires off <= pool.length && len <= pool.length - off && i <= len
-    terminates?
+    terminates by len - i
 {
     match i < len {
         false -> true,
@@ -224,7 +222,7 @@ machine all_fields_suffix(
     len: u64
 ) -> bool
     requires off <= pool.length && len <= pool.length - off && start <= len
-    terminates?
+    terminates by len - start
 {
     match start < len {
         false -> true,
@@ -242,9 +240,7 @@ public machine competing_indices_pair(
     a: CapturedRegion,
     b: CapturedRegion,
     has_native_operand: bool
-) -> CompetingIndicesResult
-    terminates?
-{
+) -> CompetingIndicesResult {
     let empty: PathSegment = PathSegment { kind: 0u64, payload: 0u64 };
     let basic_ok: bool = a.place_is_exact && b.place_is_exact && !a.native_storage && !b.native_storage && !a.index_can_change_on_reentry && !b.index_can_change_on_reentry
         && a.root == b.root && !has_native_operand && a.seg_offset <= pool.length && a.seg_len <= pool.length - a.seg_offset && b.seg_offset <= pool.length
@@ -311,7 +307,7 @@ machine no_runtime_or_referent_from(
     len: u64
 ) -> bool
     requires off <= pool.length && len <= pool.length - off && start <= len
-    terminates?
+    terminates by len - start
 {
     match start < len {
         false -> true,
@@ -337,9 +333,7 @@ public machine current_subject_contains(
     child_off: u64,
     child_len: u64,
     crossed_entries: @[bool]
-) -> bool
-    terminates?
-{
+) -> bool {
     let bounds_ok: bool = parent_owner == child_owner && parent_owner < crossed_entries.length && parent_root == child_root && parent_off <= pool.length
         && parent_len <= pool.length - parent_off && child_off <= pool.length && child_len <= pool.length - child_off;
     match bounds_ok {
@@ -377,9 +371,7 @@ public machine region_contains(
     child: CapturedRegion,
     comparison: u64,
     origin_capture_prefix_ok: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     match !parent.place_is_exact {
         true ->
             comparison == COMPARE_CHECKED_REBORROW && !child.place_is_exact && child.native_storage == parent.native_storage && child.root == parent.root
@@ -413,9 +405,7 @@ public machine covers_whole_storage(
     pool: @[PathSegment],
     parents: @[CapturedRegion],
     children: @[CapturedRegion]
-) -> bool
-    terminates?
-{
+) -> bool {
     match parents.length > 0u64 && children.length > 0u64 {
         false -> false,
         true -> covers_whole_parents_step(pool, parents, children, 0u64)
@@ -428,7 +418,8 @@ machine covers_whole_parents_step(
     children: @[CapturedRegion],
     p_idx: u64
 ) -> bool
-    terminates?
+    requires p_idx <= parents.length
+    terminates by parents.length - p_idx
 {
     match p_idx < parents.length {
         false -> true,
@@ -454,7 +445,8 @@ machine covers_whole_children_step(
     children: @[CapturedRegion],
     c_idx: u64
 ) -> bool
-    terminates?
+    requires c_idx <= children.length
+    terminates by children.length - c_idx
 {
     match c_idx < children.length {
         false -> true,
@@ -474,9 +466,7 @@ public machine contains_expanded_indexed_reborrow(
     pool: @[PathSegment],
     parent: CapturedRegion,
     children: @[CapturedRegion]
-) -> bool
-    terminates?
-{
+) -> bool {
     let parent_ok: bool = parent.place_is_exact && children.length > 0u64 && (segments_contains_kind(pool, parent.seg_offset, parent.seg_len, SEG_RUNTIME_INDEX)
         || segments_contains_kind(pool, parent.seg_offset, parent.seg_len, SEG_ANY_ELEMENT));
     match parent_ok {
@@ -491,7 +481,8 @@ machine expanded_children_step(
     children: @[CapturedRegion],
     c_idx: u64
 ) -> bool
-    terminates?
+    requires c_idx <= children.length
+    terminates by children.length - c_idx
 {
     match c_idx < children.length {
         false -> true,
@@ -518,7 +509,7 @@ machine expanded_seg_match_step(
     requires p_off <= pool.length && len <= pool.length - p_off
     requires c_off <= pool.length && len <= pool.length - c_off
     requires i <= len
-    terminates?
+    terminates by len - i
 {
     match i < len {
         false -> true,
@@ -543,9 +534,7 @@ public machine covers_fixed_array_elements_mask(
     parents: @[CapturedRegion],
     child: CapturedRegion,
     array_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match array_len == 0u64 || array_len > 64u64 || parents.length < array_len || segments_contains_kind(
             pool,
             child.seg_offset,
@@ -573,7 +562,8 @@ machine collect_fixed_array_mask(
     mask: u64
 ) -> u64
     requires array_len <= 64u64
-    terminates?
+    requires p_idx <= parents.length
+    terminates by parents.length - p_idx
 {
     match p_idx < parents.length {
         false -> mask,
@@ -604,9 +594,7 @@ public machine carrier_strictly_above_referent(
     carrier_len: u64,
     target_off: u64,
     target_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match carrier_len < target_len && carrier_off <= pool.length && carrier_len <= pool.length - carrier_off && target_off <= pool.length && target_len <= pool.length - target_off {
         false -> false,
         true ->

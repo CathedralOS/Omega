@@ -6,8 +6,7 @@ use provenance.omg as prov;
 
 public trait StorageReachingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_reached_and_boundary_lattices_and_case_selection()
     satisfies StorageReachingTests::run
     crashes? Trap
-    terminates?
 {
     let cyc: |lat|::Reached = |lat|::reached_cycle();
     let v7: |lat|::Reached = |lat|::reached_value(7u64);
@@ -71,7 +69,6 @@ public machine test_reached_and_boundary_lattices_and_case_selection()
 public machine test_reaching_equation_fixed_point_cycles_and_entry_fallbacks()
     satisfies StorageReachingTests::run
     crashes? Trap
-    terminates?
 {
     mutable eqs: [|lat|::ReachingEquation; 4] = [
         |lat|::empty_equation(),
@@ -245,7 +242,6 @@ public machine test_reaching_equation_fixed_point_cycles_and_entry_fallbacks()
 public machine test_asked_ended_by_storage_effects_and_window_restoration()
     satisfies StorageReachingTests::run
     crashes? Trap
-    terminates?
 {
     let q_contents: |lat|::AskedQuery = |lat|::AskedQuery {
         kind: |lat|::ASKED_CONTENTS,
@@ -335,7 +331,6 @@ public machine test_asked_ended_by_storage_effects_and_window_restoration()
 public machine test_provenance_named_case_index_disjointness_suffix_and_window_cover()
     satisfies StorageReachingTests::run
     crashes? Trap
-    terminates?
 {
     let names: [|prov|::CaseNameEntry; 3] = [
         |prov|::CaseNameEntry { place_id: 10u64, case_id: 1u64 },

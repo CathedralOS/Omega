@@ -94,9 +94,7 @@ public data PackageFieldMoveOutcome [copy] {
 // Mirrors `log.rs::Storage::is_pure_value_projection`.
 public machine is_pure_value_projection(
     steps: @[ProjectionStep]
-) -> bool
-    terminates?
-{
+) -> bool {
     is_pure_value_projection_step(steps, 0u64)
 }
 
@@ -104,7 +102,8 @@ machine is_pure_value_projection_step(
     steps: @[ProjectionStep],
     pos: u64
 ) -> bool
-    terminates?
+    requires pos <= steps.length
+    terminates by steps.length - pos
 {
     match pos < steps.length {
         false -> true,
@@ -130,7 +129,8 @@ machine clear_visited_bools(
     visited: @mutable [bool],
     i: u64
 )
-    terminates?
+    requires i <= visited.length
+    terminates by visited.length - i
 {
     match i < visited.length {
         false -> {
@@ -150,15 +150,22 @@ public machine type_cannot_mutate_extent_descriptor(
     field_edges: @[CompositeFieldEdge],
     visited: @mutable [bool],
     stack: @mutable [u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     match root_type < nodes.length && nodes.length <= visited.length && stack.length > 0u64 {
         false -> false,
         true -> {
             clear_visited_bools(visited, 0u64);
             stack[0u64] = root_type;
-            extent_descriptor_dfs(nodes, field_edges, visited, stack, 1u64)
+            let max_u64: u64 = 18446744073709551615u64;
+            let per_node: u64 = match field_edges.length <= max_u64 - 2u64 {
+                true -> field_edges.length + 2u64,
+                false -> max_u64
+            };
+            let dfs_fuel: u64 = match nodes.length <= 1048576u64 && per_node <= 1048576u64 {
+                true -> (nodes.length + 1u64) * per_node,
+                false -> max_u64
+            };
+            extent_descriptor_dfs(nodes, field_edges, visited, stack, 1u64, dfs_fuel)
         }
     }
 }
@@ -174,7 +181,7 @@ machine push_composite_fields(
 ) -> u64
     requires base_offset <= field_edges.length && field_len <= field_edges.length - base_offset
     requires offset <= field_len
-    terminates?
+    terminates by field_len - offset
 {
     match offset < field_len {
         false -> top,
@@ -200,75 +207,81 @@ machine extent_descriptor_dfs(
     field_edges: @[CompositeFieldEdge],
     visited: @mutable [bool],
     stack: @mutable [u64],
-    top: u64
+    top: u64,
+    fuel: u64
 ) -> bool
     requires nodes.length <= visited.length && top <= stack.length
-    terminates?
+    terminates by fuel
 {
     match top == 0u64 {
         true -> true,
-        false -> {
-            let next_top: u64 = top - 1u64;
-            let ty: u64 = stack[next_top];
-            match ty < nodes.length {
-                false -> false,
-                true ->
-                    match visited[ty] {
-                        true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top),
-                        false -> {
-                            visited[ty] = true;
-                            let node: TypeShapeNode = nodes[ty];
-                            match node.shape_kind == SHAPE_SCALAR {
-                                true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top),
-                                false ->
-                                    match node.shape_kind == SHAPE_REF {
-                                        true ->
-                                            match node.ref_access == ACCESS_SHARED {
-                                                true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top),
-                                                false ->
-                                                    match (node.ref_access == ACCESS_MUTABLE || node.ref_access == ACCESS_WRITE_ONLY) && node.child_type < nodes.length
-                                                            && nodes[node.child_type].shape_kind == SHAPE_ACCESS_VIEW_RECORD {
-                                                        true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top),
-                                                        false -> false
-                                                    }
-                                            },
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let next_top: u64 = top - 1u64;
+                    let ty: u64 = stack[next_top];
+                    match ty < nodes.length {
+                        false -> false,
+                        true ->
+                            match visited[ty] {
+                                true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top, fuel - 1u64),
+                                false -> {
+                                    visited[ty] = true;
+                                    let node: TypeShapeNode = nodes[ty];
+                                    match node.shape_kind == SHAPE_SCALAR {
+                                        true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top, fuel - 1u64),
                                         false ->
-                                            match node.shape_kind == SHAPE_FIXED_ARRAY {
+                                            match node.shape_kind == SHAPE_REF {
                                                 true ->
-                                                    match node.child_type < nodes.length && next_top < stack.length {
-                                                        false -> false,
-                                                        true -> {
-                                                            stack[next_top] = node.child_type;
-                                                            extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top + 1u64)
-                                                        }
+                                                    match node.ref_access == ACCESS_SHARED {
+                                                        true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top, fuel - 1u64),
+                                                        false ->
+                                                            match (node.ref_access == ACCESS_MUTABLE || node.ref_access == ACCESS_WRITE_ONLY)
+                                                                    && node.child_type < nodes.length && nodes[node.child_type].shape_kind == SHAPE_ACCESS_VIEW_RECORD {
+                                                                true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top, fuel - 1u64),
+                                                                false -> false
+                                                            }
                                                     },
                                                 false ->
-                                                    match (node.shape_kind == SHAPE_COMPOSITE || node.shape_kind == SHAPE_ACCESS_VIEW_RECORD)
-                                                            && node.field_offset <= field_edges.length && node.field_len <= field_edges.length - node.field_offset {
-                                                        false -> false,
-                                                        true -> {
-                                                            let pushed_top: u64 = push_composite_fields(
-                                                                field_edges,
-                                                                node.field_offset,
-                                                                node.field_len,
-                                                                0u64,
-                                                                nodes.length,
-                                                                stack,
-                                                                next_top
-                                                            );
-                                                            match pushed_top <= stack.length {
+                                                    match node.shape_kind == SHAPE_FIXED_ARRAY {
+                                                        true ->
+                                                            match node.child_type < nodes.length && next_top < stack.length {
                                                                 false -> false,
-                                                                true -> extent_descriptor_dfs(nodes, field_edges, visited, stack, pushed_top)
+                                                                true -> {
+                                                                    stack[next_top] = node.child_type;
+                                                                    extent_descriptor_dfs(nodes, field_edges, visited, stack, next_top + 1u64, fuel - 1u64)
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match (node.shape_kind == SHAPE_COMPOSITE || node.shape_kind == SHAPE_ACCESS_VIEW_RECORD)
+                                                                    && node.field_offset <= field_edges.length && node.field_len <= field_edges.length - node.field_offset {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let pushed_top: u64 = push_composite_fields(
+                                                                        field_edges,
+                                                                        node.field_offset,
+                                                                        node.field_len,
+                                                                        0u64,
+                                                                        nodes.length,
+                                                                        stack,
+                                                                        next_top
+                                                                    );
+                                                                    match pushed_top <= stack.length {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            extent_descriptor_dfs(nodes, field_edges, visited, stack, pushed_top, fuel - 1u64)
+                                                                    }
+                                                                }
                                                             }
-                                                        }
                                                     }
                                             }
                                     }
+                                }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -294,9 +307,7 @@ public machine find_package_site(
     catalog: @[PackageSiteKey],
     machine_id: u64,
     operation_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     find_package_site_step(catalog, machine_id, operation_id, 0u64, catalog.length)
 }
 
@@ -308,19 +319,29 @@ machine find_package_site_step(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= catalog.length
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> |idx|::NOT_FOUND,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + ((hi - lo) / 2u64);
             let s: PackageSiteKey = catalog[mid];
             match s.machine_id == machine_id && s.operation_id == operation_id {
                 true -> mid,
                 false ->
                     match s.machine_id < machine_id || (s.machine_id == machine_id && s.operation_id < operation_id) {
-                        true -> find_package_site_step(catalog, machine_id, operation_id, mid + 1u64, hi),
-                        false -> find_package_site_step(catalog, machine_id, operation_id, lo, mid)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            match hi - next_lo < hi - lo {
+                                true -> find_package_site_step(catalog, machine_id, operation_id, next_lo, hi),
+                                false -> |idx|::NOT_FOUND
+                            }
+                        },
+                        false ->
+                            match mid - lo < hi - lo {
+                                true -> find_package_site_step(catalog, machine_id, operation_id, lo, mid),
+                                false -> |idx|::NOT_FOUND
+                            }
                     }
             }
         }
@@ -338,9 +359,7 @@ public machine collect_package_field_moves(
     supplied_fields: @[RecordFieldMeta],
     declared_fields: @[RecordFieldMeta],
     out_moves: @mutable [PairedFieldMove]
-) -> PackageFieldMoveOutcome
-    terminates?
-{
+) -> PackageFieldMoveOutcome {
     match from_type == to_type {
         true -> PackageFieldMoveOutcome { status: PKG_MOVE_OK, emitted: 0u64 },
         false -> {
@@ -365,7 +384,8 @@ machine pair_record_fields_step(
     emitted: u64
 ) -> PackageFieldMoveOutcome
     requires supplied.length == declared.length
-    terminates?
+    requires i <= supplied.length
+    terminates by supplied.length - i
 {
     match i < supplied.length {
         false -> PackageFieldMoveOutcome { status: PKG_MOVE_OK, emitted: emitted },

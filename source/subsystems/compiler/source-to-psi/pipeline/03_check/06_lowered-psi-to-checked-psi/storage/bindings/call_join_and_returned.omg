@@ -136,9 +136,7 @@ public machine collect_entry_reads(
     join_block_id: u64,
     ops: @[JoinOpSummary],
     out: @mutable [EntryRead]
-) -> u64
-    terminates?
-{
+) -> u64 {
     collect_entry_reads_step(join_block_id, ops, out, 0u64, 0u64)
 }
 
@@ -149,7 +147,8 @@ machine collect_entry_reads_step(
     idx: u64,
     written: u64
 ) -> u64
-    terminates?
+    requires idx <= ops.length
+    terminates by ops.length - idx
 {
     match idx < ops.length {
         false -> written,
@@ -183,9 +182,7 @@ machine collect_entry_reads_step(
 public machine edge_cleanup_writes(
     cleanup_writes: @[CleanupWrite],
     edge_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     edge_cleanup_writes_step(cleanup_writes, edge_id, 0u64)
 }
 
@@ -194,7 +191,8 @@ machine edge_cleanup_writes_step(
     edge_id: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= cleanup_writes.length
+    terminates by cleanup_writes.length - idx
 {
     match idx < cleanup_writes.length {
         false -> false,
@@ -214,9 +212,7 @@ public machine preserves_entry_storage(
     edge_id: u64,
     cleanup_writes: @[CleanupWrite],
     entry_ops: @[JoinOpSummary]
-) -> bool
-    terminates?
-{
+) -> bool {
     match block_id == entry_block_id && entry_predecessor_count == 0u64 {
         false -> false,
         true ->
@@ -231,7 +227,8 @@ machine no_op_changes_storage(
     ops: @[JoinOpSummary],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= ops.length
+    terminates by ops.length - idx
 {
     match idx < ops.length {
         false -> true,
@@ -246,9 +243,7 @@ machine no_op_changes_storage(
 public machine apply_value_renaming(
     renaming: @[ValueRename],
     value_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     apply_value_renaming_step(renaming, value_id, 0u64)
 }
 
@@ -257,7 +252,8 @@ machine apply_value_renaming_step(
     value_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= renaming.length
+    terminates by renaming.length - idx
 {
     match idx < renaming.length {
         false -> value_id,
@@ -276,9 +272,7 @@ public machine at_join_resolve_value(
     renaming: @[ValueRename],
     value_id: u64,
     expected_type: |base|::ScalarTypeDesc
-) -> JoinValueOutcome
-    terminates?
-{
+) -> JoinValueOutcome {
     let read_idx: u64 = find_entry_read(entry_reads, value_id, 0u64);
     match read_idx < entry_reads.length {
         true ->
@@ -315,7 +309,8 @@ machine find_entry_read(
     value_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= entry_reads.length
+    terminates by entry_reads.length - idx
 {
     match idx < entry_reads.length {
         false -> |base|::NOT_FOUND,
@@ -334,9 +329,7 @@ public machine rebind_incoming_snapshot_segments(
     path: @[|base|::PathSegment],
     renaming: @[ValueRename],
     out: @mutable [IncomingSegmentRebind]
-) -> u64
-    terminates?
-{
+) -> u64 {
     match path.length <= out.length {
         false -> |base|::NOT_FOUND,
         true ->
@@ -355,7 +348,7 @@ machine rebind_snapshot_rev(
     seen_referent: bool
 ) -> u64
     requires remaining <= path.length && path.length <= out.length
-    terminates?
+    terminates by remaining
 {
     match remaining == 0u64 {
         true -> path.length,
@@ -381,9 +374,7 @@ machine rebind_snapshot_rev(
 public machine find_formal_by_place(
     formals: @[StructuralFormal],
     place_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     find_formal_by_place_step(formals, place_id, 0u64)
 }
 
@@ -392,7 +383,8 @@ machine find_formal_by_place_step(
     place_id: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= formals.length
+    terminates by formals.length - idx
 {
     match idx < formals.length {
         false -> |base|::NOT_FOUND,
@@ -408,9 +400,7 @@ public machine at_call_readable_actual_position(
     formals: @[StructuralFormal],
     actual_count: u64,
     formal_place: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let idx: u64 = find_formal_by_place(formals, formal_place);
     match idx < formals.length {
         false -> |base|::NOT_FOUND,
@@ -510,9 +500,7 @@ public machine theorem_subjects_value_dispatch(
     formals: @[StructuralFormal],
     value_id: u64,
     expected_type: |base|::ScalarTypeDesc
-) -> TheoremDispatchOutcome
-    terminates?
-{
+) -> TheoremDispatchOutcome {
     match value_id == 0u64 {
         true -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
         false -> {
@@ -551,9 +539,7 @@ public machine theorem_subjects_value_dispatch(
 public machine theorem_subjects_sum_lookup(
     sums: @[SumSubjectPair],
     contract_place: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     theorem_subjects_sum_lookup_step(sums, contract_place, 0u64)
 }
 
@@ -562,7 +548,8 @@ machine theorem_subjects_sum_lookup_step(
     contract_place: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= sums.length
+    terminates by sums.length - idx
 {
     match idx < sums.length {
         false -> |base|::NOT_FOUND,
