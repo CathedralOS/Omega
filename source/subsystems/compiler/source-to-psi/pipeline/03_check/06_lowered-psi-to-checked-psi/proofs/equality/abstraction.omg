@@ -60,7 +60,7 @@ public machine spine_head_step(
     fuel: u64
 ) -> u64
     requires len <= nodes.length
-    terminates?
+    terminates by fuel
 {
     match fuel == 0u64 || !(cur < len) {
         true -> cur,
@@ -80,7 +80,6 @@ public machine spine_head(
     term: u64
 ) -> u64
     requires len <= nodes.length
-    terminates?
 {
     spine_head_step(nodes, len, term, len)
 }
@@ -126,7 +125,7 @@ machine eq_shifted_step(
 ) -> bool
     requires len <= nodes.length
     requires sp <= stack.length
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 {
         true -> true,
@@ -230,7 +229,6 @@ public machine structurally_equal_shifted(
     depth: u64
 ) -> bool
     requires len <= nodes.length
-    terminates?
 {
     mutable stack: [EqPair; 64];
     stack[0u64] = EqPair {
@@ -249,7 +247,6 @@ public machine operands_of(
     term: u64
 ) -> BinaryOperands
     requires len <= nodes.length
-    terminates?
 {
     let app: BinaryApp = binary_app(nodes, len, term);
     match app.found && structurally_equal_shifted(nodes, len, app.op, operation, 0u64) {
@@ -270,7 +267,7 @@ machine term_size_step(
     requires len <= nodes.length
     requires sp <= stack.length
     requires acc <= 4611686018427387903u64
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 || fuel == 0u64 {
         true -> acc,
@@ -305,7 +302,6 @@ public machine term_size(
     root: u64
 ) -> u64
     requires len <= nodes.length
-    terminates?
 {
     mutable stack: [u64; 64];
     stack[0u64] = root;
@@ -323,7 +319,7 @@ machine mentions_step(
 ) -> bool
     requires len <= nodes.length
     requires sp <= stack.length
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 || fuel == 0u64 {
         true -> false,
@@ -363,7 +359,6 @@ public machine mentions(
     root: u64
 ) -> bool
     requires len <= nodes.length
-    terminates?
 {
     mutable stack: [u64; 64];
     stack[0u64] = root;
@@ -387,7 +382,7 @@ machine shift_term_step(
     requires rp <= results.length
     requires delta <= 4611686018427387903u64
     requires cutoff <= 4611686018427387903u64
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 {
         true ->
@@ -541,7 +536,6 @@ public machine shift_term(
     requires len <= nodes.length
     requires delta <= 4611686018427387903u64
     requires cutoff <= 4611686018427387903u64
-    terminates?
 {
     mutable stack: [WalkFrame; 64];
     mutable results: [u64; 64];
@@ -565,7 +559,7 @@ machine abstract_subterm_step(
     requires len <= nodes.length
     requires sp <= stack.length
     requires rp <= results.length
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 {
         true ->
@@ -709,7 +703,6 @@ public machine abstracted(
     target: u64
 ) -> ArenaWriteResult
     requires len <= nodes.length
-    terminates?
 {
     let shifted_term: ArenaWriteResult = shift_term(nodes, len, term, 0u64, 1u64);
     match shifted_term.ok && shifted_term.next_len <= nodes.length {

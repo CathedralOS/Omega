@@ -5,8 +5,7 @@ use normalization.omg as norm;
 
 public trait KnownTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_sparse_value_rows_and_overflow()
     satisfies KnownTests::run
     crashes? Trap
-    terminates?
 {
     let raw: [u64; 3] = [7u64, 3u64, 7u64];
     mutable members: [u64; 8];
@@ -74,7 +72,6 @@ public machine test_sparse_value_rows_and_overflow()
 public machine test_contiguous_family_and_empty_namespace()
     satisfies KnownTests::run
     crashes? Trap
-    terminates?
 {
     let raw: [u64; 4] = [12u64, 10u64, 11u64, 11u64];
     mutable members: [u64; 8];
@@ -101,7 +98,6 @@ public machine test_contiguous_family_and_empty_namespace()
 public machine test_branch_declaration_mapping_and_cache_inheritance()
     satisfies KnownTests::run
     crashes? Trap
-    terminates?
 {
     // Parent has 2 assumptions (indices 0, 1) and 2 axioms (indices 2, 3) => declared = 4.
     // Child appends 1 assumption with 2 conjuncts (indices 2, 3), shifting axioms to (4, 5) => declared = 6.
@@ -149,7 +145,6 @@ public machine test_branch_declaration_mapping_and_cache_inheritance()
 public machine test_normalization_inheritance_reuse()
     satisfies KnownTests::run
     crashes? Trap
-    terminates?
 {
     // Parent: 1 assumption (index 0), 2 axioms (indices 1, 2), plus derived fact at index 3.
     mutable parent_rows: [|norm|::ResultRow; 4];

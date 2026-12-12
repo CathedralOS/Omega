@@ -116,7 +116,7 @@ machine compute_within_rules_pass(
     requires term_count <= terms.length
     requires term_count <= ok_table.length
     requires pos <= term_count
-    terminates?
+    terminates by term_count - pos
 {
     match pos < term_count {
         false -> {
@@ -144,7 +144,6 @@ public machine compute_within_rules(
 )
     requires term_count <= terms.length
     requires term_count <= ok_table.length
-    terminates?
 {
     compute_within_rules_pass(terms, 0u64, term_count, ok_table)
 }
@@ -171,7 +170,7 @@ machine all_facts_mask_only(
 ) -> bool
     requires use_count <= uses.length
     requires pos <= use_count
-    terminates?
+    terminates by use_count - pos
 {
     match pos < use_count {
         false -> true,
@@ -197,7 +196,6 @@ public machine exact_low_bit_mask(
     use_count: u64
 ) -> bool
     requires use_count <= fact_uses.length
-    terminates?
 {
     match term_id < terms.length {
         false -> false,
@@ -248,7 +246,7 @@ machine all_facts_rem_or_lit_bound(
 ) -> bool
     requires use_count <= uses.length
     requires pos <= use_count
-    terminates?
+    terminates by use_count - pos
 {
     match pos < use_count {
         false -> true,
@@ -274,7 +272,6 @@ public machine exact_unconstrained_remainder(
     use_count: u64
 ) -> bool
     requires use_count <= fact_uses.length
-    terminates?
 {
     match term_id < terms.length {
         false -> false,
@@ -319,7 +316,7 @@ machine collect_term_values(
     requires tsp <= tstack.length
     requires plen <= pending.length
     ensures result <= pending.length
-    terminates?
+    terminates by fuel
 {
     match fuel == 0u64 || tsp == 0u64 {
         true -> plen,
@@ -391,7 +388,7 @@ machine scan_value_defs(
     requires tstack.length >= 1u64
     requires plen <= pending.length
     ensures result.pending_len <= pending.length
-    terminates?
+    terminates by def_count - def_pos
 {
     match def_pos < def_count {
         false -> DefScanResult { beyond: false, pending_len: plen },
@@ -497,7 +494,7 @@ machine zero_seen(
 )
     requires len <= seen.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> {
@@ -529,7 +526,7 @@ machine beyond_rules_loop(
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
     requires plen <= pending.length
-    terminates?
+    terminates by fuel
 {
     match fuel == 0u64 || plen == 0u64 {
         true -> false,
@@ -630,7 +627,6 @@ public machine beyond_rules(
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
-    terminates?
 {
     compute_within_rules(terms, term_count, within_ok);
     zero_seen(seen, 0u64, values.length);
@@ -648,7 +644,7 @@ machine copy_u64_slice(
     requires len <= src.length
     requires len <= dst.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> {
