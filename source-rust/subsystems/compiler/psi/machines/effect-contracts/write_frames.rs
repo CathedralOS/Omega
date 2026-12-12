@@ -194,8 +194,11 @@ pub fn join_write_frame_dependency<Field: Ord + Clone>(
     if !src.parameters.is_empty() {
         if dst.parameters.windows(2).all(|pair| pair[0] < pair[1]) {
             if src.parameters.len() == 1 {
-                if let Err(pos) = dst.parameters.binary_search(&src.parameters[0]) {
-                    dst.parameters.insert(pos, src.parameters[0].clone());
+                let single = &src.parameters[0];
+                if dst.parameters.last().is_none_or(|last| last < single) {
+                    dst.parameters.push(single.clone());
+                } else if let Err(insert_index) = dst.parameters.binary_search(single) {
+                    dst.parameters.insert(insert_index, single.clone());
                 }
             } else if !src
                 .parameters

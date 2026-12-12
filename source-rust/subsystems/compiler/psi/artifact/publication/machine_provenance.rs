@@ -149,14 +149,22 @@ impl TerminalMachineProvenance {
     }
 
     pub fn name(&mut self, machine: MachineId, name: String, span: Option<SourceSpan>) {
-        if let Err(index) = self.machines.binary_search_by_key(&machine, |&(id, _)| id) {
-            self.machines.insert(index, (machine, (name, span)));
+        if self.machines.last().is_none_or(|&(last, _)| last < machine) {
+            self.machines.push((machine, (name, span)));
+            return;
+        }
+        if let Err(insert_index) = self.machines.binary_search_by_key(&machine, |&(id, _)| id) {
+            self.machines.insert(insert_index, (machine, (name, span)));
         }
     }
 
     pub fn record_caller(&mut self, machine: MachineId, caller: MachineId) {
-        if let Err(index) = self.callers.binary_search_by_key(&machine, |&(id, _)| id) {
-            self.callers.insert(index, (machine, caller));
+        if self.callers.last().is_none_or(|&(last, _)| last < machine) {
+            self.callers.push((machine, caller));
+            return;
+        }
+        if let Err(insert_index) = self.callers.binary_search_by_key(&machine, |&(id, _)| id) {
+            self.callers.insert(insert_index, (machine, caller));
         }
     }
 
@@ -229,10 +237,14 @@ impl VisitedMachines {
             self.bits[word_index] |= mask;
             return true;
         }
+        if self.overflow.last().is_none_or(|&last| last < machine) {
+            self.overflow.push(machine);
+            return true;
+        }
         match self.overflow.binary_search(&machine) {
             Ok(_) => false,
-            Err(index) => {
-                self.overflow.insert(index, machine);
+            Err(insert_index) => {
+                self.overflow.insert(insert_index, machine);
                 true
             }
         }
