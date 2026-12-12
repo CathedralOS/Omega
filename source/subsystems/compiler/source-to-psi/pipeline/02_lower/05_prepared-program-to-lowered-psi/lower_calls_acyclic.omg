@@ -1858,6 +1858,17 @@ public machine lower_nested_inline_rec_by_did(
             _ -> NestedRecordHeader { declaration: 0, first_field_token: 0 }
         };
         transition {
+            fi.found && fi.type_id == |psi|::TY_ARRAY && vi < 4092 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, vi + 1) != |lex|::TOK_RBRACKET -> {
+                let end: u64 = store_array_elements(src, prog, ts, vi + 1, field, base, ir);
+                let next: u64 = match end < |lex|::TOK_LAST && |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA {
+                    true -> end + 1,
+                    _ -> end
+                };
+                transition end > vi && next >= end {
+                    true -> walk_nf(src, prog, mono, ts, next, pid, did, ty, ck, pos, base, fields, depth, ir),
+                    _ -> |lcor|::err_expr_d(ir, 134, f_pos)
+                }
+            },
             nested.declaration > 0 && nested.declaration < |arena|::MAX_DECLS && depth < 32 -> {
                 fields[depth] = field;
                 alloc_nf(
@@ -1880,6 +1891,101 @@ public machine lower_nested_inline_rec_by_did(
                 let value: |lcor|::ExprResult = lower_field_value(src, prog, mono, ts, cur, fi, f_pos, base, ir);
                 store_nf(src, prog, mono, ts, field, value, base, fields, depth, ir)
             }
+        }
+    }
+    // A nested record initializer already owns the destination. Keep one
+    // ownership slot for the array and establish it only at the final write.
+    machine store_array_elements(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        tokens: @|lex|::TokenStream,
+        first: u64,
+        pending: PendingRecordField,
+        base: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let field: |lcor|::FieldInfo = pending.field;
+        let count: u64 = |lcst|::array_member_count(program, field);
+        let array: u64 = match field.member_slot > 0 && field.member_slot < |arena|::MAX_MEMBERS {
+            true -> program.members[field.member_slot].type_id as u64,
+            _ -> 0
+        };
+        transition count > 0 && count <= 128 && array > 0 && array < |arena|::MAX_TYPES && field.byte_off <= 4194304 {
+            true -> {
+                let size: u64 = program.types[array].byte_size;
+                let stride: u64 = size / count;
+                let element: u64 = program.types[array].elem_ty as u64;
+                let carrier: u16 = match element > 0 && element < |arena|::MAX_TYPES {
+                    true -> |lcor|::resolve_type_entry_to_psi(program, element),
+                    _ -> |psi|::TY_NONE
+                };
+                transition |psi|::int_bit_width(carrier) > 0 && stride > 0 && stride <= 8 && stride == |psi|::scalar_byte_size(carrier) && size % count == 0 {
+                    true -> elements(source, program, tokens, first, pending, base, carrier, stride, count, 0, body),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+    machine elements(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        tokens: @|lex|::TokenStream,
+        token: u64,
+        pending: PendingRecordField,
+        base: u64,
+        carrier: u16,
+        stride: u64,
+        count: u64,
+        index: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> u64
+        requires stride <= 8, count <= 128
+        terminates?
+    {
+        let field: |lcor|::FieldInfo = pending.field;
+        transition {
+            index == count && token < |lex|::TOK_LAST && |lcor|::tok_kind(tokens, token) == |lex|::TOK_RBRACKET -> (token + 1),
+            index < count && token < |lex|::TOK_LAST && field.byte_off <= 4194304 -> {
+                let element: |lcor|::ExprResult = lower_acyclic_val_expr(source, program, tokens, token, base, carrier, body);
+                let separator: u16 = |lcor|::tok_kind(tokens, element.next_tok);
+                let valid: bool = element.val_id > 0 && element.type_id == carrier && element.next_tok > token && element.next_tok < |lex|::TOK_LAST
+                    && (separator == |lex|::TOK_COMMA || separator == |lex|::TOK_RBRACKET);
+                let instruction: u64 = match valid {
+                    true ->
+                        |psi|::push_inst(
+                            body,
+                            |psi|::Inst {
+                                op: |psi|::OP_FIELD_WRITE,
+                                type_id: carrier,
+                                dst: pending.place,
+                                arg0: element.val_id,
+                                arg1: field.leaf_slot,
+                                imm: field.byte_off + index * stride,
+                                src_tok: pending.field_position
+                            },
+                            pending.field_position
+                        ),
+                    _ -> 0
+                };
+                match instruction > 0 && instruction < |psi|::MAX_INSTS && index + 1 < count {
+                    true -> {
+                        body.inst_flags[instruction] = body.inst_flags[instruction] | |psi|::INST_ARR_FIELD_INIT;
+                    },
+                    _ -> {}
+                };
+                let next: u64 = match separator == |lex|::TOK_COMMA && element.next_tok < |lex|::TOK_LAST {
+                    true -> element.next_tok + 1,
+                    _ -> element.next_tok
+                };
+                transition instruction > 0 {
+                    true -> elements(source, program, tokens, next, pending, base, carrier, stride, count, index + 1, body),
+                    _ -> 0
+                }
+            },
+            _ -> 0
         }
     }
     machine lower_field_value(

@@ -2245,6 +2245,10 @@ machine run_vm(
                 };
                 walk(src, prog, pool, vm)
             },
+            pool.checked_boolean && (|psi|::int_bit_width(|psi|::strip_domains(prog, ins.type_id)) > 64 || |psi|::is_float_type(|psi|::strip_domains(prog, ins.type_id))) ->
+                fail_vm(vm, 214),
+            pool.checked_boolean && operation == |psi|::OP_MAKE_CASE && (ins.type_id != |psi|::TY_U8 || ins.imm > 255 || ins.arg1 > 16 || (ins.arg1 > 0 && ins.arg0 == 0)) ->
+                fail_vm(vm, 215),
             pool.checked_boolean && (operation == |psi|::OP_DEREF_FIELD_READ || operation == |psi|::OP_FIELD_READ) && reads_field_info(pool, f_pl, ins) -> {
                 let address: u64 = read_pa(vm, pb, ins.arg0);
                 let base: u64 = match operation == |psi|::OP_DEREF_FIELD_READ {
@@ -2256,6 +2260,43 @@ machine run_vm(
                 transition base > 0 && project_info(prog, vm, rb, ins, handle, selector) {
                     true -> walk(src, prog, pool, vm),
                     _ -> fail_vm(vm, 206)
+                }
+            },
+            pool.checked_boolean && (operation == |psi|::OP_SLICE_READ || operation == |psi|::OP_SLICE_WRITE) -> {
+                let write: bool = operation == |psi|::OP_SLICE_WRITE;
+                let header: u64 = read_pa(
+                    vm,
+                    pb,
+                    match write {
+                        true -> ins.dst,
+                        _ -> ins.arg0
+                    }
+                );
+                let index: u64 = match write {
+                    true -> a0v,
+                    _ -> a1v
+                };
+                let address: u64 = mem_read_u64(vm, header, 8, false);
+                let count: u64 = mem_read_u64(vm, vm_add_off(header, 8), 8, false);
+                let stride: u64 = vm_elem_stride(prog, ins.type_id);
+                let size: u64 = vm_type_size(prog, ins.type_id, 0, 1);
+                let aggregate: bool = vm_is_agg_ty(prog, ins.type_id, 0, 1);
+                transition header > 0 && address > 0 && address <= EVAL_MEM_BYTES && index < count && count <= EVAL_MEM_BYTES && size > 0 && size <= stride
+                        && stride <= EVAL_MEM_BYTES && count * stride <= EVAL_MEM_BYTES - address {
+                    true -> {
+                        let element: u64 = vm_add_off(address, index * stride);
+                        match {
+                            write && aggregate -> mem_copy(vm, element, a1v, size),
+                            write -> mem_write_u64(vm, element, a1v, size),
+                            aggregate -> set_reg(vm, rb, ins.dst, element),
+                            _ -> {
+                                let value: u64 = mem_read_u64(vm, element, size, false);
+                                set_reg(vm, rb, ins.dst, value);
+                            }
+                        };
+                        walk(src, prog, pool, vm)
+                    },
+                    _ -> fail_vm(vm, 216)
                 }
             },
             pool.checked_boolean && operation == |psi|::OP_MAKE_SUBSLICE -> {
@@ -2279,6 +2320,12 @@ machine run_vm(
                     },
                     _ -> fail_vm(vm, 207)
                 }
+            },
+            pool.checked_boolean && operation == |psi|::OP_RECAST && ins.imm == |psi|::ACCESS_SHARED && ins.type_id == |psi|::TY_BORROW && a0v > 0 && a0v < EVAL_MEM_BYTES -> {
+                // An admitted shared reinterpretation preserves the address.
+                // Its subsequent dereference reads the destination carrier.
+                set_reg(vm, rb, ins.dst, a0v);
+                walk(src, prog, pool, vm)
             },
             pool.checked_boolean && operation == |psi|::OP_RECAST && (ins.imm >> 8) == |psi|::RECAST_FLAG_SLICE_TO_ARR -> {
                 let array_address: u64 = mem_read_u64(vm, a0v, 8, false);
@@ -2310,23 +2357,28 @@ machine run_vm(
             pool.checked_boolean && (operation == |psi|::OP_CMP_LT || operation == |psi|::OP_CMP_LE || operation == |psi|::OP_CMP_EQ || operation == |psi|::OP_CMP_NEQ) -> {
                 let left_type: u16 = value_type(prog, pool, fr.fn_slot, ins.arg0);
                 let right_type: u16 = value_type(prog, pool, fr.fn_slot, ins.arg1);
-                let left: u64 = |integers|::extend(a0v, |psi|::int_bit_width(left_type), |psi|::is_signed_type(left_type));
-                let right: u64 = |integers|::extend(a1v, |psi|::int_bit_width(right_type), |psi|::is_signed_type(right_type));
-                let left_negative: bool = |psi|::is_signed_type(left_type) && (left >> 63) != 0;
-                let right_negative: bool = |psi|::is_signed_type(right_type) && (right >> 63) != 0;
-                let equal: bool = left_negative == right_negative && left == right;
-                let less: bool = match left_negative == right_negative {
-                    true -> left < right,
-                    _ -> left_negative
-                };
-                let result: bool = match operation {
-                    |psi|::OP_CMP_EQ -> equal,
-                    |psi|::OP_CMP_NEQ -> !equal,
-                    |psi|::OP_CMP_LE -> less || equal,
-                    _ -> less
-                };
-                transition (left_type == |psi|::TY_BOOL || |psi|::int_bit_width(left_type) > 0) && (right_type == |psi|::TY_BOOL || |psi|::int_bit_width(right_type) > 0) {
+                let left_width: u64 = |psi|::int_bit_width(left_type);
+                let right_width: u64 = |psi|::int_bit_width(right_type);
+                let booleans: bool = left_type == |psi|::TY_BOOL && right_type == |psi|::TY_BOOL && (operation == |psi|::OP_CMP_EQ || operation == |psi|::OP_CMP_NEQ);
+                let integers: bool = left_type != |psi|::TY_BOOL && right_type != |psi|::TY_BOOL && left_width > 0 && left_width <= 64 && right_width > 0
+                    && right_width <= 64;
+                transition booleans || integers {
                     true -> {
+                        let left: u64 = |integers|::extend(a0v, left_width, |psi|::is_signed_type(left_type));
+                        let right: u64 = |integers|::extend(a1v, right_width, |psi|::is_signed_type(right_type));
+                        let left_negative: bool = |psi|::is_signed_type(left_type) && (left >> 63) != 0;
+                        let right_negative: bool = |psi|::is_signed_type(right_type) && (right >> 63) != 0;
+                        let equal: bool = left_negative == right_negative && left == right;
+                        let less: bool = match left_negative == right_negative {
+                            true -> left < right,
+                            _ -> left_negative
+                        };
+                        let result: bool = match operation {
+                            |psi|::OP_CMP_EQ -> equal,
+                            |psi|::OP_CMP_NEQ -> !equal,
+                            |psi|::OP_CMP_LE -> less || equal,
+                            _ -> less
+                        };
                         set_reg(
                             vm,
                             rb,
@@ -2423,8 +2475,8 @@ machine run_vm(
         position: u64
     ) -> u64 {
         transition first < |arena|::MAX_MEMBERS && position < |arena|::MAX_MEMBERS - first {
-            true -> first + position,
-            _ -> |arena|::MAX_MEMBERS
+            true -> (first + position),
+            _ -> (|arena|::MAX_MEMBERS)
         }
     }
     machine value_type(
@@ -2734,7 +2786,10 @@ machine run_vm(
                 let pa54: u64 = read_pa(vm, pb, ins.arg0);
                 let ba: u64 = mem_read_u64(vm, pa54, 8, false);
                 let sz: u64 = vm_type_size(prog, ins.type_id, 0, 1);
-                let rv54: u64 = mem_read_u64(vm, ba, sz, false);
+                let rv54: u64 = match pool.checked_boolean && vm_is_agg_ty(prog, ins.type_id, 0, 1) {
+                    true -> ba,
+                    _ -> mem_read_u64(vm, ba, sz, false)
+                };
                 set_reg(vm, rb, ins.dst, rv54);
                 walk(src, prog, pool, vm)
             }, // OP_DEREF_READ
@@ -2742,7 +2797,10 @@ machine run_vm(
                 let pa55: u64 = read_pa(vm, pb, ins.dst);
                 let ba: u64 = mem_read_u64(vm, pa55, 8, false);
                 let sz: u64 = vm_type_size(prog, ins.type_id, 0, 1);
-                mem_write_u64(vm, ba, a0v, sz);
+                match pool.checked_boolean && vm_is_agg_ty(prog, ins.type_id, 0, 1) {
+                    true -> mem_copy(vm, ba, a0v, sz),
+                    _ -> mem_write_u64(vm, ba, a0v, sz)
+                };
                 walk(src, prog, pool, vm)
             }, // OP_DEREF_WRITE
             85 -> {

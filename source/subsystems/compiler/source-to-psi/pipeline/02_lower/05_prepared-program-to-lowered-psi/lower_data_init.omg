@@ -1226,11 +1226,23 @@ public machine emit_field_to_temp_place(
         true -> |lcor|::emit_val_inst_local(rd_op, fp.type_id, pid, fp.leaf_slot, fp.byte_off, pos, ir),
         _ -> 0
     };
-    let sz: u64 = match is_sl {
+    store_temp_descriptor(ir, fp.type_id, ety, fv, pos)
+}
+
+public machine store_temp_descriptor(
+    ir: @mutable |psi|::TerminalMachine,
+    carrier: u16,
+    ety: u16,
+    fv: u64,
+    pos: u64
+) -> TempFieldPlace
+    terminates?
+{
+    let sz: u64 = match carrier == |psi|::TY_SLICE {
         true -> 16,
         _ -> 8
     };
-    let tmp_p: u64 = match fv > 0 {
+    let tmp_p: u64 = match fv > 0 && ety != |psi|::TY_NONE {
         true ->
             |psi|::push_place_sized_anon(
                 ir,
@@ -1239,7 +1251,7 @@ public machine emit_field_to_temp_place(
                     mutable_flag: 1,
                     copy_kind: |arena|::COPY_COPY,
                     lifetime_origin: 0,
-                    type_id: fp.type_id,
+                    type_id: carrier,
                     elem_type: ety,
                     name_start: 0,
                     name_len: 0,
@@ -1254,7 +1266,7 @@ public machine emit_field_to_temp_place(
         _ -> 0
     };
     let st_i: u64 = match tmp_p > 0 {
-        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: fp.type_id, dst: tmp_p, arg0: fv, arg1: 0, imm: 0, src_tok: pos }, pos),
+        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: carrier, dst: tmp_p, arg0: fv, arg1: 0, imm: 0, src_tok: pos }, pos),
         _ -> 0
     };
     transition st_i > 0 {

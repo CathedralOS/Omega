@@ -3450,7 +3450,66 @@ public machine lower_borrow_expr(
                 let mutable_field: bool = member_type_index > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].kind == |arena|::TYK_SLICE
                     && (prog.types[member_type_index].flags & |arena|::TYF_MUT) != 0;
                 transition access == |psi|::ACCESS_SHARED || (access == |psi|::ACCESS_MUT && writable && mutable_field) {
-                    true -> emit_slice_field_view(src, prog, fp.next_tok + 3, pid, is_rb, fp, access == |psi|::ACCESS_MUT, pos, ir),
+                    true if is_rb && cur_ic < 1023 && fp.byte_off <= 4194304 -> {
+                        let loan: |lcor|::ExprResult = emit_op(
+                            fp.next_tok,
+                            op,
+                            bty,
+                            |psi|::TY_SLICE,
+                            pid,
+                            fp.leaf_slot,
+                            (access << 32) | fp.byte_off,
+                            cur_ic + 1,
+                            pos,
+                            ir
+                        );
+                        let instruction: u64 = ir.inst_count;
+                        |lcor|::stamp_val_accessor(ir, loan.val_id, dom_bit, fidx, plan_id);
+                        |lcor|::stamp_inst_field(ir, instruction, fidx, |psi|::ACC_OP_VIEW_BORROW);
+                        let descriptor: u64 = match loan.val_id > 0 {
+                            true ->
+                                |psi|::push_place_sized_anon(
+                                    ir,
+                                    |psi|::Place {
+                                        kind: |psi|::PLACE_LOCAL,
+                                        mutable_flag: 1,
+                                        type_id: bty,
+                                        elem_type: |psi|::TY_SLICE,
+                                        copy_kind: match access == |psi|::ACCESS_MUT {
+                                            true -> |arena|::COPY_AFFINE,
+                                            _ -> |arena|::COPY_COPY
+                                        },
+                                        field_count: 1,
+                                        ..
+                                    },
+                                    8,
+                                    8,
+                                    pos
+                                ),
+                            _ -> 0
+                        };
+                        let saved: u64 = match descriptor > 0 {
+                            true ->
+                                |psi|::push_inst(
+                                    ir,
+                                    |psi|::Inst {
+                                        op: |psi|::OP_STORE,
+                                        type_id: bty,
+                                        dst: descriptor,
+                                        arg0: loan.val_id,
+                                        src_tok: pos,
+                                        ..
+                                    },
+                                    pos
+                                ),
+                            _ -> 0
+                        };
+                        transition saved > 0 {
+                            true -> emit_slice_field_view(src, prog, fp.next_tok + 3, descriptor, true, fp, access == |psi|::ACCESS_MUT, pos, ir),
+                            _ -> |lcor|::err_expr_d(ir, 125, pos)
+                        }
+                    },
+                    true if !is_rb -> emit_slice_field_view(src, prog, fp.next_tok + 3, pid, false, fp, access == |psi|::ACCESS_MUT, pos, ir),
                     _ -> |lcor|::err_expr_d(ir, 125, pos)
                 }
             },
@@ -3744,7 +3803,16 @@ public machine lower_borrow_expr(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let backing: |ldin|::TempFieldPlace = |ldin|::emit_field_to_temp_place(source, program, receiver_place, through_reference, field, position, body);
+        let backing: |ldin|::TempFieldPlace = match through_reference {
+            true -> {
+                // Keep the field reborrow live through this view. A detached
+                // descriptor would let two mutable arguments alias.
+                let element: u16 = |ldin|::resolve_slice_member_elem(source, program, field.member_slot);
+                let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_DEREF_READ, |psi|::TY_SLICE, receiver_place, 0, 0, position, body);
+                |ldin|::store_temp_descriptor(body, |psi|::TY_SLICE, element, value, position)
+            },
+            _ -> |ldin|::emit_field_to_temp_place(source, program, receiver_place, false, field, position, body)
+        };
         let header_place: u64 = match backing.pid > 0 {
             true ->
                 |psi|::push_place_sized_anon(

@@ -864,7 +864,7 @@ public machine lower_with_return_origins(
     terminates?
 {
     |chk|::sync_ret_sum_cache(prog, cs);
-    lower_with_constants(src, prog, mt, prov, did, ts, ir, cs) && visit(src, prog, mt, prov, ts, ir, cs, 1)
+    lower_with_constants(src, prog, mt, prov, did, ts, ir, cs, |arena|::MAX_DECLS) && visit(src, prog, mt, prov, ts, ir, cs, 1)
     machine visit(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -1005,17 +1005,19 @@ machine lower_with_constants(
     declaration: u64,
     tokens: @mutable |lex|::TokenStream,
     body: @mutable |psi|::TerminalMachine,
-    state: @mutable |cst|::CheckState
+    state: @mutable |cst|::CheckState,
+    remaining: u64
 ) -> bool
     requires declaration < |arena|::MAX_DECLS
     terminates?
 {
     transition {
         lower_decl_with_mono_prov(source, program, mono, providers, declaration, tokens, body) -> true,
-        body.err_kind == |arena|::CHK_CONST_NOT_MATERIALIZABLE -> {
+        remaining > 0 && body.err_kind == |arena|::CHK_CONST_NOT_MATERIALIZABLE -> {
             let constant: u64 = pending(source, program, body, 1);
-            transition constant > 0 && constant < |arena|::MAX_DECLS && materialize_boolean(source, program, mono, providers, constant, tokens, state) {
-                true -> lower_with_constants(source, program, mono, providers, declaration, tokens, body, state),
+            transition constant > 0 && constant < |arena|::MAX_DECLS && materialize_boolean(source, program, mono, providers, constant, tokens, state)
+                    && program.decls[constant].const_val <= 1 {
+                true -> lower_with_constants(source, program, mono, providers, declaration, tokens, body, state, remaining - 1),
                 _ -> false
             }
         },
