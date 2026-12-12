@@ -1,3 +1,5 @@
+use cli/build_imports.omg;
+use {compiler_foundation}/program.omg as arena;
 use {omega_source}/lexer.omg as lex;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use cli/project_loader_pool.omg as pool;
@@ -321,51 +323,10 @@ machine resolve_guard(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    transition alias.start <= src.length && alias.len <= src.length - alias.start && name.start <= src.length && name.len <= src.length - name.start {
-        true -> blocks? find_import(src, dir, uses, @src[alias.start..alias.start + alias.len], @src[name.start..name.start + name.len], 0, 16),
+    let found: u64 = |build_imports|::find(src, @uses.imports, alias.start, alias.len);
+    transition found < |arena|::MAX_IMPORTS && uses.imports.entries[found].root_len == 0 && name.start <= src.length && name.len <= src.length - name.start {
+        true -> blocks? read_import(src, dir, uses, @src[name.start..name.start + name.len], found),
         _ -> GUARD_UNRESOLVED
-    }
-
-    machine find_import(
-        src: @[u8],
-        dir: @[u8],
-        uses: @|pool|::BuildUseMap,
-        alias: @[u8],
-        name: @[u8],
-        i: u64,
-        found: u64
-    ) -> u8
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        transition {
-            i < uses.count && i < 16 -> blocks? inspect_import(src, dir, uses, alias, name, i, found),
-            found < 16 -> blocks? read_import(src, dir, uses, name, found),
-            _ -> GUARD_UNRESOLVED
-        }
-    }
-
-    machine inspect_import(
-        src: @[u8],
-        dir: @[u8],
-        uses: @|pool|::BuildUseMap,
-        alias: @[u8],
-        name: @[u8],
-        i: u64,
-        found: u64
-    ) -> u8
-        requires i < 16
-        blocks?
-        reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-        terminates?
-    {
-        let same: bool = |pool|::buf_span_eq_lit(src, uses.alias_s[i], uses.alias_l[i], alias);
-        transition {
-            same && (found < 16 || uses.pkg_l[i] > 0) -> GUARD_UNRESOLVED,
-            same -> blocks? find_import(src, dir, uses, alias, name, i + 1, i),
-            _ -> blocks? find_import(src, dir, uses, alias, name, i + 1, found)
-        }
     }
 
     machine read_import(
@@ -375,13 +336,13 @@ machine resolve_guard(
         name: @[u8],
         i: u64
     ) -> u8
-        requires i < 16
+        requires i < |arena|::MAX_IMPORTS
         blocks?
         reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
     {
-        let start: u64 = uses.rel_s[i];
-        let len: u64 = uses.rel_l[i];
+        let start: u64 = uses.imports.entries[i].rel_start;
+        let len: u64 = uses.imports.entries[i].rel_len;
         transition start <= src.length && len <= src.length - start {
             true -> blocks? read_guard(dir, @src[start..start + len], name),
             _ -> GUARD_UNRESOLVED

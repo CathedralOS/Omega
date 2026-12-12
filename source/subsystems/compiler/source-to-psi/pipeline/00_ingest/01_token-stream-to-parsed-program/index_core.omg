@@ -171,21 +171,51 @@ public machine scan_use(
 ) -> u64
     requires use_idx < |lex|::TOK_CAP
 {
+    let parsed: ParsedImport = parse_import(src, ts, use_idx);
+    transition {
+        parsed.error != 0 -> fail_zero_kind(prog, parsed.error, parsed.position),
+        install_import(src, parsed.binding, prog) -> parsed.next,
+        _ -> 0
+    }
+}
+
+// Build and ordinary source files have the same import grammar. Only the
+// recipient of a validated binding decides how to resolve its package.
+public data ParsedImport [copy] {
+    binding: ImportBinding;
+    next: u64;
+    error: u8;
+    position: u64;
+}
+
+machine invalid_import(
+    error: u8,
+    position: u64
+) -> ParsedImport {
+    ParsedImport { error: error, position: position, .. }
+}
+
+public machine parse_import(
+    src: @[u8],
+    ts: @|lex|::TokenStream,
+    use_idx: u64
+) -> ParsedImport
+    requires use_idx < |lex|::TOK_CAP
+{
     let p_start_idx: u64 = use_idx + 1;
     let has_root: bool = p_start_idx < 4092 && tok_kind(ts, p_start_idx) == |lex|::TOK_LBRACE;
     transition {
-        has_root -> parse_root(src, ts, p_start_idx, prog),
+        has_root -> parse_root(src, ts, p_start_idx),
         tok_kind(ts, p_start_idx) != |lex|::TOK_EOF && tok_kind(ts, p_start_idx) != |lex|::TOK_SEMI ->
-            walk(src, ts, p_start_idx, tok_start(ts, p_start_idx), p_start_idx, 0, 0, tok_start(ts, p_start_idx), prog),
-        _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, ts.tokens[use_idx].start)
+            walk(src, ts, p_start_idx, tok_start(ts, p_start_idx), p_start_idx, 0, 0, tok_start(ts, p_start_idx)),
+        _ -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, ts.tokens[use_idx].start)
     }
 
     machine parse_root(
         src: @[u8],
         ts: @|lex|::TokenStream,
-        lb_i: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
+        lb_i: u64
+    ) -> ParsedImport
         requires lb_i < 4092
     {
         let ok_r: bool = tok_kind(ts, lb_i + 2) == |lex|::TOK_RBRACE && tok_kind(ts, lb_i + 3) == |lex|::TOK_SLASH;
@@ -198,8 +228,8 @@ public machine scan_use(
                 ts,
                 rel_i
             ) != |lex|::TOK_EOF && tok_kind(ts, rel_i) != |lex|::TOK_SEMI && tok_kind(ts, rel_i) != |lex|::TOK_AS {
-            true -> walk(src, ts, rel_i, p_s, rel_i, r_s, r_l, rel_s, prog),
-            _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_s)
+            true -> walk(src, ts, rel_i, p_s, rel_i, r_s, r_l, rel_s),
+            _ -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, p_s)
         }
     }
 
@@ -211,9 +241,8 @@ public machine scan_use(
         last_tok: u64,
         r_s: u64,
         r_l: u64,
-        rel_s: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
+        rel_s: u64
+    ) -> ParsedImport
         requires i <= |lex|::TOK_CAP
         terminates by |lex|::TOK_CAP - i
     {
@@ -221,13 +250,13 @@ public machine scan_use(
             true -> {
                 let k: u16 = ts.tokens[i].kind;
                 transition {
-                    k == |lex|::TOK_SEMI -> emit_imp(src, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s, tok_end(ts, last_tok), 0, 0, prog),
-                    k == |lex|::TOK_AS -> parse_alias(src, ts, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s, prog),
-                    k == |lex|::TOK_COLON2 || k == |lex|::TOK_STAR -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, ts.tokens[i].start),
-                    _ -> walk(src, ts, i + 1, p_start, i, r_s, r_l, rel_s, prog)
+                    k == |lex|::TOK_SEMI -> emit_imp(src, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s, tok_end(ts, last_tok), 0, 0),
+                    k == |lex|::TOK_AS -> parse_alias(src, ts, i + 1, p_start, tok_end(ts, last_tok), r_s, r_l, rel_s),
+                    k == |lex|::TOK_COLON2 || k == |lex|::TOK_STAR -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, ts.tokens[i].start),
+                    _ -> walk(src, ts, i + 1, p_start, i, r_s, r_l, rel_s)
                 }
             },
-            _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_start)
+            _ -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, p_start)
         }
     }
 
@@ -239,12 +268,11 @@ public machine scan_use(
         p_end: u64,
         r_s: u64,
         r_l: u64,
-        rel_s: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64 {
+        rel_s: u64
+    ) -> ParsedImport {
         transition a_idx < 4094 && tok_kind(ts, a_idx + 1) == |lex|::TOK_SEMI {
-            true -> alias_span(src, ts, a_idx, p_start, p_end, r_s, r_l, rel_s, prog),
-            _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, tok_start(ts, a_idx))
+            true -> alias_span(src, ts, a_idx, p_start, p_end, r_s, r_l, rel_s),
+            _ -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, tok_start(ts, a_idx))
         }
     }
 
@@ -256,16 +284,15 @@ public machine scan_use(
         p_end: u64,
         r_s: u64,
         r_l: u64,
-        rel_s: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
+        rel_s: u64
+    ) -> ParsedImport
         requires a_idx < 4094
     {
         let a_s: u64 = tok_start(ts, a_idx);
         let a_e: u64 = tok_end(ts, a_idx);
         transition a_e > a_s {
-            true -> emit_imp(src, a_idx + 2, p_start, p_end, r_s, r_l, rel_s, p_end, a_s, a_e - a_s, prog),
-            _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, a_s)
+            true -> emit_imp(src, a_idx + 2, p_start, p_end, r_s, r_l, rel_s, p_end, a_s, a_e - a_s),
+            _ -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, a_s)
         }
     }
 
@@ -279,17 +306,16 @@ public machine scan_use(
         rel_s: u64,
         rel_e: u64,
         a_s: u64,
-        a_l: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64 {
+        a_l: u64
+    ) -> ParsedImport {
         let rel_l: u64 = match rel_e >= rel_s {
             true -> rel_e - rel_s,
             _ -> 0
         };
         let path_ok: bool = p_end >= p_start && |arena|::is_logical_filename(src, rel_s, rel_l);
         transition path_ok && rel_e >= 4 && rel_e < 2000000000 && rel_s <= rel_e - 4 && rel_e <= src.length {
-            true -> check_alias(src, next_i, p_start, p_end - p_start, r_s, r_l, rel_s, rel_l, rel_e - 4, a_s, a_l, prog),
-            _ -> fail_zero_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, p_start)
+            true -> check_alias(src, next_i, p_start, p_end - p_start, r_s, r_l, rel_s, rel_l, rel_e - 4, a_s, a_l),
+            _ -> invalid_import(|arena|::CHK_IMPORT_INVALID_PATH, p_start)
         }
     }
 
@@ -304,9 +330,8 @@ public machine scan_use(
         rel_l: u64,
         stem_end: u64,
         a_s: u64,
-        a_l: u64,
-        prog: @mutable |pops|::ProgramArena
-    ) -> u64
+        a_l: u64
+    ) -> ParsedImport
         requires rel_s <= stem_end, stem_end < 2000000000, stem_end <= src.length
     {
         let stem_s: u64 = filename_stem_start(src, rel_s, stem_end);
@@ -326,15 +351,14 @@ public machine scan_use(
         let is_builtin: bool = alias_legal && |arena|::is_builtin_type_name(src, eff_s, eff_l);
         transition {
             !alias_legal ->
-                fail_zero_kind(
-                    prog,
+                invalid_import(
                     |arena|::CHK_IMPORT_INVALID_PATH,
                     match a_l > 0 {
                         true -> a_s,
                         _ -> p_s
                     }
                 ),
-            is_builtin -> fail_zero_kind(prog, |arena|::CHK_IMPORT_BUILTIN_ALIAS, eff_s),
+            is_builtin -> invalid_import(|arena|::CHK_IMPORT_BUILTIN_ALIAS, eff_s),
             _ -> {
                 let binding: ImportBinding = ImportBinding {
                     path_start: p_s,
@@ -348,10 +372,7 @@ public machine scan_use(
                     effective_start: eff_s,
                     effective_len: eff_l
                 };
-                transition install_import(src, binding, prog) {
-                    true -> next_i,
-                    _ -> 0
-                }
+                ParsedImport { next: next_i, binding: binding, .. }
             }
         }
     }

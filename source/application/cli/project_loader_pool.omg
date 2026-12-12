@@ -1,3 +1,4 @@
+use cli/build_imports.omg;
 // Project loader pool, path resolution, and build token inspection.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -176,14 +177,8 @@ public data PkgDirQueue {
 }
 
 public data BuildUseMap {
-    count: u64;
-    resolved_pkg: [u16; 16];
-    pkg_s: [u64; 16];
-    pkg_l: [u64; 16];
-    alias_s: [u64; 16];
-    alias_l: [u64; 16];
-    rel_s: [u64; 16];
-    rel_l: [u64; 16];
+    imports: |build_imports|::Imports;
+    resolved_pkg: [u16; |arena|::MAX_IMPORTS];
 }
 
 public data ParsedUseList {
@@ -1777,92 +1772,6 @@ public machine extract_uses_from_tokens(
             _ -> {
             }
         };
-    }
-}
-
-// --- `build.omg` Inspector (use map, InterpretedBuild, Build::bind, Package name) ---
-
-public machine filename_stem_in_buf(
-    buf: @[u8],
-    rel_s: u64,
-    rel_l: u64
-) -> u64
-    terminates?
-{
-    transition rel_l >= 5 && rel_s <= buf.length && rel_l <= buf.length - rel_s {
-        true -> walk(buf, rel_s, rel_s + rel_l - 4, rel_s),
-        _ -> rel_s
-    }
-    machine walk(
-        buf: @[u8],
-        i: u64,
-        end: u64,
-        last_s: u64
-    ) -> u64
-        requires end <= buf.length
-        terminates?
-    {
-        transition i < end {
-            true -> step(buf, i, end, last_s),
-            _ -> last_s
-        }
-    }
-    machine step(
-        buf: @[u8],
-        i: u64,
-        end: u64,
-        last_s: u64
-    ) -> u64
-        requires i < end, end <= buf.length
-        terminates?
-    {
-        let ns: u64 = match buf[i] == 47 {
-            true -> i + 1,
-            _ -> last_s
-        };
-        transition {
-            _ -> walk(buf, i + 1, end, ns)
-        }
-    }
-}
-
-public machine lookup_build_use(
-    buf: @[u8],
-    uses: @BuildUseMap,
-    alias_s: u64,
-    alias_l: u64
-) -> u64
-    terminates?
-{
-    walk(buf, uses, alias_s, alias_l, 0)
-    machine walk(
-        buf: @[u8],
-        uses: @BuildUseMap,
-        as_s: u64,
-        as_l: u64,
-        i: u64
-    ) -> u64
-        terminates?
-    {
-        transition i < uses.count && i < 16 {
-            true -> step(buf, uses, as_s, as_l, i),
-            _ -> 16
-        }
-    }
-    machine step(
-        buf: @[u8],
-        uses: @BuildUseMap,
-        as_s: u64,
-        as_l: u64,
-        i: u64
-    ) -> u64
-        requires i < 16
-        terminates?
-    {
-        transition buf_spans_eq(buf, uses.alias_s[i], uses.alias_l[i], as_s, as_l) {
-            true -> i,
-            _ -> walk(buf, uses, as_s, as_l, i + 1)
-        }
     }
 }
 

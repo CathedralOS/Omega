@@ -1,3 +1,5 @@
+use cli/build_imports.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
 // Standalone CLI core config, diagnostics, and check/run helpers.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -51,21 +53,10 @@ public const MAX_BUILD_SEL_PROV: u64 = 64;
 public const MAX_BUILD_MACHINES: u64 = 128;
 public const MAX_BUILD_MCALLS: u64 = 512;
 
-public data BuildUseEntry [copy] {
-    alias_start: u64;
-    alias_len: u64;
-    path_start: u64;
-    path_len: u64;
-    is_core_unsafe: bool;
-    is_core_any: bool;
-}
-
 public data BuildConfig {
     index_expansion_terms: u64;
     product_name_start: u64;
     product_name_len: u64;
-    entry_src_start: u64;
-    entry_src_len: u64;
     bound_targets: u16; // Bitmask (1 << TGT_*) of bound ProgramEntry targets
     target_entry_start: [u64; 16];
     target_entry_len: [u64; 16];
@@ -76,12 +67,7 @@ public data BuildConfig {
     native_bind_count: u64;
     admitted_unsafe_mask: u64;
     unsafe_parent_rejected: bool;
-    unsafe_alias_start: u64;
-    unsafe_alias_len: u64;
-    has_unsafe_core_use: bool;
-    has_unsafe_core_unqual_use: bool;
-    use_count: u64;
-    uses: [BuildUseEntry; 16];
+    imports: |build_imports|::Imports;
     interp_entry_start: u64;
     interp_entry_len: u64;
     has_build_machine: bool;
@@ -296,18 +282,12 @@ public machine reset_build_config(
 {
     cfg.product_name_start = 0;
     cfg.product_name_len = 0;
-    cfg.entry_src_start = 0;
-    cfg.entry_src_len = 0;
     cfg.bound_targets = 0;
     cfg.provider_count = 0;
     cfg.native_bind_count = 0;
     cfg.admitted_unsafe_mask = 0;
     cfg.unsafe_parent_rejected = false;
-    cfg.unsafe_alias_start = 0;
-    cfg.unsafe_alias_len = 0;
-    cfg.has_unsafe_core_use = false;
-    cfg.has_unsafe_core_unqual_use = false;
-    cfg.use_count = 0;
+    cfg.imports.count = 0;
     cfg.interp_entry_start = 0;
     cfg.interp_entry_len = 0;
     cfg.has_build_machine = false;
@@ -893,45 +873,18 @@ public machine parse_single_builder_arg(
 public machine unsafe_alias_is_admitted(
     src: @[u8],
     cfg: @BuildConfig,
-    as0: u64,
-    al0: u64
+    start: u64,
+    length: u64
 ) -> bool
     terminates?
 {
-    transition al0 == 0 {
-        true -> false,
-        _ -> find_alias(src, cfg, as0, al0, 0)
-    }
-    machine find_alias(
-        src: @[u8],
-        cfg: @BuildConfig,
-        as0: u64,
-        al0: u64,
-        k: u64
-    ) -> bool
-        terminates?
-    {
-        transition k < cfg.use_count && k < 16 {
-            true -> step_alias(src, cfg, as0, al0, k),
-            _ -> false
-        }
-    }
-    machine step_alias(
-        src: @[u8],
-        cfg: @BuildConfig,
-        as0: u64,
-        al0: u64,
-        k: u64
-    ) -> bool
-        requires k < 16
-        terminates?
-    {
-        let u: BuildUseEntry = cfg.uses[k];
-        let hit: bool = u.alias_len > 0 && spans_eq2(src, u.alias_start, u.alias_len, src, as0, al0);
-        transition hit {
-            true -> u.is_core_unsafe,
-            _ -> find_alias(src, cfg, as0, al0, k + 1)
-        }
+    let slot: u64 = |build_imports|::find(src, @cfg.imports, start, length);
+    transition slot < |arena|::MAX_IMPORTS {
+        true -> {
+            let binding: |index_core|::ImportBinding = cfg.imports.entries[slot];
+            span_eq(src, binding.path_start, binding.path_len, "{omega}/language/core/memory/unsafe.omg")
+        },
+        _ -> false
     }
 }
 
@@ -1058,38 +1011,6 @@ public machine pol_check_eu_lookalikes(
     }
 }
 
-public machine pol_find_use_by_alias(
-    bsrc: @[u8],
-    cfg: @BuildConfig,
-    as0: u64,
-    al0: u64,
-    k: u64
-) -> u64
-    terminates?
-{
-    transition k < cfg.use_count && k < 16 {
-        true -> step_fua(bsrc, cfg, as0, al0, k),
-        _ -> 16
-    }
-    machine step_fua(
-        bsrc: @[u8],
-        cfg: @BuildConfig,
-        as0: u64,
-        al0: u64,
-        k: u64
-    ) -> u64
-        requires k < 16
-        terminates?
-    {
-        let u: BuildUseEntry = cfg.uses[k];
-        let hit: bool = u.alias_len > 0 && spans_eq2(bsrc, u.alias_start, u.alias_len, bsrc, as0, al0);
-        transition hit {
-            true -> k,
-            _ -> pol_find_use_by_alias(bsrc, cfg, as0, al0, k + 1)
-        }
-    }
-}
-
 machine pol_skip_dot_slash(
     s: @[u8],
     st: u64,
@@ -1194,13 +1115,13 @@ public machine pol_norm_paths_eq(
 
 public machine pol_is_sys_use_path(
     bsrc: @[u8],
-    u: BuildUseEntry
+    u: |index_core|::ImportBinding
 ) -> bool
     terminates?
 {
     let s_sys: [u8; 9] = "{system}/";
     let s_osys: [u8; 15] = "{omega}/system/";
-    u.is_core_any && ((u.path_len >= 9 && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start && span_eq(bsrc, u.path_start, 9, @s_sys[..]))
+    ((u.path_len >= 9 && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start && span_eq(bsrc, u.path_start, 9, @s_sys[..]))
         || (u.path_len >= 15 && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start && span_eq(bsrc, u.path_start, 15, @s_osys[..])))
 }
 
