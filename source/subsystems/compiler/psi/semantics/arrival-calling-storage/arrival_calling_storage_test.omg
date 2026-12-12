@@ -131,7 +131,7 @@ machine arrival_storage_names_and_forwarding_test()
     );
     assert_true(entry_count == 1u64 && behind[0u64].block_id == 1u64 && behind[0u64].place_id == 100u64);
 
-    // Block 2 walks back through forwarded block parameter 200 -> (1, 100)
+    // Block 2 walks back through forwarded block parameter 200 -> sorted [(1, 100), (2, 200)]
     let block2_count: u64 = |arrival|::collect_storage_names(
         @places[..],
         @forwards[..],
@@ -143,8 +143,11 @@ machine arrival_storage_names_and_forwarding_test()
         16u64
     );
     assert_true(block2_count == 2u64);
-    assert_true(behind[0u64].block_id == 2u64 && behind[0u64].place_id == 200u64);
-    assert_true(behind[1u64].block_id == 1u64 && behind[1u64].place_id == 100u64);
+    assert_true(behind[0u64].block_id == 1u64 && behind[0u64].place_id == 100u64);
+    assert_true(behind[1u64].block_id == 2u64 && behind[1u64].place_id == 200u64);
+    assert_true(|arrival|::storage_names_contains(@behind[..], block2_count, 1u64, 100u64));
+    assert_true(|arrival|::storage_names_contains(@behind[..], block2_count, 2u64, 200u64));
+    assert_true(!|arrival|::storage_names_contains(@behind[..], block2_count, 2u64, 100u64));
 }
 
 machine calling_storage_extents_and_slots_test()

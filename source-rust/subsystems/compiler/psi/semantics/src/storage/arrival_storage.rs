@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{BlockId, PlaceId, StructuralPlaceKind};
 use terminal_psi::StructuralTypeShape;
@@ -514,11 +512,17 @@ impl<'a> StoragePredecessors<'a> {
                 behind: vec![(block, root)],
             };
         }
-        let mut behind = BTreeSet::new();
+        let mut behind: Vec<(BlockId, PlaceId)> = Vec::new();
         let mut pending = vec![(block, root)];
         while let Some((block, root)) = pending.pop() {
-            if !behind.insert((block, root)) {
-                continue;
+            let entry = (block, root);
+            if behind.last().is_some_and(|&last| last < entry) {
+                behind.push(entry);
+            } else {
+                match behind.binary_search(&entry) {
+                    Ok(_) => continue,
+                    Err(position) => behind.insert(position, entry),
+                }
             }
             let first = self.incoming.partition_point(|&(target, _)| target < block);
             for &(_, source) in self.incoming[first..]
@@ -531,8 +535,6 @@ impl<'a> StoragePredecessors<'a> {
                 }
             }
         }
-        StorageNames {
-            behind: behind.into_iter().collect(),
-        }
+        StorageNames { behind }
     }
 }
