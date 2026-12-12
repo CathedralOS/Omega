@@ -1,7 +1,7 @@
 use super::super::{
     Builder, IntegerSign, SelectedInstructionKind, SelectedInstructionProvenance,
-    SelectedMemoryAccessRole, VirtualRegisterId, add_scaled_stride, memory_at_origin,
-    transport_register,
+    SelectedMemoryAccessRole, VirtualRegisterId, add_scaled_stride_lazy,
+    admits_memory_displacement, memory_at_origin, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
@@ -211,29 +211,38 @@ pub(crate) fn scale_at_site(
     mut address: VirtualRegisterId,
     indices: &[LegalizedRuntimeIndexOperand],
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if indices.is_empty() {
+        return Ok(address);
+    }
+    let pure = provenance.as_data().work.is_empty();
     for index in indices {
         let index_register = index_register(builder, place, byte_offset, index, &provenance)?;
-        address = add_scaled_stride(
+        address = add_scaled_stride_lazy(
             builder,
             place,
             byte_offset,
             address,
             index_register,
             u64::from(index.stride),
-            provenance.clone(),
-            SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    values: vec![index.operand.value],
-                    ..provenance.as_data().clone()
-                },
-            ),
-            SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    values: vec![index.operand.value],
-                    obligations: vec![index.obligation],
-                    ..provenance.as_data().clone()
-                },
-            ),
+            pure,
+            || provenance.clone(),
+            || {
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        values: vec![index.operand.value],
+                        ..provenance.as_data().clone()
+                    },
+                )
+            },
+            || {
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        values: vec![index.operand.value],
+                        obligations: vec![index.obligation],
+                        ..provenance.as_data().clone()
+                    },
+                )
+            },
         )?;
     }
     Ok(address)
@@ -354,22 +363,31 @@ pub(crate) fn cross_references_at_site<Slot: PreparedPointerChase>(
         }
         let range = slot.index_range().ok_or(invalid())?;
         let slot_indices = indices.get(range.clone()).ok_or(invalid())?;
-        let address = scale_at_site(
-            builder,
-            provenance.clone(),
-            place,
-            slot.byte_offset(),
-            pointer,
-            slot_indices,
-        )?;
-        let (address, displacement) = super::super::displaced_memory_pointer(
-            builder,
-            place,
-            address,
-            slot.byte_offset(),
-            8,
-            provenance.clone(),
-        )?;
+        let address = if slot_indices.is_empty() {
+            pointer
+        } else {
+            scale_at_site(
+                builder,
+                provenance.clone(),
+                place,
+                slot.byte_offset(),
+                pointer,
+                slot_indices,
+            )?
+        };
+        let (address, displacement) = if admits_memory_displacement(builder, slot.byte_offset(), 8)
+        {
+            (address, slot.byte_offset())
+        } else {
+            super::super::displaced_memory_pointer(
+                builder,
+                place,
+                address,
+                slot.byte_offset(),
+                8,
+                provenance.clone(),
+            )?
+        };
         footprint_at_origin(
             builder,
             origin,
@@ -430,7 +448,8 @@ pub(crate) fn scalar_reference(
         traversals,
         Written::None,
     )?;
-    builder.emit_load64(displacement, home, address, super::super::provenance(row))?;
+    let row_provenance = super::super::provenance(row);
+    builder.emit_load64(displacement, home, address, row_provenance.clone())?;
     let codec_offset = byte_offset.checked_add(8).ok_or(invalid())?;
     let codec = transport_register(builder, place, codec_offset)?;
     footprint(
@@ -446,7 +465,7 @@ pub(crate) fn scalar_reference(
         displacement.checked_add(8).ok_or(invalid())?,
         home,
         codec,
-        super::super::provenance(row),
+        row_provenance,
     )?;
     Ok(Some((address, codec)))
 }
