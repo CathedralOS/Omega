@@ -141,10 +141,17 @@ impl Program<'_> {
                 continue;
             }
             let pair = (left_id, right_id);
-            let Err(insert_at) = visited.binary_search(&pair) else {
-                continue;
-            };
-            visited.insert(insert_at, pair);
+            match visited.last() {
+                None => visited.push(pair),
+                Some(&last) if pair > last => visited.push(pair),
+                Some(&last) if pair == last => continue,
+                Some(_) => {
+                    let Err(insert_at) = visited.binary_search(&pair) else {
+                        continue;
+                    };
+                    visited.insert(insert_at, pair);
+                }
+            }
             let table = &self.typed.type_reference_table;
             let (
                 TypeReferenceNode::Generic {

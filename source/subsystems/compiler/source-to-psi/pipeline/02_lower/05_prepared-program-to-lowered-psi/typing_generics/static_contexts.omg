@@ -691,3 +691,332 @@ public machine static_reach_contexts(
         }
     }
 }
+
+public data RetainedBindingEntry [copy] {
+    arena_index: u64;
+    generation: u64;
+    binding_id: u64;
+}
+
+public data BindingInsertOutcome [copy] {
+    new_count: u64;
+    replaced: bool;
+    previous_binding_id: u64;
+}
+
+machine binding_key_lt(
+    a_idx: u64,
+    a_gen: u64,
+    b_idx: u64,
+    b_gen: u64
+) -> bool {
+    match a_idx < b_idx {
+        true -> true,
+        false -> a_idx == b_idx && a_gen < b_gen
+    }
+}
+
+machine bsearch_binding_pos(
+    entries: @[RetainedBindingEntry],
+    arena_index: u64,
+    generation: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high
+    requires high <= entries.length
+    ensures result <= high
+    terminates by high - low
+{
+    match low >= high {
+        true -> low,
+        false -> {
+            let mid: u64 = low + (high - low) / 2u64;
+            let cur: RetainedBindingEntry = entries[mid];
+            match binding_key_lt(cur.arena_index, cur.generation, arena_index, generation) {
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    match high - next_low < high - low {
+                        true -> bsearch_binding_pos(entries, arena_index, generation, next_low, high),
+                        false -> high
+                    }
+                },
+                false ->
+                    match mid - low < high - low {
+                        true -> bsearch_binding_pos(entries, arena_index, generation, low, mid),
+                        false -> low
+                    }
+            }
+        }
+    }
+}
+
+machine shift_bindings_right(
+    entries: @mutable [RetainedBindingEntry],
+    pos: u64,
+    cursor: u64
+) -> bool
+    requires pos <= cursor
+    requires cursor < entries.length
+    terminates by cursor - pos
+{
+    match cursor == pos {
+        true -> true,
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_bindings_right(entries, pos, cursor - 1u64)
+        }
+    }
+}
+
+// Monotonic-tail sorted insert/replace for `RetainedBindings::insert`.
+public machine insert_retained_binding(
+    entries: @mutable [RetainedBindingEntry],
+    count: u64,
+    arena_index: u64,
+    generation: u64,
+    binding_id: u64
+) -> BindingInsertOutcome
+    requires count <= entries.length
+    ensures result.new_count <= entries.length
+{
+    match count == 0u64 {
+        true ->
+            match count < entries.length {
+                true -> {
+                    entries[0u64] = RetainedBindingEntry {
+                        arena_index: arena_index,
+                        generation: generation,
+                        binding_id: binding_id
+                    };
+                    BindingInsertOutcome { new_count: 1u64, replaced: false, previous_binding_id: 0u64 }
+                },
+                false -> BindingInsertOutcome { new_count: count, replaced: false, previous_binding_id: 0u64 }
+            },
+        false -> {
+            let last: RetainedBindingEntry = entries[count - 1u64];
+            match binding_key_lt(last.arena_index, last.generation, arena_index, generation) {
+                true ->
+                    match count < entries.length {
+                        true -> {
+                            entries[count] = RetainedBindingEntry {
+                                arena_index: arena_index,
+                                generation: generation,
+                                binding_id: binding_id
+                            };
+                            BindingInsertOutcome {
+                                new_count: count + 1u64,
+                                replaced: false,
+                                previous_binding_id: 0u64
+                            }
+                        },
+                        false -> BindingInsertOutcome { new_count: count, replaced: false, previous_binding_id: 0u64 }
+                    },
+                false ->
+                    match last.arena_index == arena_index && last.generation == generation {
+                        true -> {
+                            entries[count - 1u64] = RetainedBindingEntry {
+                                arena_index: arena_index,
+                                generation: generation,
+                                binding_id: binding_id
+                            };
+                            BindingInsertOutcome {
+                                new_count: count,
+                                replaced: true,
+                                previous_binding_id: last.binding_id
+                            }
+                        },
+                        false -> {
+                            let pos: u64 = bsearch_binding_pos(@entries[..], arena_index, generation, 0u64, count);
+                            match pos < count && entries[pos].arena_index == arena_index && entries[pos].generation == generation {
+                                true -> {
+                                    let prev_id: u64 = entries[pos].binding_id;
+                                    entries[pos] = RetainedBindingEntry {
+                                        arena_index: arena_index,
+                                        generation: generation,
+                                        binding_id: binding_id
+                                    };
+                                    BindingInsertOutcome {
+                                        new_count: count,
+                                        replaced: true,
+                                        previous_binding_id: prev_id
+                                    }
+                                },
+                                false ->
+                                    match count < entries.length && pos <= count {
+                                        true -> {
+                                            _ = shift_bindings_right(entries, pos, count);
+                                            entries[pos] = RetainedBindingEntry {
+                                                arena_index: arena_index,
+                                                generation: generation,
+                                                binding_id: binding_id
+                                            };
+                                            BindingInsertOutcome {
+                                                new_count: count + 1u64,
+                                                replaced: false,
+                                                previous_binding_id: 0u64
+                                            }
+                                        },
+                                        false -> BindingInsertOutcome { new_count: count, replaced: false, previous_binding_id: 0u64 }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public data CallSiteTargetRow [copy] {
+    machine_id: u64;
+    site_id: u64;
+    callee_id: u64;
+}
+
+machine target_key_lt(
+    a: CallSiteTargetRow,
+    b: CallSiteTargetRow
+) -> bool {
+    match a.machine_id < b.machine_id {
+        true -> true,
+        false -> a.machine_id == b.machine_id && a.site_id < b.site_id
+    }
+}
+
+machine target_key_eq(
+    a: CallSiteTargetRow,
+    b: CallSiteTargetRow
+) -> bool {
+    a.machine_id == b.machine_id && a.site_id == b.site_id
+}
+
+machine targets_sorted_loop(
+    rows: @[CallSiteTargetRow],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= rows.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> true,
+        false ->
+            match pos == 0u64 {
+                true -> targets_sorted_loop(rows, count, 1u64),
+                false ->
+                    match target_key_lt(rows[pos], rows[pos - 1u64]) {
+                        true -> false,
+                        false -> targets_sorted_loop(rows, count, pos + 1u64)
+                    }
+            }
+    }
+}
+
+// Stable insertion sort preserves relative order of duplicate keys so keep-last stays exact.
+machine insert_target_stable_loop(
+    rows: @mutable [CallSiteTargetRow],
+    key: CallSiteTargetRow,
+    pos: u64
+) -> bool
+    requires pos < rows.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = key;
+            true
+        },
+        false -> {
+            let prev: CallSiteTargetRow = rows[pos - 1u64];
+            match target_key_lt(key, prev) {
+                true -> {
+                    rows[pos] = prev;
+                    insert_target_stable_loop(rows, key, pos - 1u64)
+                },
+                false -> {
+                    rows[pos] = key;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine sort_targets_stable_loop(
+    rows: @mutable [CallSiteTargetRow],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= rows.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> true,
+        false -> {
+            let key: CallSiteTargetRow = rows[pos];
+            _ = insert_target_stable_loop(rows, key, pos);
+            sort_targets_stable_loop(rows, count, pos + 1u64)
+        }
+    }
+}
+
+machine compact_keep_last_loop(
+    rows: @mutable [CallSiteTargetRow],
+    count: u64,
+    read_pos: u64,
+    write_pos: u64
+) -> u64
+    requires count <= rows.length
+    requires read_pos <= count
+    requires write_pos <= count
+    requires write_pos > 0u64
+    ensures result <= count
+    terminates by count - read_pos
+{
+    match read_pos == count {
+        true -> write_pos,
+        false -> {
+            let cur: CallSiteTargetRow = rows[read_pos];
+            let prev: CallSiteTargetRow = rows[write_pos - 1u64];
+            match target_key_eq(cur, prev) {
+                true -> {
+                    rows[write_pos - 1u64] = cur;
+                    compact_keep_last_loop(rows, count, read_pos + 1u64, write_pos)
+                },
+                false ->
+                    match write_pos < count {
+                        true -> {
+                            rows[write_pos] = cur;
+                            compact_keep_last_loop(rows, count, read_pos + 1u64, write_pos + 1u64)
+                        },
+                        false -> write_pos
+                    }
+            }
+        }
+    }
+}
+
+// Guarded stable sort + single-pass keep-last dedup (mirrors `nominal_applications.rs` targets).
+public machine dedup_keep_last_targets(
+    rows: @mutable [CallSiteTargetRow],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            match targets_sorted_loop(@rows[..], count, 1u64) {
+                true -> {
+                },
+                false -> {
+                    _ = sort_targets_stable_loop(rows, count, 1u64);
+                }
+            };
+            compact_keep_last_loop(rows, count, 1u64, 1u64)
+        }
+    }
+}
