@@ -258,14 +258,19 @@ public machine validate_component_roster(
                         _ -> {
                             clear_states(states, components.length, 0u64);
                             let pushed: u64 = push_children(children_scratch, root_sel.count, stack_idx, stack_ret, 0u64, 0u64);
-                            let max_steps: u64 = match stack_idx.length <= 1048576u64 {
-                                true -> (stack_idx.length * 4u64) + 16u64,
-                                _ -> 4194320u64
-                            };
-                            match pushed <= stack_idx.length {
+                            match pushed <= stack_idx.length && components.length <= 1048576u64 && stack_idx.length <= 1048576u64 {
                                 false -> ROSTER_ERR_SCRATCH_SMALL,
                                 true -> {
-                                    let dfs_err: u8 = dfs(components, component_calls, states, stack_idx, stack_ret, children_scratch, pushed, max_steps);
+                                    let dfs_err: u8 = dfs(
+                                        components,
+                                        component_calls,
+                                        states,
+                                        stack_idx,
+                                        stack_ret,
+                                        children_scratch,
+                                        pushed,
+                                        components.length
+                                    );
                                     match dfs_err != ROSTER_OK {
                                         true -> dfs_err,
                                         _ ->
@@ -335,14 +340,16 @@ public machine validate_component_roster(
         s_ret: @mutable [bool],
         scratch: @mutable [u64],
         sp: u64,
-        fuel: u64
+        rem_unvisited: u64
     ) -> u8
         requires comps.length <= st.length
         requires s_idx.length == s_ret.length
         requires sp <= s_idx.length
-        terminates by fuel
+        requires s_idx.length <= 1048576u64
+        requires rem_unvisited <= 1048576u64
+        terminates by 1048577u64 * rem_unvisited + sp
     {
-        transition sp > 0u64 && fuel > 0u64 {
+        transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let idx: u64 = s_idx[top];
@@ -353,11 +360,11 @@ public machine validate_component_roster(
                         match returning {
                             true -> {
                                 st[idx] = STATE_CHECKED;
-                                dfs(comps, all_calls, st, s_idx, s_ret, scratch, top, fuel - 1u64)
+                                dfs(comps, all_calls, st, s_idx, s_ret, scratch, top, rem_unvisited)
                             },
                             _ ->
                                 match st[idx] {
-                                    2u8 -> dfs(comps, all_calls, st, s_idx, s_ret, scratch, top, fuel - 1u64),
+                                    2u8 -> dfs(comps, all_calls, st, s_idx, s_ret, scratch, top, rem_unvisited),
                                     1u8 -> ROSTER_ERR_CYCLIC,
                                     _ -> {
                                         st[idx] = STATE_ACTIVE;
@@ -380,8 +387,8 @@ public machine validate_component_roster(
                                                                 s_idx[top] = idx;
                                                                 s_ret[top] = true;
                                                                 let next_sp: u64 = push_children(scratch, sel.count, s_idx, s_ret, top + 1u64, 0u64);
-                                                                match next_sp <= s_idx.length {
-                                                                    true -> dfs(comps, all_calls, st, s_idx, s_ret, scratch, next_sp, fuel - 1u64),
+                                                                match next_sp <= s_idx.length && rem_unvisited > 0u64 && (1048577u64 * (rem_unvisited - 1u64) + next_sp) < (1048577u64 * rem_unvisited + sp) {
+                                                                    true -> dfs(comps, all_calls, st, s_idx, s_ret, scratch, next_sp, rem_unvisited - 1u64),
                                                                     _ -> ROSTER_ERR_SCRATCH_SMALL
                                                                 }
                                                             }
@@ -394,11 +401,7 @@ public machine validate_component_roster(
                         }
                 }
             },
-            _ ->
-                match sp == 0u64 {
-                    true -> ROSTER_OK,
-                    _ -> ROSTER_ERR_SCRATCH_SMALL
-                }
+            _ -> ROSTER_OK
         }
     }
 

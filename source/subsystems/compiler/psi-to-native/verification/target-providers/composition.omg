@@ -729,17 +729,18 @@ machine derive_inventory_dfs_loop(
     out_slot_count: @mutable u64,
     out_entries: @mutable [|si|::SynchronousEntryIdentity],
     out_entry_count: @mutable u64,
-    fuel: u64
+    rem_unvisited: u64,
+    cur_top: u64
 ) -> u8
     requires m_start <= machines.length && m_len <= machines.length - m_start
     requires bdecl_start <= boundaries.length && bdecl_len <= boundaries.length - bdecl_start
-    terminates by fuel
+    requires stack.length <= 128u64 && rem_unvisited <= 128u64 && cur_top <= 128u64
+    terminates by 129u64 * rem_unvisited + cur_top
 {
-    let top: u64 = $stack_top;
-    transition fuel == 0u64 || top == 0u64 || top > stack.length {
+    transition cur_top == 0u64 || cur_top > stack.length {
         true -> COMP_OK,
         _ -> {
-            let next_top: u64 = top - 1u64;
+            let next_top: u64 = cur_top - 1u64;
             let local_idx: u64 = stack[next_top];
             $stack_top = next_top;
             transition local_idx >= m_len || local_idx >= visited.length {
@@ -768,7 +769,8 @@ machine derive_inventory_dfs_loop(
                         out_slot_count,
                         out_entries,
                         out_entry_count,
-                        fuel - 1u64
+                        rem_unvisited,
+                        next_top
                     ),
                 _ -> {
                     transition visited[local_idx] != 0u8 {
@@ -797,7 +799,8 @@ machine derive_inventory_dfs_loop(
                                 out_slot_count,
                                 out_entries,
                                 out_entry_count,
-                                fuel - 1u64
+                                rem_unvisited,
+                                next_top
                             ),
                         _ -> {
                             visited[local_idx] = 1u8;
@@ -891,32 +894,38 @@ machine derive_inventory_dfs_loop(
                                                                                         stack,
                                                                                         stack_top
                                                                                     );
-                                                                                    derive_inventory_dfs_loop(
-                                                                                        machines,
-                                                                                        m_start,
-                                                                                        m_len,
-                                                                                        callee_ids,
-                                                                                        boundary_call_ids,
-                                                                                        sync_service_ids,
-                                                                                        boundaries,
-                                                                                        bdecl_start,
-                                                                                        bdecl_len,
-                                                                                        services,
-                                                                                        svc_start,
-                                                                                        svc_len,
-                                                                                        schemas,
-                                                                                        sch_start,
-                                                                                        sch_len,
-                                                                                        receivers,
-                                                                                        visited,
-                                                                                        stack,
-                                                                                        stack_top,
-                                                                                        out_slots,
-                                                                                        out_slot_count,
-                                                                                        out_entries,
-                                                                                        out_entry_count,
-                                                                                        fuel - 1u64
-                                                                                    )
+                                                                                    let pushed_top: u64 = $stack_top;
+                                                                                    transition rem_unvisited > 0u64 && pushed_top <= 128u64 && (129u64 * (rem_unvisited - 1u64) + pushed_top) < (129u64 * rem_unvisited + cur_top) {
+                                                                                        true ->
+                                                                                            derive_inventory_dfs_loop(
+                                                                                                machines,
+                                                                                                m_start,
+                                                                                                m_len,
+                                                                                                callee_ids,
+                                                                                                boundary_call_ids,
+                                                                                                sync_service_ids,
+                                                                                                boundaries,
+                                                                                                bdecl_start,
+                                                                                                bdecl_len,
+                                                                                                services,
+                                                                                                svc_start,
+                                                                                                svc_len,
+                                                                                                schemas,
+                                                                                                sch_start,
+                                                                                                sch_len,
+                                                                                                receivers,
+                                                                                                visited,
+                                                                                                stack,
+                                                                                                stack_top,
+                                                                                                out_slots,
+                                                                                                out_slot_count,
+                                                                                                out_entries,
+                                                                                                out_entry_count,
+                                                                                                rem_unvisited - 1u64,
+                                                                                                pushed_top
+                                                                                            ),
+                                                                                        _ -> COMP_OK
+                                                                                    }
                                                                                 },
                                                                                 _ ->
                                                                                     derive_inventory_dfs_loop(
@@ -943,7 +952,8 @@ machine derive_inventory_dfs_loop(
                                                                                         out_slot_count,
                                                                                         out_entries,
                                                                                         out_entry_count,
-                                                                                        fuel - 1u64
+                                                                                        rem_unvisited,
+                                                                                        next_top
                                                                                     )
                                                                             }
                                                                         },
@@ -972,7 +982,8 @@ machine derive_inventory_dfs_loop(
                                                                                 out_slot_count,
                                                                                 out_entries,
                                                                                 out_entry_count,
-                                                                                fuel - 1u64
+                                                                                rem_unvisited,
+                                                                                next_top
                                                                             )
                                                                     }
                                                                 }
@@ -1059,7 +1070,8 @@ public machine derive_provider_realization_inventory(
                         out_slot_count,
                         @mutable scratch.entries[..],
                         out_entry_count,
-                        (m_len + 1u64) * 4u64
+                        m_len,
+                        1u64
                     )
                 }
             }

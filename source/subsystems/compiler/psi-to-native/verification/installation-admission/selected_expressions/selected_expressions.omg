@@ -303,11 +303,10 @@ machine expr_binary_inner(
     arena: @mutable ExprArena,
     op: u64,
     left_id: u64,
-    right_id: u64,
-    fuel: u64
+    right_id: u64
 ) -> ExprRef
-    requires fuel <= 4
-    terminates by fuel
+    requires left_id < MAX_NODES
+    terminates by left_id
 {
     let cnt: u64 = clamp_u64(arena.count, MAX_NODES);
     match left_id >= cnt || right_id >= cnt {
@@ -349,43 +348,29 @@ machine expr_binary_inner(
                                                             }
                                                         },
                                                         _ ->
-                                                            // 4. Add associative & commutative canonicalization.
-                                                            match op == BIN_ADD && fuel > 0 {
-                                                                true ->
-                                                                    match lnode.kind == WORD_BINARY && lnode.op == BIN_ADD && rnode.kind == WORD_CONSTANT {
+                                                            // 4. Add associative canonicalization: (a + c1) + c2 -> a + (c1 + c2).
+                                                            match op == BIN_ADD && lnode.kind == WORD_BINARY && lnode.op == BIN_ADD && rnode.kind == WORD_CONSTANT
+                                                                    && lnode.left < left_id {
+                                                                true -> {
+                                                                    let prev_r: u64 = lnode.right;
+                                                                    match prev_r < cnt && arena.nodes[prev_r].kind == WORD_CONSTANT {
                                                                         true -> {
-                                                                            let prev_r: u64 = lnode.right;
-                                                                            match prev_r < cnt && arena.nodes[prev_r].kind == WORD_CONSTANT {
+                                                                            let off: u64 = arena.nodes[prev_r].imm_or_id;
+                                                                            let extra: u64 = rnode.imm_or_id;
+                                                                            match off <= U32_MAX && extra <= U32_MAX {
                                                                                 true -> {
-                                                                                    let off: u64 = arena.nodes[prev_r].imm_or_id;
-                                                                                    let extra: u64 = rnode.imm_or_id;
-                                                                                    match off <= U32_MAX && extra <= U32_MAX {
-                                                                                        true -> {
-                                                                                            let combined: ExprRef = expr_constant(arena, off + extra);
-                                                                                            match combined.status != EXPR_OK {
-                                                                                                true -> combined,
-                                                                                                _ ->
-                                                                                                    expr_binary_inner(
-                                                                                                        arena,
-                                                                                                        BIN_ADD,
-                                                                                                        lnode.left,
-                                                                                                        combined.node_id,
-                                                                                                        fuel - 1
-                                                                                                    )
-                                                                                            }
-                                                                                        },
-                                                                                        _ -> push_binary_raw(arena, op, left_id, right_id)
+                                                                                    let combined: ExprRef = expr_constant(arena, off + extra);
+                                                                                    match combined.status != EXPR_OK {
+                                                                                        true -> combined,
+                                                                                        _ -> expr_binary_inner(arena, BIN_ADD, lnode.left, combined.node_id)
                                                                                     }
                                                                                 },
                                                                                 _ -> push_binary_raw(arena, op, left_id, right_id)
                                                                             }
                                                                         },
-                                                                        _ ->
-                                                                            match lnode.kind == WORD_CONSTANT && rnode.kind != WORD_CONSTANT {
-                                                                                true -> expr_binary_inner(arena, BIN_ADD, right_id, left_id, fuel - 1),
-                                                                                _ -> push_binary_raw(arena, op, left_id, right_id)
-                                                                            }
-                                                                    },
+                                                                        _ -> push_binary_raw(arena, op, left_id, right_id)
+                                                                    }
+                                                                },
                                                                 _ -> push_binary_raw(arena, op, left_id, right_id)
                                                             }
                                                     }
@@ -404,7 +389,17 @@ public machine expr_binary(
     left_id: u64,
     right_id: u64
 ) -> ExprRef {
-    expr_binary_inner(arena, op, left_id, right_id, 4)
+    let cnt: u64 = clamp_u64(arena.count, MAX_NODES);
+    match left_id >= cnt || right_id >= cnt {
+        true -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
+        _ -> {
+            let swap: bool = op == BIN_ADD && arena.nodes[left_id].kind == WORD_CONSTANT && arena.nodes[right_id].kind != WORD_CONSTANT;
+            match swap {
+                true -> expr_binary_inner(arena, op, right_id, left_id),
+                _ -> expr_binary_inner(arena, op, left_id, right_id)
+            }
+        }
+    }
 }
 
 public machine expr_offset(
@@ -419,79 +414,145 @@ public machine expr_offset(
     }
 }
 
+machine eq_pow2_step(
+    exp: u64,
+    acc: u64
+) -> u64
+    requires exp <= MAX_EQ_DEPTH && acc >= 1 && acc <= 65536
+    ensures result >= 1 && result <= 65536
+    terminates by exp
+{
+    transition exp == 0 {
+        true -> acc,
+        _ -> {
+            transition acc <= 32768 {
+                true -> eq_pow2_step(exp - 1, acc * 2),
+                _ -> 65536
+            }
+        }
+    }
+}
+
+machine eq_depth_weight(
+    d: u64
+) -> u64
+    requires d <= MAX_EQ_DEPTH
+    ensures result >= 1 && result <= 131071
+{
+    (2 * eq_pow2_step(d, 1)) - 1
+}
+
 machine expr_eq_worklist(
     arena: @ExprArena,
     cnt: u64,
     stack_a: @mutable [u64; 16],
     stack_b: @mutable [u64; 16],
+    stack_d: @mutable [u64; 16],
     top: u64,
-    fuel: u64
+    rem_pot: u64
 ) -> bool
-    requires cnt <= MAX_NODES && top <= MAX_EQ_DEPTH && fuel <= 64
-    terminates by fuel
+    requires cnt <= MAX_NODES && top <= MAX_EQ_DEPTH
+    terminates by rem_pot
 {
-    transition top > 0 && fuel > 0 {
+    transition top > 0 {
         true -> {
             let next_top: u64 = top - 1;
             let a_id: u64 = stack_a[next_top];
             let b_id: u64 = stack_b[next_top];
-            match a_id >= cnt || b_id >= cnt {
+            let d: u64 = stack_d[next_top];
+            match a_id >= cnt || b_id >= cnt || d > MAX_EQ_DEPTH {
                 true -> false,
-                _ ->
-                    match a_id == b_id {
-                        true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top, fuel - 1),
-                        _ -> {
-                            let a: ExprNode = arena.nodes[a_id];
-                            let b: ExprNode = arena.nodes[b_id];
-                            match a.kind != b.kind {
-                                true -> false,
-                                _ ->
-                                    match a.kind == WORD_ROOT_BOUNDARY {
-                                        true ->
-                                            match a.imm_or_id == b.imm_or_id {
-                                                true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top, fuel - 1),
-                                                _ -> false
-                                            },
+                _ -> {
+                    let w_old: u64 = eq_depth_weight(d);
+                    match w_old > rem_pot {
+                        true -> false,
+                        _ ->
+                            match a_id == b_id {
+                                true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, stack_d, next_top, rem_pot - w_old),
+                                _ -> {
+                                    let a: ExprNode = arena.nodes[a_id];
+                                    let b: ExprNode = arena.nodes[b_id];
+                                    match a.kind != b.kind {
+                                        true -> false,
                                         _ ->
-                                            match a.kind == WORD_LOAD {
+                                            match a.kind == WORD_ROOT_BOUNDARY {
                                                 true ->
-                                                    match a.aux_bytes != b.aux_bytes {
-                                                        true -> false,
-                                                        _ -> {
-                                                            stack_a[next_top] = a.left;
-                                                            stack_b[next_top] = b.left;
-                                                            expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top + 1, fuel - 1)
-                                                        }
+                                                    match a.imm_or_id == b.imm_or_id {
+                                                        true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, stack_d, next_top, rem_pot - w_old),
+                                                        _ -> false
                                                     },
                                                 _ ->
-                                                    match a.kind == WORD_BINARY {
+                                                    match a.kind == WORD_LOAD {
                                                         true ->
-                                                            match a.op != b.op || next_top + 2 > MAX_EQ_DEPTH {
+                                                            match a.aux_bytes != b.aux_bytes || d == 0 {
                                                                 true -> false,
                                                                 _ -> {
-                                                                    stack_a[next_top] = a.left;
-                                                                    stack_b[next_top] = b.left;
-                                                                    stack_a[next_top + 1] = a.right;
-                                                                    stack_b[next_top + 1] = b.right;
-                                                                    expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top + 2, fuel - 1)
+                                                                    let w_new: u64 = eq_depth_weight(d - 1);
+                                                                    match w_new < w_old {
+                                                                        true -> {
+                                                                            stack_a[next_top] = a.left;
+                                                                            stack_b[next_top] = b.left;
+                                                                            stack_d[next_top] = d - 1;
+                                                                            expr_eq_worklist(
+                                                                                arena,
+                                                                                cnt,
+                                                                                stack_a,
+                                                                                stack_b,
+                                                                                stack_d,
+                                                                                next_top + 1,
+                                                                                rem_pot - (w_old - w_new)
+                                                                            )
+                                                                        },
+                                                                        _ -> false
+                                                                    }
                                                                 }
                                                             },
                                                         _ ->
-                                                            match a.imm_or_id == b.imm_or_id {
-                                                                true -> expr_eq_worklist(arena, cnt, stack_a, stack_b, next_top, fuel - 1),
-                                                                _ -> false
+                                                            match a.kind == WORD_BINARY {
+                                                                true ->
+                                                                    match a.op != b.op || next_top + 2 > MAX_EQ_DEPTH || d == 0 {
+                                                                        true -> false,
+                                                                        _ -> {
+                                                                            let w_new: u64 = 2 * eq_depth_weight(d - 1);
+                                                                            match w_new < w_old {
+                                                                                true -> {
+                                                                                    stack_a[next_top] = a.left;
+                                                                                    stack_b[next_top] = b.left;
+                                                                                    stack_d[next_top] = d - 1;
+                                                                                    stack_a[next_top + 1] = a.right;
+                                                                                    stack_b[next_top + 1] = b.right;
+                                                                                    stack_d[next_top + 1] = d - 1;
+                                                                                    expr_eq_worklist(
+                                                                                        arena,
+                                                                                        cnt,
+                                                                                        stack_a,
+                                                                                        stack_b,
+                                                                                        stack_d,
+                                                                                        next_top + 2,
+                                                                                        rem_pot - (w_old - w_new)
+                                                                                    )
+                                                                                },
+                                                                                _ -> false
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                _ ->
+                                                                    match a.imm_or_id == b.imm_or_id {
+                                                                        true ->
+                                                                            expr_eq_worklist(arena, cnt, stack_a, stack_b, stack_d, next_top, rem_pot - w_old),
+                                                                        _ -> false
+                                                                    }
                                                             }
                                                     }
                                             }
                                     }
+                                }
                             }
-                        }
                     }
+                }
             }
         },
-        _ -> {
-            top == 0
-        }
+        _ -> true
     }
 }
 
@@ -507,10 +568,11 @@ public machine expr_eq(
     let cnt: u64 = clamp_u64(arena.count, MAX_NODES);
     mutable stack_a: [u64; 16];
     mutable stack_b: [u64; 16];
+    mutable stack_d: [u64; 16];
     stack_a[0] = a_id;
     stack_b[0] = b_id;
-    let fuel: u64 = clamp_u64(depth * 4, 64);
-    expr_eq_worklist(arena, cnt, @mutable stack_a, @mutable stack_b, 1, fuel)
+    stack_d[0] = depth;
+    expr_eq_worklist(arena, cnt, @mutable stack_a, @mutable stack_b, @mutable stack_d, 1, eq_depth_weight(depth))
 }
 
 machine find_unique_operand_loop(

@@ -193,19 +193,19 @@ machine compute_reachable_iter(
     blocks: @[BlockSpec],
     succs: @[u32],
     mask: u64,
-    fuel: u64
+    round: u64
 ) -> u64
     requires
-    blocks.length <= 64u64
-    terminates by fuel
+    blocks.length <= 64u64 && round <= 64u64
+    terminates by 64u64 - round
 {
-    transition (fuel == 0u64) {
+    transition (round >= 64u64) {
         true -> mask,
         false -> {
             let next_mask: u64 = reach_pass_iter(blocks, succs, 0u64, mask);
             transition (next_mask == mask) {
                 true -> mask,
-                false -> compute_reachable_iter(blocks, succs, next_mask, fuel - 1u64)
+                false -> compute_reachable_iter(blocks, succs, next_mask, round + 1u64)
             }
         }
     }
@@ -343,14 +343,14 @@ machine dom_fixpoint_iter(
     succs: @[u32],
     entry: u64,
     reach_mask: u64,
-    fuel: u64,
+    round: u64,
     doms: @mutable [u64; 64]
 )
     requires
-    blocks.length <= 64u64
-    terminates by fuel
+    blocks.length <= 64u64 && round <= 64u64
+    terminates by 64u64 - round
 {
-    transition (fuel == 0u64) {
+    transition (round >= 64u64) {
         true -> {
         },
         false -> {
@@ -358,7 +358,7 @@ machine dom_fixpoint_iter(
             transition (!changed) {
                 true -> {
                 },
-                false -> dom_fixpoint_iter(blocks, succs, entry, reach_mask, fuel - 1u64, doms)
+                false -> dom_fixpoint_iter(blocks, succs, entry, reach_mask, round + 1u64, doms)
             }
         }
     }
@@ -381,9 +381,9 @@ public machine build_dominator_graph(
                     transition (entry >= blocks.length) {
                         true -> SEL_ERR_NO_ENTRY,
                         false -> {
-                            let reach: u64 = compute_reachable_iter(blocks, succs, bit_for_block(entry), 64u64);
+                            let reach: u64 = compute_reachable_iter(blocks, succs, bit_for_block(entry), 0u64);
                             init_doms_iter(@mutable out_graph.dominators, blocks.length, entry, reach, 0u64);
-                            dom_fixpoint_iter(blocks, succs, entry, reach, 64u64, @mutable out_graph.dominators);
+                            dom_fixpoint_iter(blocks, succs, entry, reach, 0u64, @mutable out_graph.dominators);
                             out_graph.block_count = blocks.length;
                             out_graph.reachable_mask = reach;
                             SEL_OK
