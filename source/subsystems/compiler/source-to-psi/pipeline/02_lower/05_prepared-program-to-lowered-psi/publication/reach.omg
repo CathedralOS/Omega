@@ -8,6 +8,25 @@
 public const CLOSURE_OK: u64 = 0u64;
 public const CLOSURE_ERR_UNKNOWN: u64 = 1u64;
 public const CLOSURE_ERR_CYCLE: u64 = 2u64;
+public const CLOSURE_ERR_CAPACITY: u64 = 3u64;
+
+const UNSEEN: u8 = 0u8;
+const ACTIVE: u8 = 1u8;
+const COMPLETE: u8 = 2u8;
+
+// One slot per definition. The active path links back to the previous
+// definition by its one-based position. Zero returns to the root list.
+public data ClosureSlot [copy] {
+    previous: u64;
+    remaining: u64;
+    visit: u8;
+}
+
+data ClosureStep [copy] {
+    status: u64;
+    handle: u64;
+    remaining: u64;
+}
 
 public data AppliedServiceBinding [copy] {
     machine: u64;
@@ -264,455 +283,223 @@ machine find_service_def_loop(
     }
 }
 
-machine contains_u64_loop(
-    arr: @[u64],
-    count: u64,
-    target: u64,
-    index: u64
-) -> bool
-    requires count <= arr.length
-    requires index <= count
-    terminates by count - index
+machine clear_closure_slots(
+    slots: @mutable [ClosureSlot],
+    count: u64
+)
+    requires count <= slots.length
+    terminates by count
 {
-    match index < count {
-        false -> false,
-        true ->
-            match arr[index] == target {
-                true -> true,
-                false -> contains_u64_loop(arr, count, target, index + 1u64)
-            }
-    }
-}
-
-machine push_parents_loop(
-    parent_pool: @[u64],
-    start: u64,
-    count: u64,
-    offset: u64,
-    pending_id: @mutable [u64],
-    pending_exit: @mutable [bool],
-    sp: u64
-) -> u64
-    requires start <= 1048576u64
-    requires count <= 1048576u64
-    requires offset <= count
-    requires sp <= pending_id.length
-    requires pending_id.length == pending_exit.length
-    ensures result <= pending_id.length
-    terminates by count - offset
-{
-    match offset < count {
-        false -> sp,
+    transition count > 0u64 {
+        false -> {
+        },
         true -> {
-            let idx: u64 = start + offset;
-            let next_sp: u64 = match idx < parent_pool.length && sp < pending_id.length {
-                true -> {
-                    pending_id[sp] = parent_pool[idx];
-                    pending_exit[sp] = false;
-                    sp + 1u64
-                },
-                false -> sp
-            };
-            push_parents_loop(parent_pool, start, count, offset + 1u64, pending_id, pending_exit, next_sp)
+            slots[count - 1u64] = ClosureSlot { previous: 0u64, remaining: 0u64, visit: UNSEEN };
+            clear_closure_slots(slots, count - 1u64)
         }
     }
 }
 
-machine init_pending_roots_loop(
-    roots: @[u64],
-    root_count: u64,
-    index: u64,
-    pending_id: @mutable [u64],
-    pending_exit: @mutable [bool],
-    sp: u64
-) -> u64
-    requires root_count <= roots.length
-    requires index <= root_count
-    requires sp <= pending_id.length
-    requires pending_id.length == pending_exit.length
-    ensures result <= pending_id.length
-    terminates by root_count - index
+// Consume siblings in reverse order, skipping previously completed services.
+// A dense ID is only a hint. Sparse and reordered tables use exact lookup.
+machine next_service(
+    defs: @[ServiceNodeDef],
+    slots: @[ClosureSlot],
+    ids: @[u64],
+    remaining: u64
+) -> ClosureStep
+    requires remaining <= ids.length
+    requires defs.length <= slots.length
+    ensures result.remaining <= remaining
+    terminates by remaining
 {
-    match index < root_count {
-        false -> sp,
-        true ->
-            match sp < pending_id.length {
-                false -> sp,
+    transition remaining > 0u64 {
+        false -> ClosureStep { status: CLOSURE_OK, handle: 0u64, remaining: 0u64 },
+        true -> {
+            let cursor: u64 = remaining - 1u64;
+            let id: u64 = ids[cursor];
+            let dense: u64 = match id > 0u64 {
+                true -> id - 1u64,
+                false -> defs.length
+            };
+            let index: u64 = match dense < defs.length && defs[dense].id == id {
+                true -> dense,
+                false -> find_service_def_loop(defs, defs.length, id, 0u64)
+            };
+            transition id > 0u64 && index < defs.length {
+                false -> ClosureStep { status: CLOSURE_ERR_UNKNOWN, handle: 0u64, remaining: cursor },
                 true -> {
-                    pending_id[sp] = roots[index];
-                    pending_exit[sp] = false;
-                    init_pending_roots_loop(roots, root_count, index + 1u64, pending_id, pending_exit, sp + 1u64)
+                    transition slots[index].visit == COMPLETE {
+                        true -> next_service(defs, slots, ids, cursor),
+                        false ->
+                            match slots[index].visit == ACTIVE {
+                                true -> ClosureStep { status: CLOSURE_ERR_CYCLE, handle: 0u64, remaining: cursor },
+                                false -> ClosureStep { status: CLOSURE_OK, handle: index + 1u64, remaining: cursor }
+                            }
+                    }
                 }
             }
+        }
     }
 }
 
-machine source_closure_dfs_loop(
+machine next_parent(
     defs: @[ServiceNodeDef],
-    def_count: u64,
-    parent_pool: @[u64],
-    pending_id: @mutable [u64],
-    pending_exit: @mutable [bool],
-    sp: u64,
-    active: @mutable [u64],
-    active_len: u64,
-    out_completed: @mutable [u64],
-    completed_len: u64,
-    rem_unstarted: u64
-) -> ClosureOut
-    requires def_count <= defs.length
-    requires pending_id.length <= 64u64
-    requires sp <= pending_id.length
-    requires sp <= 64u64
-    requires pending_id.length == pending_exit.length
-    requires active_len <= active.length
-    requires completed_len <= out_completed.length
-    requires rem_unstarted <= 1000000u64
-    terminates by 65u64 * rem_unstarted + sp
+    slots: @[ClosureSlot],
+    parents: @[u64],
+    index: u64
+) -> ClosureStep
+    requires index < defs.length && defs.length <= slots.length
 {
-    match sp == 0u64 {
-        true -> ClosureOut { status: CLOSURE_OK, count: completed_len },
+    let start: u64 = defs[index].parent_start;
+    let remaining: u64 = slots[index].remaining;
+    match start <= parents.length {
+        false -> ClosureStep { status: CLOSURE_ERR_UNKNOWN, handle: 0u64, remaining: 0u64 },
+        true -> {
+            let row: @[u64] = @parents[start..];
+            match remaining <= row.length {
+                true -> next_service(defs, slots, row, remaining),
+                false -> ClosureStep { status: CLOSURE_ERR_UNKNOWN, handle: 0u64, remaining: 0u64 }
+            }
+        }
+    }
+}
+
+// Each step enters a previously unseen definition or finishes an active
+// one. Sibling scans consume their own spans, including shared parent lists.
+machine walk_closure(
+    defs: @[ServiceNodeDef],
+    parents: @[u64],
+    roots: @[u64],
+    roots_left: u64,
+    slots: @mutable [ClosureSlot],
+    current: u64,
+    completed: u64,
+    steps: u64
+) -> ClosureOut
+    requires defs.length <= slots.length && current <= defs.length
+    requires roots_left <= roots.length
+    terminates by steps
+{
+    let next: ClosureStep = match current > 0u64 {
+        true -> next_parent(defs, @slots[..], parents, current - 1u64),
+        false -> next_service(defs, @slots[..], roots, roots_left)
+    };
+    transition next.status != CLOSURE_OK || (current == 0u64 && next.handle == 0u64) {
+        true -> ClosureOut { status: next.status, count: completed },
         false -> {
-            let top: u64 = sp - 1u64;
-            let id: u64 = pending_id[top];
-            let exiting: bool = pending_exit[top];
-            let def_idx: u64 = find_service_def_loop(defs, def_count, id, 0u64);
-            match def_idx < def_count {
-                false -> ClosureOut { status: CLOSURE_ERR_UNKNOWN, count: completed_len },
-                true ->
-                    match exiting {
+            transition steps > 0u64 && completed < defs.length {
+                false -> ClosureOut { status: CLOSURE_ERR_CAPACITY, count: 0u64 },
+                true -> {
+                    let child: u64 = next.handle;
+                    transition child > 0u64 && child <= defs.length {
                         true -> {
-                            let next_active: u64 = match active_len > 0u64 {
-                                true -> active_len - 1u64,
-                                false -> 0u64
+                            let index: u64 = child - 1u64;
+                            slots[index] = ClosureSlot {
+                                previous: current,
+                                remaining: defs[index].parent_count,
+                                visit: ACTIVE
                             };
-                            let next_completed: u64 = sorted_insert_one_u64(out_completed, completed_len, id);
-                            source_closure_dfs_loop(
-                                defs,
-                                def_count,
-                                parent_pool,
-                                pending_id,
-                                pending_exit,
-                                top,
-                                active,
-                                next_active,
-                                out_completed,
-                                next_completed,
-                                rem_unstarted
-                            )
-                        },
-                        false ->
-                            match contains_u64_loop(active, active_len, id, 0u64) {
-                                true -> ClosureOut { status: CLOSURE_ERR_CYCLE, count: completed_len },
+                            transition current > 0u64 {
+                                true -> {
+                                    slots[current - 1u64].remaining = next.remaining;
+                                    walk_closure(defs, parents, roots, roots_left, slots, child, completed, steps - 1u64)
+                                },
                                 false -> {
-                                    let pos: u64 = lower_bound_u64_loop(out_completed, 0u64, completed_len, id);
-                                    let done: bool = match pos < completed_len {
-                                        true -> out_completed[pos] == id,
-                                        false -> false
-                                    };
-                                    match done {
-                                        true ->
-                                            source_closure_dfs_loop(
-                                                defs,
-                                                def_count,
-                                                parent_pool,
-                                                pending_id,
-                                                pending_exit,
-                                                top,
-                                                active,
-                                                active_len,
-                                                out_completed,
-                                                completed_len,
-                                                rem_unstarted
-                                            ),
-                                        false ->
-                                            match rem_unstarted == 0u64 {
-                                                true -> ClosureOut { status: CLOSURE_OK, count: completed_len },
-                                                false -> {
-                                                    let next_active: u64 = match active_len < active.length {
-                                                        true -> {
-                                                            active[active_len] = id;
-                                                            active_len + 1u64
-                                                        },
-                                                        false -> active_len
-                                                    };
-                                                    pending_id[top] = id;
-                                                    pending_exit[top] = true;
-                                                    let def_node: ServiceNodeDef = defs[def_idx];
-                                                    let next_sp: u64 = match def_node.parent_start <= 1048576u64 && def_node.parent_count <= 1048576u64 {
-                                                        true ->
-                                                            push_parents_loop(
-                                                                parent_pool,
-                                                                def_node.parent_start,
-                                                                def_node.parent_count,
-                                                                0u64,
-                                                                pending_id,
-                                                                pending_exit,
-                                                                sp
-                                                            ),
-                                                        false -> sp
-                                                    };
-                                                    let next_rem: u64 = rem_unstarted - 1u64;
-                                                    match (65u64 * next_rem + next_sp) < (65u64 * rem_unstarted + sp) {
-                                                        true ->
-                                                            source_closure_dfs_loop(
-                                                                defs,
-                                                                def_count,
-                                                                parent_pool,
-                                                                pending_id,
-                                                                pending_exit,
-                                                                next_sp,
-                                                                active,
-                                                                next_active,
-                                                                out_completed,
-                                                                completed_len,
-                                                                next_rem
-                                                            ),
-                                                        false -> ClosureOut { status: CLOSURE_OK, count: completed_len }
-                                                    }
-                                                }
-                                            }
+                                    transition next.remaining <= roots.length {
+                                        true -> walk_closure(defs, parents, roots, next.remaining, slots, child, completed, steps - 1u64),
+                                        false -> ClosureOut { status: CLOSURE_ERR_UNKNOWN, count: 0u64 }
                                     }
                                 }
                             }
+                        },
+                        false -> {
+                            let previous: u64 = match current > 0u64 {
+                                true -> slots[current - 1u64].previous,
+                                false -> 0u64
+                            };
+                            transition current > 0u64 && previous <= defs.length {
+                                true -> {
+                                    slots[current - 1u64].visit = COMPLETE;
+                                    walk_closure(defs, parents, roots, roots_left, slots, previous, completed + 1u64, steps - 1u64)
+                                },
+                                false -> ClosureOut { status: CLOSURE_ERR_UNKNOWN, count: 0u64 }
+                            }
+                        }
                     }
+                }
             }
         }
     }
 }
 
-// Compute the canonical sorted transitive inheritance closure of `roots`.
-// Mirrors `reach::source_closure` with an empty fast path and flat stack DFS.
+machine publish_closure(
+    defs: @[ServiceNodeDef],
+    slots: @[ClosureSlot],
+    index: u64,
+    output: @mutable [u64],
+    written: u64
+) -> u64
+    requires defs.length <= slots.length && index <= defs.length
+    requires written <= output.length
+    ensures result <= output.length
+    terminates by defs.length - index
+{
+    transition index < defs.length {
+        false -> written,
+        true -> {
+            let service: u64 = defs[index].id;
+            let next: u64 = match slots[index].visit == COMPLETE {
+                false -> written,
+                true -> {
+                    match written < output.length && (written == 0u64 || output[written - 1u64] < service) {
+                        true -> {
+                            output[written] = service;
+                            written + 1u64
+                        },
+                        false -> sorted_insert_one_u64(output, written, service)
+                    }
+                }
+            };
+            publish_closure(defs, slots, index + 1u64, output, next)
+        }
+    }
+}
+
+// Validate the entire reachable graph and its output size before publishing.
+// Each definition contributes at most one entry and one exit.
 public machine compute_source_closure(
     defs: @[ServiceNodeDef],
     def_count: u64,
     parent_pool: @[u64],
     roots: @[u64],
     root_count: u64,
+    slots: @mutable [ClosureSlot],
     out_completed: @mutable [u64]
 ) -> ClosureOut
-    requires def_count <= defs.length
+    requires def_count <= defs.length && def_count <= slots.length
+    requires def_count <= 18446744073709551615u64 - def_count
     requires root_count <= roots.length
+    ensures result.count <= out_completed.length
 {
     match root_count == 0u64 {
         true -> ClosureOut { status: CLOSURE_OK, count: 0u64 },
         false -> {
-            mutable pending_id: [u64; 64] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable pending_exit: [bool; 64] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable active: [u64; 64] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let init_sp: u64 = init_pending_roots_loop(roots, root_count, 0u64, @mutable pending_id[..], @mutable pending_exit[..], 0u64);
-            let init_rem: u64 = match def_count <= 1000000u64 {
-                true -> def_count,
-                false -> 1000000u64
-            };
-            source_closure_dfs_loop(
-                defs,
-                def_count,
-                parent_pool,
-                @mutable pending_id[..],
-                @mutable pending_exit[..],
-                init_sp,
-                @mutable active[..],
-                0u64,
-                out_completed,
-                0u64,
-                init_rem
-            )
+            let active_defs: @[ServiceNodeDef] = @defs[0u64..def_count];
+            clear_closure_slots(slots, def_count);
+            let closure: ClosureOut = walk_closure(active_defs, parent_pool, roots, root_count, slots, 0u64, 0u64, def_count + def_count);
+            match closure.status == CLOSURE_OK {
+                false -> ClosureOut { status: closure.status, count: 0u64 },
+                true -> {
+                    match closure.count <= out_completed.length {
+                        false -> ClosureOut { status: CLOSURE_ERR_CAPACITY, count: 0u64 },
+                        true -> {
+                            let written: u64 = publish_closure(active_defs, @slots[..], 0u64, out_completed, 0u64);
+                            ClosureOut { status: CLOSURE_OK, count: written }
+                        }
+                    }
+                }
+            }
         }
     }
 }

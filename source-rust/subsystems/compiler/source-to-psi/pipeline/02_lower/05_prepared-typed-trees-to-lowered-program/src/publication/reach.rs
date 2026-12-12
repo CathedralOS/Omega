@@ -265,47 +265,50 @@ pub(crate) fn source_closure(
     context: MachineId,
     roots: &[ServiceReachId],
 ) -> Checked<Vec<ServiceReachId>> {
-    if roots.is_empty() {
-        return Ok(Vec::new());
+    struct Frame<'a> {
+        service: ServiceReachId,
+        siblings: &'a [ServiceReachId],
     }
-    let mut pending = roots.iter().map(|id| (*id, false)).collect::<Vec<_>>();
-    let mut active = Vec::new();
+
+    // Borrow the remaining siblings in each row. The stack grows only with
+    // inheritance depth, even when many roots or parents point to one service.
+    let mut path: Vec<Frame<'_>> = Vec::new();
     let mut completed = Vec::new();
-    while let Some((id, exiting)) = pending.pop() {
-        let id = typed.service_reaches.canonical_id(id);
+    let mut remaining = roots;
+    loop {
+        let Some((&source, siblings)) = remaining.split_last() else {
+            let Some(frame) = path.pop() else {
+                return Ok(completed);
+            };
+            let position = completed.partition_point(|&id| id < frame.service);
+            completed.insert(position, frame.service);
+            remaining = frame.siblings;
+            continue;
+        };
+
+        remaining = siblings;
+        let service = typed.service_reaches.canonical_id(source);
+        let Err(position) = completed.binary_search(&service) else {
+            continue;
+        };
         let definition = typed
             .service_reaches
-            .definition(id)
+            .definition(service)
             .ok_or_else(|| identity(context, "service reach names an unknown declaration"))?;
-        if exiting {
-            if active.pop() != Some(id) {
-                return Err(identity(
-                    context,
-                    "service closure lost its active declaration",
-                ));
-            }
-            completed.push(id);
+        if definition.parents.is_empty() {
+            completed.insert(position, service);
             continue;
         }
-        if active.contains(&id) {
+        if path.iter().any(|frame| frame.service == service) {
             return Err(crate::reject(
                 context,
                 crate::SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
                 "service inheritance has a cycle",
             ));
         }
-        if completed.contains(&id) {
-            continue;
-        }
-        active.push(id);
-        pending.push((id, true));
-        pending.extend(definition.parents.iter().map(|parent| (*parent, false)));
+        path.push(Frame { service, siblings });
+        remaining = &definition.parents;
     }
-    if completed.len() > 1 && !completed.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        completed.sort_by_key(|id| id.0);
-        completed.dedup();
-    }
-    Ok(completed)
 }
 
 /// Writtenness comes from the exact source declaration, including a closed
@@ -805,6 +808,77 @@ mod tests {
     use crate::source_state::trait_definition::{AppliedTraitScope, TraitDefinition};
     use crate::source_symbols::SymbolTableBuilder;
     use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn source_closure_visits_every_root_and_canonicalizes_shared_parents() {
+        let context = MachineId::new(1).unwrap();
+        let mut typed = TypedTrees::default();
+        let services = &mut typed.service_reaches;
+        let base = services.intern(symbols::SymbolHandle::from_parts(1, 1), "Base");
+        let alias = services.intern(symbols::SymbolHandle::from_parts(2, 1), "Alias");
+        let left = services.intern(symbols::SymbolHandle::from_parts(3, 1), "Left");
+        let right = services.intern(symbols::SymbolHandle::from_parts(4, 1), "Right");
+        let root = services.intern(symbols::SymbolHandle::from_parts(5, 1), "Root");
+        services.set_canonical_id(alias, base);
+        services.set_parents(left, vec![alias]);
+        services.set_parents(right, vec![base]);
+        services.set_parents(root, vec![left, right]);
+        let mut roots = [alias; 65];
+        roots[64] = root;
+        assert_eq!(
+            source_closure(&typed, context, &roots).unwrap(),
+            [base, left, right, root]
+        );
+        assert!(source_closure(&typed, context, &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn source_closure_walks_a_deep_inheritance_chain() {
+        let context = MachineId::new(1).unwrap();
+        let mut typed = TypedTrees::default();
+        let chain: [ServiceReachId; 70] = std::array::from_fn(|index| {
+            let symbol = symbols::SymbolHandle::from_parts(index as u32 + 1, 1);
+            typed
+                .service_reaches
+                .intern(symbol, &format!("Service{index}"))
+        });
+        for pair in chain.windows(2) {
+            typed.service_reaches.set_parents(pair[1], vec![pair[0]]);
+        }
+        assert_eq!(
+            source_closure(&typed, context, &chain[69..]).unwrap(),
+            chain
+        );
+    }
+
+    #[test]
+    fn source_closure_rejects_unknown_parents_and_cycles() {
+        let context = MachineId::new(1).unwrap();
+        let mut typed = TypedTrees::default();
+        let first = typed
+            .service_reaches
+            .intern(symbols::SymbolHandle::from_parts(1, 1), "First");
+        let second = typed
+            .service_reaches
+            .intern(symbols::SymbolHandle::from_parts(2, 1), "Second");
+        typed.service_reaches.set_parents(first, vec![second]);
+        typed
+            .service_reaches
+            .set_parents(second, vec![ServiceReachId::NULL]);
+        assert_eq!(
+            source_closure(&typed, context, &[first])
+                .unwrap_err()
+                .detail,
+            "service reach names an unknown declaration"
+        );
+        typed.service_reaches.set_parents(second, vec![first]);
+        assert_eq!(
+            source_closure(&typed, context, &[first])
+                .unwrap_err()
+                .detail,
+            "service inheritance has a cycle"
+        );
+    }
 
     #[test]
     fn ordinary_contract_traits_cannot_enter_the_service_namespace() {
