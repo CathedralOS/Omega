@@ -63,6 +63,27 @@ machine build_scoped_step(
     }
 }
 
+machine copy_sorted_step(
+    input: @[|app|::BoundaryApplicationDemand],
+    demand_index: u64,
+    length: u64,
+    output: @mutable [|app|::BoundaryApplicationDemand]
+)
+    requires demand_index <= length
+    requires length <= input.length
+    requires length <= output.length
+    terminates by length - demand_index
+{
+    transition demand_index < length {
+        true -> {
+            output[demand_index] = input[demand_index];
+            copy_sorted_step(input, demand_index + 1u64, length, output)
+        },
+        false -> {
+        }
+    }
+}
+
 // Mirrors `TerminalBoundaryApplicationDemands::new`: sorts by `terminal_operation` and rejects duplicates.
 public machine build_scoped_demands(
     terminal_psi_lo: u64,
@@ -74,7 +95,13 @@ public machine build_scoped_demands(
     requires length <= 16u64
 {
     mutable rows: [|app|::BoundaryApplicationDemand; 16];
-    let ok: bool = build_scoped_step(input, 0u64, length, @mutable rows[..]);
+    let ok: bool = match |app|::demands_catalog_strictly_ordered(input, length) {
+        true -> {
+            copy_sorted_step(input, 0u64, length, @mutable rows[..]);
+            true
+        },
+        false -> build_scoped_step(input, 0u64, length, @mutable rows[..])
+    };
     ScopedDemandsResult {
         ok: ok,
         terminal_psi_lo: terminal_psi_lo,

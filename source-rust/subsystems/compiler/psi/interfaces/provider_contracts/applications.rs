@@ -204,8 +204,21 @@ impl crate::TerminalModule {
                 if op_id < min_op || op_id > max_op {
                     continue;
                 }
-                if let Ok(position) =
-                    catalog.binary_search_by_key(&op_id, |demand| demand.terminal_operation().get())
+                let position = usize::try_from(op_id - min_op)
+                    .ok()
+                    .filter(|&slot| {
+                        catalog
+                            .get(slot)
+                            .is_some_and(|demand| demand.terminal_operation().get() == op_id)
+                    })
+                    .or_else(|| {
+                        catalog
+                            .binary_search_by_key(&op_id, |demand| {
+                                demand.terminal_operation().get()
+                            })
+                            .ok()
+                    });
+                if let Some(position) = position
                     && owners[position].replace(machine.id).is_some()
                 {
                     return Err("Terminal boundary demand has no unique operation owner");
@@ -215,7 +228,13 @@ impl crate::TerminalModule {
         let mut demands = Vec::new();
         for (demand, owner) in catalog.iter().zip(owners) {
             let owner = owner.ok_or("Terminal boundary demand has no operation owner")?;
-            if machines.binary_search(&owner).is_ok() {
+            let in_machines = owner
+                .get()
+                .checked_sub(1)
+                .and_then(|slot| usize::try_from(slot).ok())
+                .is_some_and(|slot| machines.get(slot) == Some(&owner))
+                || machines.binary_search(&owner).is_ok();
+            if in_machines {
                 demands.push(demand.clone());
             }
         }

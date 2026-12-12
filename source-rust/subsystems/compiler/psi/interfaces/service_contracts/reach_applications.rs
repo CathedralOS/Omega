@@ -53,7 +53,9 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
                         .ok_or("closed reach bound has no exact service identity")
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            identities.sort_unstable();
+            if identities.len() > 1 && !identities.is_sorted() {
+                identities.sort_unstable();
+            }
             digest.len(identities.len());
             for identity in identities {
                 digest.bytes(identity.as_bytes());
@@ -69,8 +71,12 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
                 .iter()
                 .map(|(formal, fields)| write_path(*formal, fields))
                 .collect::<Result<Vec<_>, _>>()?;
-            concrete.sort_unstable();
-            concrete.dedup();
+            if concrete.len() > 1 {
+                if !concrete.is_sorted() {
+                    concrete.sort_unstable();
+                }
+                concrete.dedup();
+            }
             let mut projections = term
                 .parameters
                 .iter()
@@ -100,8 +106,12 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
                     }
                 })
                 .collect::<Result<Vec<_>, &'static str>>()?;
-            projections.sort_unstable();
-            projections.dedup();
+            if projections.len() > 1 {
+                if !projections.is_sorted() {
+                    projections.sort_unstable();
+                }
+                projections.dedup();
+            }
             Some(ContractDependency {
                 concrete,
                 parameters: projections,
