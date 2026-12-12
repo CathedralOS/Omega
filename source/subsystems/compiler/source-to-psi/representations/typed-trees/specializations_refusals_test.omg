@@ -14,15 +14,13 @@ public trait SpecRefusalTests {
     machine run(
         bufs: @mutable SpecRefusalBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SpecRefusalTestFn = machine(bufs: @mutable SpecRefusalBufs) crashes? Trap terminates?;
+public data SpecRefusalTestFn = machine(bufs: @mutable SpecRefusalBufs) crashes? Trap;
 
 public machine with_spec_refusal_bufs<const Test: SpecRefusalTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SpecRefusalBufs;
     Test(@mutable bufs);
@@ -47,7 +45,7 @@ machine count_violation_kinds(
     acc: u64
 ) -> u64
     requires k <= |dr|::REQ_KIND_COUNT && acc <= 23u64
-    terminates?
+    terminates by |dr|::REQ_KIND_COUNT - k
 {
     transition k < |dr|::REQ_KIND_COUNT {
         true -> {
@@ -69,7 +67,6 @@ public machine test_specializations_merge_and_lookup(
 )
     satisfies SpecRefusalTests::run
     crashes? Trap
-    terminates?
 {
     |ms|::ms_init(@mutable bufs.specs);
     // Out-of-order and repeated instances across generations: [7, 3, 7, 9, 3, 1] + (7, gen=2).
@@ -153,7 +150,6 @@ public machine test_deferred_refusals_violation_priority(
 )
     satisfies SpecRefusalTests::run
     crashes? Trap
-    terminates?
 {
     require_true(count_violation_kinds(0u8, 0u64) == 7u64);
     |dr|::dr_init(@mutable bufs.refusals);

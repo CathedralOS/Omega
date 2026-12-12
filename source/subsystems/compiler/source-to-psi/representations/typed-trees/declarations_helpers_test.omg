@@ -14,15 +14,13 @@ public trait DeclHelpersTests {
     machine run(
         bufs: @mutable DeclHelpersTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data DeclHelpersTestFn = machine(bufs: @mutable DeclHelpersTestBufs) crashes? Trap terminates?;
+public data DeclHelpersTestFn = machine(bufs: @mutable DeclHelpersTestBufs) crashes? Trap;
 
 public machine with_decl_helpers_bufs<const Test: DeclHelpersTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: DeclHelpersTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine test_calling_vocabulary_pairing_ordering_and_refusals(
 )
     satisfies DeclHelpersTests::run
     crashes? Trap
-    terminates?
 {
     // File 20 (out of order): valid Calling(10) + CallingPolicy(11) with Impl binder.
     bufs.traits[0u64] = |cv|::CallingTraitRow {
@@ -165,7 +162,6 @@ public machine test_domain_alias_leaves_dedup_fast_path_and_cycles(
 )
     satisfies DeclHelpersTests::run
     crashes? Trap
-    terminates?
 {
     // Def 0: leaf domain A (sym=1, sem=101)
     bufs.graph.defs[0u64] = |da|::DomainDefRow {

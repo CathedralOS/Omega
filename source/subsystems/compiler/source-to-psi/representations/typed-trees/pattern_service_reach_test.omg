@@ -14,15 +14,13 @@ public trait PatternServiceTests {
     machine run(
         bufs: @mutable PatternServiceTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PatternServiceTestFn = machine(bufs: @mutable PatternServiceTestBufs) crashes? Trap terminates?;
+public data PatternServiceTestFn = machine(bufs: @mutable PatternServiceTestBufs) crashes? Trap;
 
 public machine with_pattern_service_bufs<const Test: PatternServiceTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PatternServiceTestBufs;
     Test(@mutable bufs);
@@ -49,7 +47,6 @@ machine mk_node(
     target: u32
 ) -> |pc|::PatternExprNode
     reaches none
-    terminates?
 {
     |pc|::PatternExprNode {
         valid: true,
@@ -70,7 +67,6 @@ public machine test_pattern_component_chains_matches_and_cycles(
 )
     satisfies PatternServiceTests::run
     crashes? Trap
-    terminates?
 {
     // Node 0: SavedSubject with Case component (valid source).
     bufs.graph.nodes[0u64] = |pc|::PatternExprNode {
@@ -160,7 +156,6 @@ public machine test_service_reach_lineage_canonicalization_and_cycles(
 )
     satisfies PatternServiceTests::run
     crashes? Trap
-    terminates?
 {
     |sr|::sr_reset(@mutable bufs.reaches);
 

@@ -78,21 +78,36 @@ machine dr_row_eq(
 machine dr_lower_bound_pair(
     tbl: @DeferredRefusalTable,
     lo: u64,
-    hi: u64,
+    span: u64,
     decl: |ms|::SymbolKey,
     req: u8
 ) -> u64
-    requires lo <= hi && hi <= DR_MAX_ROWS
+    requires lo <= DR_MAX_ROWS
+    requires span <= DR_MAX_ROWS - lo
     ensures result <= DR_MAX_ROWS
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let row: DeferredRefusalRow = tbl.rows[mid];
-            transition dr_row_lt(row.declaration, row.request, decl, req) {
-                true -> dr_lower_bound_pair(tbl, mid + 1u64, hi, decl, req),
-                _ -> dr_lower_bound_pair(tbl, lo, mid, decl, req)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < DR_MAX_ROWS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let row: DeferredRefusalRow = tbl.rows[mid];
+                    transition dr_row_lt(row.declaration, row.request, decl, req) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            transition next_lo <= DR_MAX_ROWS && rem <= DR_MAX_ROWS - next_lo {
+                                true -> dr_lower_bound_pair(tbl, next_lo, rem, decl, req),
+                                _ -> lo
+                            }
+                        },
+                        _ -> dr_lower_bound_pair(tbl, lo, half, decl, req)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -102,20 +117,35 @@ machine dr_lower_bound_pair(
 machine dr_lower_bound_decl(
     tbl: @DeferredRefusalTable,
     lo: u64,
-    hi: u64,
+    span: u64,
     decl: |ms|::SymbolKey
 ) -> u64
-    requires lo <= hi && hi <= DR_MAX_ROWS
+    requires lo <= DR_MAX_ROWS
+    requires span <= DR_MAX_ROWS - lo
     ensures result <= DR_MAX_ROWS
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let row: DeferredRefusalRow = tbl.rows[mid];
-            transition |ms|::symbol_key_lt(row.declaration, decl) {
-                true -> dr_lower_bound_decl(tbl, mid + 1u64, hi, decl),
-                _ -> dr_lower_bound_decl(tbl, lo, mid, decl)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < DR_MAX_ROWS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let row: DeferredRefusalRow = tbl.rows[mid];
+                    transition |ms|::symbol_key_lt(row.declaration, decl) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            transition next_lo <= DR_MAX_ROWS && rem <= DR_MAX_ROWS - next_lo {
+                                true -> dr_lower_bound_decl(tbl, next_lo, rem, decl),
+                                _ -> lo
+                            }
+                        },
+                        _ -> dr_lower_bound_decl(tbl, lo, half, decl)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -128,7 +158,7 @@ machine dr_shift_right(
     cur: u64
 )
     requires pos <= cur && cur < DR_MAX_ROWS
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -145,9 +175,7 @@ machine dr_shift_right(
 public machine dr_record(
     tbl: @mutable DeferredRefusalTable,
     row: DeferredRefusalRow
-) -> bool
-    terminates?
-{
+) -> bool {
     transition row.request >= REQ_KIND_COUNT {
         true -> false,
         _ -> {
@@ -214,7 +242,7 @@ machine dr_scan_decl_for_violation(
     out: @mutable DeferredRefusalRow
 )
     requires i <= lim && lim <= DR_MAX_ROWS
-    terminates?
+    terminates by lim - i
 {
     transition i < lim {
         true -> {
@@ -245,9 +273,7 @@ public machine dr_deferred_refusal(
     tbl: @DeferredRefusalTable,
     declaration: |ms|::SymbolKey,
     out: @mutable DeferredRefusalRow
-) -> bool
-    terminates?
-{
+) -> bool {
     let len: u64 = match tbl.len <= DR_MAX_ROWS {
         true -> tbl.len,
         _ -> DR_MAX_ROWS

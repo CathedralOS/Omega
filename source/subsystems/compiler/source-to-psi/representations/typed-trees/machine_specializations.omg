@@ -63,7 +63,7 @@ machine ms_copy_to_scratch(
     len: u64
 )
     requires k <= len && src_start <= MS_MAX_ROWS && len <= MS_MAX_ROWS && src_start + len <= MS_MAX_ROWS
-    terminates?
+    terminates by len - k
 {
     transition k < len {
         true -> {
@@ -86,7 +86,7 @@ machine ms_merge_rtl(
     dst: u64
 )
     requires start <= left_end && left_end <= MS_MAX_ROWS && right_rem <= MS_MAX_ROWS && dst <= MS_MAX_ROWS && right_rem <= dst
-    terminates?
+    terminates by dst
 {
     transition right_rem == 0u64 {
         true -> {
@@ -136,7 +136,6 @@ machine ms_merge_runs(
     end: u64
 )
     requires start < mid && mid < end && end <= MS_MAX_ROWS
-    terminates?
 {
     let l_last_row: u64 = tbl.by_instance[mid - 1u64];
     let r_first_row: u64 = tbl.by_instance[mid];
@@ -168,7 +167,7 @@ machine ms_collapse_runs(
     tbl: @mutable MachineSpecializations,
     steps_left: u64
 )
-    terminates?
+    terminates by steps_left
 {
     transition steps_left == 0u64 {
         true -> {
@@ -211,9 +210,7 @@ machine ms_collapse_runs(
 public machine ms_push(
     tbl: @mutable MachineSpecializations,
     row: SpecializationRow
-) -> bool
-    terminates?
-{
+) -> bool {
     let idx: u64 = tbl.row_len;
     let rlen: u64 = tbl.run_len;
     transition idx < MS_MAX_ROWS && rlen < MS_MAX_RUNS {
@@ -233,24 +230,39 @@ public machine ms_push(
 machine ms_lower_bound_abs(
     tbl: @MachineSpecializations,
     lo: u64,
-    hi: u64,
+    span: u64,
     key: SymbolKey
 ) -> u64
-    requires lo <= hi && hi <= MS_MAX_ROWS
+    requires lo <= MS_MAX_ROWS
+    requires span <= MS_MAX_ROWS - lo
     ensures result <= MS_MAX_ROWS
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let row_idx: u64 = tbl.by_instance[mid];
-            let less: bool = match row_idx < MS_MAX_ROWS {
-                true -> symbol_key_lt(tbl.rows[row_idx].instance, key),
-                _ -> false
-            };
-            transition less {
-                true -> ms_lower_bound_abs(tbl, mid + 1u64, hi, key),
-                _ -> ms_lower_bound_abs(tbl, lo, mid, key)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < MS_MAX_ROWS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let row_idx: u64 = tbl.by_instance[mid];
+                    let less: bool = match row_idx < MS_MAX_ROWS {
+                        true -> symbol_key_lt(tbl.rows[row_idx].instance, key),
+                        _ -> false
+                    };
+                    transition less {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            transition next_lo <= MS_MAX_ROWS && rem <= MS_MAX_ROWS - next_lo {
+                                true -> ms_lower_bound_abs(tbl, next_lo, rem, key),
+                                _ -> lo
+                            }
+                        },
+                        _ -> ms_lower_bound_abs(tbl, lo, half, key)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -265,7 +277,7 @@ machine ms_collect_matching_abs(
     out: @mutable InstanceRowMatches
 )
     requires pos <= end && end <= MS_MAX_ROWS
-    terminates?
+    terminates by end - pos
 {
     transition pos < end {
         true -> {
@@ -305,7 +317,7 @@ machine ms_find_across_runs(
     out: @mutable InstanceRowMatches
 )
     requires run_idx <= run_count && run_count <= MS_MAX_RUNS && offset <= MS_MAX_ROWS
-    terminates?
+    terminates by run_count - run_idx
 {
     transition run_idx < run_count {
         true -> {
@@ -313,7 +325,7 @@ machine ms_find_across_runs(
             transition rlen <= MS_MAX_ROWS && offset + rlen <= MS_MAX_ROWS {
                 true -> {
                     let run_end: u64 = offset + rlen;
-                    let first: u64 = ms_lower_bound_abs(tbl, offset, run_end, key);
+                    let first: u64 = ms_lower_bound_abs(tbl, offset, rlen, key);
                     match first < run_end && first < MS_MAX_ROWS {
                         true -> {
                             let row_idx: u64 = tbl.by_instance[first];
@@ -348,9 +360,7 @@ public machine ms_find_instance_rows(
     tbl: @MachineSpecializations,
     instance: SymbolKey,
     out: @mutable InstanceRowMatches
-)
-    terminates?
-{
+) {
     out.len = 0u64;
     let rcount: u64 = match tbl.run_len <= MS_MAX_RUNS {
         true -> tbl.run_len,

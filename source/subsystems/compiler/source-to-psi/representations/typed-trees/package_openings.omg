@@ -110,7 +110,6 @@ public machine find_package_projection(
     expression: HandleKey
 ) -> ProjectionLookup
     ensures result.position <= TT_MAX_PROJECTIONS
-    terminates?
 {
     let n: u64 = match tbl.len <= TT_MAX_PROJECTIONS {
         true -> tbl.len,
@@ -135,25 +134,40 @@ public machine find_package_projection(
     machine bsearch(
         tbl: @PackageProjectionTable,
         lo: u64,
-        hi: u64,
+        span: u64,
         expression: HandleKey
     ) -> ProjectionLookup
-        requires lo <= hi && hi <= TT_MAX_PROJECTIONS
+        requires lo <= TT_MAX_PROJECTIONS
+        requires span <= TT_MAX_PROJECTIONS - lo
         ensures result.position <= TT_MAX_PROJECTIONS
-        terminates?
+        terminates by span
     {
-        transition lo < hi {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let ord: u8 = handle_key_cmp(tbl.rows[mid].expression, expression);
-                transition ord == 1u8 {
-                    true -> ProjectionLookup { found: true, position: mid },
-                    _ -> {
-                        transition ord == 0u8 {
-                            true -> bsearch(tbl, mid + 1u64, hi, expression),
-                            _ -> bsearch(tbl, lo, mid, expression)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < TT_MAX_PROJECTIONS - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let ord: u8 = handle_key_cmp(tbl.rows[mid].expression, expression);
+                        transition ord == 1u8 {
+                            true -> ProjectionLookup { found: true, position: mid },
+                            _ -> {
+                                transition ord == 0u8 {
+                                    true -> {
+                                        let next_lo: u64 = mid + 1u64;
+                                        let rem: u64 = span_m1 - half;
+                                        transition next_lo <= TT_MAX_PROJECTIONS && rem <= TT_MAX_PROJECTIONS - next_lo {
+                                            true -> bsearch(tbl, next_lo, rem, expression),
+                                            _ -> ProjectionLookup { found: false, position: lo }
+                                        }
+                                    },
+                                    _ -> bsearch(tbl, lo, half, expression)
+                                }
+                            }
                         }
-                    }
+                    },
+                    _ -> ProjectionLookup { found: false, position: lo }
                 }
             },
             _ -> ProjectionLookup { found: false, position: lo }
@@ -164,9 +178,7 @@ public machine find_package_projection(
 public machine retain_package_projection(
     tbl: @mutable PackageProjectionTable,
     row: OpenedPackageField
-) -> u8
-    terminates?
-{
+) -> u8 {
     let n: u64 = match tbl.len <= TT_MAX_PROJECTIONS {
         true -> tbl.len,
         _ -> TT_MAX_PROJECTIONS
@@ -201,8 +213,8 @@ public machine retain_package_projection(
         pos: u64,
         j: u64
     )
-        requires j < TT_MAX_PROJECTIONS
-        terminates?
+        requires pos <= j && j < TT_MAX_PROJECTIONS
+        terminates by j - pos
     {
         transition j > pos {
             true -> {

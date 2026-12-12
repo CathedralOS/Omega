@@ -52,7 +52,7 @@ machine mps_find_scope(
     requires n <= MPS_MAX_SCOPES && i <= n
     ensures result <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -73,7 +73,7 @@ machine mps_contains_u32(
 ) -> bool
     requires n <= items.length && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -95,7 +95,7 @@ machine mps_find_param_in_slice(
     requires i <= end && end <= MPS_MAX_PARAMS
     ensures result >= i, result <= end
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -116,7 +116,7 @@ machine mps_extend_nearer(
 )
     requires i <= end && end <= MPS_MAX_PARAMS
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -150,7 +150,7 @@ machine mps_walk_scopes(
     fuel: u64
 ) -> MachineContractLookup
     reaches none
-    terminates?
+    terminates by fuel
 {
     let slen: u64 = graph.scopes_len;
     let plen: u64 = graph.params_len;
@@ -221,7 +221,6 @@ public machine mps_lookup_machine_parameter_contract(
     target_sym: u32
 ) -> MachineContractLookup
     reaches none
-    terminates?
 {
     scratch.nearer_len = 0u64;
     scratch.visited_len = 0u64;

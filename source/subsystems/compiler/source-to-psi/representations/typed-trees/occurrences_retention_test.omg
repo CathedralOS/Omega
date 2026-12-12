@@ -17,15 +17,13 @@ public trait OccurrencesRetentionTests {
     machine run(
         bufs: @mutable OccurrencesRetentionTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data OccurrencesRetentionTestFn = machine(bufs: @mutable OccurrencesRetentionTestBufs) crashes? Trap terminates?;
+public data OccurrencesRetentionTestFn = machine(bufs: @mutable OccurrencesRetentionTestBufs) crashes? Trap;
 
 public machine with_occurrences_retention_bufs<const Test: OccurrencesRetentionTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: OccurrencesRetentionTestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_type_occurrences_ancestors_dedup_and_filter(
 )
     satisfies OccurrencesRetentionTests::run
     crashes? Trap
-    terminates?
 {
     // Symbol tree:
     //   10 (Machine, parent=INVALID): current copy desc=1001
@@ -163,7 +160,6 @@ public machine test_type_occurrences_cyclic_parent_terminates(
 )
     satisfies OccurrencesRetentionTests::run
     crashes? Trap
-    terminates?
 {
     // Cyclic parents 40 <-> 41 must terminate without infinite recursion.
     bufs.occ_graph.symbols[0u64] = |to|::SymbolRow { symbol: 40u32, parent: 41u32, kind: |to|::TO_KIND_OTHER };
@@ -184,7 +180,6 @@ public machine test_live_application_retention_captured_and_removed(
 )
     satisfies OccurrencesRetentionTests::run
     crashes? Trap
-    terminates?
 {
     // Hierarchy: 100 (removed) -> child 101; 200 (live) -> child 201.
     bufs.ret_in.parents[0u64] = |lr|::ParentRow { symbol: 101u32, parent: 100u32 };
@@ -326,7 +321,6 @@ public machine test_live_application_retention_overflow_rejected(
 )
     satisfies OccurrencesRetentionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.ret_in.parents_len = 0u64;
     bufs.ret_in.removed_len = 0u64;

@@ -81,20 +81,35 @@ public data FilteredOccurrences {
 machine to_lower_bound(
     set: @SortedSymbolSet,
     lo: u64,
-    hi: u64,
+    span: u64,
     target: u32
 ) -> u64
-    requires lo <= hi && hi <= TO_MAX_SYMBOLS
-    ensures result >= lo, result <= hi
+    requires lo <= TO_MAX_SYMBOLS
+    requires span <= TO_MAX_SYMBOLS - lo
+    ensures result <= TO_MAX_SYMBOLS
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition set.items[mid] < target {
-                true -> to_lower_bound(set, mid + 1u64, hi, target),
-                _ -> to_lower_bound(set, lo, mid, target)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < TO_MAX_SYMBOLS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition set.items[mid] < target {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            transition next_lo <= TO_MAX_SYMBOLS && rem <= TO_MAX_SYMBOLS - next_lo {
+                                true -> to_lower_bound(set, next_lo, rem, target),
+                                _ -> lo
+                            }
+                        },
+                        _ -> to_lower_bound(set, lo, half, target)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -106,7 +121,6 @@ public machine to_set_contains(
     target: u32
 ) -> bool
     reaches none
-    terminates?
 {
     let len: u64 = set.len;
     transition len <= TO_MAX_SYMBOLS {
@@ -130,7 +144,7 @@ machine to_shift_right(
 )
     requires pos <= cur && cur < TO_MAX_SYMBOLS
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -148,7 +162,6 @@ public machine to_set_insert(
     key: u32
 ) -> u8
     reaches none
-    terminates?
 {
     let len: u64 = set.len;
     transition len <= TO_MAX_SYMBOLS {
@@ -197,7 +210,7 @@ machine to_find_symbol_slot(
     requires idx <= len && len <= TO_MAX_SYMBOLS
     ensures result <= TO_MAX_SYMBOLS
     reaches none
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -218,7 +231,7 @@ machine to_scope_contains(
 ) -> bool
     requires idx <= scope_len && scope_len <= TO_MAX_SYMBOLS
     reaches none
-    terminates?
+    terminates by scope_len - idx
 {
     transition idx < scope_len {
         true -> {
@@ -241,7 +254,7 @@ machine to_collect_scope(
     requires scope_len <= TO_MAX_SYMBOLS && sym_len <= TO_MAX_SYMBOLS
     ensures result <= TO_MAX_SYMBOLS
     reaches none
-    terminates?
+    terminates by TO_MAX_SYMBOLS - scope_len
 {
     transition current == TO_INVALID_SYM || scope_len >= TO_MAX_SYMBOLS {
         true -> scope_len,
@@ -272,7 +285,7 @@ machine to_scan_current_copy(
 ) -> HeaderLookup
     requires idx <= len && len <= TO_MAX_COPIES
     reaches none
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -298,7 +311,7 @@ machine to_scan_consistent_copies(
 ) -> HeaderLookup
     requires idx <= len && len <= TO_MAX_COPIES
     reaches none
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -332,7 +345,6 @@ public machine to_lexical_description(
     symbol: u32
 ) -> HeaderLookup
     reaches none
-    terminates?
 {
     let sym_len: u64 = graph.symbols_len;
     let copy_len: u64 = graph.copies_len;
@@ -374,7 +386,7 @@ machine to_select_scope_description(
 ) -> ScopeDescriptionResult
     requires idx <= scope_len && scope_len <= TO_MAX_SYMBOLS
     reaches none
-    terminates?
+    terminates by scope_len - idx
 {
     transition idx < scope_len {
         true -> {
@@ -400,7 +412,7 @@ machine to_extend_ancestors(
 ) -> u8
     requires idx <= scope_len && scope_len <= TO_MAX_SYMBOLS
     reaches none
-    terminates?
+    terminates by scope_len - idx
 {
     transition idx < scope_len {
         true -> {
@@ -425,7 +437,7 @@ machine to_plan_owners_loop(
 ) -> u8
     requires idx <= owners_len && owners_len <= TO_MAX_SYMBOLS && sym_len <= TO_MAX_SYMBOLS
     reaches none
-    terminates?
+    terminates by owners_len - idx
 {
     transition idx < owners_len {
         true -> {
@@ -491,7 +503,6 @@ public machine to_plan_authored_occurrences(
     plan: @mutable OccurrencePlan
 ) -> u8
     reaches none
-    terminates?
 {
     plan.requested.len = 0u64;
     plan.ancestors.len = 0u64;
@@ -514,7 +525,7 @@ machine to_filter_loop(
 ) -> u8
     requires idx <= occ_len && occ_len <= TO_MAX_OCCURRENCES
     reaches none
-    terminates?
+    terminates by occ_len - idx
 {
     transition idx < occ_len {
         true -> {
@@ -545,7 +556,6 @@ public machine to_filter_occurrences_for_requested(
     out: @mutable FilteredOccurrences
 ) -> u8
     reaches none
-    terminates?
 {
     out.len = 0u64;
     transition occ_len <= TO_MAX_OCCURRENCES {

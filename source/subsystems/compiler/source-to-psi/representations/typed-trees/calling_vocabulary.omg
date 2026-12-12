@@ -57,7 +57,6 @@ public machine cv_reset(
     tbl: @mutable CallingVocabTable
 )
     reaches none
-    terminates?
 {
     tbl.per_file_len = 0u64;
     tbl.out_len = 0u64;
@@ -66,20 +65,35 @@ public machine cv_reset(
 machine cv_lower_bound(
     tbl: @CallingVocabTable,
     lo: u64,
-    hi: u64,
+    span: u64,
     source_id: u64
 ) -> u64
-    requires lo <= hi && hi <= CV_MAX_FILES
-    ensures result >= lo, result <= hi
+    requires lo <= CV_MAX_FILES
+    requires span <= CV_MAX_FILES - lo
+    ensures result <= CV_MAX_FILES
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition tbl.per_file[mid].source_id < source_id {
-                true -> cv_lower_bound(tbl, mid + 1u64, hi, source_id),
-                _ -> cv_lower_bound(tbl, lo, mid, source_id)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < CV_MAX_FILES - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition tbl.per_file[mid].source_id < source_id {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            transition next_lo <= CV_MAX_FILES && rem <= CV_MAX_FILES - next_lo {
+                                true -> cv_lower_bound(tbl, next_lo, rem, source_id),
+                                _ -> lo
+                            }
+                        },
+                        _ -> cv_lower_bound(tbl, lo, half, source_id)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -93,7 +107,7 @@ machine cv_shift_right(
 )
     requires pos <= cur && cur < CV_MAX_FILES
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -112,7 +126,6 @@ machine cv_record_file_slot(
     trait_slot: u32
 )
     reaches none
-    terminates?
 {
     let len: u64 = tbl.per_file_len;
     transition len <= CV_MAX_FILES {
@@ -191,7 +204,6 @@ public machine cv_has_calling_interface(
     policy: CallingTraitRow
 ) -> bool
     reaches none
-    terminates?
 {
     let valid_binder: bool = (calling.binder_kind == CV_BINDER_IMPL || calling.binder_kind == CV_BINDER_CONST) && calling.conformance_bounds_valid
         && calling.policy_target_symbol == policy.symbol;
@@ -206,7 +218,7 @@ machine cv_scan_traits(
 )
     requires i <= traits.length
     reaches none
-    terminates?
+    terminates by traits.length - i
 {
     transition i < traits.length {
         true -> {
@@ -233,7 +245,7 @@ machine cv_emit_pairs(
 )
     requires n <= CV_MAX_FILES && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -267,7 +279,6 @@ public machine cv_collect_standard_vocabularies(
     tbl: @mutable CallingVocabTable
 ) -> u64
     reaches none
-    terminates?
 {
     cv_reset(tbl);
     cv_scan_traits(traits, tbl, 0u64);

@@ -20,9 +20,7 @@ public machine exclusions_init(
 public machine exclusions_insert(
     ex: @mutable AuthoredSelectionExclusions,
     occurrence: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
         true -> ex.len,
         _ -> EXCL_MAX_OCCURRENCES
@@ -50,19 +48,34 @@ public machine exclusions_insert(
     machine lower_bound(
         ex: @AuthoredSelectionExclusions,
         lo: u64,
-        hi: u64,
+        span: u64,
         target: u64
     ) -> u64
-        requires lo <= hi && hi <= EXCL_MAX_OCCURRENCES
+        requires lo <= EXCL_MAX_OCCURRENCES
+        requires span <= EXCL_MAX_OCCURRENCES - lo
         ensures result <= EXCL_MAX_OCCURRENCES
-        terminates?
+        terminates by span
     {
-        transition lo < hi {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                transition ex.occurrences[mid] < target {
-                    true -> lower_bound(ex, mid + 1u64, hi, target),
-                    _ -> lower_bound(ex, lo, mid, target)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < EXCL_MAX_OCCURRENCES - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        transition ex.occurrences[mid] < target {
+                            true -> {
+                                let next_lo: u64 = mid + 1u64;
+                                let rem: u64 = span_m1 - half;
+                                transition next_lo <= EXCL_MAX_OCCURRENCES && rem <= EXCL_MAX_OCCURRENCES - next_lo {
+                                    true -> lower_bound(ex, next_lo, rem, target),
+                                    _ -> lo
+                                }
+                            },
+                            _ -> lower_bound(ex, lo, half, target)
+                        }
+                    },
+                    _ -> lo
                 }
             },
             _ -> lo
@@ -74,8 +87,8 @@ public machine exclusions_insert(
         pos: u64,
         j: u64
     )
-        requires j < EXCL_MAX_OCCURRENCES
-        terminates?
+        requires pos <= j && j < EXCL_MAX_OCCURRENCES
+        terminates by j - pos
     {
         transition j > pos {
             true -> {
@@ -91,9 +104,7 @@ public machine exclusions_insert(
 public machine exclusions_contains(
     ex: @AuthoredSelectionExclusions,
     occurrence: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = match ex.len <= EXCL_MAX_OCCURRENCES {
         true -> ex.len,
         _ -> EXCL_MAX_OCCURRENCES
@@ -103,24 +114,39 @@ public machine exclusions_contains(
     machine bsearch(
         ex: @AuthoredSelectionExclusions,
         lo: u64,
-        hi: u64,
+        span: u64,
         target: u64
     ) -> bool
-        requires lo <= hi && hi <= EXCL_MAX_OCCURRENCES
-        terminates?
+        requires lo <= EXCL_MAX_OCCURRENCES
+        requires span <= EXCL_MAX_OCCURRENCES - lo
+        terminates by span
     {
-        transition lo < hi {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let v: u64 = ex.occurrences[mid];
-                transition v == target {
-                    true -> true,
-                    _ -> {
-                        transition v < target {
-                            true -> bsearch(ex, mid + 1u64, hi, target),
-                            _ -> bsearch(ex, lo, mid, target)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                transition half <= span_m1 && half < EXCL_MAX_OCCURRENCES - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let v: u64 = ex.occurrences[mid];
+                        transition v == target {
+                            true -> true,
+                            _ -> {
+                                transition v < target {
+                                    true -> {
+                                        let next_lo: u64 = mid + 1u64;
+                                        let rem: u64 = span_m1 - half;
+                                        transition next_lo <= EXCL_MAX_OCCURRENCES && rem <= EXCL_MAX_OCCURRENCES - next_lo {
+                                            true -> bsearch(ex, next_lo, rem, target),
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> bsearch(ex, lo, half, target)
+                                }
+                            }
                         }
-                    }
+                    },
+                    _ -> false
                 }
             },
             _ -> false

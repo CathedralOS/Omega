@@ -71,7 +71,7 @@ machine sr_clear_completed(
 )
     requires i <= SR_MAX_ROWS
     reaches none
-    terminates?
+    terminates by SR_MAX_ROWS - i
 {
     transition i < SR_MAX_ROWS {
         true -> {
@@ -87,7 +87,6 @@ public machine sr_reset(
     tbl: @mutable ServiceReachTable
 )
     reaches none
-    terminates?
 {
     tbl.len = 0u64;
     tbl.parents_len = 0u64;
@@ -105,7 +104,6 @@ public machine sr_push_row(
     identity_id: u32
 ) -> u32
     reaches none
-    terminates?
 {
     let len: u64 = tbl.len;
     transition len < SR_MAX_ROWS {
@@ -135,7 +133,6 @@ machine sr_key_lt(
     b_id: u32
 ) -> bool
     reaches none
-    terminates?
 {
     a_sym < b_sym || (a_sym == b_sym && a_gen < b_gen) || (a_sym == b_sym && a_gen == b_gen && a_id < b_id)
 }
@@ -143,23 +140,38 @@ machine sr_key_lt(
 machine sr_known_lower_bound(
     tbl: @ServiceReachTable,
     lo: u64,
-    hi: u64,
+    span: u64,
     sym: u32,
     generation: u32,
     identity_id: u32
 ) -> u64
-    requires lo <= hi && hi <= SR_MAX_ROWS
-    ensures result >= lo, result <= hi
+    requires lo <= SR_MAX_ROWS
+    requires span <= SR_MAX_ROWS - lo
+    ensures result <= SR_MAX_ROWS
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let e: ServiceCanonicalEntry = tbl.known[mid];
-            transition sr_key_lt(e.symbol_index, e.symbol_gen, e.identity_id, sym, generation, identity_id) {
-                true -> sr_known_lower_bound(tbl, mid + 1u64, hi, sym, generation, identity_id),
-                _ -> sr_known_lower_bound(tbl, lo, mid, sym, generation, identity_id)
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < SR_MAX_ROWS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let e: ServiceCanonicalEntry = tbl.known[mid];
+                    transition sr_key_lt(e.symbol_index, e.symbol_gen, e.identity_id, sym, generation, identity_id) {
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let rem: u64 = span_m1 - half;
+                            transition next_lo <= SR_MAX_ROWS && rem <= SR_MAX_ROWS - next_lo {
+                                true -> sr_known_lower_bound(tbl, next_lo, rem, sym, generation, identity_id),
+                                _ -> lo
+                            }
+                        },
+                        _ -> sr_known_lower_bound(tbl, lo, half, sym, generation, identity_id)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -173,7 +185,7 @@ machine sr_known_shift_right(
 )
     requires pos <= cur && cur < SR_MAX_ROWS
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -193,7 +205,6 @@ machine sr_known_get_or_insert(
     reach_id: u32
 ) -> CanonicalResult
     reaches none
-    terminates?
 {
     let klen: u64 = tbl.known_len;
     transition klen <= SR_MAX_ROWS {
@@ -240,7 +251,7 @@ machine sr_find_existing_row(
 ) -> u32
     requires n <= SR_MAX_ROWS && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -261,7 +272,6 @@ public machine sr_intern_environment(
     identity_id: u32
 ) -> InternResult
     reaches none
-    terminates?
 {
     transition identity_id == SR_INVALID_ID {
         true -> InternResult { status: SR_ERR_LOST_IDENTITY, reach_id: SR_INVALID_ID },
@@ -294,7 +304,7 @@ machine sr_seed_pending(
 )
     requires n <= SR_MAX_ROWS && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -322,7 +332,7 @@ machine sr_collect_parents(
 ) -> u8
     requires spec_i <= parent_specs.length
     reaches none
-    terminates?
+    terminates by parent_specs.length - spec_i
 {
     transition spec_i < parent_specs.length {
         true -> {
@@ -361,7 +371,7 @@ machine sr_drain_pending(
     fuel: u64
 ) -> u8
     reaches none
-    terminates?
+    terminates by fuel
 {
     let head: u64 = tbl.pending_head;
     let tail: u64 = tbl.pending_tail;
@@ -426,7 +436,6 @@ public machine sr_settle_applied_lineage(
     parent_specs: @[ServiceParentSpec]
 ) -> u8
     reaches none
-    terminates?
 {
     let n: u64 = tbl.len;
     transition n <= SR_MAX_ROWS {
