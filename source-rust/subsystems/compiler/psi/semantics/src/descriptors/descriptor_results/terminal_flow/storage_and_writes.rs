@@ -339,7 +339,8 @@ impl FlowAdapter<'_> {
                     boundary,
                     structural_arguments,
                     ..
-                } if matches!(structural_arguments.as_slice(), [run] if run.place == root && run.path.is_empty()) => {
+                } if matches!(structural_arguments.as_slice(), [run] if run.place == root) => {
+                    let run = &structural_arguments[0];
                     self.module
                         .boundary_machine(*boundary)
                         .and_then(|row| row.declaration.as_ref())
@@ -351,6 +352,17 @@ impl FlowAdapter<'_> {
                         })
                         && boundary_call_write_effect(self.module, self.machine, operation)
                             == ProviderWriteEffect::None
+                        // Resolve the entire projection. A prefix covering a
+                        // dynamic element or a view into other storage does
+                        // not identify an inline field of this local.
+                        && (run.path.is_empty() || root_type.is_some_and(|carrier| {
+                            types.descriptor_location(root, carrier, &run.path, None)
+                                .and_then(|location| {
+                                    DescriptorContentsQuery::from_location(&location)
+                                        .inline_steps_indexed(types, carrier)
+                                })
+                                .is_some_and(|steps| !steps.contains(&false))
+                        }))
                 }
                 _ => false,
             };

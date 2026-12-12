@@ -95,6 +95,103 @@ fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
 }
 
 #[test]
+fn saved_run_field_survives_an_element_write_and_whole_owner_move() {
+    let scratch = TemporaryDirectory::create("run-field", false).unwrap();
+    let project = scratch.path();
+    fs::write(project.join("build.omg"), r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory.omg as vm;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "round_trip" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|vm|::OsPageMemory>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+}
+"#).unwrap();
+    fs::write(project.join("main.omg"), r#"use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory.omg as vm;
+
+domain<T> T::Placement;
+
+data Buffer [linear] {
+    storage: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8>;
+    count: u64;
+}
+machine touch(bytes: @mutable [u8]) {
+    transition bytes.length > 0u64 {
+        true -> { bytes[0u64] = 1u8; },
+        _ -> {}
+    }
+}
+machine release(buffer: Buffer)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run(move buffer.storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+machine entry_start()
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+        |vm|::VirtualMemoryResult::Ok { extent } -> {
+            let live: |run|::Run<u8 in Placement, u8> in |run|::Run::Live<u8 in Placement, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
+            mutable buffer: Buffer = Buffer { storage: move live, count: 4096u64 };
+            touch(|run|::Run::as_mut_slice(@mutable buffer.storage));
+            release(move buffer);
+        },
+        |vm|::VirtualMemoryResult::Failed { .. } -> {}
+    }
+}
+"#).unwrap();
+    let saved = project.join("run-field.psi");
+    let emitted = Command::new(omega_bin())
+        .current_dir(project)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .stdin(Stdio::null())
+        .args(["build", "--target", host_target(), "--emit-psi"])
+        .arg(&saved)
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{}", show(&emitted));
+    let inspect = || {
+        Command::new(omega_bin())
+            .args(["psi", "inspect", "--artifact"])
+            .arg(&saved)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let reopened = inspect();
+    assert!(reopened.status.success(), "{}", show(&reopened));
+
+    let mut incomplete = fs::read(&saved).unwrap();
+    incomplete.pop();
+    fs::write(&saved, incomplete).unwrap();
+    let rejected = inspect();
+    assert!(!rejected.status.success(), "{}", show(&rejected));
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("UnexpectedEnd"),
+        "{}",
+        show(&rejected)
+    );
+}
+
+#[test]
 fn vm_run_slice_retire_positive_and_negative_twins() {
     let scratch = TemporaryDirectory::create("omega_prism_vm_run", false).unwrap();
     let app_dir = scratch.path().join("pos");
