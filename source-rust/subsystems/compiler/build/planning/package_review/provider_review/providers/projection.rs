@@ -69,7 +69,9 @@ impl PreparedProviders<'_> {
         for ((plan, captured), grants) in plans.iter().zip(self.choices).zip(grants) {
             let plan_fingerprint = plan.report_fingerprint();
             let mut captured_rows = captured.rows;
-            captured_rows.sort_unstable_by(|left, right| left.canonical.cmp(&right.canonical));
+            if captured_rows.len() > 1 {
+                captured_rows.sort_unstable_by(|left, right| left.canonical.cmp(&right.canonical));
+            }
             let mut rows = Vec::with_capacity(plan.rows.len());
             for row in &plan.rows {
                 let canonical = plan.identity_text(row.declared_requirement_identity);
@@ -86,7 +88,9 @@ impl PreparedProviders<'_> {
                     self.services,
                 )?);
             }
-            rows.sort_by(|left, right| left.requirement.cmp(&right.requirement));
+            if rows.len() > 1 {
+                rows.sort_by(|left, right| left.requirement.cmp(&right.requirement));
+            }
             review.plans.push(PackagePolicyProviderPlan {
                 plan_name: plan.name.clone(),
                 realizing_package: plan.origin_package_identity,
@@ -111,18 +115,24 @@ impl PreparedProviders<'_> {
                 }
             }
         }
-        review.semantic_dependencies.sort_unstable();
-        review.semantic_dependencies.dedup();
-        review
-            .plans
-            .sort_by(PackagePolicyProviderPlan::compare_canonical);
+        if review.semantic_dependencies.len() > 1 {
+            review.semantic_dependencies.sort_unstable();
+            review.semantic_dependencies.dedup();
+        }
+        if review.plans.len() > 1 {
+            review
+                .plans
+                .sort_by(PackagePolicyProviderPlan::compare_canonical);
+        }
         review.applications = applications
             .into_iter()
             .map(|application| application.finish(&review.plans))
             .collect::<Result<_, _>>()?;
-        review
-            .applications
-            .sort_by(|left, right| left.application_key().cmp(&right.application_key()));
+        if review.applications.len() > 1 {
+            review
+                .applications
+                .sort_by(|left, right| left.application_key().cmp(&right.application_key()));
+        }
         Ok(review)
     }
 }
@@ -204,12 +214,22 @@ impl PreparedRow {
             let mut ids = Vec::with_capacity(names.len());
             for name in names {
                 let first = service_ids.partition_point(|(canonical, _)| canonical < name);
-                let last = service_ids.partition_point(|(canonical, _)| canonical <= name);
-                let [(_, id)] = &service_ids[first..last] else {
+                let Some((_, id)) = service_ids
+                    .get(first)
+                    .filter(|(canonical, _)| canonical == name)
+                else {
                     return Err(unavailable(
                         "the selected reach's exact service declaration",
                     ));
                 };
+                if service_ids
+                    .get(first + 1)
+                    .is_some_and(|(canonical, _)| canonical == name)
+                {
+                    return Err(unavailable(
+                        "the selected reach's exact service declaration",
+                    ));
+                }
                 ids.push(*id);
             }
             reviewed_services(services, &ids)
@@ -240,7 +260,9 @@ fn build_installation_reach_index<'a>(
             resolution_index,
         ));
     }
-    reach_index.sort_unstable_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
+    if reach_index.len() > 1 {
+        reach_index.sort_unstable_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
+    }
     reach_index
 }
 
@@ -252,12 +274,24 @@ fn resolve_indexed_installation_reach(
 ) -> Result<Option<usize>, Vec<Diagnostic>> {
     let key = (plan_fingerprint, requirement_identity);
     let first_match = reach_index.partition_point(|entry| (entry.0, entry.1) < key);
-    let last_match = reach_index.partition_point(|entry| (entry.0, entry.1) <= key);
-    match (installation_bound, &reach_index[first_match..last_match]) {
-        (false, []) => Ok(None),
-        (true, [(_, _, resolution_index)]) => Ok(Some(*resolution_index)),
-        _ => Err(unavailable("the exact selected installation reach row")),
+    let Some(&(_, _, resolution_index)) = reach_index
+        .get(first_match)
+        .filter(|entry| (entry.0, entry.1) == key)
+    else {
+        return if installation_bound {
+            Err(unavailable("the exact selected installation reach row"))
+        } else {
+            Ok(None)
+        };
+    };
+    if !installation_bound
+        || reach_index
+            .get(first_match + 1)
+            .is_some_and(|entry| (entry.0, entry.1) == key)
+    {
+        return Err(unavailable("the exact selected installation reach row"));
     }
+    Ok(Some(resolution_index))
 }
 
 impl PolicySource<'_> {
@@ -310,12 +344,19 @@ impl PolicySource<'_> {
             }
             let key = selected.key();
             let first = authored.partition_point(|choice| choice.key() < key);
-            let last = authored.partition_point(|choice| choice.key() <= key);
-            let [choice] = &authored[first..last] else {
+            let Some(choice) = authored.get(first).filter(|choice| choice.key() == key) else {
                 return Err(unavailable(
                     "the plan's exact provider and service selection",
                 ));
             };
+            if authored
+                .get(first + 1)
+                .is_some_and(|choice| choice.key() == key)
+            {
+                return Err(unavailable(
+                    "the plan's exact provider and service selection",
+                ));
+            }
             provider_bodies.extend(
                 selected
                     .rows
@@ -326,14 +367,22 @@ impl PolicySource<'_> {
             review.slots.push(choice.subject);
             installed_pairs.push((choice.subject, choice.provider));
         }
-        review.boundaries.sort_unstable();
-        review
-            .slots
-            .sort_unstable_by_key(|symbol| symbol_key(*symbol));
-        supplied_slots.sort_unstable_by_key(|symbol| symbol_key(*symbol));
-        supplied_slots.dedup();
-        installed_pairs
-            .sort_unstable_by_key(|&(slot, provider)| (symbol_key(slot), symbol_key(provider)));
+        if review.boundaries.len() > 1 {
+            review.boundaries.sort_unstable();
+        }
+        if review.slots.len() > 1 {
+            review
+                .slots
+                .sort_unstable_by_key(|symbol| symbol_key(*symbol));
+        }
+        if supplied_slots.len() > 1 {
+            supplied_slots.sort_unstable_by_key(|symbol| symbol_key(*symbol));
+            supplied_slots.dedup();
+        }
+        if installed_pairs.len() > 1 {
+            installed_pairs
+                .sort_unstable_by_key(|&(slot, provider)| (symbol_key(slot), symbol_key(provider)));
+        }
         // A declared service can be reviewed without an installation. It
         // cannot account for a provider choice made by the actual Build unless
         // an inherited ancestor boundary slot installed that exact provider.
@@ -417,17 +466,23 @@ impl PolicySource<'_> {
             }
         }
         review.bodies.clone_from(&provider_bodies);
-        review.bodies.sort_unstable();
-        review.bodies.dedup();
+        if review.bodies.len() > 1 {
+            review.bodies.sort_unstable();
+            review.bodies.dedup();
+        }
         // Canonical numeric declarations obtain execution from the target,
         // independently of the Build's authored provider selections.
         let numeric =
             crate::planning::package_review::numeric::prepare(self, target, provider_bodies)?;
         review.boundaries.extend(numeric.boundaries());
-        review.boundaries.sort_unstable();
+        if review.boundaries.len() > 1 {
+            review.boundaries.sort_unstable();
+        }
         self.project_remaining_requirements(declarations, native_bindings, &mut review)?;
         self.project_declared_services(package, &mut review)?;
-        review.boundaries.sort_unstable();
+        if review.boundaries.len() > 1 {
+            review.boundaries.sort_unstable();
+        }
         // Source publication has already judged each parent application. The
         // public trait carries its authored parents, and normalized callable
         // ceilings name the concrete inherited authorities.
@@ -438,8 +493,10 @@ impl PolicySource<'_> {
                 .iter()
                 .flat_map(|service| service.parents.iter().copied()),
         );
-        review.services.sort_unstable();
-        review.services.dedup();
+        if review.services.len() > 1 {
+            review.services.sort_unstable();
+            review.services.dedup();
+        }
         // Unrelated declarations and unreviewed authority still refuse. A
         // Product can keep alternate checked bodies for other deployments;
         // their exact Build selections travel in the handoff separately.
@@ -465,7 +522,9 @@ impl PolicySource<'_> {
                     .text(service.identity)
                     .map(|name| (name.to_owned(), service.id))
             }));
-            service_ids.sort_unstable();
+            if service_ids.len() > 1 {
+                service_ids.sort_unstable();
+            }
         }
         PreparedProviders {
             service_ids,
@@ -496,8 +555,10 @@ impl PolicySource<'_> {
                     }
                 }
             }
-            access_view_boundaries.sort_unstable();
-            access_view_boundaries.dedup();
+            if access_view_boundaries.len() > 1 {
+                access_view_boundaries.sort_unstable();
+                access_view_boundaries.dedup();
+            }
         }
         let originals = &declarations.accepted.closure().elaboration().boundaries;
         let mut reviewed = Vec::new();
@@ -597,7 +658,9 @@ impl PolicySource<'_> {
                 .extend(&boundary.published_synchronous_entries);
         }
         review.boundaries.extend(reviewed);
-        review.boundaries.sort_unstable();
+        if review.boundaries.len() > 1 {
+            review.boundaries.sort_unstable();
+        }
         if primitives
             .iter()
             .any(|(_, requirement)| review.boundaries.binary_search(requirement).is_err())
@@ -634,7 +697,9 @@ impl PolicySource<'_> {
                 )?);
                 requirements.push(requirement);
             }
-            requirements.sort_by(|left, right| left.identity.cmp(&right.identity));
+            if requirements.len() > 1 {
+                requirements.sort_by(|left, right| left.identity.cmp(&right.identity));
+            }
             review.slots.push(declaration.symbol);
             if declaration.is_public {
                 review
@@ -642,13 +707,17 @@ impl PolicySource<'_> {
                     .push(self.trait_shape(declaration, requirements)?);
             }
         }
-        review
-            .slots
-            .sort_unstable_by_key(|symbol| symbol_key(*symbol));
-        review.slots.dedup();
-        review
-            .public_traits
-            .sort_by(|left, right| left.identity.cmp(&right.identity));
+        if review.slots.len() > 1 {
+            review
+                .slots
+                .sort_unstable_by_key(|symbol| symbol_key(*symbol));
+            review.slots.dedup();
+        }
+        if review.public_traits.len() > 1 {
+            review
+                .public_traits
+                .sort_by(|left, right| left.identity.cmp(&right.identity));
+        }
         Ok(())
     }
 

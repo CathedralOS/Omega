@@ -68,13 +68,17 @@ pub(super) fn project(
     let native_bindings = native.finish(checked, target, &selected_opaque)?;
     let mut public_api = source.public_api;
     public_api.traits.extend(providers.public_traits);
-    public_api
-        .traits
-        .sort_by(|left, right| left.identity.cmp(&right.identity));
+    if public_api.traits.len() > 1 {
+        public_api
+            .traits
+            .sort_by(|left, right| left.identity.cmp(&right.identity));
+    }
     let mut callables = source.callables;
     callables.extend(input.build_callables(package)?);
     callables.extend(providers.callables);
-    callables.sort_by(|left, right| left.identity.cmp(&right.identity));
+    if callables.len() > 1 {
+        callables.sort_by(|left, right| left.identity.cmp(&right.identity));
+    }
     input.populate_domain_uses(package, &mut public_api.domains, &callables)?;
     let terminal_permissions =
         super::terminal_permissions::project(input, checked, target, package, &selected_opaque)?;
@@ -103,8 +107,10 @@ pub(super) fn project(
         .collect();
     let mut semantic_dependencies = providers.semantic_dependencies;
     semantic_dependencies.extend(input.carried_dependencies(package)?);
-    semantic_dependencies.sort_unstable();
-    semantic_dependencies.dedup();
+    if semantic_dependencies.len() > 1 {
+        semantic_dependencies.sort_unstable();
+        semantic_dependencies.dedup();
+    }
     let mut policy = PackagePolicyBaseline {
         schema_version: review_evidence::encoding::PACKAGE_POLICY_BASELINE_VERSION,
         package,
@@ -370,7 +376,9 @@ fn check_declaration_inventory(
             return Err(unavailable("public wire-schema contracts"));
         }
     }
-    opaque_declarations.sort();
+    if opaque_declarations.len() > 1 {
+        opaque_declarations.sort();
+    }
     Ok(opaque_declarations)
 }
 

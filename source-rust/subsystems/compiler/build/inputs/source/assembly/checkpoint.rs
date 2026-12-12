@@ -170,13 +170,7 @@ fn seed_operand_files(
                         .with_source_span(span),
                 ]
             })?;
-        if let Err(insert_at) = visited.binary_search_by(|&(existing_source, existing_alias)| {
-            existing_source
-                .0
-                .cmp(&source.0)
-                .then_with(|| existing_alias.cmp(alias))
-        }) {
-            visited.insert(insert_at, (source, alias));
+        if insert_visited_operand(&mut visited, source, alias) {
             let occurrence = source_text::SourceSpan::new(source, span.span);
             for file in crate::source::source_imports::product_file_sources(
                 storage, occurrence, alias, packages,
@@ -186,6 +180,42 @@ fn seed_operand_files(
         }
     }
     Ok(())
+}
+
+fn insert_visited_operand<'a>(
+    visited: &mut Vec<(source_text::SourceId, &'a str)>,
+    source: source_text::SourceId,
+    alias: &'a str,
+) -> bool {
+    if let Some(&(last_source, last_alias)) = visited.last() {
+        match last_source
+            .0
+            .cmp(&source.0)
+            .then_with(|| last_alias.cmp(alias))
+        {
+            std::cmp::Ordering::Less => {
+                visited.push((source, alias));
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+    } else {
+        visited.push((source, alias));
+        return true;
+    }
+    match visited.binary_search_by(|&(existing_source, existing_alias)| {
+        existing_source
+            .0
+            .cmp(&source.0)
+            .then_with(|| existing_alias.cmp(alias))
+    }) {
+        Ok(_) => false,
+        Err(insert_at) => {
+            visited.insert(insert_at, (source, alias));
+            true
+        }
+    }
 }
 
 fn seed_described_entries(
@@ -442,8 +472,10 @@ impl ImmutableSourceParseCheckpoint {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        selected.sort_unstable_by_key(|id| id.0);
-        selected.dedup();
+        if selected.len() > 1 {
+            selected.sort_unstable_by_key(|id| id.0);
+            selected.dedup();
+        }
         let primary = previous
             .get(self.source_storage.syntax_trees.primary_source())
             .and_then(|file| current.rejoined_source_id(file))
@@ -541,5 +573,37 @@ impl ImmutableSourceParseCheckpoint {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::insert_visited_operand;
+    use source_text::SourceId;
+
+    #[test]
+    fn insert_visited_operand_preserves_sorted_uniqueness_across_tail_and_interior_paths() {
+        let mut visited = Vec::new();
+        assert!(insert_visited_operand(&mut visited, SourceId(1), "alpha"));
+        assert!(!insert_visited_operand(&mut visited, SourceId(1), "alpha"));
+        assert!(insert_visited_operand(&mut visited, SourceId(1), "beta"));
+        assert!(insert_visited_operand(&mut visited, SourceId(3), "gamma"));
+        assert!(!insert_visited_operand(&mut visited, SourceId(1), "beta"));
+        assert!(insert_visited_operand(&mut visited, SourceId(2), "delta"));
+        assert!(insert_visited_operand(
+            &mut visited,
+            SourceId(1),
+            "aardvark"
+        ));
+        assert_eq!(
+            visited,
+            vec![
+                (SourceId(1), "aardvark"),
+                (SourceId(1), "alpha"),
+                (SourceId(1), "beta"),
+                (SourceId(2), "delta"),
+                (SourceId(3), "gamma"),
+            ]
+        );
     }
 }
