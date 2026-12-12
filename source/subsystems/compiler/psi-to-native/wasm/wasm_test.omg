@@ -10,6 +10,7 @@ use memory_layout.omg as mlay;
 use module_codec.omg as mc;
 use validator_binary.omg as vb;
 use wit_and_wasi_p2.omg as wwp;
+use wit_kebab_and_render.omg as wkr;
 
 public data WasmTestBufs {
     blobs: [|mav|::StaticBlobEntry; 8];
@@ -1269,4 +1270,140 @@ public machine test_wasm_component_binary_validator(
     require_ok(idx_ok.status == |cv|::COMP_VAL_OK && idx_ok.item_index == 0u32);
     let idx_oob: |cv|::ComponentExternIndexResult = |cv|::validate_component_extern_kind_index(@func1_bytes[..], 0u64, 2u64, spaces1.spaces, 0u32, 0u32);
     require_ok(idx_oob.status == |cv|::COMP_VAL_ERR_INDEX_OUT_OF_BOUNDS);
+}
+
+machine bytes_eq_loop(
+    actual_bytes: @[u8],
+    expected_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires expected_bytes.length <= actual_bytes.length && byte_index <= expected_bytes.length
+    terminates by expected_bytes.length - byte_index
+{
+    transition byte_index < expected_bytes.length {
+        false -> true,
+        _ ->
+            match actual_bytes[byte_index] == expected_bytes[byte_index] {
+                false -> false,
+                _ -> bytes_eq_loop(actual_bytes, expected_bytes, byte_index + 1u64)
+            }
+    }
+}
+
+public machine test_wasm_wit_kebab_ident_and_syntax_rendering(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // 1. Kebab-case normalization: camelCase humps, separators + trailing dashes, leading digit, empty fallback.
+    let fallback_item: [u8; 4] = [0x69u8, 0x74u8, 0x65u8, 0x6Du8]; // "item"
+    let camel_in: [u8; 15] = [
+        0x70u8,
+        0x61u8,
+        0x72u8,
+        0x73u8,
+        0x65u8,
+        0x48u8,
+        0x74u8,
+        0x74u8,
+        0x70u8,
+        0x48u8,
+        0x65u8,
+        0x61u8,
+        0x64u8,
+        0x65u8,
+        0x72u8
+    ]; // "parseHttpHeader"
+    let camel_exp: [u8; 17] = [
+        0x70u8,
+        0x61u8,
+        0x72u8,
+        0x73u8,
+        0x65u8,
+        0x2Du8,
+        0x68u8,
+        0x74u8,
+        0x74u8,
+        0x70u8,
+        0x2Du8,
+        0x68u8,
+        0x65u8,
+        0x61u8,
+        0x64u8,
+        0x65u8,
+        0x72u8
+    ]; // "parse-http-header"
+    let camel_res: |leb|::EncodeResult = |wkr|::to_kebab_ident(@camel_in[..], @fallback_item[..], @mutable bufs.bytes_buf[..], 0u64);
+    require_ok(camel_res.status == |leb|::CODEC_OK && camel_res.next_cursor == 17u64);
+    require_ok(bytes_eq_loop(@bufs.bytes_buf[..], @camel_exp[..], 0u64));
+
+    let digit_in: [u8; 7] = [0x32u8, 0x64u8, 0x50u8, 0x6Fu8, 0x69u8, 0x6Eu8, 0x74u8]; // "2dPoint"
+    let digit_exp: [u8; 13] = [
+        0x69u8,
+        0x74u8,
+        0x65u8,
+        0x6Du8,
+        0x2Du8,
+        0x32u8,
+        0x64u8,
+        0x2Du8,
+        0x70u8,
+        0x6Fu8,
+        0x69u8,
+        0x6Eu8,
+        0x74u8
+    ]; // "item-2d-point"
+    let digit_res: |leb|::EncodeResult = |wkr|::to_kebab_ident(@digit_in[..], @fallback_item[..], @mutable bufs.bytes_buf[..], 0u64);
+    require_ok(digit_res.status == |leb|::CODEC_OK && digit_res.next_cursor == 13u64);
+    require_ok(bytes_eq_loop(@bufs.bytes_buf[..], @digit_exp[..], 0u64));
+
+    let sep_only_in: [u8; 3] = [0x5Fu8, 0x5Fu8, 0x5Fu8]; // "___"
+    let sep_res: |leb|::EncodeResult = |wkr|::to_kebab_ident(@sep_only_in[..], @fallback_item[..], @mutable bufs.bytes_buf[..], 0u64);
+    require_ok(sep_res.status == |leb|::CODEC_OK && sep_res.next_cursor == 4u64);
+    require_ok(bytes_eq_loop(@bufs.bytes_buf[..], @fallback_item[..], 0u64));
+
+    // Negative twin: tiny output slice rejects prefix shift cleanly.
+    let tiny_res: |leb|::EncodeResult = |wkr|::to_kebab_ident(@digit_in[..], @fallback_item[..], @mutable bufs.bytes_buf[0u64..10u64], 0u64);
+    require_ok(tiny_res.status == |leb|::CODEC_ERR_BUFFER_TOO_SMALL);
+
+    // 2. Scalar-to-WIT primitive kind mapping (wasm32 vs wasm64 address, signed/unsigned widths, flat_len).
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_BOOL, 1u32, false, false) == |wkr|::WIT_KIND_BOOL);
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_F32, 32u32, false, false) == |wkr|::WIT_KIND_F32);
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_F64, 64u32, false, false) == |wkr|::WIT_KIND_F64);
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_CALLABLE, 0u32, false, false) == |wkr|::WIT_KIND_U32);
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_ADDRESS, 0u32, false, false) == |wkr|::WIT_KIND_U32);
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_ADDRESS, 0u32, false, true) == |wkr|::WIT_KIND_U64);
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_INT, 8u32, true, false) == |wkr|::WIT_KIND_S8);
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_INT, 16u32, false, false) == |wkr|::WIT_KIND_U16);
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_INT, 32u32, true, false) == |wkr|::WIT_KIND_S32);
+    require_ok(|wkr|::scalar_to_wit_kind(|mlay|::SCALAR_KIND_INT, 64u32, true, false) == |wkr|::WIT_KIND_S64);
+    require_ok(|wkr|::wit_kind_flat_len(|wkr|::WIT_KIND_U32) == 1u64);
+    require_ok(|wkr|::wit_kind_flat_len(|wkr|::WIT_KIND_STRING) == 2u64);
+    require_ok(|wkr|::wit_kind_flat_len(|wkr|::WIT_KIND_LIST_U8) == 2u64);
+
+    // 3. Zero-allocation WIT type syntax + package/world header rendering.
+    let pair_name: [u8; 4] = [0x70u8, 0x61u8, 0x69u8, 0x72u8]; // "pair"
+    let list_exp: [u8; 8] = [0x6Cu8, 0x69u8, 0x73u8, 0x74u8, 0x3Cu8, 0x75u8, 0x38u8, 0x3Eu8]; // "list<u8>"
+    let syn_list: |leb|::EncodeResult = |wkr|::write_wit_type_syntax(|wkr|::WIT_KIND_LIST_U8, @pair_name[..], @mutable bufs.bytes_buf[..], 0u64);
+    require_ok(syn_list.status == |leb|::CODEC_OK && syn_list.next_cursor == 8u64);
+    require_ok(bytes_eq_loop(@bufs.bytes_buf[..], @list_exp[..], 0u64));
+
+    let syn_rec: |leb|::EncodeResult = |wkr|::write_wit_type_syntax(|wkr|::WIT_KIND_RECORD, @pair_name[..], @mutable bufs.bytes_buf[..], 0u64);
+    require_ok(syn_rec.status == |leb|::CODEC_OK && syn_rec.next_cursor == 4u64);
+    require_ok(bytes_eq_loop(@bufs.bytes_buf[..], @pair_name[..], 0u64));
+
+    let pkg_in: [u8; 5] = [0x4Du8, 0x79u8, 0x50u8, 0x6Bu8, 0x67u8]; // "MyPkg"
+    let hdr_res: |leb|::EncodeResult = |wkr|::render_wit_world_header(@pkg_in[..], @mutable bufs.section_scratch[..], 0u64, @mutable bufs.bytes_buf[..]);
+    // "package omega:my-pkg@0.1.0;\n\nworld my-pkg {\n" = 44 bytes
+    require_ok(hdr_res.status == |leb|::CODEC_OK && hdr_res.next_cursor == 44u64);
+    require_ok(bufs.section_scratch[14u64] == 0x6Du8 && bufs.section_scratch[16u64] == 0x2Du8 && bufs.section_scratch[19u64] == 0x67u8);
+    require_ok(bufs.section_scratch[35u64] == 0x6Du8 && bufs.section_scratch[42u64] == 0x7Bu8 && bufs.section_scratch[43u64] == 0x0Au8);
+
+    let run_res: |leb|::EncodeResult = match hdr_res.next_cursor <= bufs.section_scratch.length {
+        true -> |wkr|::render_wit_export_run(@mutable bufs.section_scratch[..], hdr_res.next_cursor),
+        _ -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, next_cursor: 0u64 }
+    };
+    require_ok(run_res.status == |leb|::CODEC_OK && run_res.next_cursor == 73u64);
+    require_ok(bufs.section_scratch[44u64] == 0x20u8 && bufs.section_scratch[46u64] == 0x65u8 && bufs.section_scratch[72u64] == 0x0Au8);
 }

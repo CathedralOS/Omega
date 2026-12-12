@@ -98,9 +98,11 @@ impl WitType {
     }
 
     pub fn flat_len(&self) -> usize {
-        let mut tmp = Vec::new();
-        self.push_flat_val_types(&mut tmp);
-        tmp.len()
+        match self {
+            Self::String | Self::ListU8 => 2,
+            Self::Record { fields, .. } => fields.iter().map(|field| field.ty.flat_len()).sum(),
+            _ => 1,
+        }
     }
 
     pub fn contains_string(&self) -> bool {
@@ -119,24 +121,28 @@ impl WitType {
         }
     }
 
-    pub fn to_wit_syntax(&self) -> String {
+    pub fn wit_syntax(&self) -> &str {
         match self {
-            Self::Bool => "bool".to_owned(),
-            Self::S8 => "s8".to_owned(),
-            Self::U8 => "u8".to_owned(),
-            Self::S16 => "s16".to_owned(),
-            Self::U16 => "u16".to_owned(),
-            Self::S32 => "s32".to_owned(),
-            Self::U32 => "u32".to_owned(),
-            Self::S64 => "s64".to_owned(),
-            Self::U64 => "u64".to_owned(),
-            Self::F32 => "f32".to_owned(),
-            Self::F64 => "f64".to_owned(),
-            Self::Char => "char".to_owned(),
-            Self::String => "string".to_owned(),
-            Self::ListU8 => "list<u8>".to_owned(),
-            Self::Record { name, .. } => name.clone(),
+            Self::Bool => "bool",
+            Self::S8 => "s8",
+            Self::U8 => "u8",
+            Self::S16 => "s16",
+            Self::U16 => "u16",
+            Self::S32 => "s32",
+            Self::U32 => "u32",
+            Self::S64 => "s64",
+            Self::U64 => "u64",
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+            Self::Char => "char",
+            Self::String => "string",
+            Self::ListU8 => "list<u8>",
+            Self::Record { name, .. } => name.as_str(),
         }
+    }
+
+    pub fn to_wit_syntax(&self) -> String {
+        self.wit_syntax().to_owned()
     }
 
     pub fn collect_records<'a>(&'a self, out: &mut FlatMap<String, &'a [WitRecordField]>) {
@@ -145,6 +151,18 @@ impl WitType {
                 f.ty.collect_records(out);
             }
             out.or_insert_with(name.clone(), || fields.as_slice());
+        }
+    }
+
+    pub fn collect_records_borrowed<'a>(
+        &'a self,
+        out: &mut FlatMap<&'a str, &'a [WitRecordField]>,
+    ) {
+        if let Self::Record { name, fields } = self {
+            for field in fields {
+                field.ty.collect_records_borrowed(out);
+            }
+            out.or_insert_with(name.as_str(), || fields.as_slice());
         }
     }
 }
@@ -233,7 +251,7 @@ pub fn to_kebab_ident(raw: &str, fallback: &str) -> String {
         if ch.is_ascii_alphanumeric() {
             if ch.is_ascii_uppercase() && !prev_dash && !out.is_empty() {
                 // Insert dash before camelCase hump only if previous was lowercase.
-                if out.chars().last().is_some_and(|c| c.is_ascii_lowercase()) {
+                if out.as_bytes().last().is_some_and(u8::is_ascii_lowercase) {
                     out.push('-');
                 }
             }
@@ -250,7 +268,7 @@ pub fn to_kebab_ident(raw: &str, fallback: &str) -> String {
     while out.ends_with('-') {
         out.pop();
     }
-    if out.is_empty() || out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+    if out.is_empty() || out.as_bytes().first().is_some_and(u8::is_ascii_digit) {
         if out.is_empty() {
             fallback.to_owned()
         } else {
@@ -1214,24 +1232,26 @@ pub fn render_wit_document(
     has_run_export: bool,
     wit_exports: &[WitExportSpec],
 ) -> String {
+    use core::fmt::Write as _;
+
     let pkg = to_kebab_ident(package_name, "component");
-    let mut records = FlatMap::<String, &[WitRecordField]>::new();
+    let mut records = FlatMap::<&str, &[WitRecordField]>::new();
     for exp in wit_exports {
-        for p in &exp.params {
-            p.ty.collect_records(&mut records);
+        for param in &exp.params {
+            param.ty.collect_records_borrowed(&mut records);
         }
         if let Some((ret, _)) = &exp.result {
-            ret.collect_records(&mut records);
+            ret.collect_records_borrowed(&mut records);
         }
     }
 
-    let mut out = String::new();
-    out.push_str(&format!("package omega:{pkg}@0.1.0;\n\n"));
-    out.push_str(&format!("world {pkg} {{\n"));
+    let mut out = String::with_capacity(128 + records.len() * 64 + wit_exports.len() * 64);
+    let _ = writeln!(out, "package omega:{pkg}@0.1.0;\n");
+    let _ = writeln!(out, "world {pkg} {{");
     for (rec_name, fields) in &records {
-        out.push_str(&format!("  record {rec_name} {{\n"));
-        for f in *fields {
-            out.push_str(&format!("    {}: {},\n", f.name, f.ty.to_wit_syntax()));
+        let _ = writeln!(out, "  record {rec_name} {{");
+        for field in *fields {
+            let _ = writeln!(out, "    {}: {},", field.name, field.ty.wit_syntax());
         }
         out.push_str("  }\n");
     }
@@ -1242,19 +1262,84 @@ pub fn render_wit_document(
         out.push_str("  export wasi:cli/run@0.2.0;\n");
     }
     for exp in wit_exports {
-        out.push_str(&format!("  export {}: func(", exp.wit_name));
-        for (idx, p) in exp.params.iter().enumerate() {
-            if idx > 0 {
+        let _ = write!(out, "  export {}: func(", exp.wit_name);
+        for (param_index, param) in exp.params.iter().enumerate() {
+            if param_index > 0 {
                 out.push_str(", ");
             }
-            out.push_str(&format!("{}: {}", p.name, p.ty.to_wit_syntax()));
+            let _ = write!(out, "{}: {}", param.name, param.ty.wit_syntax());
         }
         out.push(')');
         if let Some((ret, _)) = &exp.result {
-            out.push_str(&format!(" -> {}", ret.to_wit_syntax()));
+            let _ = write!(out, " -> {}", ret.wit_syntax());
         }
         out.push_str(";\n");
     }
     out.push_str("}\n");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_kebab_ident_normalizes_camel_snake_digits_and_empty() {
+        assert_eq!(
+            to_kebab_ident("parseHttpHeader", "item"),
+            "parse-http-header"
+        );
+        assert_eq!(
+            to_kebab_ident("foo__bar::baz.qux---", "item"),
+            "foo-bar-baz-qux"
+        );
+        assert_eq!(to_kebab_ident("2dPoint", "item"), "item-2d-point");
+        assert_eq!(to_kebab_ident("___", "fallback"), "fallback");
+    }
+
+    #[test]
+    fn wit_type_flat_len_and_render_wit_document_match_spec() {
+        let rec = WitType::Record {
+            name: "pair".to_string(),
+            fields: vec![
+                WitRecordField {
+                    name: "label".to_string(),
+                    ty: WitType::String,
+                    omega_offset: 0,
+                },
+                WitRecordField {
+                    name: "count".to_string(),
+                    ty: WitType::U32,
+                    omega_offset: 8,
+                },
+            ],
+        };
+        assert_eq!(WitType::U32.flat_len(), 1);
+        assert_eq!(WitType::String.flat_len(), 2);
+        assert_eq!(rec.flat_len(), 3);
+        assert_eq!(rec.wit_syntax(), "pair");
+
+        let exports = vec![WitExportSpec {
+            raw_export_name: "sumPair".to_string(),
+            wit_name: "sum-pair".to_string(),
+            core_export_name: "sum_pair".to_string(),
+            core_func_idx: 0,
+            params: vec![WitParamSpec {
+                name: "input".to_string(),
+                ty: rec,
+                is_structural: true,
+                structural_type: None,
+                group_index: 0,
+            }],
+            result: Some((WitType::U64, false)),
+            needs_memory: true,
+            needs_realloc: true,
+            needs_utf8: true,
+        }];
+        let rendered = render_wit_document("MyPkg", true, &exports);
+        assert!(rendered.starts_with("package omega:my-pkg@0.1.0;\n\nworld my-pkg {\n"));
+        assert!(rendered.contains("  record pair {\n    label: string,\n    count: u32,\n  }\n"));
+        assert!(rendered.contains("  export wasi:cli/run@0.2.0;\n"));
+        assert!(rendered.contains("  export sum-pair: func(input: pair) -> u64;\n"));
+    }
 }

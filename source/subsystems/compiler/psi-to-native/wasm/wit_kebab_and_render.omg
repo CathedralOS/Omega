@@ -1,0 +1,553 @@
+// Canonical ABI WIT kebab-case identifier normalization, scalar-to-WIT kind
+// mapping, and zero-allocation `.wit` syntax rendering mirroring
+// `source-rust/subsystems/compiler/psi-to-native/wasm/src/component/wit.rs`.
+
+use leb128.omg as leb;
+use memory_layout.omg as mlay;
+
+public const WIT_KIND_BOOL: u8 = 0u8;
+public const WIT_KIND_S8: u8 = 1u8;
+public const WIT_KIND_U8: u8 = 2u8;
+public const WIT_KIND_S16: u8 = 3u8;
+public const WIT_KIND_U16: u8 = 4u8;
+public const WIT_KIND_S32: u8 = 5u8;
+public const WIT_KIND_U32: u8 = 6u8;
+public const WIT_KIND_S64: u8 = 7u8;
+public const WIT_KIND_U64: u8 = 8u8;
+public const WIT_KIND_F32: u8 = 9u8;
+public const WIT_KIND_F64: u8 = 10u8;
+public const WIT_KIND_CHAR: u8 = 11u8;
+public const WIT_KIND_STRING: u8 = 12u8;
+public const WIT_KIND_LIST_U8: u8 = 13u8;
+public const WIT_KIND_RECORD: u8 = 14u8;
+
+machine is_ascii_digit(
+    byte: u8
+) -> bool {
+    byte >= 0x30u8 && byte <= 0x39u8
+}
+
+machine is_ascii_uppercase(
+    byte: u8
+) -> bool {
+    byte >= 0x41u8 && byte <= 0x5Au8
+}
+
+machine is_ascii_lowercase(
+    byte: u8
+) -> bool {
+    byte >= 0x61u8 && byte <= 0x7Au8
+}
+
+machine is_ascii_alphanumeric(
+    byte: u8
+) -> bool {
+    is_ascii_digit(byte) || is_ascii_uppercase(byte) || is_ascii_lowercase(byte)
+}
+
+machine to_ascii_lowercase(
+    byte: u8
+) -> u8 {
+    match byte >= 0x41u8 && byte <= 0x5Au8 {
+        true -> byte + 32u8,
+        _ -> byte
+    }
+}
+
+machine is_kebab_separator(
+    byte: u8
+) -> bool {
+    // '_', '-', ':', '.'
+    byte == 0x5Fu8 || byte == 0x2Du8 || byte == 0x3Au8 || byte == 0x2Eu8
+}
+
+machine copy_bytes_loop(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    src_bytes: @[u8],
+    src_index: u64,
+    src_end: u64
+) -> |leb|::EncodeResult
+    requires src_end <= src_bytes.length && src_index <= src_end && out_cursor <= out_bytes.length
+    terminates by src_end - src_index
+{
+    transition src_index < src_end {
+        false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+        _ ->
+            match out_cursor < out_bytes.length {
+                false -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                        next_cursor: out_cursor
+                    },
+                _ -> {
+                    out_bytes[out_cursor] = src_bytes[src_index];
+                    copy_bytes_loop(out_bytes, out_cursor + 1u64, src_bytes, src_index + 1u64, src_end)
+                }
+            }
+    }
+}
+
+machine write_byte_checked(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    byte: u8
+) -> |leb|::EncodeResult
+    requires out_cursor <= out_bytes.length
+    ensures result.next_cursor <= out_bytes.length
+{
+    match out_cursor < out_bytes.length {
+        false -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: out_cursor
+            },
+        _ -> {
+            out_bytes[out_cursor] = byte;
+            |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor + 1u64 }
+        }
+    }
+}
+
+machine shift_bytes_right_loop(
+    buf_bytes: @mutable [u8],
+    src_start: u64,
+    src_end: u64,
+    dst_end: u64
+)
+    requires src_start <= src_end && src_end <= dst_end && dst_end <= buf_bytes.length
+    terminates by src_end - src_start
+{
+    transition src_end > src_start {
+        false -> {
+        },
+        _ -> {
+            let next_src: u64 = src_end - 1u64;
+            let next_dst: u64 = dst_end - 1u64;
+            buf_bytes[next_dst] = buf_bytes[next_src];
+            shift_bytes_right_loop(buf_bytes, src_start, next_src, next_dst)
+        }
+    }
+}
+
+machine trim_trailing_dashes_loop(
+    out_bytes: @[u8],
+    out_start: u64,
+    out_cursor: u64
+) -> u64
+    requires out_start <= out_cursor && out_cursor <= out_bytes.length
+    ensures result >= out_start && result <= out_cursor
+    terminates by out_cursor - out_start
+{
+    transition out_cursor > out_start {
+        false -> out_cursor,
+        _ -> {
+            let last_index: u64 = out_cursor - 1u64;
+            match out_bytes[last_index] == 0x2Du8 {
+                true -> trim_trailing_dashes_loop(out_bytes, out_start, last_index),
+                _ -> out_cursor
+            }
+        }
+    }
+}
+
+machine to_kebab_ident_loop(
+    raw_bytes: @[u8],
+    raw_index: u64,
+    out_bytes: @mutable [u8],
+    out_start: u64,
+    out_cursor: u64,
+    prev_dash: bool
+) -> |leb|::EncodeResult
+    requires raw_index <= raw_bytes.length
+    requires out_start <= out_cursor && out_cursor <= out_bytes.length
+    ensures result.next_cursor >= out_start && result.next_cursor <= out_bytes.length
+    terminates by raw_bytes.length - raw_index
+{
+    transition raw_index < raw_bytes.length {
+        false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+        _ -> {
+            let byte: u8 = raw_bytes[raw_index];
+            match is_ascii_alphanumeric(byte) {
+                true -> {
+                    let needs_hump_dash: bool = match is_ascii_uppercase(byte) && !prev_dash && out_cursor > out_start {
+                        true -> is_ascii_lowercase(out_bytes[out_cursor - 1u64]),
+                        _ -> false
+                    };
+                    let after_dash: |leb|::EncodeResult = match needs_hump_dash {
+                        true -> write_byte_checked(out_bytes, out_cursor, 0x2Du8),
+                        _ -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor }
+                    };
+                    match after_dash.status == |leb|::CODEC_OK && after_dash.next_cursor >= out_start {
+                        false -> |leb|::EncodeResult {
+                                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                next_cursor: out_start
+                            },
+                        _ -> {
+                            let after_char: |leb|::EncodeResult = write_byte_checked(out_bytes, after_dash.next_cursor, to_ascii_lowercase(byte));
+                            match after_char.status == |leb|::CODEC_OK && after_char.next_cursor >= out_start {
+                                false -> |leb|::EncodeResult {
+                                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                        next_cursor: out_start
+                                    },
+                                _ -> to_kebab_ident_loop(raw_bytes, raw_index + 1u64, out_bytes, out_start, after_char.next_cursor, false)
+                            }
+                        }
+                    }
+                },
+                _ ->
+                    match is_kebab_separator(byte) && !prev_dash && out_cursor > out_start {
+                        true -> {
+                            let after_sep: |leb|::EncodeResult = write_byte_checked(out_bytes, out_cursor, 0x2Du8);
+                            match after_sep.status == |leb|::CODEC_OK && after_sep.next_cursor >= out_start {
+                                false -> |leb|::EncodeResult {
+                                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                        next_cursor: out_start
+                                    },
+                                _ -> to_kebab_ident_loop(raw_bytes, raw_index + 1u64, out_bytes, out_start, after_sep.next_cursor, true)
+                            }
+                        },
+                        _ -> to_kebab_ident_loop(raw_bytes, raw_index + 1u64, out_bytes, out_start, out_cursor, prev_dash)
+                    }
+            }
+        }
+    }
+}
+
+/// Normalizes an ASCII identifier into a valid WIT kebab-case identifier,
+/// matching `wit.rs::to_kebab_ident` 1:1 without heap allocation.
+public machine to_kebab_ident(
+    raw_bytes: @[u8],
+    fallback_bytes: @[u8],
+    out_bytes: @mutable [u8],
+    out_start: u64
+) -> |leb|::EncodeResult
+    requires out_start <= out_bytes.length
+{
+    let loop_res: |leb|::EncodeResult = to_kebab_ident_loop(raw_bytes, 0u64, out_bytes, out_start, out_start, true);
+    match loop_res.status == |leb|::CODEC_OK {
+        false -> loop_res,
+        _ -> {
+            let trimmed_cursor: u64 = trim_trailing_dashes_loop(@out_bytes[..], out_start, loop_res.next_cursor);
+            match trimmed_cursor > out_start {
+                false -> copy_bytes_loop(out_bytes, out_start, fallback_bytes, 0u64, fallback_bytes.length),
+                _ ->
+                    match is_ascii_digit(out_bytes[out_start]) {
+                        false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: trimmed_cursor },
+                        _ -> {
+                            // Prefix with "<fallback>-" in place by shifting right.
+                            let free_after: u64 = out_bytes.length - trimmed_cursor;
+                            match fallback_bytes.length < free_after {
+                                false -> |leb|::EncodeResult {
+                                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                        next_cursor: out_start
+                                    },
+                                _ -> {
+                                    let after_fallback: u64 = trimmed_cursor + fallback_bytes.length;
+                                    let dst_end: u64 = after_fallback + 1u64;
+                                    shift_bytes_right_loop(out_bytes, out_start, trimmed_cursor, dst_end);
+                                    let prefix_res: |leb|::EncodeResult = copy_bytes_loop(out_bytes, out_start, fallback_bytes, 0u64, fallback_bytes.length);
+                                    match prefix_res.status == |leb|::CODEC_OK && prefix_res.next_cursor < out_bytes.length {
+                                        false -> |leb|::EncodeResult {
+                                                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                                                next_cursor: out_start
+                                            },
+                                        _ -> {
+                                            out_bytes[prefix_res.next_cursor] = 0x2Du8;
+                                            |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: dst_end }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/// Maps an Omega scalar kind, bit width, signedness, and memory64 flag to its
+/// Canonical ABI WIT primitive kind, matching `wit.rs::scalar_to_wit_type`.
+public machine scalar_to_wit_kind(
+    scalar_kind: u8,
+    bit_width: u32,
+    is_signed: bool,
+    is_memory64: bool
+) -> u8 {
+    match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
+        true -> WIT_KIND_BOOL,
+        _ ->
+            match scalar_kind == |mlay|::SCALAR_KIND_F32 {
+                true -> WIT_KIND_F32,
+                _ ->
+                    match scalar_kind == |mlay|::SCALAR_KIND_F64 {
+                        true -> WIT_KIND_F64,
+                        _ ->
+                            match scalar_kind == |mlay|::SCALAR_KIND_CALLABLE {
+                                true -> WIT_KIND_U32,
+                                _ -> {
+                                    let effective_bits: u32 = match scalar_kind == |mlay|::SCALAR_KIND_ADDRESS {
+                                        true ->
+                                            match is_memory64 {
+                                                true -> 64u32,
+                                                _ -> 32u32
+                                            },
+                                        _ ->
+                                            match bit_width == 0u32 {
+                                                true -> 64u32,
+                                                _ -> bit_width
+                                            }
+                                    };
+                                    match effective_bits <= 8u32 {
+                                        true ->
+                                            match is_signed {
+                                                true -> WIT_KIND_S8,
+                                                _ -> WIT_KIND_U8
+                                            },
+                                        _ ->
+                                            match effective_bits <= 16u32 {
+                                                true ->
+                                                    match is_signed {
+                                                        true -> WIT_KIND_S16,
+                                                        _ -> WIT_KIND_U16
+                                                    },
+                                                _ ->
+                                                    match effective_bits <= 32u32 {
+                                                        true ->
+                                                            match is_signed {
+                                                                true -> WIT_KIND_S32,
+                                                                _ -> WIT_KIND_U32
+                                                            },
+                                                        _ ->
+                                                            match is_signed {
+                                                                true -> WIT_KIND_S64,
+                                                                _ -> WIT_KIND_U64
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+/// Returns the flat Canonical ABI core Wasm parameter count for a non-record WIT kind.
+public machine wit_kind_flat_len(
+    wit_kind: u8
+) -> u64
+    ensures result >= 1u64 && result <= 2u64
+{
+    match wit_kind == WIT_KIND_STRING || wit_kind == WIT_KIND_LIST_U8 {
+        true -> 2u64,
+        _ -> 1u64
+    }
+}
+
+/// Writes the WIT surface syntax of `wit_kind` into `out_bytes[cursor..]`,
+/// matching `wit.rs::WitType::wit_syntax`.
+public machine write_wit_type_syntax(
+    wit_kind: u8,
+    record_name_bytes: @[u8],
+    out_bytes: @mutable [u8],
+    cursor: u64
+) -> |leb|::EncodeResult
+    requires cursor <= out_bytes.length
+{
+    match wit_kind {
+        0u8 -> {
+            let text: [u8; 4] = [0x62u8, 0x6Fu8, 0x6Fu8, 0x6Cu8]; // "bool"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 4u64)
+        },
+        1u8 -> {
+            let text: [u8; 2] = [0x73u8, 0x38u8]; // "s8"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 2u64)
+        },
+        2u8 -> {
+            let text: [u8; 2] = [0x75u8, 0x38u8]; // "u8"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 2u64)
+        },
+        3u8 -> {
+            let text: [u8; 3] = [0x73u8, 0x31u8, 0x36u8]; // "s16"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 3u64)
+        },
+        4u8 -> {
+            let text: [u8; 3] = [0x75u8, 0x31u8, 0x36u8]; // "u16"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 3u64)
+        },
+        5u8 -> {
+            let text: [u8; 3] = [0x73u8, 0x33u8, 0x32u8]; // "s32"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 3u64)
+        },
+        6u8 -> {
+            let text: [u8; 3] = [0x75u8, 0x33u8, 0x32u8]; // "u32"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 3u64)
+        },
+        7u8 -> {
+            let text: [u8; 3] = [0x73u8, 0x36u8, 0x34u8]; // "s64"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 3u64)
+        },
+        8u8 -> {
+            let text: [u8; 3] = [0x75u8, 0x36u8, 0x34u8]; // "u64"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 3u64)
+        },
+        9u8 -> {
+            let text: [u8; 3] = [0x66u8, 0x33u8, 0x32u8]; // "f32"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 3u64)
+        },
+        10u8 -> {
+            let text: [u8; 3] = [0x66u8, 0x36u8, 0x34u8]; // "f64"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 3u64)
+        },
+        11u8 -> {
+            let text: [u8; 4] = [0x63u8, 0x68u8, 0x61u8, 0x72u8]; // "char"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 4u64)
+        },
+        12u8 -> {
+            let text: [u8; 6] = [0x73u8, 0x74u8, 0x72u8, 0x69u8, 0x6Eu8, 0x67u8]; // "string"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 6u64)
+        },
+        13u8 -> {
+            let text: [u8; 8] = [0x6Cu8, 0x69u8, 0x73u8, 0x74u8, 0x3Cu8, 0x75u8, 0x38u8, 0x3Eu8]; // "list<u8>"
+            copy_bytes_loop(out_bytes, cursor, @text[..], 0u64, 8u64)
+        },
+        _ -> copy_bytes_loop(out_bytes, cursor, record_name_bytes, 0u64, record_name_bytes.length)
+    }
+}
+
+/// Renders the WIT package + world header:
+/// `package omega:<pkg>@0.1.0;\n\nworld <pkg> {\n`
+/// matching the opening lines of `wit.rs::render_wit_document`.
+public machine render_wit_world_header(
+    package_name_bytes: @[u8],
+    out_bytes: @mutable [u8],
+    cursor: u64,
+    kebab_scratch: @mutable [u8]
+) -> |leb|::EncodeResult
+    requires cursor <= out_bytes.length
+{
+    let fallback_component: [u8; 9] = [
+        0x63u8,
+        0x6Fu8,
+        0x6Du8,
+        0x70u8,
+        0x6Fu8,
+        0x6Eu8,
+        0x65u8,
+        0x6Eu8,
+        0x74u8
+    ]; // "component"
+    let pkg_res: |leb|::EncodeResult = to_kebab_ident(package_name_bytes, @fallback_component[..], kebab_scratch, 0u64);
+    match pkg_res.status == |leb|::CODEC_OK && pkg_res.next_cursor <= kebab_scratch.length {
+        false -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: cursor
+            },
+        _ -> {
+            let pkg_len: u64 = pkg_res.next_cursor;
+            // "package omega:"
+            let hdr_prefix: [u8; 14] = [
+                0x70u8,
+                0x61u8,
+                0x63u8,
+                0x6Bu8,
+                0x61u8,
+                0x67u8,
+                0x65u8,
+                0x20u8,
+                0x6Fu8,
+                0x6Du8,
+                0x65u8,
+                0x67u8,
+                0x61u8,
+                0x3Au8
+            ];
+            let r1: |leb|::EncodeResult = copy_bytes_loop(out_bytes, cursor, @hdr_prefix[..], 0u64, 14u64);
+            match r1.status == |leb|::CODEC_OK && r1.next_cursor <= out_bytes.length {
+                false -> r1,
+                _ -> {
+                    let r2: |leb|::EncodeResult = copy_bytes_loop(out_bytes, r1.next_cursor, @kebab_scratch[..], 0u64, pkg_len);
+                    match r2.status == |leb|::CODEC_OK && r2.next_cursor <= out_bytes.length {
+                        false -> r2,
+                        _ -> {
+                            // "@0.1.0;\n\nworld "
+                            let mid: [u8; 15] = [
+                                0x40u8,
+                                0x30u8,
+                                0x2Eu8,
+                                0x31u8,
+                                0x2Eu8,
+                                0x30u8,
+                                0x3Bu8,
+                                0x0Au8,
+                                0x0Au8,
+                                0x77u8,
+                                0x6Fu8,
+                                0x72u8,
+                                0x6Cu8,
+                                0x64u8,
+                                0x20u8
+                            ];
+                            let r3: |leb|::EncodeResult = copy_bytes_loop(out_bytes, r2.next_cursor, @mid[..], 0u64, 15u64);
+                            match r3.status == |leb|::CODEC_OK && r3.next_cursor <= out_bytes.length {
+                                false -> r3,
+                                _ -> {
+                                    let r4: |leb|::EncodeResult = copy_bytes_loop(out_bytes, r3.next_cursor, @kebab_scratch[..], 0u64, pkg_len);
+                                    match r4.status == |leb|::CODEC_OK && r4.next_cursor <= out_bytes.length {
+                                        false -> r4,
+                                        _ -> {
+                                            // " {\n"
+                                            let tail: [u8; 3] = [0x20u8, 0x7Bu8, 0x0Au8];
+                                            copy_bytes_loop(out_bytes, r4.next_cursor, @tail[..], 0u64, 3u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders the WASI CLI run export line: `  export wasi:cli/run@0.2.0;\n`.
+public machine render_wit_export_run(
+    out_bytes: @mutable [u8],
+    cursor: u64
+) -> |leb|::EncodeResult
+    requires cursor <= out_bytes.length
+{
+    // "  export wasi:cli/run@0.2.0;\n" (29 bytes)
+    let line: [u8; 29] = [
+        0x20u8,
+        0x20u8,
+        0x65u8,
+        0x78u8,
+        0x70u8,
+        0x6Fu8,
+        0x72u8,
+        0x74u8,
+        0x20u8,
+        0x77u8,
+        0x61u8,
+        0x73u8,
+        0x69u8,
+        0x3Au8,
+        0x63u8,
+        0x6Cu8,
+        0x69u8,
+        0x2Fu8,
+        0x72u8,
+        0x75u8,
+        0x6Eu8,
+        0x40u8,
+        0x30u8,
+        0x2Eu8,
+        0x32u8,
+        0x2Eu8,
+        0x30u8,
+        0x3Bu8,
+        0x0Au8
+    ];
+    copy_bytes_loop(out_bytes, cursor, @line[..], 0u64, 29u64)
+}
