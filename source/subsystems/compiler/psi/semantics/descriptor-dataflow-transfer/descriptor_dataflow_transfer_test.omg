@@ -20,57 +20,107 @@ machine assert_true(
     }
 }
 
+machine check_write(
+    entries: @mutable [|ot|::WriteDestination],
+    count: u64,
+    location: |ot|::Location4,
+    strong: bool,
+    parameter: u64,
+    expected: |ot|::InsertStatus
+) -> u64
+    requires count <= entries.length
+    ensures result <= entries.length
+    crashes? Trap
+{
+    let outcome: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(entries, count, location, strong, parameter);
+    assert_true(outcome.status == expected);
+    assert_true(
+        match expected == |ot|::InsertStatus::Accepted {
+            true -> count < entries.length && outcome.count == count + 1u64,
+            false -> outcome.count == count
+        }
+    );
+    outcome.count
+}
+
 public machine test_overlap_tracker_conflicts_and_alternatives()
     satisfies DescriptorDataflowTransferTests::run
     crashes? Trap
 {
-    let wp0: |ot|::WeakParams = |ot|::weak_params_none();
-    assert_true(!|ot|::weak_params_has_other_than(wp0, 1u64));
-    let wp1: |ot|::WeakParams = |ot|::weak_params_insert(wp0, 1u64);
-    assert_true(!|ot|::weak_params_has_other_than(wp1, 1u64));
-    assert_true(|ot|::weak_params_has_other_than(wp1, 2u64));
-    let wp2: |ot|::WeakParams = |ot|::weak_params_insert(wp1, 2u64);
-    assert_true(|ot|::weak_params_has_other_than(wp2, 1u64));
-    assert_true(|ot|::weak_params_has_other_than(wp2, 2u64));
+    mutable weak: |ot|::WeakParams;
+    assert_true(!|ot|::weak_params_has_other_than(weak, 1u64));
+    weak = |ot|::weak_params_insert(weak, 0u64);
+    weak = |ot|::weak_params_insert(weak, 0u64);
+    assert_true(!|ot|::weak_params_has_other_than(weak, 0u64));
+    assert_true(|ot|::weak_params_has_other_than(weak, 2u64));
+    weak = |ot|::weak_params_insert(weak, 2u64);
+    assert_true(|ot|::weak_params_has_other_than(weak, 0u64));
+    assert_true(|ot|::weak_params_has_other_than(weak, 2u64));
 
-    let tr0: |ot|::OverlapTracker = |ot|::overlap_tracker_empty();
+    mutable entries: [|ot|::WriteDestination; 5];
+    let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
+    let conflict: |ot|::InsertStatus = |ot|::InsertStatus::Conflict;
     let target: |ot|::Location4 = |ot|::loc_2(1u64, 3u64, 1u64);
-    let r1: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(tr0, target, true, 0u64);
-    assert_true(r1.accepted && r1.tracker.len == 1u64);
+    mutable count: u64 = check_write(@mutable entries[..], 0u64, target, true, 0u64, accepted);
+    count = check_write(@mutable entries[..], count, target, false, 0u64, accepted);
+    count = check_write(@mutable entries[..], count, target, false, 1u64, conflict);
+    count = check_write(@mutable entries[..], count, target, true, 0u64, conflict);
+    count = check_write(@mutable entries[..], count, |ot|::loc_1(1u64, 3u64), false, 0u64, conflict);
+    count = check_write(@mutable entries[..], count, |ot|::loc_whole(1u64), true, 0u64, conflict);
+    count = check_write(@mutable entries[..], count, |ot|::loc_3(1u64, 3u64, 1u64, 2u64), false, 0u64, conflict);
+    count = check_write(@mutable entries[..], count, |ot|::loc_2(1u64, 3u64, 2u64), true, 0u64, accepted);
 
-    // Weak alternative on exact same slot and same parameter is allowed
-    let r2: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r1.tracker, target, false, 0u64);
-    assert_true(r2.accepted);
+    let shared: |ot|::Location4 = |ot|::loc_2(2u64, 1u64, 1u64);
+    count = check_write(@mutable entries[..], count, shared, false, 1u64, accepted);
+    count = check_write(@mutable entries[..], count, shared, false, 2u64, accepted);
+    count = check_write(@mutable entries[..], count, shared, true, 1u64, conflict);
+    assert_true(count == 5u64);
+}
 
-    // Weak write on exact same slot from a different parameter conflicts
-    let r_diff_param: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, target, false, 1u64);
-    assert_true(!r_diff_param.accepted);
+public machine test_overlap_tracker_beyond_eight_destinations()
+    satisfies DescriptorDataflowTransferTests::run
+    crashes? Trap
+{
+    mutable entries: [|ot|::WriteDestination; 12];
+    let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
+    let conflict: |ot|::InsertStatus = |ot|::InsertStatus::Conflict;
+    mutable missing: |ot|::Location4;
+    mutable count: u64 = check_write(@mutable entries[..], 0u64, missing, true, 0u64, |ot|::InsertStatus::InvalidLocation);
+    missing.root = 1u64;
+    missing.len = 5u64;
+    count = check_write(@mutable entries[..], count, missing, true, 0u64, |ot|::InsertStatus::InvalidLocation);
+    count = fill_siblings(@mutable entries[..], count);
+    assert_true(count == 8u64);
+    count = check_write(@mutable entries[..], count, |ot|::loc_whole(2u64), false, 0u64, conflict);
+    let ninth: |ot|::Location4 = |ot|::loc_1(2u64, 9u64);
+    count = check_write(@mutable entries[..], count, ninth, true, 0u64, accepted);
+    count = check_write(@mutable entries[..], count, |ot|::loc_whole(3u64), true, 1u64, accepted);
+    count = check_write(@mutable entries[..], count, |ot|::loc_whole(1u64), true, 2u64, accepted);
+    count = check_write(@mutable entries[..], count, |ot|::loc_1(2u64, 1u64), true, 0u64, conflict);
+    count = check_write(@mutable entries[..], count, ninth, false, 1u64, conflict);
+    count = check_write(@mutable entries[..], count, ninth, false, 0u64, accepted);
+    count = check_write(@mutable entries[..], count, |ot|::loc_whole(4u64), true, 0u64, |ot|::InsertStatus::Full);
+    count = check_write(@mutable entries[..], count, |ot|::loc_whole(3u64), true, 1u64, conflict);
+    assert_true(count == 12u64);
+    assert_true(entries[0u64].location.root == 1u64 && entries[11u64].location.root == 3u64);
 
-    // Duplicate strong write on exact same slot conflicts
-    let r_dup_strong: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, target, true, 0u64);
-    assert_true(!r_dup_strong.accepted);
-
-    // Ancestor, whole-root, and descendant writes conflict with existing strong write
-    let r_anc: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, |ot|::loc_1(1u64, 3u64), false, 0u64);
-    assert_true(!r_anc.accepted);
-    let r_whole: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, |ot|::loc_whole(1u64), true, 0u64);
-    assert_true(!r_whole.accepted);
-    let r_desc: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, |ot|::loc_3(1u64, 3u64, 1u64, 2u64), false, 0u64);
-    assert_true(!r_desc.accepted);
-
-    // Disjoint sibling on same root is allowed
-    let r3: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r2.tracker, |ot|::loc_2(1u64, 3u64, 2u64), true, 0u64);
-    assert_true(r3.accepted);
-
-    // Two weak writes from different params on a fresh slot are allowed,
-    // and then a strong write on that slot conflicts
-    let slot2: |ot|::Location4 = |ot|::loc_2(2u64, 1u64, 1u64);
-    let r4: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r3.tracker, slot2, false, 1u64);
-    assert_true(r4.accepted);
-    let r5: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r4.tracker, slot2, false, 2u64);
-    assert_true(r5.accepted);
-    let r_conflict_multi_weak: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(r5.tracker, slot2, true, 1u64);
-    assert_true(!r_conflict_multi_weak.accepted);
+    machine fill_siblings(
+        entries: @mutable [|ot|::WriteDestination],
+        count: u64
+    ) -> u64
+        requires count <= entries.length
+        ensures result <= entries.length
+        crashes? Trap
+        terminates by entries.length - count
+    {
+        transition count < 8u64 && count < entries.length {
+            false -> count,
+            true -> {
+                _ = check_write(entries, count, |ot|::loc_1(2u64, count + 1u64), true, 0u64, |ot|::InsertStatus::Accepted);
+                fill_siblings(entries, count + 1u64)
+            }
+        }
+    }
 }
 
 public machine test_exact_storage_and_parameter_init_policy()
