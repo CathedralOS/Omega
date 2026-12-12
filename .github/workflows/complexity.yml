@@ -1,0 +1,103 @@
+name: Complexity advisory
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: complexity-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: [self-hosted, linux, x64]
+    continue-on-error: true
+    timeout-minutes: 60
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD_REV: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.BASE }}
+          path: baseline
+          persist-credentials: false
+      - name: Build the reviewed base analyzer once
+        working-directory: baseline
+        run: timeout 2700 mbx build --release --locked -p omega </dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.HEAD_REV }}
+          path: candidate
+          persist-credentials: false
+      - name: Compare selected entries
+        shell: bash
+        run: |
+          export OMEGA_LIBRARY_ROOT="$PWD/baseline/source/library"
+          mkdir evidence
+          {
+            echo '### Advisory Psi work per invocation'
+            echo "Base analyzer and library $BASE. Candidate $HEAD_REV."
+            echo 'Linux x86-64, schedule 1, 250000 steps per entry, 90 seconds per comparison.'
+            echo 'Ceilings are bounds. A change calls for review. See the evidence artifact for expressions and diagnostics.'
+            echo
+            echo '| Project | Entry | Base maximum | Head maximum | Result |'
+            echo '| --- | --- | ---: | ---: | --- |'
+          } >> "$GITHUB_STEP_SUMMARY"
+          fixture=source-rust/application/tests/fixtures/complexity/valid/traversal
+          entries=("$fixture:pairs" "$fixture:repeated" "$fixture:escape_lines" "$fixture:runner" "$fixture:main")
+          # Bound PR cost even when many sample projects change.
+          for root in baseline/samples/programs/*/*/build.omg; do
+            project=${root#baseline/}
+            project=${project%/build.omg}
+            [[ $project =~ ^samples/programs/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+$ ]] || continue
+            if ! diff -qr --no-dereference "baseline/$project" "candidate/$project" >/dev/null 2>&1; then
+              entries+=("$project:default")
+              if (( ${#entries[@]} == 8 )); then break; fi
+            fi
+          done
+          for item in "${entries[@]}"; do
+            project=${item%:*}
+            entry=${item##*:}
+            args=()
+            if [[ $entry != default ]]; then args=(--machine "$entry"); fi
+            file="evidence/${project//\//_}-$entry"
+            code=0
+            timeout -k 5 90 baseline/target/release/omega source complexity --target linux_x86_64 \
+              --analysis-limit 250000 "${args[@]}" --compare "baseline/$project/build.omg" \
+              "candidate/$project/build.omg" </dev/null >"$file.txt" 2>"$file.err" || code=$?
+            echo "$code" >"$file.exit"
+            # Never interpolate arbitrary diagnostics into Markdown or workflow commands.
+            case "$code:$(tail -1 "$file.txt")" in
+              '0:Unchanged advisory evidence') result=Unchanged ;;
+              '1:Review required · work ceiling increased') result=Increased ;;
+              '1:Review required · work ceiling decreased') result=Decreased ;;
+              '1:Review required · incomplete analysis') result=Incomplete ;;
+              '1:Review required · numeric coverage changed') result='Coverage changed' ;;
+              '1:Review required · entry, attribution or expression changed') result='Evidence changed' ;;
+              124:*|137:*) result='Timed out' ;;
+              *) result=Unavailable ;;
+            esac
+            before=—
+            after=—
+            if [[ $result != Unavailable && $result != 'Timed out' ]]; then
+              before=$(sed -n '/^Baseline$/,/^Current$/s/^Work ceiling .* (at maxima: \([0-9]*\))$/\1/p' "$file.txt")
+              after=$(sed -n '/^Current$/,$s/^Work ceiling .* (at maxima: \([0-9]*\))$/\1/p' "$file.txt")
+            fi
+            printf '| %s | %s | %s | %s | %s |\n' "$project" "$entry" "${before:-—}" "${after:-—}" "$result" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Note unavailable comparisons
+        if: failure()
+        run: echo 'Complexity report unavailable or incomplete. No conclusion about regressions.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: complexity-${{ env.HEAD_REV }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: ignore
