@@ -146,4 +146,18 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
     require_true(|sf|::functions_table_replace_shared(@mutable bufs.cur_tbl, 1u64, 11u64, 999u64));
     require_true(bufs.cur_tbl.pages[0u64].page_storage_id != orig_page_id);
     require_true(|sf|::functions_table_count_changed_since(@bufs.cur_tbl, @bufs.base_tbl) == 1u64);
+
+    // Block instruction lookup: O(1) contiguous relative-offset fast path and non-contiguous fallback.
+    let contiguous_ids: [u32; 4] = [10u32, 11u32, 12u32, 13u32];
+    let hit_fast: |sf|::OptionalIndex = |sf|::block_instruction_index(@contiguous_ids[..], 12u32);
+    require_true(hit_fast.present && hit_fast.index == 2u64);
+    require_true(!|sf|::block_instruction_index(@contiguous_ids[..], 9u32).present);
+    require_true(!|sf|::block_instruction_index(@contiguous_ids[..], 99u32).present);
+
+    let reordered_ids: [u32; 4] = [10u32, 50u32, 12u32, 7u32];
+    let hit_fallback_hi: |sf|::OptionalIndex = |sf|::block_instruction_index(@reordered_ids[..], 50u32);
+    let hit_fallback_lo: |sf|::OptionalIndex = |sf|::block_instruction_index(@reordered_ids[..], 7u32);
+    require_true(hit_fallback_hi.present && hit_fallback_hi.index == 1u64);
+    require_true(hit_fallback_lo.present && hit_fallback_lo.index == 3u64);
+    require_true(!|sf|::block_instruction_index(@reordered_ids[0u64..0u64], 10u32).present);
 }

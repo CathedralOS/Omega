@@ -36,6 +36,14 @@ impl LegalizedStructuralContract {
         &self,
         place: semantic_vocabulary::PlaceId,
     ) -> Option<&StructuralPlaceDeclaration> {
+        if let Some(place_index) = usize::try_from(place.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && let Some(row) = self.structural_places.get(place_index)
+            && row.id == place
+        {
+            return Some(row);
+        }
         self.structural_places.iter().find(|row| row.id == place)
     }
 
@@ -43,10 +51,16 @@ impl LegalizedStructuralContract {
         &self,
         id: semantic_vocabulary::StructuralTypeId,
     ) -> Option<&terminal_psi::StructuralTypeDeclaration> {
-        self.structural_types
-            .as_slice()
-            .iter()
-            .find(|declaration| declaration.id == id)
+        let declarations = self.structural_types.as_slice();
+        if let Some(type_index) = usize::try_from(id.get())
+            .ok()
+            .and_then(|value| value.checked_sub(1))
+            && let Some(declaration) = declarations.get(type_index)
+            && declaration.id == id
+        {
+            return Some(declaration);
+        }
+        declarations.iter().find(|declaration| declaration.id == id)
     }
 }
 

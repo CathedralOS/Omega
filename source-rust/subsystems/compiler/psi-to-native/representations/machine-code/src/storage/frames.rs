@@ -164,6 +164,15 @@ impl FunctionTargetFrameLayout {
         &self,
         id: selected_instructions::LocalStorageSlotId,
     ) -> Option<&LocalStorageFrameSlot> {
+        if let Ok(slot_index) = self
+            .local_storage_slots
+            .binary_search_by_key(&id, |slot| slot.id)
+        {
+            return Some(&self.local_storage_slots[slot_index]);
+        }
+        if self.local_storage_slots.is_sorted_by_key(|slot| slot.id) {
+            return None;
+        }
         self.local_storage_slots.iter().find(|slot| slot.id == id)
     }
 }

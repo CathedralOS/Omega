@@ -498,3 +498,40 @@ public machine validate_call_completion(
         }
     }
 }
+
+// Mirrors `LegalizedStructuralContract::{structural_place, structural_type}`:
+// O(1) 1-based dense ID probe with exact linear fallback, returning `ids.length` when absent.
+public machine find_dense_one_based_u64_id(
+    ids: @[u64],
+    target_id: u64
+) -> u64 {
+    transition target_id > 0u64 {
+        true -> {
+            let direct_index: u64 = target_id - 1u64;
+            transition direct_index < ids.length && ids[direct_index] == target_id {
+                true -> direct_index,
+                false -> scan_ids(ids, target_id, 0u64)
+            }
+        },
+        false -> scan_ids(ids, target_id, 0u64)
+    }
+
+    machine scan_ids(
+        ids: @[u64],
+        target_id: u64,
+        entry_index: u64
+    ) -> u64
+        requires entry_index <= ids.length
+        terminates by ids.length - entry_index
+    {
+        transition entry_index < ids.length {
+            true -> {
+                transition ids[entry_index] == target_id {
+                    true -> entry_index,
+                    false -> scan_ids(ids, target_id, entry_index + 1u64)
+                }
+            },
+            false -> ids.length
+        }
+    }
+}
