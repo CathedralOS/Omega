@@ -1,0 +1,2408 @@
+/*
+1:1 structurally total Omega port of:
+- `source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/installation/access_lifecycles.rs`
+
+Covers:
+- `compact_primitive_plans` and `settle_native_lifecycles` (CompilerPrimitive
+  plan filtering, guarded stable sort, last-write-wins boundary compaction,
+  per-plan image-contract verification, per-site profile binding, policy
+  classification, and builtin catalog settlement)
+- `require_image_contract` and `require_runtime_value` (View delegation,
+  Record schema and Initialize image-field coverage, cyclic inline storage
+  rejection, DAG verified-type reuse, erased and zero-sized structural field
+  rejection, non-zero FixedArray element traversal)
+- `selected_profile_call`, `resolve_unchanged_consumed_storage`,
+  `resolve_unchanged_profile_producer`, and `bind_profile` (exact selected
+  provider call matching, MoveStructuralValue staging trace-back,
+  EstablishStructuralLocal + vacant whole-value StoreStructuralField trace-back,
+  and unchanged extent provenance verification)
+- `settle_empty_releases` (sorted unique reached BoundaryCall dispatch across
+  EmptyRunRelease, RunPartition Split/Merge, RunSlice, ByteRun Init/Retire,
+  and ZeroedRun custody builtins)
+- `is_generated_accessor_boundary` and `settle_native_accessors` (pre-filtered
+  unsettled generated accessor boundary lookup, Take/Swap stable-observation
+  requirement, container completeness, backing origins, policy, and catalog)
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_PLANS: u64 = 16;
+public const MAX_SCHEMAS: u64 = 16;
+public const MAX_FIELDS: u64 = 8;
+public const MAX_IMAGE_FIELDS: u64 = 8;
+public const MAX_OPERATIONS: u64 = 16;
+public const MAX_OPERANDS: u64 = 4;
+public const MAX_INSTALLED_CALLS: u64 = 16;
+public const MAX_TRACE_STEPS: u64 = 16;
+public const MAX_PATH_SEGMENTS: u64 = 8;
+public const MAX_BOUNDARIES: u64 = 16;
+public const MAX_ACCESS_VIEW_PLANS: u64 = 16;
+const MAX_DFS_STEPS: u64 = 320;
+
+// Lifecycle execution modes.
+public const LIFECYCLE_EXECUTION_PROVIDER: u64 = 0;
+public const LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE: u64 = 1;
+
+// Lifecycle operation kinds.
+public const LIFECYCLE_OPERATION_VIEW: u64 = 1;
+public const LIFECYCLE_OPERATION_INITIALIZE: u64 = 2;
+public const LIFECYCLE_OPERATION_RETIRE: u64 = 3;
+
+// Structural type shape kinds.
+public const SHAPE_SCALAR: u64 = 0;
+public const SHAPE_RECORD: u64 = 1;
+public const SHAPE_SUM: u64 = 2;
+public const SHAPE_MIXED: u64 = 3;
+public const SHAPE_TARGET_SUM: u64 = 4;
+public const SHAPE_FIXED_ARRAY: u64 = 5;
+
+// Structural access kinds.
+public const ACCESS_OWNED: u64 = 1;
+public const ACCESS_SHARED_BORROW: u64 = 2;
+public const ACCESS_READING_BORROW: u64 = 3;
+public const ACCESS_MUTABLE_BORROW: u64 = 4;
+
+// Invocation site kinds.
+public const INVOCATION_SITE_OPERATION: u64 = 1;
+public const INVOCATION_SITE_EXTERNAL_COMPLETION: u64 = 2;
+
+// Checked boundary execution kinds for `settle_empty_releases`.
+public const CHECKED_EXECUTION_OTHER: u64 = 0;
+public const CHECKED_EXECUTION_EMPTY_RUN_RELEASE: u64 = 1;
+public const CHECKED_EXECUTION_RUN_PARTITION_SPLIT: u64 = 2;
+public const CHECKED_EXECUTION_RUN_PARTITION_MERGE: u64 = 3;
+public const CHECKED_EXECUTION_RUN_SLICE: u64 = 4;
+public const CHECKED_EXECUTION_BYTE_RUN_INIT: u64 = 5;
+public const CHECKED_EXECUTION_BYTE_RUN_RETIRE_BYTE: u64 = 6;
+public const CHECKED_EXECUTION_BYTE_RUN_RETIRE_PLAIN: u64 = 7;
+public const CHECKED_EXECUTION_ZEROED_RUN: u64 = 8;
+
+// Terminal accessor kinds for `settle_native_accessors`.
+public const ACCESSOR_KIND_READ: u64 = 1;
+public const ACCESSOR_KIND_WRITE: u64 = 2;
+public const ACCESSOR_KIND_TAKE: u64 = 3;
+public const ACCESSOR_KIND_SWAP: u64 = 4;
+
+// Status codes.
+public const STATUS_OK: u64 = 0;
+public const STATUS_ERR_SCHEMA_ABSENT: u64 = 1;
+public const STATUS_ERR_NOT_RECORD_IMAGE: u64 = 2;
+public const STATUS_ERR_IMAGE_FIELD_ABSENT: u64 = 3;
+public const STATUS_ERR_CYCLIC_INLINE_STORAGE: u64 = 4;
+public const STATUS_ERR_NON_RUNTIME_FIELD: u64 = 5;
+public const STATUS_ERR_VIEW_CONTENT_INVALID: u64 = 6;
+public const STATUS_ERR_MISSING_PROFILE_REQUIREMENT: u64 = 7;
+public const STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER: u64 = 8;
+public const STATUS_ERR_MISSING_OPERAND_ARGUMENT: u64 = 9;
+public const STATUS_ERR_STORAGE_LOAN_MISSING: u64 = 10;
+public const STATUS_ERR_ACCESS_MISMATCH: u64 = 11;
+public const STATUS_ERR_NO_INSTALLATION: u64 = 12;
+public const STATUS_ERR_PROFILE_CALL_MISSING: u64 = 13;
+public const STATUS_ERR_PROFILE_CALL_MISMATCH: u64 = 14;
+public const STATUS_ERR_PROFILE_RESULT_MISMATCH: u64 = 15;
+public const STATUS_ERR_PROFILE_CALL_ARGS_INVALID: u64 = 16;
+public const STATUS_ERR_OWNER_PATH_MISSING: u64 = 17;
+public const STATUS_ERR_EXTENT_MISMATCH: u64 = 18;
+public const STATUS_ERR_STORAGE_CHANGED: u64 = 19;
+public const STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED: u64 = 20;
+public const STATUS_ERR_POLICY_REFUSED: u64 = 21;
+public const STATUS_ERR_CATALOG_MISSING: u64 = 22;
+public const STATUS_ERR_BOUNDARY_ABSENT: u64 = 23;
+public const STATUS_ERR_CONTRACT_REFUSED: u64 = 24;
+public const STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY: u64 = 25;
+public const STATUS_ERR_ACCESSOR_CONTAINER_INCOMPLETE: u64 = 26;
+public const STATUS_ERR_ACCESSOR_BACKING_ORIGIN: u64 = 27;
+
+public data StructuralFieldRow [copy] {
+    field_id: u64;
+    is_erased: bool;
+    has_structural_child: bool;
+    child_type_id: u64;
+    reference_storage_size_is_zero: bool;
+}
+
+public data StructuralSchemaRow [copy] {
+    schema_type_id: u64;
+    shape_kind: u64;
+    field_count: u64;
+    fields: [StructuralFieldRow; 8];
+    case_field_count: u64;
+    case_fields: [StructuralFieldRow; 8];
+    array_element_type_id: u64;
+    array_length: u64;
+    array_length_is_literal_zero: bool;
+}
+
+public data AccessLifecyclePlanRow [copy] {
+    boundary_id: u64;
+    execution_kind: u64;
+    operation_kind: u64;
+    schema_type_id: u64;
+    view_content_valid: bool;
+    image_field_count: u64;
+    image_fields: [u64; 8];
+    profile_type_id: u64;
+    profile_requirement_count: u64;
+    profile_requirement_boundaries: [u64; 4];
+    boundary_first_param_access: u64;
+    has_owner_storage_path: bool;
+    owner_storage_segment: u64;
+    policy_allowed: bool;
+    catalog_present: bool;
+}
+
+public data InstalledProviderCallRow [copy] {
+    caller_machine_id: u64;
+    invocation_site_kind: u64;
+    invocation_site_id: u64;
+    boundary_id: u64;
+    result_matches_producer: bool;
+    result_is_structural: bool;
+    result_place_id: u64;
+    result_structural_type_id: u64;
+    structural_argument_count: u64;
+    first_structural_argument_access: u64;
+    scalar_argument_count: u64;
+    supplied_storage_root: u64;
+    supplied_storage_path_len: u64;
+    supplied_storage_path: [u64; 8];
+}
+
+public data StructuralArgumentRow [copy] {
+    place_id: u64;
+    access_kind: u64;
+    path_len: u64;
+    path: [u64; 8];
+}
+
+public data LifecycleOperandSpec [copy] {
+    storage_argument_index: u64;
+    profile_argument_index: u64;
+    occupied: bool;
+}
+
+public data MoveStagingStepRow [copy] {
+    destination_place_id: u64;
+    has_unique_producer: bool;
+    is_owned_move: bool;
+    source_place_id: u64;
+    source_path_len: u64;
+    source_path: [u64; 8];
+    move_position_id: u64;
+    unchanged_since_move: bool;
+}
+
+public data ConsumedStorageTraceResult [copy] {
+    status: u64;
+    resolved_place_id: u64;
+    resolved_path_len: u64;
+    resolved_path: [u64; 8];
+    observed_position_id: u64;
+    steps_taken: u64;
+}
+
+public data LocalStoreInitStepRow [copy] {
+    local_place_id: u64;
+    direct_producer_ok: bool;
+    direct_producer_operation_id: u64;
+    direct_producer_position_id: u64;
+    direct_payload_root: u64;
+    is_unique_structural_local: bool;
+    has_unique_vacant_whole_store: bool;
+    store_position_id: u64;
+    source_place_id: u64;
+    unchanged_since_store: bool;
+}
+
+public data ProfileProducerTraceResult [copy] {
+    status: u64;
+    producer_operation_id: u64;
+    producer_position_id: u64;
+    payload_root: u64;
+    steps_taken: u64;
+}
+
+public data ProfileBindingInput [copy] {
+    caller_machine_id: u64;
+    call_position_id: u64;
+    plan: AccessLifecyclePlanRow;
+    operand_count: u64;
+    operands: [LifecycleOperandSpec; 4];
+    argument_count: u64;
+    arguments: [StructuralArgumentRow; 8];
+    installed_call_count: u64;
+    installed_calls: [InstalledProviderCallRow; 16];
+    local_step_count: u64;
+    local_steps: [LocalStoreInitStepRow; 16];
+    move_step_count: u64;
+    move_steps: [MoveStagingStepRow; 16];
+    unchanged_from_producer_to_observed: bool;
+}
+
+public data CompactPlansResult [copy] {
+    plan_count: u64;
+    plans: [AccessLifecyclePlanRow; 16];
+}
+
+public data RuntimeValueCheckResult [copy] {
+    status: u64;
+    verified_mask: u64;
+    visited_nodes: u64;
+}
+
+public data SelectedCallLookupResult [copy] {
+    status: u64;
+    call_index: u64;
+}
+
+public data BoundarySettlementRow [copy] {
+    boundary_id: u64;
+    mechanism_kind: u64;
+}
+
+public data LifecycleCallSiteRow [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+    reached: bool;
+    profile_binding_ok: bool;
+}
+
+public data LifecycleSettlementResult [copy] {
+    status: u64;
+    settlement_count: u64;
+    settlements: [BoundarySettlementRow; 16];
+    image_checks_performed: u64;
+    error_boundary_id: u64;
+}
+
+public data EmptyReleaseBoundaryRow [copy] {
+    boundary_id: u64;
+    declared: bool;
+    execution_kind: u64;
+    contract_ok: bool;
+    policy_allowed: bool;
+    catalog_present: bool;
+}
+
+public data EmptyReleaseSettlementResult [copy] {
+    status: u64;
+    settlement_count: u64;
+    settlements: [BoundarySettlementRow; 16];
+    error_boundary_id: u64;
+}
+
+public data GeneratedAccessorRow [copy] {
+    boundary_id: u64;
+    demand_valid: bool;
+    accessor_kind: u64;
+    uses_stable_observation: bool;
+    container_complete: bool;
+    backing_origins_ok: bool;
+    policy_allowed: bool;
+    catalog_present: bool;
+}
+
+public data AccessorSettlementResult [copy] {
+    status: u64;
+    settlement_count: u64;
+    settlements: [BoundarySettlementRow; 16];
+    error_boundary_id: u64;
+    skipped_empty_plans_fast_path: bool;
+}
+
+data DedupedIdList [copy] {
+    count: u64;
+    values: [u64; 16];
+}
+
+// =========================================================================
+// Plan compaction & guarded stable sort
+// =========================================================================
+
+machine plans_are_sorted(
+    plans: @[AccessLifecyclePlanRow; 16],
+    check_index: u64,
+    plan_count: u64
+) -> bool
+    requires check_index <= plan_count && plan_count <= MAX_PLANS
+    terminates by plan_count - check_index
+{
+    transition check_index < plan_count {
+        true ->
+            match check_index > 0 && plans[check_index].boundary_id < plans[check_index - 1].boundary_id {
+                true -> false,
+                _ -> plans_are_sorted(plans, check_index + 1, plan_count)
+            },
+        _ -> true
+    }
+}
+
+machine insert_plan_step(
+    plans: @mutable [AccessLifecyclePlanRow; 16],
+    shift_index: u64,
+    key_plan: AccessLifecyclePlanRow
+)
+    requires shift_index < MAX_PLANS
+    terminates by shift_index
+{
+    transition shift_index > 0 && key_plan.boundary_id < plans[shift_index - 1].boundary_id {
+        true -> {
+            plans[shift_index] = plans[shift_index - 1];
+            insert_plan_step(plans, shift_index - 1, key_plan)
+        },
+        _ -> {
+            plans[shift_index] = key_plan;
+        }
+    }
+}
+
+machine sort_plans_loop(
+    plans: @mutable [AccessLifecyclePlanRow; 16],
+    outer_index: u64,
+    plan_count: u64
+)
+    requires outer_index <= plan_count && plan_count <= MAX_PLANS
+    terminates by plan_count - outer_index
+{
+    transition outer_index < plan_count {
+        true -> {
+            let key_plan: AccessLifecyclePlanRow = plans[outer_index];
+            insert_plan_step(plans, outer_index, key_plan);
+            sort_plans_loop(plans, outer_index + 1, plan_count)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine collect_primitive_plans_loop(
+    input_plans: @[AccessLifecyclePlanRow; 16],
+    input_count: u64,
+    scan_index: u64,
+    output_plans: @mutable [AccessLifecyclePlanRow; 16],
+    output_count: u64
+) -> u64
+    requires scan_index <= input_count && input_count <= MAX_PLANS
+    requires output_count <= scan_index
+    ensures result <= input_count
+    terminates by input_count - scan_index
+{
+    transition scan_index < input_count {
+        true ->
+            match input_plans[scan_index].execution_kind == LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE {
+                true -> {
+                    output_plans[output_count] = input_plans[scan_index];
+                    collect_primitive_plans_loop(input_plans, input_count, scan_index + 1, output_plans, output_count + 1)
+                },
+                _ -> collect_primitive_plans_loop(input_plans, input_count, scan_index + 1, output_plans, output_count)
+            },
+        _ -> output_count
+    }
+}
+
+machine dedup_plans_last_wins_loop(
+    plans: @mutable [AccessLifecyclePlanRow; 16],
+    plan_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires read_index <= plan_count && plan_count <= MAX_PLANS
+    requires write_index <= read_index
+    ensures result <= plan_count
+    terminates by plan_count - read_index
+{
+    transition read_index < plan_count {
+        true -> {
+            let current_plan: AccessLifecyclePlanRow = plans[read_index];
+            match write_index > 0 && plans[write_index - 1].boundary_id == current_plan.boundary_id {
+                true -> {
+                    plans[write_index - 1] = current_plan;
+                    dedup_plans_last_wins_loop(plans, plan_count, read_index + 1, write_index)
+                },
+                _ -> {
+                    plans[write_index] = current_plan;
+                    dedup_plans_last_wins_loop(plans, plan_count, read_index + 1, write_index + 1)
+                }
+            }
+        },
+        _ -> write_index
+    }
+}
+
+// Filters `CompilerPrimitive` plans, stably sorts by boundary ID, and
+// deduplicates with last-write-wins compaction matching `settle_native_lifecycles`.
+public machine compact_primitive_plans(
+    input_plans: @[AccessLifecyclePlanRow; 16],
+    input_count: u64
+) -> CompactPlansResult
+    requires input_count <= MAX_PLANS
+    ensures result.plan_count <= MAX_PLANS
+{
+    mutable compacted: CompactPlansResult;
+    let filtered_count: u64 = collect_primitive_plans_loop(input_plans, input_count, 0, @mutable compacted.plans, 0);
+    match filtered_count <= 1 {
+        true -> {
+            compacted.plan_count = filtered_count;
+            compacted
+        },
+        _ -> {
+            match plans_are_sorted(@compacted.plans, 0, filtered_count) {
+                true -> {
+                },
+                _ -> {
+                    sort_plans_loop(@mutable compacted.plans, 1, filtered_count);
+                }
+            };
+            compacted.plan_count = dedup_plans_last_wins_loop(@mutable compacted.plans, filtered_count, 0, 0);
+            compacted
+        }
+    }
+}
+
+// =========================================================================
+// Whole-value image contract & acyclic runtime value verification
+// =========================================================================
+
+machine find_schema_index_loop(
+    schemas: @[StructuralSchemaRow; 16],
+    schema_count: u64,
+    schema_type_id: u64,
+    schema_index: u64
+) -> u64
+    requires schema_index <= schema_count && schema_count <= MAX_SCHEMAS
+    ensures result <= schema_count
+    terminates by schema_count - schema_index
+{
+    transition schema_index < schema_count {
+        true ->
+            match schemas[schema_index].schema_type_id == schema_type_id {
+                true -> schema_index,
+                _ -> find_schema_index_loop(schemas, schema_count, schema_type_id, schema_index + 1)
+            },
+        _ -> schema_count
+    }
+}
+
+machine field_id_exists_loop(
+    fields: @[StructuralFieldRow; 8],
+    field_count: u64,
+    target_field_id: u64,
+    field_index: u64
+) -> bool
+    requires field_index <= field_count && field_count <= MAX_FIELDS
+    terminates by field_count - field_index
+{
+    transition field_index < field_count {
+        true ->
+            match fields[field_index].field_id == target_field_id {
+                true -> true,
+                _ -> field_id_exists_loop(fields, field_count, target_field_id, field_index + 1)
+            },
+        _ -> false
+    }
+}
+
+machine check_image_fields_loop(
+    record_fields: @[StructuralFieldRow; 8],
+    record_field_count: u64,
+    image_fields: @[u64; 8],
+    image_field_count: u64,
+    image_index: u64
+) -> bool
+    requires record_field_count <= MAX_FIELDS
+    requires image_index <= image_field_count && image_field_count <= MAX_IMAGE_FIELDS
+    terminates by image_field_count - image_index
+{
+    transition image_index < image_field_count {
+        true ->
+            match field_id_exists_loop(record_fields, record_field_count, image_fields[image_index], 0) {
+                true -> check_image_fields_loop(record_fields, record_field_count, image_fields, image_field_count, image_index + 1),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+data DfsFrame [copy] {
+    schema_index: u64;
+    // phase 0 = primary fields, phase 1 = case fields, phase 2 = array element, phase 3 = finish
+    phase: u64;
+    field_cursor: u64;
+}
+
+machine schema_initial_phase(
+    shape_kind: u64
+) -> u64 {
+    match shape_kind == SHAPE_RECORD || shape_kind == SHAPE_MIXED || shape_kind == SHAPE_TARGET_SUM {
+        true -> 0,
+        _ ->
+            match shape_kind == SHAPE_SUM {
+                true -> 1,
+                _ ->
+                    match shape_kind == SHAPE_FIXED_ARRAY {
+                        true -> 2,
+                        _ -> 3
+                    }
+            }
+    }
+}
+
+machine runtime_value_dfs_loop(
+    schemas: @[StructuralSchemaRow; 16],
+    schema_count: u64,
+    stack: @mutable [DfsFrame; 16],
+    stack_depth: u64,
+    active_mask: u64,
+    verified_mask: u64,
+    visited_nodes: u64,
+    remaining_steps: u64
+) -> RuntimeValueCheckResult
+    requires schema_count <= MAX_SCHEMAS
+    requires stack_depth <= MAX_SCHEMAS
+    requires remaining_steps <= MAX_DFS_STEPS
+    requires visited_nodes <= MAX_DFS_STEPS + 1
+    requires visited_nodes + remaining_steps <= MAX_DFS_STEPS + 1
+    terminates by remaining_steps
+{
+    transition stack_depth > 0 && remaining_steps > 0 {
+        true -> {
+            let top_index: u64 = stack_depth - 1;
+            let frame: DfsFrame = stack[top_index];
+            match frame.schema_index >= schema_count {
+                true -> RuntimeValueCheckResult {
+                        status: STATUS_ERR_SCHEMA_ABSENT,
+                        verified_mask: verified_mask,
+                        visited_nodes: visited_nodes
+                    },
+                _ -> {
+                    let schema: StructuralSchemaRow = schemas[frame.schema_index];
+                    match frame.phase == 0 {
+                        true ->
+                            match schema.field_count > MAX_FIELDS {
+                                true -> RuntimeValueCheckResult {
+                                        status: STATUS_ERR_SCHEMA_ABSENT,
+                                        verified_mask: verified_mask,
+                                        visited_nodes: visited_nodes
+                                    },
+                                _ ->
+                                    match frame.field_cursor < schema.field_count {
+                                        true -> {
+                                            let field_row: StructuralFieldRow = schema.fields[frame.field_cursor];
+                                            stack[top_index].field_cursor = frame.field_cursor + 1;
+                                            match field_row.is_erased {
+                                                true ->
+                                                    RuntimeValueCheckResult {
+                                                        status: STATUS_ERR_NON_RUNTIME_FIELD,
+                                                        verified_mask: verified_mask,
+                                                        visited_nodes: visited_nodes
+                                                    },
+                                                _ ->
+                                                    match field_row.has_structural_child {
+                                                        false ->
+                                                            runtime_value_dfs_loop(
+                                                                schemas,
+                                                                schema_count,
+                                                                stack,
+                                                                stack_depth,
+                                                                active_mask,
+                                                                verified_mask,
+                                                                visited_nodes,
+                                                                remaining_steps - 1
+                                                            ),
+                                                        true ->
+                                                            match field_row.reference_storage_size_is_zero {
+                                                                true ->
+                                                                    RuntimeValueCheckResult {
+                                                                        status: STATUS_ERR_NON_RUNTIME_FIELD,
+                                                                        verified_mask: verified_mask,
+                                                                        visited_nodes: visited_nodes
+                                                                    },
+                                                                _ -> {
+                                                                    let child_index: u64 = find_schema_index_loop(
+                                                                        schemas,
+                                                                        schema_count,
+                                                                        field_row.child_type_id,
+                                                                        0
+                                                                    );
+                                                                    match child_index >= schema_count {
+                                                                        true ->
+                                                                            RuntimeValueCheckResult {
+                                                                                status: STATUS_ERR_SCHEMA_ABSENT,
+                                                                                verified_mask: verified_mask,
+                                                                                visited_nodes: visited_nodes
+                                                                            },
+                                                                        _ -> {
+                                                                            let child_bit: u64 = 1 << child_index;
+                                                                            match (active_mask & child_bit) != 0 {
+                                                                                true ->
+                                                                                    RuntimeValueCheckResult {
+                                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                        verified_mask: verified_mask,
+                                                                                        visited_nodes: visited_nodes
+                                                                                    },
+                                                                                _ ->
+                                                                                    match (verified_mask & child_bit) != 0 {
+                                                                                        true ->
+                                                                                            runtime_value_dfs_loop(
+                                                                                                schemas,
+                                                                                                schema_count,
+                                                                                                stack,
+                                                                                                stack_depth,
+                                                                                                active_mask,
+                                                                                                verified_mask,
+                                                                                                visited_nodes,
+                                                                                                remaining_steps - 1
+                                                                                            ),
+                                                                                        _ ->
+                                                                                            match stack_depth >= MAX_SCHEMAS {
+                                                                                                true ->
+                                                                                                    RuntimeValueCheckResult {
+                                                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                                        verified_mask: verified_mask,
+                                                                                                        visited_nodes: visited_nodes
+                                                                                                    },
+                                                                                                _ -> {
+                                                                                                    stack[stack_depth] = DfsFrame {
+                                                                                                        schema_index: child_index,
+                                                                                                        phase: schema_initial_phase(schemas[child_index].shape_kind),
+                                                                                                        field_cursor: 0
+                                                                                                    };
+                                                                                                    runtime_value_dfs_loop(
+                                                                                                        schemas,
+                                                                                                        schema_count,
+                                                                                                        stack,
+                                                                                                        stack_depth + 1,
+                                                                                                        active_mask | child_bit,
+                                                                                                        verified_mask,
+                                                                                                        visited_nodes + 1,
+                                                                                                        remaining_steps - 1
+                                                                                                    )
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        },
+                                        _ -> {
+                                            let next_phase: u64 = match schema.shape_kind == SHAPE_MIXED || schema.shape_kind == SHAPE_TARGET_SUM {
+                                                true -> 1,
+                                                _ -> 3
+                                            };
+                                            stack[top_index].phase = next_phase;
+                                            stack[top_index].field_cursor = 0;
+                                            runtime_value_dfs_loop(
+                                                schemas,
+                                                schema_count,
+                                                stack,
+                                                stack_depth,
+                                                active_mask,
+                                                verified_mask,
+                                                visited_nodes,
+                                                remaining_steps - 1
+                                            )
+                                        }
+                                    }
+                            },
+                        _ ->
+                            match frame.phase == 1 {
+                                true ->
+                                    match schema.case_field_count > MAX_FIELDS {
+                                        true ->
+                                            RuntimeValueCheckResult {
+                                                status: STATUS_ERR_SCHEMA_ABSENT,
+                                                verified_mask: verified_mask,
+                                                visited_nodes: visited_nodes
+                                            },
+                                        _ ->
+                                            match frame.field_cursor < schema.case_field_count {
+                                                true -> {
+                                                    let field_row: StructuralFieldRow = schema.case_fields[frame.field_cursor];
+                                                    stack[top_index].field_cursor = frame.field_cursor + 1;
+                                                    match field_row.is_erased {
+                                                        true ->
+                                                            RuntimeValueCheckResult {
+                                                                status: STATUS_ERR_NON_RUNTIME_FIELD,
+                                                                verified_mask: verified_mask,
+                                                                visited_nodes: visited_nodes
+                                                            },
+                                                        _ ->
+                                                            match field_row.has_structural_child {
+                                                                false ->
+                                                                    runtime_value_dfs_loop(
+                                                                        schemas,
+                                                                        schema_count,
+                                                                        stack,
+                                                                        stack_depth,
+                                                                        active_mask,
+                                                                        verified_mask,
+                                                                        visited_nodes,
+                                                                        remaining_steps - 1
+                                                                    ),
+                                                                true ->
+                                                                    match field_row.reference_storage_size_is_zero {
+                                                                        true ->
+                                                                            RuntimeValueCheckResult {
+                                                                                status: STATUS_ERR_NON_RUNTIME_FIELD,
+                                                                                verified_mask: verified_mask,
+                                                                                visited_nodes: visited_nodes
+                                                                            },
+                                                                        _ -> {
+                                                                            let child_index: u64 = find_schema_index_loop(
+                                                                                schemas,
+                                                                                schema_count,
+                                                                                field_row.child_type_id,
+                                                                                0
+                                                                            );
+                                                                            match child_index >= schema_count {
+                                                                                true ->
+                                                                                    RuntimeValueCheckResult {
+                                                                                        status: STATUS_ERR_SCHEMA_ABSENT,
+                                                                                        verified_mask: verified_mask,
+                                                                                        visited_nodes: visited_nodes
+                                                                                    },
+                                                                                _ -> {
+                                                                                    let child_bit: u64 = 1 << child_index;
+                                                                                    match (active_mask & child_bit) != 0 {
+                                                                                        true ->
+                                                                                            RuntimeValueCheckResult {
+                                                                                                status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                                verified_mask: verified_mask,
+                                                                                                visited_nodes: visited_nodes
+                                                                                            },
+                                                                                        _ ->
+                                                                                            match (verified_mask & child_bit) != 0 {
+                                                                                                true ->
+                                                                                                    runtime_value_dfs_loop(
+                                                                                                        schemas,
+                                                                                                        schema_count,
+                                                                                                        stack,
+                                                                                                        stack_depth,
+                                                                                                        active_mask,
+                                                                                                        verified_mask,
+                                                                                                        visited_nodes,
+                                                                                                        remaining_steps - 1
+                                                                                                    ),
+                                                                                                _ ->
+                                                                                                    match stack_depth >= MAX_SCHEMAS {
+                                                                                                        true ->
+                                                                                                            RuntimeValueCheckResult {
+                                                                                                                status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                                                verified_mask: verified_mask,
+                                                                                                                visited_nodes: visited_nodes
+                                                                                                            },
+                                                                                                        _ -> {
+                                                                                                            stack[stack_depth] = DfsFrame {
+                                                                                                                schema_index: child_index,
+                                                                                                                phase: schema_initial_phase(schemas[child_index].shape_kind),
+                                                                                                                field_cursor: 0
+                                                                                                            };
+                                                                                                            runtime_value_dfs_loop(
+                                                                                                                schemas,
+                                                                                                                schema_count,
+                                                                                                                stack,
+                                                                                                                stack_depth + 1,
+                                                                                                                active_mask | child_bit,
+                                                                                                                verified_mask,
+                                                                                                                visited_nodes + 1,
+                                                                                                                remaining_steps - 1
+                                                                                                            )
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    stack[top_index].phase = 3;
+                                                    runtime_value_dfs_loop(
+                                                        schemas,
+                                                        schema_count,
+                                                        stack,
+                                                        stack_depth,
+                                                        active_mask,
+                                                        verified_mask,
+                                                        visited_nodes,
+                                                        remaining_steps - 1
+                                                    )
+                                                }
+                                            }
+                                    },
+                                _ ->
+                                    match frame.phase == 2 {
+                                        true -> {
+                                            stack[top_index].phase = 3;
+                                            match schema.array_length_is_literal_zero {
+                                                true ->
+                                                    runtime_value_dfs_loop(
+                                                        schemas,
+                                                        schema_count,
+                                                        stack,
+                                                        stack_depth,
+                                                        active_mask,
+                                                        verified_mask,
+                                                        visited_nodes,
+                                                        remaining_steps - 1
+                                                    ),
+                                                _ -> {
+                                                    let elem_index: u64 = find_schema_index_loop(schemas, schema_count, schema.array_element_type_id, 0);
+                                                    match elem_index >= schema_count {
+                                                        true ->
+                                                            RuntimeValueCheckResult {
+                                                                status: STATUS_ERR_SCHEMA_ABSENT,
+                                                                verified_mask: verified_mask,
+                                                                visited_nodes: visited_nodes
+                                                            },
+                                                        _ -> {
+                                                            let elem_bit: u64 = 1 << elem_index;
+                                                            match (active_mask & elem_bit) != 0 {
+                                                                true ->
+                                                                    RuntimeValueCheckResult {
+                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                        verified_mask: verified_mask,
+                                                                        visited_nodes: visited_nodes
+                                                                    },
+                                                                _ ->
+                                                                    match (verified_mask & elem_bit) != 0 {
+                                                                        true ->
+                                                                            runtime_value_dfs_loop(
+                                                                                schemas,
+                                                                                schema_count,
+                                                                                stack,
+                                                                                stack_depth,
+                                                                                active_mask,
+                                                                                verified_mask,
+                                                                                visited_nodes,
+                                                                                remaining_steps - 1
+                                                                            ),
+                                                                        _ ->
+                                                                            match stack_depth >= MAX_SCHEMAS {
+                                                                                true ->
+                                                                                    RuntimeValueCheckResult {
+                                                                                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                                                                                        verified_mask: verified_mask,
+                                                                                        visited_nodes: visited_nodes
+                                                                                    },
+                                                                                _ -> {
+                                                                                    stack[stack_depth] = DfsFrame {
+                                                                                        schema_index: elem_index,
+                                                                                        phase: schema_initial_phase(schemas[elem_index].shape_kind),
+                                                                                        field_cursor: 0
+                                                                                    };
+                                                                                    runtime_value_dfs_loop(
+                                                                                        schemas,
+                                                                                        schema_count,
+                                                                                        stack,
+                                                                                        stack_depth + 1,
+                                                                                        active_mask | elem_bit,
+                                                                                        verified_mask,
+                                                                                        visited_nodes + 1,
+                                                                                        remaining_steps - 1
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> {
+                                            let self_bit: u64 = 1 << frame.schema_index;
+                                            let cleared_active: u64 = active_mask & (self_bit ^ 18446744073709551615);
+                                            runtime_value_dfs_loop(
+                                                schemas,
+                                                schema_count,
+                                                stack,
+                                                stack_depth - 1,
+                                                cleared_active,
+                                                verified_mask | self_bit,
+                                                visited_nodes,
+                                                remaining_steps - 1
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ ->
+            match stack_depth == 0 {
+                true -> RuntimeValueCheckResult {
+                        status: STATUS_OK,
+                        verified_mask: verified_mask,
+                        visited_nodes: visited_nodes
+                    },
+                _ -> RuntimeValueCheckResult {
+                        status: STATUS_ERR_CYCLIC_INLINE_STORAGE,
+                        verified_mask: verified_mask,
+                        visited_nodes: visited_nodes
+                    }
+            }
+    }
+}
+
+public machine require_image_contract(
+    schemas: @[StructuralSchemaRow; 16],
+    schema_count: u64,
+    plan: @AccessLifecyclePlanRow
+) -> RuntimeValueCheckResult
+    requires schema_count <= MAX_SCHEMAS
+{
+    match plan.operation_kind == LIFECYCLE_OPERATION_VIEW {
+        true ->
+            match plan.view_content_valid {
+                true -> RuntimeValueCheckResult { status: STATUS_OK, verified_mask: 0, visited_nodes: 0 },
+                _ -> RuntimeValueCheckResult {
+                        status: STATUS_ERR_VIEW_CONTENT_INVALID,
+                        verified_mask: 0,
+                        visited_nodes: 0
+                    }
+            },
+        _ -> {
+            let schema_index: u64 = find_schema_index_loop(schemas, schema_count, plan.schema_type_id, 0);
+            match schema_index >= schema_count {
+                true -> RuntimeValueCheckResult {
+                        status: STATUS_ERR_SCHEMA_ABSENT,
+                        verified_mask: 0,
+                        visited_nodes: 0
+                    },
+                _ -> {
+                    let schema: StructuralSchemaRow = schemas[schema_index];
+                    match schema.shape_kind == SHAPE_RECORD {
+                        false -> RuntimeValueCheckResult {
+                                status: STATUS_ERR_NOT_RECORD_IMAGE,
+                                verified_mask: 0,
+                                visited_nodes: 0
+                            },
+                        true ->
+                            match schema.field_count <= MAX_FIELDS && plan.image_field_count <= MAX_IMAGE_FIELDS {
+                                false -> RuntimeValueCheckResult {
+                                        status: STATUS_ERR_IMAGE_FIELD_ABSENT,
+                                        verified_mask: 0,
+                                        visited_nodes: 0
+                                    },
+                                true -> {
+                                    let image_fields_ok: bool = match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE {
+                                        true -> check_image_fields_loop(@schema.fields, schema.field_count, @plan.image_fields, plan.image_field_count, 0),
+                                        _ -> true
+                                    };
+                                    match image_fields_ok {
+                                        false -> RuntimeValueCheckResult {
+                                                status: STATUS_ERR_IMAGE_FIELD_ABSENT,
+                                                verified_mask: 0,
+                                                visited_nodes: 0
+                                            },
+                                        true -> {
+                                            mutable stack: [DfsFrame; 16];
+                                            stack[0] = DfsFrame {
+                                                schema_index: schema_index,
+                                                phase: schema_initial_phase(schema.shape_kind),
+                                                field_cursor: 0
+                                            };
+                                            let root_bit: u64 = 1 << schema_index;
+                                            runtime_value_dfs_loop(schemas, schema_count, @mutable stack, 1, root_bit, 0, 1, MAX_DFS_STEPS)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Profile binding, selected-call matching & unchanged provenance tracing
+// =========================================================================
+
+machine selected_profile_call_loop(
+    calls: @[InstalledProviderCallRow; 16],
+    call_count: u64,
+    caller_machine_id: u64,
+    producer_operation_id: u64,
+    requirement_boundary_id: u64,
+    call_index: u64,
+    match_count: u64,
+    matched_index: u64
+) -> SelectedCallLookupResult
+    requires call_index <= call_count && call_count <= MAX_INSTALLED_CALLS
+    requires match_count <= call_index
+    requires matched_index <= call_count
+    terminates by call_count - call_index
+{
+    transition call_index < call_count {
+        true -> {
+            let entry: InstalledProviderCallRow = calls[call_index];
+            let is_match: bool = entry.caller_machine_id == caller_machine_id && entry.invocation_site_kind == INVOCATION_SITE_OPERATION && entry.invocation_site_id == producer_operation_id;
+            match is_match {
+                true ->
+                    selected_profile_call_loop(
+                        calls,
+                        call_count,
+                        caller_machine_id,
+                        producer_operation_id,
+                        requirement_boundary_id,
+                        call_index + 1,
+                        match_count + 1,
+                        call_index
+                    ),
+                _ ->
+                    selected_profile_call_loop(
+                        calls,
+                        call_count,
+                        caller_machine_id,
+                        producer_operation_id,
+                        requirement_boundary_id,
+                        call_index + 1,
+                        match_count,
+                        matched_index
+                    )
+            }
+        },
+        _ ->
+            match match_count == 0 {
+                true -> SelectedCallLookupResult {
+                        status: STATUS_ERR_PROFILE_CALL_MISSING,
+                        call_index: call_count
+                    },
+                _ ->
+                    match match_count > 1 || matched_index >= call_count {
+                        true -> SelectedCallLookupResult {
+                                status: STATUS_ERR_PROFILE_CALL_MISMATCH,
+                                call_index: call_count
+                            },
+                        _ ->
+                            match calls[matched_index].boundary_id == requirement_boundary_id {
+                                true -> SelectedCallLookupResult { status: STATUS_OK, call_index: matched_index },
+                                _ -> SelectedCallLookupResult {
+                                        status: STATUS_ERR_PROFILE_CALL_MISMATCH,
+                                        call_index: call_count
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine selected_profile_call(
+    calls: @[InstalledProviderCallRow; 16],
+    call_count: u64,
+    caller_machine_id: u64,
+    producer_operation_id: u64,
+    requirement_boundary_id: u64
+) -> SelectedCallLookupResult
+    requires call_count <= MAX_INSTALLED_CALLS
+{
+    selected_profile_call_loop(calls, call_count, caller_machine_id, producer_operation_id, requirement_boundary_id, 0, 0, call_count)
+}
+
+machine paths_equal_loop(
+    left_path: @[u64; 8],
+    right_path: @[u64; 8],
+    path_len: u64,
+    segment_index: u64
+) -> bool
+    requires segment_index <= path_len && path_len <= MAX_PATH_SEGMENTS
+    terminates by path_len - segment_index
+{
+    transition segment_index < path_len {
+        true ->
+            match left_path[segment_index] == right_path[segment_index] {
+                true -> paths_equal_loop(left_path, right_path, path_len, segment_index + 1),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine paths_equal(
+    left_path: @[u64; 8],
+    left_len: u64,
+    right_path: @[u64; 8],
+    right_len: u64
+) -> bool
+    requires left_len <= MAX_PATH_SEGMENTS
+    requires right_len <= MAX_PATH_SEGMENTS
+{
+    match left_len == right_len {
+        true -> paths_equal_loop(left_path, right_path, left_len, 0),
+        _ -> false
+    }
+}
+
+machine place_in_visited_loop(
+    visited: @[u64; 16],
+    visited_count: u64,
+    place_id: u64,
+    visit_index: u64
+) -> bool
+    requires visit_index <= visited_count && visited_count <= MAX_TRACE_STEPS
+    terminates by visited_count - visit_index
+{
+    transition visit_index < visited_count {
+        true ->
+            match visited[visit_index] == place_id {
+                true -> true,
+                _ -> place_in_visited_loop(visited, visited_count, place_id, visit_index + 1)
+            },
+        _ -> false
+    }
+}
+
+machine find_move_step_loop(
+    move_steps: @[MoveStagingStepRow; 16],
+    move_step_count: u64,
+    destination_place_id: u64,
+    step_index: u64
+) -> u64
+    requires step_index <= move_step_count && move_step_count <= MAX_TRACE_STEPS
+    ensures result <= move_step_count
+    terminates by move_step_count - step_index
+{
+    transition step_index < move_step_count {
+        true ->
+            match move_steps[step_index].destination_place_id == destination_place_id {
+                true -> step_index,
+                _ -> find_move_step_loop(move_steps, move_step_count, destination_place_id, step_index + 1)
+            },
+        _ -> move_step_count
+    }
+}
+
+machine copy_prefix_loop(
+    source_path: @[u64; 8],
+    prefix_len: u64,
+    dest_path: @mutable [u64; 8],
+    copy_index: u64
+)
+    requires copy_index <= prefix_len && prefix_len <= MAX_PATH_SEGMENTS
+    terminates by prefix_len - copy_index
+{
+    transition copy_index < prefix_len {
+        true -> {
+            dest_path[copy_index] = source_path[copy_index];
+            copy_prefix_loop(source_path, prefix_len, dest_path, copy_index + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine copy_suffix_loop(
+    suffix_path: @[u64; 8],
+    suffix_len: u64,
+    prefix_len: u64,
+    dest_path: @mutable [u64; 8],
+    copy_index: u64
+)
+    requires copy_index <= suffix_len
+    requires prefix_len <= MAX_PATH_SEGMENTS && suffix_len <= MAX_PATH_SEGMENTS
+    requires prefix_len + suffix_len <= MAX_PATH_SEGMENTS
+    terminates by suffix_len - copy_index
+{
+    transition copy_index < suffix_len {
+        true -> {
+            dest_path[prefix_len + copy_index] = suffix_path[copy_index];
+            copy_suffix_loop(suffix_path, suffix_len, prefix_len, dest_path, copy_index + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine trace_consumed_storage_loop(
+    visited: @mutable [u64; 16],
+    visited_count: u64,
+    current_place_id: u64,
+    current_path_len: u64,
+    current_path: [u64; 8],
+    current_position_id: u64,
+    supplied_root: u64,
+    supplied_path_len: u64,
+    supplied_path: @[u64; 8],
+    move_steps: @[MoveStagingStepRow; 16],
+    move_step_count: u64,
+    step_count: u64
+) -> ConsumedStorageTraceResult
+    requires visited_count <= step_count && step_count <= MAX_TRACE_STEPS
+    requires current_path_len <= MAX_PATH_SEGMENTS
+    requires supplied_path_len <= MAX_PATH_SEGMENTS
+    requires move_step_count <= MAX_TRACE_STEPS
+    terminates by MAX_TRACE_STEPS - step_count
+{
+    transition step_count < MAX_TRACE_STEPS {
+        true -> {
+            let matches_supplied: bool = current_place_id == supplied_root && paths_equal(@current_path, current_path_len, supplied_path, supplied_path_len);
+            match matches_supplied {
+                true ->
+                    ConsumedStorageTraceResult {
+                        status: STATUS_OK,
+                        resolved_place_id: current_place_id,
+                        resolved_path_len: current_path_len,
+                        resolved_path: current_path,
+                        observed_position_id: current_position_id,
+                        steps_taken: step_count
+                    },
+                _ ->
+                    match place_in_visited_loop(visited, visited_count, current_place_id, 0) {
+                        true ->
+                            ConsumedStorageTraceResult {
+                                status: STATUS_OK,
+                                resolved_place_id: current_place_id,
+                                resolved_path_len: current_path_len,
+                                resolved_path: current_path,
+                                observed_position_id: current_position_id,
+                                steps_taken: step_count
+                            },
+                        _ -> {
+                            visited[visited_count] = current_place_id;
+                            let step_index: u64 = find_move_step_loop(move_steps, move_step_count, current_place_id, 0);
+                            match step_index >= move_step_count {
+                                true ->
+                                    ConsumedStorageTraceResult {
+                                        status: STATUS_OK,
+                                        resolved_place_id: current_place_id,
+                                        resolved_path_len: current_path_len,
+                                        resolved_path: current_path,
+                                        observed_position_id: current_position_id,
+                                        steps_taken: step_count
+                                    },
+                                _ -> {
+                                    let step: MoveStagingStepRow = move_steps[step_index];
+                                    match !step.has_unique_producer || !step.is_owned_move {
+                                        true ->
+                                            ConsumedStorageTraceResult {
+                                                status: STATUS_OK,
+                                                resolved_place_id: current_place_id,
+                                                resolved_path_len: current_path_len,
+                                                resolved_path: current_path,
+                                                observed_position_id: current_position_id,
+                                                steps_taken: step_count
+                                            },
+                                        _ ->
+                                            match !step.unchanged_since_move {
+                                                true ->
+                                                    ConsumedStorageTraceResult {
+                                                        status: STATUS_ERR_STORAGE_CHANGED,
+                                                        resolved_place_id: current_place_id,
+                                                        resolved_path_len: current_path_len,
+                                                        resolved_path: current_path,
+                                                        observed_position_id: current_position_id,
+                                                        steps_taken: step_count
+                                                    },
+                                                _ ->
+                                                    match step.source_path_len <= MAX_PATH_SEGMENTS && step.source_path_len + current_path_len <= MAX_PATH_SEGMENTS {
+                                                        false ->
+                                                            ConsumedStorageTraceResult {
+                                                                status: STATUS_ERR_EXTENT_MISMATCH,
+                                                                resolved_place_id: current_place_id,
+                                                                resolved_path_len: current_path_len,
+                                                                resolved_path: current_path,
+                                                                observed_position_id: current_position_id,
+                                                                steps_taken: step_count
+                                                            },
+                                                        true -> {
+                                                            mutable merged_path: [u64; 8];
+                                                            copy_prefix_loop(@step.source_path, step.source_path_len, @mutable merged_path, 0);
+                                                            copy_suffix_loop(@current_path, current_path_len, step.source_path_len, @mutable merged_path, 0);
+                                                            trace_consumed_storage_loop(
+                                                                visited,
+                                                                visited_count + 1,
+                                                                step.source_place_id,
+                                                                step.source_path_len + current_path_len,
+                                                                merged_path,
+                                                                step.move_position_id,
+                                                                supplied_root,
+                                                                supplied_path_len,
+                                                                supplied_path,
+                                                                move_steps,
+                                                                move_step_count,
+                                                                step_count + 1
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        _ ->
+            ConsumedStorageTraceResult {
+                status: STATUS_OK,
+                resolved_place_id: current_place_id,
+                resolved_path_len: current_path_len,
+                resolved_path: current_path,
+                observed_position_id: current_position_id,
+                steps_taken: step_count
+            }
+    }
+}
+
+public machine resolve_unchanged_consumed_storage(
+    initial_place_id: u64,
+    initial_path_len: u64,
+    initial_path: @[u64; 8],
+    initial_position_id: u64,
+    supplied_root: u64,
+    supplied_path_len: u64,
+    supplied_path: @[u64; 8],
+    move_steps: @[MoveStagingStepRow; 16],
+    move_step_count: u64
+) -> ConsumedStorageTraceResult
+    requires initial_path_len <= MAX_PATH_SEGMENTS
+    requires supplied_path_len <= MAX_PATH_SEGMENTS
+    requires move_step_count <= MAX_TRACE_STEPS
+{
+    mutable visited: [u64; 16];
+    mutable starting_path: [u64; 8];
+    copy_prefix_loop(initial_path, initial_path_len, @mutable starting_path, 0);
+    trace_consumed_storage_loop(
+        @mutable visited,
+        0,
+        initial_place_id,
+        initial_path_len,
+        starting_path,
+        initial_position_id,
+        supplied_root,
+        supplied_path_len,
+        supplied_path,
+        move_steps,
+        move_step_count,
+        0
+    )
+}
+
+machine find_local_step_loop(
+    local_steps: @[LocalStoreInitStepRow; 16],
+    local_step_count: u64,
+    local_place_id: u64,
+    step_index: u64
+) -> u64
+    requires step_index <= local_step_count && local_step_count <= MAX_TRACE_STEPS
+    ensures result <= local_step_count
+    terminates by local_step_count - step_index
+{
+    transition step_index < local_step_count {
+        true ->
+            match local_steps[step_index].local_place_id == local_place_id {
+                true -> step_index,
+                _ -> find_local_step_loop(local_steps, local_step_count, local_place_id, step_index + 1)
+            },
+        _ -> local_step_count
+    }
+}
+
+machine trace_profile_producer_loop(
+    visited: @mutable [u64; 16],
+    visited_count: u64,
+    current_place_id: u64,
+    local_steps: @[LocalStoreInitStepRow; 16],
+    local_step_count: u64,
+    step_count: u64
+) -> ProfileProducerTraceResult
+    requires visited_count <= step_count && step_count <= MAX_TRACE_STEPS
+    requires local_step_count <= MAX_TRACE_STEPS
+    terminates by MAX_TRACE_STEPS - step_count
+{
+    transition step_count < MAX_TRACE_STEPS {
+        true -> {
+            let step_index: u64 = find_local_step_loop(local_steps, local_step_count, current_place_id, 0);
+            match step_index >= local_step_count {
+                true ->
+                    ProfileProducerTraceResult {
+                        status: STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
+                        producer_operation_id: 0,
+                        producer_position_id: 0,
+                        payload_root: 0,
+                        steps_taken: step_count
+                    },
+                _ -> {
+                    let step: LocalStoreInitStepRow = local_steps[step_index];
+                    match step.direct_producer_ok {
+                        true ->
+                            ProfileProducerTraceResult {
+                                status: STATUS_OK,
+                                producer_operation_id: step.direct_producer_operation_id,
+                                producer_position_id: step.direct_producer_position_id,
+                                payload_root: step.direct_payload_root,
+                                steps_taken: step_count
+                            },
+                        _ ->
+                            match place_in_visited_loop(visited, visited_count, current_place_id, 0) || !step.is_unique_structural_local || !step.has_unique_vacant_whole_store {
+                                true ->
+                                    ProfileProducerTraceResult {
+                                        status: STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
+                                        producer_operation_id: 0,
+                                        producer_position_id: 0,
+                                        payload_root: 0,
+                                        steps_taken: step_count
+                                    },
+                                _ ->
+                                    match !step.unchanged_since_store {
+                                        true ->
+                                            ProfileProducerTraceResult {
+                                                status: STATUS_ERR_STORAGE_CHANGED,
+                                                producer_operation_id: 0,
+                                                producer_position_id: 0,
+                                                payload_root: 0,
+                                                steps_taken: step_count
+                                            },
+                                        _ -> {
+                                            visited[visited_count] = current_place_id;
+                                            trace_profile_producer_loop(
+                                                visited,
+                                                visited_count + 1,
+                                                step.source_place_id,
+                                                local_steps,
+                                                local_step_count,
+                                                step_count + 1
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ ->
+            ProfileProducerTraceResult {
+                status: STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED,
+                producer_operation_id: 0,
+                producer_position_id: 0,
+                payload_root: 0,
+                steps_taken: step_count
+            }
+    }
+}
+
+public machine resolve_unchanged_profile_producer(
+    initial_place_id: u64,
+    local_steps: @[LocalStoreInitStepRow; 16],
+    local_step_count: u64
+) -> ProfileProducerTraceResult
+    requires local_step_count <= MAX_TRACE_STEPS
+{
+    mutable visited: [u64; 16];
+    trace_profile_producer_loop(@mutable visited, 0, initial_place_id, local_steps, local_step_count, 0)
+}
+
+machine bind_profile_operands_loop(
+    input: @ProfileBindingInput,
+    operand_index: u64
+) -> u64
+    requires operand_index <= input.operand_count && input.operand_count <= MAX_OPERANDS
+    requires input.argument_count <= 8
+    requires input.installed_call_count <= MAX_INSTALLED_CALLS
+    requires input.local_step_count <= MAX_TRACE_STEPS
+    requires input.move_step_count <= MAX_TRACE_STEPS
+    terminates by input.operand_count - operand_index
+{
+    transition operand_index < input.operand_count {
+        true -> {
+            let operand: LifecycleOperandSpec = input.operands[operand_index];
+            match operand.storage_argument_index >= input.argument_count || operand.profile_argument_index >= input.argument_count {
+                true -> STATUS_ERR_MISSING_OPERAND_ARGUMENT,
+                _ -> {
+                    let storage_arg: StructuralArgumentRow = input.arguments[operand.storage_argument_index];
+                    let profile_arg: StructuralArgumentRow = input.arguments[operand.profile_argument_index];
+                    let expected_storage_access: u64 = match input.plan.operation_kind == LIFECYCLE_OPERATION_VIEW {
+                        true ->
+                            match input.plan.boundary_first_param_access == ACCESS_SHARED_BORROW || input.plan.boundary_first_param_access == ACCESS_READING_BORROW {
+                                true -> input.plan.boundary_first_param_access,
+                                _ -> 0
+                            },
+                        _ -> ACCESS_OWNED
+                    };
+                    match expected_storage_access == 0 {
+                        true -> STATUS_ERR_STORAGE_LOAN_MISSING,
+                        _ ->
+                            match storage_arg.access_kind != expected_storage_access || profile_arg.access_kind != ACCESS_SHARED_BORROW {
+                                true -> STATUS_ERR_ACCESS_MISMATCH,
+                                _ -> {
+                                    let producer: ProfileProducerTraceResult = resolve_unchanged_profile_producer(
+                                        profile_arg.place_id,
+                                        @input.local_steps,
+                                        input.local_step_count
+                                    );
+                                    match producer.status != STATUS_OK {
+                                        true -> producer.status,
+                                        _ -> {
+                                            let req_boundary: u64 = input.plan.profile_requirement_boundaries[operand_index];
+                                            let call_lookup: SelectedCallLookupResult = selected_profile_call(
+                                                @input.installed_calls,
+                                                input.installed_call_count,
+                                                input.caller_machine_id,
+                                                producer.producer_operation_id,
+                                                req_boundary
+                                            );
+                                            match call_lookup.status != STATUS_OK || call_lookup.call_index >= input.installed_call_count {
+                                                true -> call_lookup.status,
+                                                _ -> {
+                                                    let call_row: InstalledProviderCallRow = input.installed_calls[call_lookup.call_index];
+                                                    match !call_row.result_matches_producer || !call_row.result_is_structural || call_row.result_place_id != producer.payload_root
+                                                            || call_row.result_structural_type_id != input.plan.profile_type_id {
+                                                        true -> STATUS_ERR_PROFILE_RESULT_MISMATCH,
+                                                        _ ->
+                                                            match call_row.structural_argument_count != 1 || call_row.first_structural_argument_access != ACCESS_SHARED_BORROW
+                                                                    || call_row.scalar_argument_count != 0 {
+                                                                true -> STATUS_ERR_PROFILE_CALL_ARGS_INVALID,
+                                                                _ ->
+                                                                    match storage_arg.path_len > MAX_PATH_SEGMENTS || call_row.supplied_storage_path_len > MAX_PATH_SEGMENTS {
+                                                                        true -> STATUS_ERR_EXTENT_MISMATCH,
+                                                                        _ ->
+                                                                            match operand.occupied && !input.plan.has_owner_storage_path {
+                                                                                true -> STATUS_ERR_OWNER_PATH_MISSING,
+                                                                                _ ->
+                                                                                    match operand.occupied && storage_arg.path_len >= MAX_PATH_SEGMENTS {
+                                                                                        true -> STATUS_ERR_OWNER_PATH_MISSING,
+                                                                                        _ -> {
+                                                                                            mutable backing_path: [u64; 8] = storage_arg.path;
+                                                                                            let backing_len: u64 = match operand.occupied {
+                                                                                                true -> {
+                                                                                                    backing_path[storage_arg.path_len] = input.plan.owner_storage_segment;
+                                                                                                    storage_arg.path_len + 1
+                                                                                                },
+                                                                                                _ -> storage_arg.path_len
+                                                                                            };
+                                                                                            let consumed: ConsumedStorageTraceResult = resolve_unchanged_consumed_storage(
+                                                                                                storage_arg.place_id,
+                                                                                                backing_len,
+                                                                                                @backing_path,
+                                                                                                input.call_position_id,
+                                                                                                call_row.supplied_storage_root,
+                                                                                                call_row.supplied_storage_path_len,
+                                                                                                @call_row.supplied_storage_path,
+                                                                                                @input.move_steps,
+                                                                                                input.move_step_count
+                                                                                            );
+                                                                                            match consumed.status != STATUS_OK {
+                                                                                                true -> consumed.status,
+                                                                                                _ ->
+                                                                                                    match consumed.resolved_place_id != call_row.supplied_storage_root
+                                                                                                            || consumed.resolved_path_len > MAX_PATH_SEGMENTS
+                                                                                                            || !paths_equal(
+                                                                                                            @consumed.resolved_path,
+                                                                                                            consumed.resolved_path_len,
+                                                                                                            @call_row.supplied_storage_path,
+                                                                                                            call_row.supplied_storage_path_len
+                                                                                                        ) {
+                                                                                                        true -> STATUS_ERR_EXTENT_MISMATCH,
+                                                                                                        _ ->
+                                                                                                            match !input.unchanged_from_producer_to_observed {
+                                                                                                                true -> STATUS_ERR_STORAGE_CHANGED,
+                                                                                                                _ ->
+                                                                                                                    bind_profile_operands_loop(
+                                                                                                                        input,
+                                                                                                                        operand_index + 1
+                                                                                                                    )
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> STATUS_OK
+    }
+}
+
+public machine bind_profile(
+    input: @ProfileBindingInput
+) -> u64
+    requires input.operand_count <= MAX_OPERANDS
+    requires input.argument_count <= 8
+    requires input.installed_call_count <= MAX_INSTALLED_CALLS
+    requires input.local_step_count <= MAX_TRACE_STEPS
+    requires input.move_step_count <= MAX_TRACE_STEPS
+{
+    match input.plan.execution_kind != LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE || input.plan.profile_type_id == 0 {
+        true -> STATUS_ERR_MISSING_PROFILE_REQUIREMENT,
+        _ ->
+            match input.plan.profile_requirement_count != input.operand_count {
+                true -> STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER,
+                _ -> bind_profile_operands_loop(input, 0)
+            }
+    }
+}
+
+// =========================================================================
+// Native lifecycle settlement
+// =========================================================================
+
+machine find_compacted_plan_loop(
+    plans: @[AccessLifecyclePlanRow; 16],
+    plan_count: u64,
+    boundary_id: u64,
+    plan_index: u64
+) -> u64
+    requires plan_index <= plan_count && plan_count <= MAX_PLANS
+    ensures result <= plan_count
+    terminates by plan_count - plan_index
+{
+    transition plan_index < plan_count {
+        true ->
+            match plans[plan_index].boundary_id == boundary_id {
+                true -> plan_index,
+                _ -> find_compacted_plan_loop(plans, plan_count, boundary_id, plan_index + 1)
+            },
+        _ -> plan_count
+    }
+}
+
+machine settle_lifecycle_sites_loop(
+    plans: @[AccessLifecyclePlanRow; 16],
+    plan_count: u64,
+    schemas: @[StructuralSchemaRow; 16],
+    schema_count: u64,
+    call_sites: @[LifecycleCallSiteRow; 16],
+    call_site_count: u64,
+    has_installation: bool,
+    site_index: u64,
+    verified_plan_mask: u64,
+    settled_plan_mask: u64,
+    image_checks_performed: u64,
+    result: @mutable LifecycleSettlementResult
+)
+    requires plan_count <= MAX_PLANS
+    requires schema_count <= MAX_SCHEMAS
+    requires site_index <= call_site_count && call_site_count <= MAX_OPERATIONS
+    requires result.settlement_count <= site_index
+    requires image_checks_performed <= site_index
+    terminates by call_site_count - site_index
+{
+    transition site_index < call_site_count {
+        true -> {
+            let site: LifecycleCallSiteRow = call_sites[site_index];
+            match !site.reached {
+                true ->
+                    settle_lifecycle_sites_loop(
+                        plans,
+                        plan_count,
+                        schemas,
+                        schema_count,
+                        call_sites,
+                        call_site_count,
+                        has_installation,
+                        site_index + 1,
+                        verified_plan_mask,
+                        settled_plan_mask,
+                        image_checks_performed,
+                        result
+                    ),
+                _ -> {
+                    let plan_index: u64 = find_compacted_plan_loop(plans, plan_count, site.boundary_id, 0);
+                    match plan_index >= plan_count {
+                        true ->
+                            settle_lifecycle_sites_loop(
+                                plans,
+                                plan_count,
+                                schemas,
+                                schema_count,
+                                call_sites,
+                                call_site_count,
+                                has_installation,
+                                site_index + 1,
+                                verified_plan_mask,
+                                settled_plan_mask,
+                                image_checks_performed,
+                                result
+                            ),
+                        _ -> {
+                            let plan: AccessLifecyclePlanRow = plans[plan_index];
+                            let plan_bit: u64 = 1 << plan_index;
+                            let needs_image_check: bool = (verified_plan_mask & plan_bit) == 0;
+                            let next_checks: u64 = match needs_image_check {
+                                true -> image_checks_performed + 1,
+                                _ -> image_checks_performed
+                            };
+                            let image_status: u64 = match needs_image_check {
+                                true -> require_image_contract(schemas, schema_count, @plan).status,
+                                _ -> STATUS_OK
+                            };
+                            result.image_checks_performed = next_checks;
+                            match image_status != STATUS_OK {
+                                true -> {
+                                    result.status = image_status;
+                                    result.error_boundary_id = plan.boundary_id;
+                                },
+                                _ -> {
+                                    let next_verified_mask: u64 = verified_plan_mask | plan_bit;
+                                    match !has_installation {
+                                        true -> {
+                                            result.status = STATUS_ERR_NO_INSTALLATION;
+                                            result.error_boundary_id = plan.boundary_id;
+                                        },
+                                        _ ->
+                                            match !site.profile_binding_ok {
+                                                true -> {
+                                                    result.status = STATUS_ERR_EXTENT_MISMATCH;
+                                                    result.error_boundary_id = plan.boundary_id;
+                                                },
+                                                _ ->
+                                                    match (settled_plan_mask & plan_bit) != 0 {
+                                                        true ->
+                                                            settle_lifecycle_sites_loop(
+                                                                plans,
+                                                                plan_count,
+                                                                schemas,
+                                                                schema_count,
+                                                                call_sites,
+                                                                call_site_count,
+                                                                has_installation,
+                                                                site_index + 1,
+                                                                next_verified_mask,
+                                                                settled_plan_mask,
+                                                                next_checks,
+                                                                result
+                                                            ),
+                                                        _ ->
+                                                            match !plan.policy_allowed {
+                                                                true -> {
+                                                                    result.status = STATUS_ERR_POLICY_REFUSED;
+                                                                    result.error_boundary_id = plan.boundary_id;
+                                                                },
+                                                                _ ->
+                                                                    match !plan.catalog_present {
+                                                                        true -> {
+                                                                            result.status = STATUS_ERR_CATALOG_MISSING;
+                                                                            result.error_boundary_id = plan.boundary_id;
+                                                                        },
+                                                                        _ -> {
+                                                                            let write_slot: u64 = result.settlement_count;
+                                                                            result.settlements[write_slot] = BoundarySettlementRow {
+                                                                                boundary_id: plan.boundary_id,
+                                                                                mechanism_kind: plan.operation_kind
+                                                                            };
+                                                                            result.settlement_count = write_slot + 1;
+                                                                            settle_lifecycle_sites_loop(
+                                                                                plans,
+                                                                                plan_count,
+                                                                                schemas,
+                                                                                schema_count,
+                                                                                call_sites,
+                                                                                call_site_count,
+                                                                                has_installation,
+                                                                                site_index + 1,
+                                                                                next_verified_mask,
+                                                                                settled_plan_mask | plan_bit,
+                                                                                next_checks,
+                                                                                result
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {
+            result.image_checks_performed = image_checks_performed;
+        }
+    }
+}
+
+public machine settle_native_lifecycles(
+    raw_plans: @[AccessLifecyclePlanRow; 16],
+    raw_plan_count: u64,
+    schemas: @[StructuralSchemaRow; 16],
+    schema_count: u64,
+    call_sites: @[LifecycleCallSiteRow; 16],
+    call_site_count: u64,
+    has_installation: bool
+) -> LifecycleSettlementResult
+    requires raw_plan_count <= MAX_PLANS
+    requires schema_count <= MAX_SCHEMAS
+    requires call_site_count <= MAX_OPERATIONS
+{
+    mutable settled: LifecycleSettlementResult;
+    let compacted: CompactPlansResult = compact_primitive_plans(raw_plans, raw_plan_count);
+    match compacted.plan_count == 0 {
+        true -> settled,
+        _ -> {
+            settle_lifecycle_sites_loop(
+                @compacted.plans,
+                compacted.plan_count,
+                schemas,
+                schema_count,
+                call_sites,
+                call_site_count,
+                has_installation,
+                0,
+                0,
+                0,
+                0,
+                @mutable settled
+            );
+            settled
+        }
+    }
+}
+
+// =========================================================================
+// Empty-run release & run-custody builtins + generated native accessors
+// =========================================================================
+
+machine u64_list_is_sorted(
+    values: @[u64; 16],
+    check_index: u64,
+    value_count: u64
+) -> bool
+    requires check_index <= value_count && value_count <= MAX_BOUNDARIES
+    terminates by value_count - check_index
+{
+    transition check_index < value_count {
+        true ->
+            match check_index > 0 && values[check_index] < values[check_index - 1] {
+                true -> false,
+                _ -> u64_list_is_sorted(values, check_index + 1, value_count)
+            },
+        _ -> true
+    }
+}
+
+machine insert_u64_step(
+    values: @mutable [u64; 16],
+    shift_index: u64,
+    key_value: u64
+)
+    requires shift_index < MAX_BOUNDARIES
+    terminates by shift_index
+{
+    transition shift_index > 0 && key_value < values[shift_index - 1] {
+        true -> {
+            values[shift_index] = values[shift_index - 1];
+            insert_u64_step(values, shift_index - 1, key_value)
+        },
+        _ -> {
+            values[shift_index] = key_value;
+        }
+    }
+}
+
+machine sort_u64_loop(
+    values: @mutable [u64; 16],
+    outer_index: u64,
+    value_count: u64
+)
+    requires outer_index <= value_count && value_count <= MAX_BOUNDARIES
+    terminates by value_count - outer_index
+{
+    transition outer_index < value_count {
+        true -> {
+            let key_value: u64 = values[outer_index];
+            insert_u64_step(values, outer_index, key_value);
+            sort_u64_loop(values, outer_index + 1, value_count)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dedup_u64_loop(
+    values: @mutable [u64; 16],
+    value_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires read_index <= value_count && value_count <= MAX_BOUNDARIES
+    requires write_index <= read_index
+    ensures result <= value_count
+    terminates by value_count - read_index
+{
+    transition read_index < value_count {
+        true -> {
+            let current: u64 = values[read_index];
+            match write_index > 0 && values[write_index - 1] == current {
+                true -> dedup_u64_loop(values, value_count, read_index + 1, write_index),
+                _ -> {
+                    values[write_index] = current;
+                    dedup_u64_loop(values, value_count, read_index + 1, write_index + 1)
+                }
+            }
+        },
+        _ -> write_index
+    }
+}
+
+machine copy_u64_16_loop(
+    source_values: @[u64; 16],
+    value_count: u64,
+    dest_values: @mutable [u64; 16],
+    copy_index: u64
+)
+    requires copy_index <= value_count && value_count <= MAX_BOUNDARIES
+    terminates by value_count - copy_index
+{
+    transition copy_index < value_count {
+        true -> {
+            dest_values[copy_index] = source_values[copy_index];
+            copy_u64_16_loop(source_values, value_count, dest_values, copy_index + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine sort_and_dedup_u64(
+    input_values: @[u64; 16],
+    value_count: u64
+) -> DedupedIdList
+    requires value_count <= MAX_BOUNDARIES
+    ensures result.count <= MAX_BOUNDARIES
+{
+    mutable out: DedupedIdList;
+    copy_u64_16_loop(input_values, value_count, @mutable out.values, 0);
+    match value_count <= 1 {
+        true -> {
+            out.count = value_count;
+            out
+        },
+        _ -> {
+            match u64_list_is_sorted(@out.values, 0, value_count) {
+                true -> {
+                },
+                _ -> {
+                    sort_u64_loop(@mutable out.values, 1, value_count);
+                }
+            };
+            out.count = dedup_u64_loop(@mutable out.values, value_count, 0, 0);
+            out
+        }
+    }
+}
+
+machine find_empty_release_boundary_loop(
+    boundaries: @[EmptyReleaseBoundaryRow; 16],
+    boundary_count: u64,
+    boundary_id: u64,
+    boundary_index: u64
+) -> u64
+    requires boundary_index <= boundary_count && boundary_count <= MAX_BOUNDARIES
+    ensures result <= boundary_count
+    terminates by boundary_count - boundary_index
+{
+    transition boundary_index < boundary_count {
+        true ->
+            match boundaries[boundary_index].boundary_id == boundary_id {
+                true -> boundary_index,
+                _ -> find_empty_release_boundary_loop(boundaries, boundary_count, boundary_id, boundary_index + 1)
+            },
+        _ -> boundary_count
+    }
+}
+
+machine is_run_custody_execution(
+    execution_kind: u64
+) -> bool {
+    execution_kind >= CHECKED_EXECUTION_EMPTY_RUN_RELEASE && execution_kind <= CHECKED_EXECUTION_ZEROED_RUN
+}
+
+machine settle_empty_releases_loop(
+    unique_reached: @[u64; 16],
+    unique_count: u64,
+    boundaries: @[EmptyReleaseBoundaryRow; 16],
+    boundary_count: u64,
+    reached_index: u64,
+    result: @mutable EmptyReleaseSettlementResult
+)
+    requires reached_index <= unique_count && unique_count <= MAX_BOUNDARIES
+    requires boundary_count <= MAX_BOUNDARIES
+    requires result.settlement_count <= reached_index
+    terminates by unique_count - reached_index
+{
+    transition reached_index < unique_count {
+        true -> {
+            let boundary_id: u64 = unique_reached[reached_index];
+            let decl_index: u64 = find_empty_release_boundary_loop(boundaries, boundary_count, boundary_id, 0);
+            match decl_index >= boundary_count || !boundaries[decl_index].declared {
+                true -> {
+                    result.status = STATUS_ERR_BOUNDARY_ABSENT;
+                    result.error_boundary_id = boundary_id;
+                },
+                _ -> {
+                    let row: EmptyReleaseBoundaryRow = boundaries[decl_index];
+                    match !is_run_custody_execution(row.execution_kind) {
+                        true -> settle_empty_releases_loop(unique_reached, unique_count, boundaries, boundary_count, reached_index + 1, result),
+                        _ ->
+                            match !row.contract_ok {
+                                true -> {
+                                    result.status = STATUS_ERR_CONTRACT_REFUSED;
+                                    result.error_boundary_id = boundary_id;
+                                },
+                                _ ->
+                                    match !row.policy_allowed {
+                                        true -> {
+                                            result.status = STATUS_ERR_POLICY_REFUSED;
+                                            result.error_boundary_id = boundary_id;
+                                        },
+                                        _ ->
+                                            match !row.catalog_present {
+                                                true -> {
+                                                    result.status = STATUS_ERR_CATALOG_MISSING;
+                                                    result.error_boundary_id = boundary_id;
+                                                },
+                                                _ -> {
+                                                    let write_slot: u64 = result.settlement_count;
+                                                    result.settlements[write_slot] = BoundarySettlementRow {
+                                                        boundary_id: boundary_id,
+                                                        mechanism_kind: row.execution_kind
+                                                    };
+                                                    result.settlement_count = write_slot + 1;
+                                                    settle_empty_releases_loop(
+                                                        unique_reached,
+                                                        unique_count,
+                                                        boundaries,
+                                                        boundary_count,
+                                                        reached_index + 1,
+                                                        result
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine settle_empty_releases(
+    reached_boundary_ids: @[u64; 16],
+    reached_count: u64,
+    boundaries: @[EmptyReleaseBoundaryRow; 16],
+    boundary_count: u64
+) -> EmptyReleaseSettlementResult
+    requires reached_count <= MAX_BOUNDARIES
+    requires boundary_count <= MAX_BOUNDARIES
+{
+    mutable settled: EmptyReleaseSettlementResult;
+    let unique_reached: DedupedIdList = sort_and_dedup_u64(reached_boundary_ids, reached_count);
+    settle_empty_releases_loop(@unique_reached.values, unique_reached.count, boundaries, boundary_count, 0, @mutable settled);
+    settled
+}
+
+machine find_accessor_row_loop(
+    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_count: u64,
+    boundary_id: u64,
+    accessor_index: u64
+) -> u64
+    requires accessor_index <= accessor_count && accessor_count <= MAX_ACCESS_VIEW_PLANS
+    ensures result <= accessor_count
+    terminates by accessor_count - accessor_index
+{
+    transition accessor_index < accessor_count {
+        true ->
+            match accessor_rows[accessor_index].boundary_id == boundary_id {
+                true -> accessor_index,
+                _ -> find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, accessor_index + 1)
+            },
+        _ -> accessor_count
+    }
+}
+
+public machine is_generated_accessor_boundary(
+    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_count: u64,
+    boundary_id: u64
+) -> bool
+    requires accessor_count <= MAX_ACCESS_VIEW_PLANS
+{
+    find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, 0) < accessor_count
+}
+
+machine u64_list_contains_loop(
+    values: @[u64; 16],
+    value_count: u64,
+    target: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= value_count && value_count <= MAX_BOUNDARIES
+    terminates by value_count - scan_index
+{
+    transition scan_index < value_count {
+        true ->
+            match values[scan_index] == target {
+                true -> true,
+                _ -> u64_list_contains_loop(values, value_count, target, scan_index + 1)
+            },
+        _ -> false
+    }
+}
+
+machine collect_unsettled_accessors_loop(
+    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_count: u64,
+    already_settled: @[u64; 16],
+    already_settled_count: u64,
+    collect_index: u64,
+    out_values: @mutable [u64; 16],
+    out_count: u64
+) -> u64
+    requires collect_index <= accessor_count && accessor_count <= MAX_ACCESS_VIEW_PLANS
+    requires already_settled_count <= MAX_BOUNDARIES
+    requires out_count <= collect_index
+    ensures result <= accessor_count
+    terminates by accessor_count - collect_index
+{
+    transition collect_index < accessor_count {
+        true -> {
+            let candidate_id: u64 = accessor_rows[collect_index].boundary_id;
+            match u64_list_contains_loop(already_settled, already_settled_count, candidate_id, 0) {
+                true ->
+                    collect_unsettled_accessors_loop(
+                        accessor_rows,
+                        accessor_count,
+                        already_settled,
+                        already_settled_count,
+                        collect_index + 1,
+                        out_values,
+                        out_count
+                    ),
+                _ -> {
+                    out_values[out_count] = candidate_id;
+                    collect_unsettled_accessors_loop(
+                        accessor_rows,
+                        accessor_count,
+                        already_settled,
+                        already_settled_count,
+                        collect_index + 1,
+                        out_values,
+                        out_count + 1
+                    )
+                }
+            }
+        },
+        _ -> out_count
+    }
+}
+
+machine filter_reached_accessors_loop(
+    reached_boundary_ids: @[u64; 16],
+    reached_count: u64,
+    unsettled_ids: @[u64; 16],
+    unsettled_count: u64,
+    reached_index: u64,
+    out_candidates: @mutable [u64; 16],
+    out_count: u64
+) -> u64
+    requires reached_index <= reached_count && reached_count <= MAX_BOUNDARIES
+    requires unsettled_count <= MAX_BOUNDARIES
+    requires out_count <= reached_index
+    ensures result <= reached_count
+    terminates by reached_count - reached_index
+{
+    transition reached_index < reached_count {
+        true -> {
+            let boundary_id: u64 = reached_boundary_ids[reached_index];
+            match u64_list_contains_loop(unsettled_ids, unsettled_count, boundary_id, 0) {
+                true -> {
+                    out_candidates[out_count] = boundary_id;
+                    filter_reached_accessors_loop(
+                        reached_boundary_ids,
+                        reached_count,
+                        unsettled_ids,
+                        unsettled_count,
+                        reached_index + 1,
+                        out_candidates,
+                        out_count + 1
+                    )
+                },
+                _ ->
+                    filter_reached_accessors_loop(
+                        reached_boundary_ids,
+                        reached_count,
+                        unsettled_ids,
+                        unsettled_count,
+                        reached_index + 1,
+                        out_candidates,
+                        out_count
+                    )
+            }
+        },
+        _ -> out_count
+    }
+}
+
+machine settle_accessors_loop(
+    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_count: u64,
+    candidates: @[u64; 16],
+    candidate_count: u64,
+    candidate_index: u64,
+    result: @mutable AccessorSettlementResult
+)
+    requires accessor_count <= MAX_ACCESS_VIEW_PLANS
+    requires candidate_index <= candidate_count && candidate_count <= MAX_BOUNDARIES
+    requires result.settlement_count <= candidate_index
+    terminates by candidate_count - candidate_index
+{
+    transition candidate_index < candidate_count {
+        true -> {
+            let boundary_id: u64 = candidates[candidate_index];
+            let row_index: u64 = find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, 0);
+            match row_index >= accessor_count {
+                true -> {
+                    result.status = STATUS_ERR_CONTRACT_REFUSED;
+                    result.error_boundary_id = boundary_id;
+                },
+                _ -> {
+                    let row: GeneratedAccessorRow = accessor_rows[row_index];
+                    let requires_stable: bool = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
+                    match !row.demand_valid {
+                        true -> {
+                            result.status = STATUS_ERR_CONTRACT_REFUSED;
+                            result.error_boundary_id = boundary_id;
+                        },
+                        _ ->
+                            match requires_stable && !row.uses_stable_observation {
+                                true -> {
+                                    result.status = STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY;
+                                    result.error_boundary_id = boundary_id;
+                                },
+                                _ ->
+                                    match !row.container_complete {
+                                        true -> {
+                                            result.status = STATUS_ERR_ACCESSOR_CONTAINER_INCOMPLETE;
+                                            result.error_boundary_id = boundary_id;
+                                        },
+                                        _ ->
+                                            match !row.backing_origins_ok {
+                                                true -> {
+                                                    result.status = STATUS_ERR_ACCESSOR_BACKING_ORIGIN;
+                                                    result.error_boundary_id = boundary_id;
+                                                },
+                                                _ ->
+                                                    match !row.policy_allowed {
+                                                        true -> {
+                                                            result.status = STATUS_ERR_POLICY_REFUSED;
+                                                            result.error_boundary_id = boundary_id;
+                                                        },
+                                                        _ ->
+                                                            match !row.catalog_present {
+                                                                true -> {
+                                                                    result.status = STATUS_ERR_CATALOG_MISSING;
+                                                                    result.error_boundary_id = boundary_id;
+                                                                },
+                                                                _ -> {
+                                                                    let write_slot: u64 = result.settlement_count;
+                                                                    result.settlements[write_slot] = BoundarySettlementRow {
+                                                                        boundary_id: boundary_id,
+                                                                        mechanism_kind: row.accessor_kind
+                                                                    };
+                                                                    result.settlement_count = write_slot + 1;
+                                                                    settle_accessors_loop(
+                                                                        accessor_rows,
+                                                                        accessor_count,
+                                                                        candidates,
+                                                                        candidate_count,
+                                                                        candidate_index + 1,
+                                                                        result
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine settle_native_accessors(
+    accessor_rows: @[GeneratedAccessorRow; 16],
+    accessor_count: u64,
+    already_settled_boundaries: @[u64; 16],
+    already_settled_count: u64,
+    reached_boundary_ids: @[u64; 16],
+    reached_count: u64
+) -> AccessorSettlementResult
+    requires accessor_count <= MAX_ACCESS_VIEW_PLANS
+    requires already_settled_count <= MAX_BOUNDARIES
+    requires reached_count <= MAX_BOUNDARIES
+{
+    mutable settled: AccessorSettlementResult;
+    match accessor_count == 0 {
+        true -> {
+            settled.skipped_empty_plans_fast_path = true;
+            settled
+        },
+        _ -> {
+            mutable unsettled_raw: [u64; 16];
+            let unsettled_count: u64 = collect_unsettled_accessors_loop(
+                accessor_rows,
+                accessor_count,
+                already_settled_boundaries,
+                already_settled_count,
+                0,
+                @mutable unsettled_raw,
+                0
+            );
+            let unique_unsettled: DedupedIdList = sort_and_dedup_u64(@unsettled_raw, unsettled_count);
+            match unique_unsettled.count == 0 {
+                true -> {
+                    settled.skipped_empty_plans_fast_path = true;
+                    settled
+                },
+                _ -> {
+                    mutable candidates_raw: [u64; 16];
+                    let candidate_count: u64 = filter_reached_accessors_loop(
+                        reached_boundary_ids,
+                        reached_count,
+                        @unique_unsettled.values,
+                        unique_unsettled.count,
+                        0,
+                        @mutable candidates_raw,
+                        0
+                    );
+                    let unique_candidates: DedupedIdList = sort_and_dedup_u64(@candidates_raw, candidate_count);
+                    settle_accessors_loop(accessor_rows, accessor_count, @unique_candidates.values, unique_candidates.count, 0, @mutable settled);
+                    settled
+                }
+            }
+        }
+    }
+}
