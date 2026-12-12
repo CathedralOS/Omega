@@ -1,165 +1,117 @@
-// 1:1 Omega port of sorted page merge (`merge_sorted_owned`), sorted page
-// intersection (`intersect_page_data`), and strictly-sorted root fast-path
-// (`retain_for_roots`) from `descriptors/dataflow/location_map.rs`.
-
+// Sorted location pages mirror the merge and intersection in location_map.rs.
+// Callers publish only the written prefix. A short buffer leaves scratch only.
 public data RowEntry [copy] {
     key: u64;
-    val: u64;
+    value: u64;
 }
 
-public data SortedPage8 [copy] {
-    len: u64;
-    rows: [RowEntry; 8];
+public data PageWrite [copy] {
+    case InsufficientSpace;
+    case Written(count: u64);
 }
 
 public machine row_entry(
-    k: u64,
-    v: u64
+    key: u64,
+    value: u64
 ) -> RowEntry {
-    RowEntry { key: k, val: v }
-}
-
-machine pick_row(
-    cond: bool,
-    a: RowEntry,
-    b: RowEntry
-) -> RowEntry {
-    transition (cond) {
-        true -> a,
-        false -> b
-    }
-}
-
-machine set_row_8(
-    arr: [RowEntry; 8],
-    slot: u64,
-    val: RowEntry
-) -> [RowEntry; 8] {
-    [
-        pick_row(slot == 0u64, val, arr[0u64]),
-        pick_row(slot == 1u64, val, arr[1u64]),
-        pick_row(slot == 2u64, val, arr[2u64]),
-        pick_row(slot == 3u64, val, arr[3u64]),
-        pick_row(slot == 4u64, val, arr[4u64]),
-        pick_row(slot == 5u64, val, arr[5u64]),
-        pick_row(slot == 6u64, val, arr[6u64]),
-        pick_row(slot == 7u64, val, arr[7u64])
-    ]
-}
-
-machine merge_rows_loop(
-    existing: SortedPage8,
-    incoming: SortedPage8,
-    ei: u64,
-    ii: u64,
-    out: [RowEntry; 8],
-    olen: u64
-) -> SortedPage8
-    requires existing.len <= 8u64
-    requires incoming.len <= 8u64
-    requires ei <= existing.len
-    requires ii <= incoming.len
-    requires olen <= 8u64
-    ensures result.len <= 8u64
-    terminates by 16u64 - ei - ii
-{
-    transition (olen == 8u64) {
-        true -> SortedPage8 { len: olen, rows: out },
-        false -> {
-            transition (ei < existing.len && ii < incoming.len) {
-                true -> {
-                    let er: RowEntry = existing.rows[ei];
-                    let ir: RowEntry = incoming.rows[ii];
-                    transition (er.key < ir.key) {
-                        true -> merge_rows_loop(existing, incoming, ei + 1u64, ii, set_row_8(out, olen, er), olen + 1u64),
-                        false -> {
-                            transition (ir.key < er.key) {
-                                true -> merge_rows_loop(existing, incoming, ei, ii + 1u64, set_row_8(out, olen, ir), olen + 1u64),
-                                false -> merge_rows_loop(existing, incoming, ei + 1u64, ii + 1u64, set_row_8(out, olen, ir), olen + 1u64)
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    transition (ei < existing.len) {
-                        true -> merge_rows_loop(existing, incoming, ei + 1u64, ii, set_row_8(out, olen, existing.rows[ei]), olen + 1u64),
-                        false -> {
-                            transition (ii < incoming.len) {
-                                true -> merge_rows_loop(existing, incoming, ei, ii + 1u64, set_row_8(out, olen, incoming.rows[ii]), olen + 1u64),
-                                false -> SortedPage8 { len: olen, rows: out }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    RowEntry { key: key, value: value }
 }
 
 public machine merge_sorted_pages(
-    existing: SortedPage8,
-    incoming: SortedPage8
-) -> SortedPage8
-    requires existing.len <= 8u64
-    requires incoming.len <= 8u64
-    ensures result.len <= 8u64
-{
-    let z: RowEntry = row_entry(0u64, 0u64);
-    merge_rows_loop(existing, incoming, 0u64, 0u64, [z, z, z, z, z, z, z, z], 0u64)
+    existing: @[RowEntry],
+    incoming: @[RowEntry],
+    output: @mutable [RowEntry]
+) -> PageWrite {
+    combine_rows(existing, incoming, 0u64, 0u64, output, 0u64, PageOperation::Merge)
 }
 
-machine intersect_rows_loop(
-    left: SortedPage8,
-    right: SortedPage8,
-    li: u64,
-    ri: u64,
-    out: [RowEntry; 8],
-    olen: u64
-) -> SortedPage8
-    requires left.len <= 8u64
-    requires right.len <= 8u64
-    requires li <= left.len
-    requires ri <= right.len
-    requires olen <= 8u64
-    ensures result.len <= 8u64
-    terminates by 16u64 - li - ri
+public machine intersect_sorted_pages(
+    left: @[RowEntry],
+    right: @[RowEntry],
+    output: @mutable [RowEntry]
+) -> PageWrite {
+    combine_rows(left, right, 0u64, 0u64, output, 0u64, PageOperation::Intersect)
+}
+
+data PageOperation [copy] {
+    case Merge;
+    case Intersect;
+}
+
+// Inputs have strictly increasing keys. An equal pair consumes one output row.
+// The intersection can skip unmatched keys even after filling the output.
+machine combine_rows(
+    left: @[RowEntry],
+    right: @[RowEntry],
+    left_index: u64,
+    right_index: u64,
+    output: @mutable [RowEntry],
+    written: u64,
+    operation: PageOperation
+) -> PageWrite
+    requires left_index <= left.length && right_index <= right.length
+    requires written <= output.length
+    terminates by 0u128 + ((left.length - left_index) as u128) + ((right.length - right_index) as u128)
 {
-    transition (olen == 8u64) {
-        true -> SortedPage8 { len: olen, rows: out },
-        false -> {
-            transition (li < left.len && ri < right.len) {
-                false -> SortedPage8 { len: olen, rows: out },
-                true -> {
-                    let lr: RowEntry = left.rows[li];
-                    let rr: RowEntry = right.rows[ri];
-                    transition (lr.key < rr.key) {
-                        true -> intersect_rows_loop(left, right, li + 1u64, ri, out, olen),
-                        false -> {
-                            transition (rr.key < lr.key) {
-                                true -> intersect_rows_loop(left, right, li, ri + 1u64, out, olen),
-                                false -> {
-                                    let combined: RowEntry = row_entry(lr.key, lr.val | rr.val);
-                                    intersect_rows_loop(left, right, li + 1u64, ri + 1u64, set_row_8(out, olen, combined), olen + 1u64)
-                                }
-                            }
-                        }
-                    }
+    transition {
+        left_index == left.length -> {
+            match operation {
+                PageOperation::Intersect -> PageWrite::Written { count: written },
+                PageOperation::Merge -> copy_tail(right, right_index, output, written)
+            }
+        },
+        right_index == right.length -> {
+            match operation {
+                PageOperation::Intersect -> PageWrite::Written { count: written },
+                PageOperation::Merge -> copy_tail(left, left_index, output, written)
+            }
+        },
+        _ -> {
+            let prior: RowEntry = left[left_index];
+            let update: RowEntry = right[right_index];
+            transition {
+                operation == PageOperation::Intersect && prior.key < update.key ->
+                    combine_rows(left, right, left_index + 1u64, right_index, output, written, operation),
+                operation == PageOperation::Intersect && update.key < prior.key ->
+                    combine_rows(left, right, left_index, right_index + 1u64, output, written, operation),
+                written == output.length -> PageWrite::InsufficientSpace,
+                prior.key < update.key -> {
+                    output[written] = prior;
+                    combine_rows(left, right, left_index + 1u64, right_index, output, written + 1u64, operation)
+                },
+                update.key < prior.key -> {
+                    output[written] = update;
+                    combine_rows(left, right, left_index, right_index + 1u64, output, written + 1u64, operation)
+                },
+                _ -> {
+                    output[written] = match operation {
+                        PageOperation::Merge -> update,
+                        PageOperation::Intersect -> row_entry(prior.key, prior.value | update.value)
+                    };
+                    combine_rows(left, right, left_index + 1u64, right_index + 1u64, output, written + 1u64, operation)
                 }
             }
         }
     }
 }
 
-public machine intersect_sorted_pages(
-    left: SortedPage8,
-    right: SortedPage8
-) -> SortedPage8
-    requires left.len <= 8u64
-    requires right.len <= 8u64
-    ensures result.len <= 8u64
+machine copy_tail(
+    rows: @[RowEntry],
+    position: u64,
+    output: @mutable [RowEntry],
+    written: u64
+) -> PageWrite
+    requires position <= rows.length && written <= output.length
+    terminates by rows.length - position
 {
-    let z: RowEntry = row_entry(0u64, 0u64);
-    intersect_rows_loop(left, right, 0u64, 0u64, [z, z, z, z, z, z, z, z], 0u64)
+    transition {
+        position == rows.length -> PageWrite::Written { count: written },
+        written == output.length -> PageWrite::InsufficientSpace,
+        _ -> {
+            output[written] = rows[position];
+            copy_tail(rows, position + 1u64, output, written + 1u64)
+        }
+    }
 }
 
 machine strictly_sorted_loop(
