@@ -17,8 +17,13 @@ pub fn validate(
             "installed RAM closure changed its admitted entry",
         ));
     }
-    let mut bodies: Vec<_> = source.functions.iter().collect();
-    if bodies.len() > 1 {
+    let sorted_bodies = if source.functions.len() > 1
+        && !source
+            .functions
+            .windows(2)
+            .all(|pair| pair[0].machine < pair[1].machine)
+    {
+        let mut bodies: Vec<_> = source.functions.iter().collect();
         if !bodies.is_sorted_by_key(|body| body.machine) {
             bodies.sort_unstable_by_key(|body| body.machine);
         }
@@ -28,7 +33,10 @@ pub fn validate(
         {
             return Err(Error::Mismatch("installed RAM source body is duplicated"));
         }
-    }
+        Some(bodies)
+    } else {
+        None
+    };
     let mut helpers: Vec<_> = cohort
         .helpers()
         .iter()
@@ -50,22 +58,32 @@ pub fn validate(
             ));
         }
     }
-    let mut calls = Vec::new();
+    let mut sorted_calls = Vec::new();
     for function in selected.functions.iter() {
-        let body = bodies
-            .binary_search_by_key(&function.machine, |body| body.machine)
-            .ok()
-            .map(|index| bodies[index])
-            .ok_or(Error::Mismatch(
-                "installed RAM closure has no exact original body",
-            ))?;
+        let body = if let Some(bodies) = &sorted_bodies {
+            bodies
+                .binary_search_by_key(&function.machine, |body| body.machine)
+                .ok()
+                .map(|index| bodies[index])
+        } else {
+            source
+                .functions
+                .binary_search_by_key(&function.machine, |body| body.machine)
+                .ok()
+                .map(|index| &source.functions[index])
+        }
+        .ok_or(Error::Mismatch(
+            "installed RAM closure has no exact original body",
+        ))?;
         if body.ram_obligations.is_empty() {
             continue;
         }
-        calls.clear();
-        calls.extend(function.calls.iter());
-        if calls.len() > 1 && !calls.is_sorted_by_key(|call| call.owner) {
-            calls.sort_unstable_by_key(|call| call.owner);
+        let calls_sorted_direct =
+            function.calls.len() <= 1 || function.calls.is_sorted_by_key(|call| call.owner);
+        if !calls_sorted_direct {
+            sorted_calls.clear();
+            sorted_calls.extend(function.calls.iter());
+            sorted_calls.sort_unstable_by_key(|call| call.owner);
         }
         for obligation in &body.ram_obligations {
             let fail = |reason| Error::InstalledMemorySource {
@@ -102,10 +120,25 @@ pub fn validate(
                     CallSiteOwner::ExternalCompletion(psi_edge)
                 }
             };
-            let first = calls.partition_point(|call| call.owner < owner);
-            let Some(&call) = calls.get(first).filter(|call| {
-                call.owner == owner && calls.get(first + 1).is_none_or(|next| next.owner != owner)
-            }) else {
+            let unique_call = if calls_sorted_direct {
+                let first = function.calls.partition_point(|call| call.owner < owner);
+                function.calls.get(first).filter(|call| {
+                    call.owner == owner
+                        && function
+                            .calls
+                            .get(first + 1)
+                            .is_none_or(|next| next.owner != owner)
+                })
+            } else {
+                let first = sorted_calls.partition_point(|call| call.owner < owner);
+                sorted_calls.get(first).copied().filter(|call| {
+                    call.owner == owner
+                        && sorted_calls
+                            .get(first + 1)
+                            .is_none_or(|next| next.owner != owner)
+                })
+            };
+            let Some(call) = unique_call else {
                 return Err(fail(
                     "boundary has no unique concrete RAM-preserving body call",
                 ));

@@ -473,6 +473,53 @@ machine check_selected_functions_iter(
     }
 }
 
+machine is_source_bodies_strictly_ascending(
+    bodies: @[SourceFunctionRamRecord],
+    body_index: u64
+) -> bool
+    requires bodies.length >= 1u64 && body_index >= 1u64 && body_index <= bodies.length
+    terminates by bodies.length - body_index
+{
+    transition (body_index < bodies.length) {
+        true -> {
+            transition (bodies[body_index - 1u64].machine_id < bodies[body_index].machine_id) {
+                true -> is_source_bodies_strictly_ascending(bodies, body_index + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine is_scoped_helpers_strictly_ascending(
+    helpers: @[CheckedHelperRecord],
+    scope: RamExecutionScope,
+    helper_index: u64,
+    has_prev: bool,
+    prev_machine: u32,
+    prev_op: u32
+) -> bool
+    requires helper_index <= helpers.length
+    terminates by helpers.length - helper_index
+{
+    transition (helper_index < helpers.length) {
+        true -> {
+            let helper: CheckedHelperRecord = helpers[helper_index];
+            transition (!helper_matches_scope(helper, scope)) {
+                true -> is_scoped_helpers_strictly_ascending(helpers, scope, helper_index + 1u64, has_prev, prev_machine, prev_op),
+                false -> {
+                    let strictly_greater: bool = !has_prev || prev_machine < helper.machine_id || (prev_machine == helper.machine_id && prev_op < helper.operation_id);
+                    transition (strictly_greater) {
+                        true -> is_scoped_helpers_strictly_ascending(helpers, scope, helper_index + 1u64, true, helper.machine_id, helper.operation_id),
+                        false -> false
+                    }
+                }
+            }
+        },
+        false -> true
+    }
+}
+
 public machine validate_installed_ram(
     scope: RamExecutionScope,
     source_bodies: @[SourceFunctionRamRecord],
@@ -485,11 +532,25 @@ public machine validate_installed_ram(
     transition (scope.source_psi != scope.cohort_psi || scope.source_entry != scope.exec_entry) {
         true -> RAM_ERR_ENTRY_MISMATCH,
         false -> {
-            let dup_b: bool = has_dup_source_body_iter(source_bodies, 0u64);
+            let dup_b: bool = match (source_bodies.length <= 1u64) {
+                true -> false,
+                false ->
+                    match (is_source_bodies_strictly_ascending(source_bodies, 1u64)) {
+                        true -> false,
+                        false -> has_dup_source_body_iter(source_bodies, 0u64)
+                    }
+            };
             transition (dup_b) {
                 true -> RAM_ERR_DUPLICATE_BODY,
                 false -> {
-                    let dup_h: bool = has_dup_helper_iter(helpers, scope, 0u64);
+                    let dup_h: bool = match (helpers.length <= 1u64) {
+                        true -> false,
+                        false ->
+                            match (is_scoped_helpers_strictly_ascending(helpers, scope, 0u64, false, 0u32, 0u32)) {
+                                true -> false,
+                                false -> has_dup_helper_iter(helpers, scope, 0u64)
+                            }
+                    };
                     transition (dup_h) {
                         true -> RAM_ERR_DUPLICATE_HELPER,
                         false -> check_selected_functions_iter(scope, source_bodies, obligations, helpers, selected_fns, calls, machines, 0u64)

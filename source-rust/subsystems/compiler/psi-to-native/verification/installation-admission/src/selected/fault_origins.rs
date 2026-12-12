@@ -19,22 +19,41 @@ pub fn capture(
     if selected.functions.len() != physical.functions.len() {
         return Err("installed fault analysis changed its exact function roster".into());
     }
-    let mut machines: Vec<_> = selected
-        .functions
-        .iter()
-        .map(|function| function.machine)
-        .collect();
-    let mut physical_machines: Vec<_> = physical
-        .functions
-        .iter()
-        .map(|function| function.machine)
-        .collect();
-    if machines.len() > 1 {
-        machines.sort_unstable();
-        physical_machines.sort_unstable();
+    let mut aligned_strictly_ascending = true;
+    let mut previous_machine = None;
+    for (selected_function, physical_function) in
+        selected.functions.iter().zip(physical.functions.iter())
+    {
+        if selected_function.machine != physical_function.machine
+            || previous_machine.is_some_and(|prior| prior >= selected_function.machine)
+        {
+            aligned_strictly_ascending = false;
+            break;
+        }
+        previous_machine = Some(selected_function.machine);
     }
-    if machines != physical_machines || machines.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err("installed fault analysis changed its exact function roster".into());
+    if !aligned_strictly_ascending {
+        let mut machines: Vec<_> = selected
+            .functions
+            .iter()
+            .map(|function| function.machine)
+            .collect();
+        let mut physical_machines: Vec<_> = physical
+            .functions
+            .iter()
+            .map(|function| function.machine)
+            .collect();
+        if machines.len() > 1 {
+            if !machines.is_sorted() {
+                machines.sort_unstable();
+            }
+            if !physical_machines.is_sorted() {
+                physical_machines.sort_unstable();
+            }
+        }
+        if machines != physical_machines || machines.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err("installed fault analysis changed its exact function roster".into());
+        }
     }
     let mut correlated = correlated.into_iter();
     let mut functions = Vec::with_capacity(physical.functions.len());

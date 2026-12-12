@@ -162,18 +162,30 @@ machine insert_entry_iter(
 machine sort_entries_iter(
     buf: @mutable [PlacementKey],
     len: u64,
-    idx: u64
+    entry_index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx
+    requires len <= buf.length && entry_index <= len
+    terminates by len - entry_index
 {
-    transition (idx >= len) {
-        true -> {
-        },
+    transition (entry_index >= len) {
+        true -> {},
         false -> {
-            let key: PlacementKey = buf[idx];
-            insert_entry_iter(buf, idx, key);
-            sort_entries_iter(buf, len, idx + 1u64)
+            transition (entry_index > 0u64) {
+                true -> {
+                    let prev_index: u64 = entry_index - 1u64;
+                    let prev: PlacementKey = buf[prev_index];
+                    let key: PlacementKey = buf[entry_index];
+                    transition (placement_key_lt(key, prev)) {
+                        true -> {
+                            buf[entry_index] = prev;
+                            insert_entry_iter(buf, prev_index, key);
+                            sort_entries_iter(buf, len, entry_index + 1u64)
+                        },
+                        false -> sort_entries_iter(buf, len, entry_index + 1u64)
+                    }
+                },
+                false -> sort_entries_iter(buf, len, entry_index + 1u64)
+            }
         }
     }
 }
@@ -208,18 +220,30 @@ machine insert_req_iter(
 machine sort_reqs_iter(
     buf: @mutable [InstalledStackRequirement],
     len: u64,
-    idx: u64
+    req_index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx
+    requires len <= buf.length && req_index <= len
+    terminates by len - req_index
 {
-    transition (idx >= len) {
-        true -> {
-        },
+    transition (req_index >= len) {
+        true -> {},
         false -> {
-            let key: InstalledStackRequirement = buf[idx];
-            insert_req_iter(buf, idx, key);
-            sort_reqs_iter(buf, len, idx + 1u64)
+            transition (req_index > 0u64) {
+                true -> {
+                    let prev_index: u64 = req_index - 1u64;
+                    let prev: InstalledStackRequirement = buf[prev_index];
+                    let key: InstalledStackRequirement = buf[req_index];
+                    transition (placement_key_lt(req_placement_key(key), req_placement_key(prev))) {
+                        true -> {
+                            buf[req_index] = prev;
+                            insert_req_iter(buf, prev_index, key);
+                            sort_reqs_iter(buf, len, req_index + 1u64)
+                        },
+                        false -> sort_reqs_iter(buf, len, req_index + 1u64)
+                    }
+                },
+                false -> sort_reqs_iter(buf, len, req_index + 1u64)
+            }
         }
     }
 }
@@ -262,23 +286,35 @@ machine has_dup_reqs_iter(
     }
 }
 
-machine contains_entry_iter(
+machine contains_entry_bsearch(
     entries: @[PlacementKey],
-    len: u64,
     target: PlacementKey,
-    idx: u64
+    lo: u64,
+    hi: u64
 ) -> bool
-    requires len <= entries.length && idx <= len
-    terminates by len - idx
+    requires lo <= hi && hi <= entries.length
+    terminates by hi - lo
 {
-    transition (idx >= len) {
-        true -> false,
-        false -> {
-            transition (placement_key_eq(entries[idx], target)) {
-                true -> true,
-                false -> contains_entry_iter(entries, len, target, idx + 1u64)
+    transition (lo < hi) {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let mid_key: PlacementKey = entries[mid];
+                    transition (placement_key_eq(mid_key, target)) {
+                        true -> true,
+                        false -> {
+                            transition (placement_key_lt(mid_key, target)) {
+                                true -> contains_entry_bsearch(entries, target, mid + 1u64, hi),
+                                false -> contains_entry_bsearch(entries, target, lo, mid)
+                            }
+                        }
+                    }
+                },
+                false -> false
             }
-        }
+        },
+        false -> false
     }
 }
 
@@ -301,7 +337,7 @@ machine check_each_req_iter(
             transition (!geom_ok) {
                 true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
                 false -> {
-                    let found: bool = contains_entry_iter(entries, entries_len, req_placement_key(r), 0u64);
+                    let found: bool = contains_entry_bsearch(entries, req_placement_key(r), 0u64, entries_len);
                     transition (!found) {
                         true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
                         false -> check_each_req_iter(program, entries, entries_len, reqs, reqs_len, idx + 1u64)
@@ -319,8 +355,7 @@ machine maybe_sort_entries(
     requires len <= buf.length
 {
     transition (len <= 1u64) {
-        true -> {
-        },
+        true -> {},
         false -> sort_entries_iter(buf, len, 1u64)
     }
 }
@@ -332,8 +367,7 @@ machine maybe_sort_reqs(
     requires len <= buf.length
 {
     transition (len <= 1u64) {
-        true -> {
-        },
+        true -> {},
         false -> sort_reqs_iter(buf, len, 1u64)
     }
 }
