@@ -1,0 +1,8 @@
+use artifact_emission_and_identity_test.omg as aeaitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_artifact_emission_and_identity" };
+    _ = builder.tests.group::<|aeaitest|::ArtifactEmissionAndIdentityTests::run>();
+}

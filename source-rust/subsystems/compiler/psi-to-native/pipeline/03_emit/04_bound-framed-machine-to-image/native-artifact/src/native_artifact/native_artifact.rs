@@ -116,15 +116,45 @@ pub(super) fn validate_boundary_application_coverage(
     if coverage.demands().rows() != demands {
         return Err("native boundary coverage does not match canonical executable demands");
     }
-    for reference in coverage.references() {
-        let matching_operations = module
-            .operations()
-            .filter(|operation| operation.id == reference.terminal_operation())
-            .count();
-        if matching_operations != 1 {
-            return Err(
-                "native artifact boundary application does not rejoin one Terminal operation",
-            );
+    let references = coverage.references();
+    match references.len() {
+        0 => {}
+        1 => {
+            let target = references[0].terminal_operation();
+            let matching_operations = module
+                .operations()
+                .filter(|operation| operation.id == target)
+                .take(2)
+                .count();
+            if matching_operations != 1 {
+                return Err(
+                    "native artifact boundary application does not rejoin one Terminal operation",
+                );
+            }
+        }
+        _ => {
+            let mut targets: Vec<_> = references
+                .iter()
+                .map(|reference| reference.terminal_operation())
+                .collect();
+            targets.sort_unstable();
+            targets.dedup();
+            let mut counts = vec![0u8; targets.len()];
+            for operation in module.operations() {
+                if let Ok(index) = targets.binary_search(&operation.id) {
+                    counts[index] = counts[index].saturating_add(1);
+                    if counts[index] > 1 {
+                        return Err(
+                            "native artifact boundary application does not rejoin one Terminal operation",
+                        );
+                    }
+                }
+            }
+            if counts.into_iter().any(|count| count != 1) {
+                return Err(
+                    "native artifact boundary application does not rejoin one Terminal operation",
+                );
+            }
         }
     }
     Ok(())
@@ -483,6 +513,10 @@ impl CohortImageInput {
         let mut native_bindings = Some(self.providers.native_bindings);
         let mut native_calling = Some(self.providers.native_calling);
         let mut provider_executions = Some(self.providers.provider_executions);
+        let mut terminal_authority_closure_review =
+            Some(self.providers.terminal_authority_closure_review);
+        let mut behavior_exclusion_receipt = self.providers.behavior_exclusion_receipt;
+        let mut physical_evidence_scope = Some(physical_evidence_scope);
         for (index, (entry_id, hosted_entry)) in entries.into_iter().enumerate() {
             let is_last = index == last_index;
             let mut object = if is_last {
@@ -542,17 +576,26 @@ impl CohortImageInput {
                 terminal_authority_permission_policy_identity: self
                     .providers
                     .terminal_authority_permission_policy_identity,
-                terminal_authority_closure_review: self
-                    .providers
-                    .terminal_authority_closure_review
-                    .clone(),
-                behavior_exclusion_receipt: self.providers.behavior_exclusion_receipt.clone(),
+                terminal_authority_closure_review: if is_last {
+                    terminal_authority_closure_review.take().unwrap()
+                } else {
+                    terminal_authority_closure_review.as_ref().unwrap().clone()
+                },
+                behavior_exclusion_receipt: if is_last {
+                    behavior_exclusion_receipt.take()
+                } else {
+                    behavior_exclusion_receipt.clone()
+                },
                 boundary_application_coverage: if is_last {
                     coverage.take()
                 } else {
                     coverage.clone()
                 },
-                physical_evidence_scope: physical_evidence_scope.clone(),
+                physical_evidence_scope: if is_last {
+                    physical_evidence_scope.take().unwrap()
+                } else {
+                    physical_evidence_scope.as_ref().unwrap().clone()
+                },
                 physical_originals: if is_last {
                     physical_originals.take().unwrap()
                 } else {
@@ -731,7 +774,8 @@ impl RequestedNativeArtifact {
     fn emit(
         parts: NativeArtifactParts<ExecutableImageEmissionRequest>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let image = image_emission::emit_executable_image(&parts.object, parts.image.clone())
+        let (parts, request) = parts.take_image();
+        let image = image_emission::emit_executable_image(&parts.object, request)
             .map_err(|error| vec![error.diagnostic().clone()])?;
         match image {
             RequestedExecutableImage::Direct(image) => {
@@ -791,6 +835,34 @@ pub struct NativeArtifactParts<Image = image_emission::ExecutableImage> {
 }
 
 impl<Image> NativeArtifactParts<Image> {
+    fn take_image(self) -> (NativeArtifactParts<()>, Image) {
+        let image = self.image;
+        (
+            NativeArtifactParts {
+                target: self.target,
+                psi_artifact: self.psi_artifact,
+                object: self.object,
+                image: (),
+                selected_provider_closure_report_identity: self
+                    .selected_provider_closure_report_identity,
+                selected_provider_closure_digest: self.selected_provider_closure_digest,
+                selected_provider_plans: self.selected_provider_plans,
+                provider_executions: self.provider_executions,
+                native_bindings: self.native_bindings,
+                native_calling: self.native_calling,
+                terminal_authority_policy_identity: self.terminal_authority_policy_identity,
+                terminal_authority_permission_policy_identity: self
+                    .terminal_authority_permission_policy_identity,
+                terminal_authority_closure_review: self.terminal_authority_closure_review,
+                behavior_exclusion_receipt: self.behavior_exclusion_receipt,
+                boundary_application_coverage: self.boundary_application_coverage,
+                physical_evidence_scope: self.physical_evidence_scope,
+                physical_originals: self.physical_originals,
+            },
+            image,
+        )
+    }
+
     fn with_image<EmittedImage>(self, image: EmittedImage) -> NativeArtifactParts<EmittedImage> {
         NativeArtifactParts {
             target: self.target,
@@ -1242,8 +1314,12 @@ impl NativeSelectedProviderPlan {
                     })
                     .map(str::to_owned)
                     .collect();
-                requirement_identities.sort_unstable();
-                requirement_identities.dedup();
+                if requirement_identities.len() > 1 {
+                    if !requirement_identities.is_sorted() {
+                        requirement_identities.sort_unstable();
+                    }
+                    requirement_identities.dedup();
+                }
                 let closed_requirement_rows = selection
                     .specialized_requirement_rows()
                     .iter()
@@ -1280,7 +1356,9 @@ impl NativeSelectedProviderPlan {
                 }
             })
             .collect::<Vec<_>>();
-        plans.sort_unstable_by_key(Self::report_identity);
+        if plans.len() > 1 && !plans.is_sorted_by_key(Self::report_identity) {
+            plans.sort_unstable_by_key(Self::report_identity);
+        }
         plans
     }
 
@@ -1289,8 +1367,12 @@ impl NativeSelectedProviderPlan {
         plan_digest: NativeSelectedProviderPlanDigest,
         mut requirement_identities: Vec<String>,
     ) -> Self {
-        requirement_identities.sort_unstable();
-        requirement_identities.dedup();
+        if requirement_identities.len() > 1 {
+            if !requirement_identities.is_sorted() {
+                requirement_identities.sort_unstable();
+            }
+            requirement_identities.dedup();
+        }
         Self {
             report_identity,
             plan_digest,
@@ -1341,13 +1423,8 @@ impl NativeSelectedProviderPlan {
                 || self
                     .closed_requirement_rows
                     .iter()
-                    .any(|(closed, selected)| {
-                        closed == requirement
-                            && selected.as_str()
-                                != self
-                                    .identities
-                                    .text(row.selected_requirement_identity)
-                                    .unwrap_or_default()
+                    .any(|(closed, closed_selected)| {
+                        closed == requirement && closed_selected.as_str() != selected
                     })
             {
                 return Err(

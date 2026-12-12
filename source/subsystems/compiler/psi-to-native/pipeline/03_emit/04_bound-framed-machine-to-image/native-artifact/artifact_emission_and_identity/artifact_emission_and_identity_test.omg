@@ -1,0 +1,304 @@
+use artifact_emission_and_identity.omg as aeai;
+
+public trait ArtifactEmissionAndIdentityTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+public machine test_coverage_and_external_requirements()
+    satisfies ArtifactEmissionAndIdentityTests::run
+    crashes? Trap
+    reaches none
+{
+    // Boundary application coverage: single-pass unique rejoin, missing op, duplicate op, missing coverage.
+    let ref_targets: [u64; 16] = [
+        10u64,
+        25u64,
+        40u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let good_ops: [u64; 16] = [
+        5u64,
+        40u64,
+        10u64,
+        99u64,
+        25u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let dup_ops: [u64; 16] = [
+        10u64,
+        40u64,
+        10u64,
+        25u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let missing_ops: [u64; 16] = [
+        10u64,
+        40u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    // No coverage allowed only when demands empty and scope is Unavailable.
+    require_true(|aeai|::validate_boundary_application_coverage(true, false, |aeai|::SCOPE_UNAVAILABLE, true, true, @ref_targets, 0u64, @good_ops, 5u64) == |aeai|::ERR_OK);
+    require_true(|aeai|::validate_boundary_application_coverage(true, false, |aeai|::SCOPE_VALIDATED_OPTIMIZED, true, true, @ref_targets, 0u64, @good_ops, 5u64) == |aeai|::ERR_MISSING_COVERAGE);
+    require_true(|aeai|::validate_boundary_application_coverage(false, true, |aeai|::SCOPE_VALIDATED_OPTIMIZED, true, true, @ref_targets, 3u64, @good_ops, 5u64) == |aeai|::ERR_OK);
+    require_true(|aeai|::validate_boundary_application_coverage(false, true, |aeai|::SCOPE_VALIDATED_OPTIMIZED, true, true, @ref_targets, 3u64, @dup_ops, 4u64) == |aeai|::ERR_OP_REJOIN_NON_UNIQUE);
+    require_true(|aeai|::validate_boundary_application_coverage(
+        false,
+        true,
+        |aeai|::SCOPE_VALIDATED_OPTIMIZED,
+        true,
+        true,
+        @ref_targets,
+        3u64,
+        @missing_ops,
+        2u64
+    ) == |aeai|::ERR_OP_REJOIN_NON_UNIQUE);
+
+    // Selected provider plan external requirement validation.
+    let empty_ext: |aeai|::ExternalRequirementRow = |aeai|::ExternalRequirementRow {
+        requirement_id: 0u64,
+        selected_id: 0u64,
+        plan_report_id: 0u64,
+        plan_digest: 0u64
+    };
+    let good_ext: [|aeai|::ExternalRequirementRow; 16] = [
+        |aeai|::ExternalRequirementRow {
+            requirement_id: 10u64,
+            selected_id: 100u64,
+            plan_report_id: 7u64,
+            plan_digest: 55u64
+        },
+        |aeai|::ExternalRequirementRow {
+            requirement_id: 20u64,
+            selected_id: 200u64,
+            plan_report_id: 7u64,
+            plan_digest: 55u64
+        },
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext,
+        empty_ext
+    ];
+    let roster: [u64; 16] = [
+        10u64,
+        20u64,
+        30u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let empty_cl: |aeai|::ClosedRequirementRow = |aeai|::ClosedRequirementRow { closed_id: 0u64, selected_id: 0u64 };
+    let good_closed: [|aeai|::ClosedRequirementRow; 16] = [
+        |aeai|::ClosedRequirementRow { closed_id: 10u64, selected_id: 100u64 },
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl
+    ];
+    let bad_closed: [|aeai|::ClosedRequirementRow; 16] = [
+        |aeai|::ClosedRequirementRow { closed_id: 10u64, selected_id: 999u64 },
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl,
+        empty_cl
+    ];
+
+    require_true(|aeai|::validate_external_requirement_applications(@good_ext, 2u64, 7u64, 55u64, @roster, 3u64, @good_closed, 1u64) == |aeai|::ERR_OK);
+    // Conflicting closed requirement row is rejected.
+    require_true(|aeai|::validate_external_requirement_applications(@good_ext, 2u64, 7u64, 55u64, @roster, 3u64, @bad_closed, 1u64) == |aeai|::ERR_EXTERNAL_COORD_INVALID);
+    // Out-of-order external requirements are rejected.
+    mutable unordered_ext: [|aeai|::ExternalRequirementRow; 16] = good_ext;
+    unordered_ext[1u64].requirement_id = 10u64;
+    require_true(|aeai|::validate_external_requirement_applications(@unordered_ext, 2u64, 7u64, 55u64, @roster, 3u64, @good_closed, 1u64) == |aeai|::ERR_EXTERNAL_COORD_INVALID);
+}
+
+public machine test_retained_validation_fma_and_identity_tags()
+    satisfies ArtifactEmissionAndIdentityTests::run
+    crashes? Trap
+    reaches none
+{
+    let ok_spec: |aeai|::RetainedValidationSpec = |aeai|::RetainedValidationSpec {
+        manifest_semantic: 42u64,
+        object_psi: 42u64,
+        image_psi: 42u64,
+        artifact_target: 1u32,
+        object_target: 1u32,
+        image_target: 1u32,
+        closure_matches: true,
+        has_exclusion_receipt: true,
+        exclusion_matches: true,
+        closure_report_id: 9u64,
+        identity_matches: true
+    };
+    require_true(|aeai|::validate_retained_native_artifact(ok_spec) == |aeai|::ERR_OK);
+
+    mutable zero_rep: |aeai|::RetainedValidationSpec = ok_spec;
+    zero_rep.closure_report_id = 0u64;
+    require_true(|aeai|::validate_retained_native_artifact(zero_rep) == |aeai|::ERR_ZERO_CLOSURE_REPORT);
+
+    mutable bad_excl: |aeai|::RetainedValidationSpec = ok_spec;
+    bad_excl.exclusion_matches = false;
+    require_true(|aeai|::validate_retained_native_artifact(bad_excl) == |aeai|::ERR_EXCLUSION_DRIFT);
+
+    // Program image runtime/component roster guard.
+    require_true(|aeai|::validate_program_image_runtime(false, false, 0u64) == |aeai|::ERR_OK);
+    require_true(|aeai|::validate_program_image_runtime(false, false, 1u64) == |aeai|::ERR_RUNTIME_ROSTER);
+    require_true(|aeai|::validate_program_image_runtime(true, true, 2u64) == |aeai|::ERR_OK);
+
+    // FMA scan ignores out-of-scope machines and rejects in-scope FMA.
+    let empty_m: |aeai|::MachineFmaRow = |aeai|::MachineFmaRow { in_execution_scope: false, has_nearest_fma: false };
+    let ok_machines: [|aeai|::MachineFmaRow; 16] = [
+        |aeai|::MachineFmaRow { in_execution_scope: false, has_nearest_fma: true },
+        |aeai|::MachineFmaRow { in_execution_scope: true, has_nearest_fma: false },
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m
+    ];
+    let bad_machines: [|aeai|::MachineFmaRow; 16] = [
+        |aeai|::MachineFmaRow { in_execution_scope: true, has_nearest_fma: true },
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m
+    ];
+    require_true(|aeai|::validate_ieee_float_fma_occurrences(@ok_machines, 2u64) == |aeai|::ERR_OK);
+    require_true(|aeai|::validate_ieee_float_fma_occurrences(@bad_machines, 1u64) == |aeai|::ERR_FMA_UNSUPPORTED);
+
+    // Identity preimage tag classifiers.
+    require_true(|aeai|::is_valid_execution_record_tag(|aeai|::EXEC_FIXED_ACTIVATION) && !|aeai|::is_valid_execution_record_tag(4u8));
+    require_true(|aeai|::is_valid_cpu_requirement_tag(|aeai|::CPU_REQ_X86_LONG_CPL0_NO_CET) && !|aeai|::is_valid_cpu_requirement_tag(2u8));
+}
