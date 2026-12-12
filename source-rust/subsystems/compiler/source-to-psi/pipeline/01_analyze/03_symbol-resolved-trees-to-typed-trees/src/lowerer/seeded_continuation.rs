@@ -524,12 +524,217 @@ impl SelectedMachineSet {
     }
 }
 
+fn machine_has_same_header(
+    old: &crate::source_resolved::machine::Machine,
+    new: &crate::source_resolved::machine::Machine,
+) -> bool {
+    let crate::source_resolved::machine::Machine {
+        assembly_target_requirement: old_asm,
+        symbol: old_symbol,
+        lexical_parent: old_parent,
+        name: old_name,
+        generic_data_origin: old_generic_origin,
+        trait_default_origin: old_trait_origin,
+        attached_data: old_attached_data,
+        attached_data_symbol: old_attached_data_symbol,
+        attached_domain_symbol: old_attached_domain_symbol,
+        attached_data_application: old_attached_data_application,
+        spelling: old_spelling,
+        is_public: old_is_public,
+        interface_exposure: old_exposure,
+        supply_mode: old_supply_mode,
+        body_is_present: old_body_is_present,
+        body_status: _,
+        structural_type_equations_pending: old_equations_pending,
+        has_structural_type_equations: old_has_equations,
+        termination_plan:
+            source_declarations::MachineTerminationPlan {
+                interface: old_term_interface,
+                checked_summary: old_term_summary,
+                implementation_witness: _,
+            },
+        service_reach_row: old_service_reach_row,
+        service_reach_is_installation_bound: old_service_reach_bound,
+        admitted_same_stack_bytes: old_stack_bytes,
+        declares_no_crash_route: old_no_crash,
+        suspends_keyword_source_spans: old_suspends_spans,
+        blocks_keyword_source_spans: old_blocks_spans,
+        compiler_selection_partition: old_partition,
+        storage:
+            crate::source_resolved::machine::MachineStorage {
+                lifetime_parameters: old_lifetimes,
+                type_parameters: old_type_params,
+                declared_type_equations: old_declared_equations,
+                owned_data: _,
+                satisfies: _,
+                conformance_bounds: old_bounds,
+                ranking_subjects: _,
+                ranking_view: _,
+                selected_ranking_view: _,
+                ranking_view_arguments: _,
+                ranking_range: _,
+                invokes: old_invokes,
+                suspends: old_suspends,
+                blocks: old_blocks,
+                suspend_modality: old_suspend_modality,
+                block_modality: old_block_modality,
+                contracts: old_contracts,
+                states: _,
+            },
+    } = old;
+    let crate::source_resolved::machine::Machine {
+        assembly_target_requirement: new_asm,
+        symbol: new_symbol,
+        lexical_parent: new_parent,
+        name: new_name,
+        generic_data_origin: new_generic_origin,
+        trait_default_origin: new_trait_origin,
+        attached_data: new_attached_data,
+        attached_data_symbol: new_attached_data_symbol,
+        attached_domain_symbol: new_attached_domain_symbol,
+        attached_data_application: new_attached_data_application,
+        spelling: new_spelling,
+        is_public: new_is_public,
+        interface_exposure: new_exposure,
+        supply_mode: new_supply_mode,
+        body_is_present: new_body_is_present,
+        body_status: _,
+        structural_type_equations_pending: new_equations_pending,
+        has_structural_type_equations: new_has_equations,
+        termination_plan:
+            source_declarations::MachineTerminationPlan {
+                interface: new_term_interface,
+                checked_summary: new_term_summary,
+                implementation_witness: _,
+            },
+        service_reach_row: new_service_reach_row,
+        service_reach_is_installation_bound: new_service_reach_bound,
+        admitted_same_stack_bytes: new_stack_bytes,
+        declares_no_crash_route: new_no_crash,
+        suspends_keyword_source_spans: new_suspends_spans,
+        blocks_keyword_source_spans: new_blocks_spans,
+        compiler_selection_partition: new_partition,
+        storage:
+            crate::source_resolved::machine::MachineStorage {
+                lifetime_parameters: new_lifetimes,
+                type_parameters: new_type_params,
+                declared_type_equations: new_declared_equations,
+                owned_data: _,
+                satisfies: _,
+                conformance_bounds: new_bounds,
+                ranking_subjects: _,
+                ranking_view: _,
+                selected_ranking_view: _,
+                ranking_view_arguments: _,
+                ranking_range: _,
+                invokes: new_invokes,
+                suspends: new_suspends,
+                blocks: new_blocks,
+                suspend_modality: new_suspend_modality,
+                block_modality: new_block_modality,
+                contracts: new_contracts,
+                states: _,
+            },
+    } = new;
+    old_asm == new_asm
+        && old_symbol == new_symbol
+        && old_parent == new_parent
+        && old_name == new_name
+        && old_generic_origin == new_generic_origin
+        && old_trait_origin == new_trait_origin
+        && old_attached_data == new_attached_data
+        && old_attached_data_symbol == new_attached_data_symbol
+        && old_attached_domain_symbol == new_attached_domain_symbol
+        && old_attached_data_application == new_attached_data_application
+        && old_spelling == new_spelling
+        && old_is_public == new_is_public
+        && old_exposure == new_exposure
+        && old_supply_mode == new_supply_mode
+        && old_body_is_present == new_body_is_present
+        && old_equations_pending == new_equations_pending
+        && old_has_equations == new_has_equations
+        && old_term_interface == new_term_interface
+        && old_term_summary == new_term_summary
+        && old_service_reach_row == new_service_reach_row
+        && old_service_reach_bound == new_service_reach_bound
+        && old_stack_bytes == new_stack_bytes
+        && old_no_crash == new_no_crash
+        && old_suspends_spans == new_suspends_spans
+        && old_blocks_spans == new_blocks_spans
+        && old_partition == new_partition
+        && old_lifetimes == new_lifetimes
+        && old_type_params == new_type_params
+        && old_declared_equations == new_declared_equations
+        && old_bounds == new_bounds
+        && old_invokes == new_invokes
+        && old_suspends == new_suspends
+        && old_blocks == new_blocks
+        && old_suspend_modality == new_suspend_modality
+        && old_block_modality == new_block_modality
+        && old_contracts == new_contracts
+}
+
+fn owned_data_has_same_header(
+    old: &crate::source_resolved::machine::OwnedData,
+    new: &crate::source_resolved::machine::OwnedData,
+) -> bool {
+    let crate::source_resolved::machine::OwnedData {
+        symbol: old_symbol,
+        name: old_name,
+        type_reference: old_type,
+        initial_value: _,
+    } = old;
+    let crate::source_resolved::machine::OwnedData {
+        symbol: new_symbol,
+        name: new_name,
+        type_reference: new_type,
+        initial_value: _,
+    } = new;
+    old_symbol == new_symbol && old_name == new_name && old_type == new_type
+}
+
+fn trait_conformance_has_same_header(
+    old: &crate::source_resolved::machine::TraitConformance,
+    new: &crate::source_resolved::machine::TraitConformance,
+) -> bool {
+    let crate::source_resolved::machine::TraitConformance {
+        symbol: old_symbol,
+        name: old_name,
+        lifetime_arguments: old_lifetimes,
+        arguments: old_arguments,
+        requirement: old_requirement,
+        alias: old_alias,
+        external_binding: old_external_binding,
+        via_expression: _,
+        external_binding_source_span: old_external_span,
+    } = old;
+    let crate::source_resolved::machine::TraitConformance {
+        symbol: new_symbol,
+        name: new_name,
+        lifetime_arguments: new_lifetimes,
+        arguments: new_arguments,
+        requirement: new_requirement,
+        alias: new_alias,
+        external_binding: new_external_binding,
+        via_expression: _,
+        external_binding_source_span: new_external_span,
+    } = new;
+    old_symbol == new_symbol
+        && old_name == new_name
+        && old_lifetimes == new_lifetimes
+        && old_arguments == new_arguments
+        && old_requirement == new_requirement
+        && old_alias == new_alias
+        && old_external_binding == new_external_binding
+        && old_external_span == new_external_span
+}
+
 fn resolved_completion_retains_declarations(
     base: &SymbolResolvedTrees,
     candidate: &SymbolResolvedTrees,
     selected: &[SymbolHandle],
 ) -> bool {
-    if candidate.machines.len() < base.machines.len() {
+    if candidate.machines.len() < base.machines.len() || selected.len() > base.machines.len() {
         return false;
     }
     let Some(selected_set) = SelectedMachineSet::from_unique(selected) else {
@@ -560,22 +765,8 @@ fn resolved_completion_retains_declarations(
         }
         if old.body_status != MachineBodyStatus::Deferred
             || new.body_status != MachineBodyStatus::Complete
+            || !machine_has_same_header(old, new)
         {
-            return false;
-        }
-        let mut header = new.clone();
-        header.body_status = old.body_status;
-        header.termination_plan.implementation_witness =
-            old.termination_plan.implementation_witness.clone();
-        header.ranking_subjects = old.ranking_subjects;
-        header.ranking_view = old.ranking_view;
-        header.selected_ranking_view = old.selected_ranking_view;
-        header.ranking_view_arguments = old.ranking_view_arguments;
-        header.ranking_range = old.ranking_range;
-        header.states = old.states;
-        header.owned_data = old.owned_data;
-        header.satisfies = old.satisfies;
-        if header != *old {
             return false;
         }
         let old_states = base.machine_state_handles(old.states);
@@ -591,27 +782,23 @@ fn resolved_completion_retains_declarations(
         }
         let old_owned = base.machine_owned_data(old.owned_data);
         let new_owned = candidate.machine_owned_data(new.owned_data);
-        if old_owned.len() != new_owned.len() {
+        if old_owned.len() != new_owned.len()
+            || !old_owned
+                .iter()
+                .zip(new_owned)
+                .all(|(old, new)| owned_data_has_same_header(old, new))
+        {
             return false;
-        }
-        for (old, new) in old_owned.iter().zip(new_owned) {
-            let mut header = new.clone();
-            header.initial_value = old.initial_value;
-            if header != *old {
-                return false;
-            }
         }
         let old_conformances = base.machine_trait_conformances(old.satisfies);
         let new_conformances = candidate.machine_trait_conformances(new.satisfies);
-        if old_conformances.len() != new_conformances.len() {
+        if old_conformances.len() != new_conformances.len()
+            || !old_conformances
+                .iter()
+                .zip(new_conformances)
+                .all(|(old, new)| trait_conformance_has_same_header(old, new))
+        {
             return false;
-        }
-        for (old, new) in old_conformances.iter().zip(new_conformances) {
-            let mut header = new.clone();
-            header.via_expression = old.via_expression;
-            if header != *old {
-                return false;
-            }
         }
     }
     if unique_matched != selected.len() {
@@ -710,7 +897,9 @@ fn join_resolved_semantics(
         .semantic_domains
         .starts_with(&candidate.semantic_domains)
     {
-        candidate.semantic_domains = source.semantic_domains.clone();
+        if source.semantic_domains.len() != candidate.semantic_domains.len() {
+            candidate.semantic_domains = source.semantic_domains.clone();
+        }
     } else {
         for ordinal in 1..=source.semantic_domains.len() {
             let identity = SemanticDomainId(ordinal as u32);
@@ -729,8 +918,13 @@ fn join_resolved_semantics(
         }
     }
     candidate.symbols = source.symbols.clone();
-    candidate.service_reach_rows = source.service_reach_rows.clone();
-    candidate.external_bindings = source.external_bindings.clone();
+    if source.service_reach_rows.len() != candidate.service_reach_rows.len() {
+        candidate.service_reach_rows = source.service_reach_rows.clone();
+    }
+    if source.external_bindings.identities().len() != candidate.external_bindings.identities().len()
+    {
+        candidate.external_bindings = source.external_bindings.clone();
+    }
     candidate
         .retain_authored_declaration_selections(source.authored_declaration_selections().clone());
     append_authored_service_reach_rows(candidate, source, &base.authored_service_reach_rows);

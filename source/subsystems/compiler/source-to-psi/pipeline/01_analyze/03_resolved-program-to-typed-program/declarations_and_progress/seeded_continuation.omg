@@ -1,0 +1,242 @@
+// Stage 03 seeded continuation validation: unique selected machine-set checks,
+// declaration/header retention across incremental body completion, normalized
+// table prefix retention, and copy-on-growth semantic table join planning.
+// Mirrors `lowerer/seeded_continuation.rs`.
+
+public const BODY_STATUS_DEFERRED: u32 = 0u32;
+public const BODY_STATUS_COMPLETE: u32 = 1u32;
+
+public const JOIN_PLAN_ERR_PREFIX_CHANGED: u32 = 0u32;
+public const JOIN_PLAN_SKIP_EQUAL: u32 = 1u32;
+public const JOIN_PLAN_COPY_EXTENDED: u32 = 2u32;
+
+public data SymbolHandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data MachineCompletionRow [copy] {
+    symbol: SymbolHandleKey;
+    body_status: u32;
+    header_hash: u64;
+    full_body_hash: u64;
+    state_count: u32;
+    owned_data_count: u32;
+    satisfies_count: u32;
+}
+
+machine symbol_key_eq(
+    left: SymbolHandleKey,
+    right: SymbolHandleKey
+) -> bool {
+    (left.arena_index == right.arena_index) && (left.generation == right.generation)
+}
+
+machine find_selected_ordinal(
+    selected: @[SymbolHandleKey],
+    target: SymbolHandleKey,
+    cursor: u64
+) -> u64
+    requires cursor <= selected.length
+    ensures result <= selected.length
+    terminates by selected.length - cursor
+{
+    transition cursor == selected.length {
+        true -> selected.length,
+        false -> {
+            transition symbol_key_eq(selected[cursor], target) {
+                true -> cursor,
+                false -> find_selected_ordinal(selected, target, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_selected_duplicates(
+    selected: @[SymbolHandleKey],
+    outer: u64
+) -> bool
+    requires outer <= selected.length
+    terminates by selected.length - outer
+{
+    transition outer == selected.length {
+        true -> true,
+        false -> {
+            let dup_idx: u64 = find_selected_ordinal(selected, selected[outer], outer + 1u64);
+            transition dup_idx < selected.length {
+                true -> false,
+                false -> scan_selected_duplicates(selected, outer + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `SelectedMachineSet::from_unique`: rejects duplicate handles while
+// separating distinct generations at the same arena slot.
+public machine validate_unique_selected_machines(
+    selected: @[SymbolHandleKey]
+) -> bool {
+    scan_selected_duplicates(selected, 0u64)
+}
+
+machine scan_retained_machines(
+    base: @[MachineCompletionRow],
+    candidate: @[MachineCompletionRow],
+    selected: @[SymbolHandleKey],
+    matched_flags: @mutable [bool],
+    cursor: u64,
+    unique_matched: u64
+) -> bool
+    requires base.length <= 1048576u64
+    requires base.length <= candidate.length
+    requires selected.length == matched_flags.length
+    requires cursor <= base.length
+    requires unique_matched <= cursor
+    terminates by base.length - cursor
+{
+    transition cursor == base.length {
+        true -> {
+            unique_matched == selected.length
+        },
+        false -> {
+            let old_row: MachineCompletionRow = base[cursor];
+            let new_row: MachineCompletionRow = candidate[cursor];
+            let sel_ord: u64 = find_selected_ordinal(selected, old_row.symbol, 0u64);
+            transition sel_ord == selected.length {
+                true -> {
+                    let unchanged: bool = symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == new_row.body_status) && (old_row.header_hash == new_row.header_hash)
+                        && (old_row.full_body_hash == new_row.full_body_hash) && (old_row.state_count == new_row.state_count) && (old_row.owned_data_count == new_row.owned_data_count)
+                        && (old_row.satisfies_count == new_row.satisfies_count);
+                    transition unchanged {
+                        false -> false,
+                        true -> scan_retained_machines(base, candidate, selected, matched_flags, cursor + 1u64, unique_matched)
+                    }
+                },
+                false -> {
+                    let already_matched: bool = matched_flags[sel_ord];
+                    matched_flags[sel_ord] = true;
+                    let next_matched: u64 = match already_matched {
+                        true -> unique_matched,
+                        false -> unique_matched + 1u64
+                    };
+                    let transition_ok: bool = symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == BODY_STATUS_DEFERRED) && (new_row.body_status == BODY_STATUS_COMPLETE)
+                        && (old_row.header_hash == new_row.header_hash) && (new_row.state_count >= old_row.state_count) && (old_row.owned_data_count == new_row.owned_data_count)
+                        && (old_row.satisfies_count == new_row.satisfies_count);
+                    transition transition_ok {
+                        false -> false,
+                        true -> scan_retained_machines(base, candidate, selected, matched_flags, cursor + 1u64, next_matched)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_matched_flags(
+    flags: @mutable [bool],
+    cursor: u64
+)
+    requires cursor <= flags.length
+    terminates by flags.length - cursor
+{
+    transition cursor == flags.length {
+        true -> {
+        },
+        false -> {
+            flags[cursor] = false;
+            clear_matched_flags(flags, cursor + 1u64)
+        }
+    }
+}
+
+// Mirrors `resolved_completion_retains_declarations`: verifies every unselected
+// machine is untouched, every selected machine transitions Deferred -> Complete
+// while retaining its exact header, state prefix, owned-data count, and
+// conformance count, and every selected machine matches exactly once.
+public machine check_completion_retains_declarations(
+    base: @[MachineCompletionRow],
+    candidate: @[MachineCompletionRow],
+    selected: @[SymbolHandleKey],
+    matched_flags: @mutable [bool]
+) -> bool
+    requires base.length <= 1048576u64
+    requires selected.length == matched_flags.length
+{
+    let lengths_ok: bool = (candidate.length >= base.length) && (selected.length <= base.length);
+    transition lengths_ok {
+        false -> false,
+        true -> {
+            transition validate_unique_selected_machines(selected) {
+                false -> false,
+                true -> {
+                    clear_matched_flags(matched_flags, 0u64);
+                    scan_retained_machines(base, candidate, selected, matched_flags, 0u64, 0u64)
+                }
+            }
+        }
+    }
+}
+
+machine prefix_u64_equal(
+    base: @[u64],
+    candidate: @[u64],
+    cursor: u64
+) -> bool
+    requires base.length <= candidate.length
+    requires cursor <= base.length
+    terminates by base.length - cursor
+{
+    transition cursor == base.length {
+        true -> true,
+        false -> {
+            transition base[cursor] == candidate[cursor] {
+                false -> false,
+                true -> prefix_u64_equal(base, candidate, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `resolved_normalized_prefix_is_retained`: ensures statement, transition
+// target, and type-reference tables only append beyond the predecessor prefix.
+public machine check_normalized_prefix_retained(
+    base_statements: @[u64],
+    candidate_statements: @[u64],
+    base_targets: @[u64],
+    candidate_targets: @[u64],
+    base_types: @[u64],
+    candidate_types: @[u64]
+) -> bool {
+    let counts_ok: bool = (candidate_statements.length >= base_statements.length) && (candidate_targets.length >= base_targets.length) && (candidate_types.length >= base_types.length);
+    transition counts_ok {
+        false -> false,
+        true -> {
+            prefix_u64_equal(base_statements, candidate_statements, 0u64) && prefix_u64_equal(base_targets, candidate_targets, 0u64) && prefix_u64_equal(
+                base_types,
+                candidate_types,
+                0u64
+            )
+        }
+    }
+}
+
+// Mirrors `join_resolved_semantics`: verifies prefix retention against both
+// base and candidate and skips cloning when candidate already matches source.
+public machine classify_semantic_join_plan(
+    source_len: u64,
+    base_len: u64,
+    candidate_len: u64,
+    source_starts_with_base: bool,
+    source_starts_with_candidate: bool
+) -> u32 {
+    let prefixes_ok: bool = source_starts_with_base && source_starts_with_candidate && (source_len >= base_len) && (source_len >= candidate_len);
+    transition prefixes_ok {
+        false -> JOIN_PLAN_ERR_PREFIX_CHANGED,
+        true -> {
+            transition source_len == candidate_len {
+                true -> JOIN_PLAN_SKIP_EQUAL,
+                false -> JOIN_PLAN_COPY_EXTENDED
+            }
+        }
+    }
+}

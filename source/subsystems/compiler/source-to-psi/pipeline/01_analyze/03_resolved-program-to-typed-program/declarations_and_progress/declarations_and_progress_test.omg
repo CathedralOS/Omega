@@ -1,5 +1,6 @@
 use progress_and_ranking.omg as pr;
 use traits_providers_and_escapes.omg as tpe;
+use seeded_continuation.omg as sc;
 
 public trait Stage03DeclarationsAndProgressTests {
     machine run()
@@ -218,4 +219,102 @@ public machine test_trait_refinements_provider_defaults_and_package_escapes()
     // Overwriting a projected dependent field without preserving the witness fails with ESC_ERR_DEPENDENT_MISMATCH.
     let events_mismatch: [|tpe|::EscapeEventRow; 1] = [|tpe|::EscapeEventRow { op: |tpe|::STMT_OP_ASSIGN, target_symbol: 70u32, source_carries: false, dest_carries: true, dest_is_projected: true, source_preserves: false, type_is_inferred: false, type_mentions_witness: false, replaces_subject: false }];
     require_true(|tpe|::check_witness_escape_events(@events_mismatch[..], @mutable bindings[..], 0u64) == |tpe|::ESC_ERR_DEPENDENT_MISMATCH);
+}
+
+public machine test_seeded_continuation_selected_set_and_declaration_retention()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+{
+    let sym_a: |sc|::SymbolHandleKey = |sc|::SymbolHandleKey { arena_index: 3u32, generation: 1u32 };
+    let sym_b: |sc|::SymbolHandleKey = |sc|::SymbolHandleKey { arena_index: 3u32, generation: 2u32 };
+    let distinct: [|sc|::SymbolHandleKey; 2] = [sym_a, sym_b];
+    let duplicate: [|sc|::SymbolHandleKey; 2] = [sym_a, sym_a];
+    require_true(|sc|::validate_unique_selected_machines(@distinct[..]));
+    require_true(!|sc|::validate_unique_selected_machines(@duplicate[..]));
+
+    // Machine 0 is unselected and unchanged; Machine 1 transitions Deferred -> Complete with same header and +1 state.
+    let base: [|sc|::MachineCompletionRow; 2] = [
+        |sc|::MachineCompletionRow {
+            symbol: sym_a,
+            body_status: |sc|::BODY_STATUS_COMPLETE,
+            header_hash: 100u64,
+            full_body_hash: 200u64,
+            state_count: 1u32,
+            owned_data_count: 0u32,
+            satisfies_count: 1u32
+        },
+        |sc|::MachineCompletionRow {
+            symbol: sym_b,
+            body_status: |sc|::BODY_STATUS_DEFERRED,
+            header_hash: 300u64,
+            full_body_hash: 400u64,
+            state_count: 1u32,
+            owned_data_count: 2u32,
+            satisfies_count: 1u32
+        }
+    ];
+    let valid_cand: [|sc|::MachineCompletionRow; 2] = [
+        base[0u64],
+        |sc|::MachineCompletionRow {
+            symbol: sym_b,
+            body_status: |sc|::BODY_STATUS_COMPLETE,
+            header_hash: 300u64,
+            full_body_hash: 999u64,
+            state_count: 2u32,
+            owned_data_count: 2u32,
+            satisfies_count: 1u32
+        }
+    ];
+    let selected: [|sc|::SymbolHandleKey; 1] = [sym_b];
+    mutable flags: [bool; 1] = [false];
+    require_true(|sc|::check_completion_retains_declarations(@base[..], @valid_cand[..], @selected[..], @mutable flags[..]));
+
+    // Mutating the selected machine's header fails closed.
+    let bad_header_cand: [|sc|::MachineCompletionRow; 2] = [
+        base[0u64],
+        |sc|::MachineCompletionRow {
+            symbol: sym_b,
+            body_status: |sc|::BODY_STATUS_COMPLETE,
+            header_hash: 301u64,
+            full_body_hash: 999u64,
+            state_count: 2u32,
+            owned_data_count: 2u32,
+            satisfies_count: 1u32
+        }
+    ];
+    require_true(!|sc|::check_completion_retains_declarations(@base[..], @bad_header_cand[..], @selected[..], @mutable flags[..]));
+}
+
+public machine test_seeded_continuation_prefix_retention_and_join_plan()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+{
+    let base_stmts: [u64; 2] = [11u64, 22u64];
+    let cand_stmts_ok: [u64; 3] = [11u64, 22u64, 33u64];
+    let cand_stmts_bad: [u64; 3] = [11u64, 99u64, 33u64];
+    let base_targets: [u64; 1] = [5u64];
+    let cand_targets: [u64; 2] = [5u64, 6u64];
+    let base_types: [u64; 1] = [77u64];
+    let cand_types: [u64; 1] = [77u64];
+    require_true(|sc|::check_normalized_prefix_retained(
+        @base_stmts[..],
+        @cand_stmts_ok[..],
+        @base_targets[..],
+        @cand_targets[..],
+        @base_types[..],
+        @cand_types[..]
+    ));
+    require_true(!|sc|::check_normalized_prefix_retained(
+        @base_stmts[..],
+        @cand_stmts_bad[..],
+        @base_targets[..],
+        @cand_targets[..],
+        @base_types[..],
+        @cand_types[..]
+    ));
+
+    // Copy-on-growth semantic join planner skips clone when candidate already matches source.
+    require_true(|sc|::classify_semantic_join_plan(10u64, 8u64, 10u64, true, true) == |sc|::JOIN_PLAN_SKIP_EQUAL);
+    require_true(|sc|::classify_semantic_join_plan(12u64, 8u64, 10u64, true, true) == |sc|::JOIN_PLAN_COPY_EXTENDED);
+    require_true(|sc|::classify_semantic_join_plan(12u64, 8u64, 10u64, true, false) == |sc|::JOIN_PLAN_ERR_PREFIX_CHANGED);
 }
