@@ -1,0 +1,314 @@
+// Stage 03 callable signatures, invocation lifetime binding, lexical capture
+// chains, and static parameter contract validation.
+// Mirrors `declarations/contracts_and_signatures/signatures.rs`.
+
+public const SIG_ABSENT: u32 = 4294967295u32;
+
+public const PIN_STATUS_OK: u32 = 0u32;
+public const PIN_STATUS_ERR_NO_TARGET: u32 = 1u32;
+public const PIN_STATUS_ERR_NO_LIFETIMES: u32 = 2u32;
+public const PIN_STATUS_ERR_COUNT_MISMATCH: u32 = 3u32;
+
+public const CONTRACT_CHECK_OK: u32 = 0u32;
+public const CONTRACT_CHECK_ERR_INFERRED_UNRESOLVED: u32 = 1u32;
+public const CONTRACT_CHECK_ERR_AUTHORED_UNRESOLVED: u32 = 2u32;
+public const CONTRACT_CHECK_ERR_MISSING_TRAIT_PATH: u32 = 3u32;
+public const CONTRACT_CHECK_ERR_RELATION_NOT_TYPE: u32 = 4u32;
+
+public const MP_CONTRACT_INFERRED: u32 = 0u32;
+public const MP_CONTRACT_REQ_IDENTITY: u32 = 1u32;
+public const MP_CONTRACT_STRUCTURAL: u32 = 2u32;
+public const MP_CONTRACT_AUTHORED_NOMINAL: u32 = 3u32;
+public const MP_CONTRACT_NOMINAL: u32 = 4u32;
+
+public data LifetimeIdentityRow [copy] {
+    declaration_symbol: u32;
+    ordinal: u32;
+}
+
+public data LifetimeBindResult [copy] {
+    changed: bool;
+    written_count: u64;
+}
+
+public data PinLifetimeCheck [copy] {
+    status: u32;
+    declaration_symbol: u32;
+}
+
+public data LexicalMachineNode [copy] {
+    machine_symbol: u32;
+    has_lexical_parent: bool;
+    lexical_parent_index: u32;
+}
+
+machine find_lifetime_param_ordinal(
+    own_params: @[u32],
+    tag: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= own_params.length
+    ensures result <= own_params.length
+    terminates by own_params.length - cursor
+{
+    transition cursor == own_params.length {
+        true -> own_params.length,
+        false -> {
+            transition own_params[cursor] == tag {
+                true -> cursor,
+                false -> find_lifetime_param_ordinal(own_params, tag, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine any_slot_binds_own_lifetime(
+    own_params: @[u32],
+    tags: @[u32],
+    retained: @[LifetimeIdentityRow],
+    cursor: u64
+) -> bool
+    requires cursor <= tags.length
+    terminates by tags.length - cursor
+{
+    transition cursor == tags.length {
+        true -> false,
+        false -> {
+            let already_bound: bool = (cursor < retained.length) && (retained[cursor].declaration_symbol != SIG_ABSENT);
+            transition already_bound {
+                true -> any_slot_binds_own_lifetime(own_params, tags, retained, cursor + 1u64),
+                false -> {
+                    let ord: u64 = find_lifetime_param_ordinal(own_params, tags[cursor], 0u64);
+                    transition ord < own_params.length {
+                        true -> true,
+                        false -> any_slot_binds_own_lifetime(own_params, tags, retained, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_bound_lifetimes(
+    signature_symbol: u32,
+    own_params: @[u32],
+    tags: @[u32],
+    retained: @[LifetimeIdentityRow],
+    out_regions: @mutable [LifetimeIdentityRow],
+    cursor: u64
+)
+    requires own_params.length <= 1048576u64
+    requires tags.length <= out_regions.length
+    requires cursor <= tags.length
+    terminates by tags.length - cursor
+{
+    transition cursor == tags.length {
+        true -> {
+        },
+        false -> {
+            let orig: LifetimeIdentityRow = match cursor < retained.length {
+                true -> retained[cursor],
+                false -> LifetimeIdentityRow { declaration_symbol: SIG_ABSENT, ordinal: 0u32 }
+            };
+            transition orig.declaration_symbol != SIG_ABSENT {
+                true -> {
+                    out_regions[cursor] = orig;
+                    fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, cursor + 1u64)
+                },
+                false -> {
+                    let ord: u64 = find_lifetime_param_ordinal(own_params, tags[cursor], 0u64);
+                    transition ord < own_params.length {
+                        true -> {
+                            out_regions[cursor] = LifetimeIdentityRow { declaration_symbol: signature_symbol, ordinal: ord as u32 };
+                            fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, cursor + 1u64)
+                        },
+                        false -> {
+                            out_regions[cursor] = orig;
+                            fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, cursor + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `callable_signature::bind_invocation_lifetimes`: pre-checks whether
+// any unbound slot matches an own invocation lifetime before populating output.
+public machine bind_invocation_lifetime_slots(
+    signature_symbol: u32,
+    own_params: @[u32],
+    tags: @[u32],
+    retained: @[LifetimeIdentityRow],
+    out_regions: @mutable [LifetimeIdentityRow]
+) -> LifetimeBindResult
+    requires own_params.length <= 1048576u64
+    requires tags.length <= out_regions.length
+{
+    let empty_work: bool = (own_params.length == 0u64) || (tags.length == 0u64);
+    transition empty_work {
+        true -> LifetimeBindResult { changed: false, written_count: 0u64 },
+        false -> {
+            transition any_slot_binds_own_lifetime(own_params, tags, retained, 0u64) {
+                false -> LifetimeBindResult { changed: false, written_count: 0u64 },
+                true -> {
+                    fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, 0u64);
+                    LifetimeBindResult { changed: true, written_count: tags.length }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lexical_context::pin_call_lifetimes` arity and declaration resolution.
+public machine validate_pinned_call_lifetimes(
+    has_source: bool,
+    target_valid: bool,
+    target_symbol: u32,
+    target_is_state: bool,
+    target_parent_symbol: u32,
+    has_declared_lifetimes: bool,
+    declared_lifetime_count: u64,
+    written_lifetime_count: u64
+) -> PinLifetimeCheck {
+    let target_ok: bool = has_source && target_valid;
+    transition target_ok {
+        false -> PinLifetimeCheck {
+                status: PIN_STATUS_ERR_NO_TARGET,
+                declaration_symbol: SIG_ABSENT
+            },
+        true -> {
+            let decl: u32 = match target_is_state {
+                true -> target_parent_symbol,
+                false -> target_symbol
+            };
+            transition has_declared_lifetimes {
+                false -> PinLifetimeCheck {
+                        status: PIN_STATUS_ERR_NO_LIFETIMES,
+                        declaration_symbol: decl
+                    },
+                true -> {
+                    transition written_lifetime_count == declared_lifetime_count {
+                        true -> PinLifetimeCheck { status: PIN_STATUS_OK, declaration_symbol: decl },
+                        false -> PinLifetimeCheck {
+                                status: PIN_STATUS_ERR_COUNT_MISMATCH,
+                                declaration_symbol: decl
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_lexical_parents(
+    machines: @[LexicalMachineNode],
+    current_index: u32,
+    out_parents: @mutable [u32],
+    count: u64,
+    fuel: u64
+) -> u64
+    requires count <= out_parents.length
+    ensures result <= out_parents.length
+    terminates by fuel
+{
+    transition (fuel == 0u64) || (count == out_parents.length) {
+        true -> count,
+        false -> {
+            let idx: u64 = current_index as u64;
+            transition idx >= machines.length {
+                true -> count,
+                false -> {
+                    let node: LexicalMachineNode = machines[idx];
+                    transition node.has_lexical_parent {
+                        false -> count,
+                        true -> {
+                            let p_idx: u64 = node.lexical_parent_index as u64;
+                            transition p_idx >= machines.length {
+                                true -> count,
+                                false -> {
+                                    out_parents[count] = machines[p_idx].machine_symbol;
+                                    walk_lexical_parents(machines, node.lexical_parent_index, out_parents, count + 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reverse_u32_prefix(
+    buf: @mutable [u32],
+    left: u64,
+    right: u64
+)
+    requires buf.length <= 1048576u64
+    requires left <= right
+    requires right <= buf.length
+    terminates by right - left
+{
+    transition (left + 1u64) >= right {
+        true -> {
+        },
+        false -> {
+            let hi: u64 = right - 1u64;
+            let tmp: u32 = buf[left];
+            buf[left] = buf[hi];
+            buf[hi] = tmp;
+            reverse_u32_prefix(buf, left + 1u64, hi)
+        }
+    }
+}
+
+// Mirrors single-pass `enclosing_declarations` in outer-to-inner order.
+public machine collect_enclosing_lexical_chain(
+    machines: @[LexicalMachineNode],
+    start_machine_index: u32,
+    out_outer_to_inner: @mutable [u32]
+) -> u64
+    requires out_outer_to_inner.length <= 1048576u64
+{
+    let max_steps: u64 = out_outer_to_inner.length;
+    let count: u64 = walk_lexical_parents(machines, start_machine_index, out_outer_to_inner, 0u64, max_steps);
+    reverse_u32_prefix(out_outer_to_inner, 0u64, count);
+    count
+}
+
+// Mirrors `type_parameters::lower_type_parameter_kind` contract validation.
+public machine validate_machine_parameter_contract(
+    contract_kind: u32,
+    nominal_path_len: u64
+) -> u32 {
+    transition contract_kind == MP_CONTRACT_INFERRED {
+        true -> CONTRACT_CHECK_ERR_INFERRED_UNRESOLVED,
+        false -> {
+            transition contract_kind == MP_CONTRACT_AUTHORED_NOMINAL {
+                true -> CONTRACT_CHECK_ERR_AUTHORED_UNRESOLVED,
+                false -> {
+                    transition contract_kind == MP_CONTRACT_NOMINAL {
+                        true -> {
+                            transition nominal_path_len >= 2u64 {
+                                true -> CONTRACT_CHECK_OK,
+                                false -> CONTRACT_CHECK_ERR_MISSING_TRAIT_PATH
+                            }
+                        },
+                        false -> CONTRACT_CHECK_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_relation_family_result(
+    result_is_named: bool,
+    is_foundation_type_declaration: bool
+) -> u32 {
+    let ok: bool = result_is_named && is_foundation_type_declaration;
+    transition ok {
+        true -> CONTRACT_CHECK_OK,
+        false -> CONTRACT_CHECK_ERR_RELATION_NOT_TYPE
+    }
+}

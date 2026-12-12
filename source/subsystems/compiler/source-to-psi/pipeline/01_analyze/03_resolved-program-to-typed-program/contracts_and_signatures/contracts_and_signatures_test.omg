@@ -1,6 +1,7 @@
 use invocations_and_parameter_domains.omg;
 use membership_domain_selections.omg;
 use runtime_callables.omg;
+use signatures_and_lifetimes.omg;
 
 public trait Stage03ContractsAndSignaturesTests {
     machine run()
@@ -359,4 +360,108 @@ public machine test_callee_contract_peel_and_operator_modes()
     ];
     assert_equal_bool(|runtime_callables|::operator_parameter_modes_equal(@m_a[..], @m_b[..]), true);
     assert_equal_bool(|runtime_callables|::operator_parameter_modes_equal(@m_a[..], @m_c[..]), false);
+}
+
+// 8. Invocation lifetime binding preserves outer bound slots and shadows unbound slots matching own binders.
+public machine test_invocation_lifetime_binding_and_pin_validation()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    let own_params: [u32; 2] = [10u32, 20u32];
+    let tags: [u32; 2] = [10u32, 20u32];
+    let retained: [|signatures_and_lifetimes|::LifetimeIdentityRow; 2] = [
+        |signatures_and_lifetimes|::LifetimeIdentityRow { declaration_symbol: 999u32, ordinal: 0u32 },
+        |signatures_and_lifetimes|::LifetimeIdentityRow {
+            declaration_symbol: |signatures_and_lifetimes|::SIG_ABSENT,
+            ordinal: 0u32
+        }
+    ];
+    let empty_id: |signatures_and_lifetimes|::LifetimeIdentityRow = |signatures_and_lifetimes|::LifetimeIdentityRow {
+        declaration_symbol: |signatures_and_lifetimes|::SIG_ABSENT,
+        ordinal: 0u32
+    };
+    mutable out: [|signatures_and_lifetimes|::LifetimeIdentityRow; 2] = [empty_id, empty_id];
+    let res: |signatures_and_lifetimes|::LifetimeBindResult = |signatures_and_lifetimes|::bind_invocation_lifetime_slots(
+        500u32,
+        @own_params[..],
+        @tags[..],
+        @retained[..],
+        @mutable out[..]
+    );
+    assert_equal_bool(res.changed, true);
+    assert_equal_bool(res.written_count == 2u64, true);
+    // Slot 0 preserved outer declaration 999; slot 1 bound to signature 500 ordinal 1.
+    assert_equal_u32(out[0u64].declaration_symbol, 999u32);
+    assert_equal_u32(out[1u64].declaration_symbol, 500u32);
+    assert_equal_u32(out[1u64].ordinal, 1u32);
+
+    // Pinned call lifetimes resolve State -> parent Machine and validate written arity.
+    let pin_ok: |signatures_and_lifetimes|::PinLifetimeCheck = |signatures_and_lifetimes|::validate_pinned_call_lifetimes(
+        true,
+        true,
+        42u32,
+        true,
+        40u32,
+        true,
+        2u64,
+        2u64
+    );
+    assert_equal_u32(pin_ok.status, |signatures_and_lifetimes|::PIN_STATUS_OK);
+    assert_equal_u32(pin_ok.declaration_symbol, 40u32);
+
+    let pin_mismatch: |signatures_and_lifetimes|::PinLifetimeCheck = |signatures_and_lifetimes|::validate_pinned_call_lifetimes(
+        true,
+        true,
+        42u32,
+        false,
+        0u32,
+        true,
+        2u64,
+        1u64
+    );
+    assert_equal_u32(pin_mismatch.status, |signatures_and_lifetimes|::PIN_STATUS_ERR_COUNT_MISMATCH);
+}
+
+// 9. Enclosing lexical chain collects outer-to-inner parents in one walk, and contract checks enforce nominal/relation rules.
+public machine test_enclosing_lexical_chain_and_parameter_contracts()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    let nodes: [|signatures_and_lifetimes|::LexicalMachineNode; 3] = [
+        |signatures_and_lifetimes|::LexicalMachineNode {
+            machine_symbol: 10u32,
+            has_lexical_parent: false,
+            lexical_parent_index: 0u32
+        },
+        |signatures_and_lifetimes|::LexicalMachineNode {
+            machine_symbol: 20u32,
+            has_lexical_parent: true,
+            lexical_parent_index: 0u32
+        },
+        |signatures_and_lifetimes|::LexicalMachineNode {
+            machine_symbol: 30u32,
+            has_lexical_parent: true,
+            lexical_parent_index: 1u32
+        }
+    ];
+    mutable chain: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let count: u64 = |signatures_and_lifetimes|::collect_enclosing_lexical_chain(@nodes[..], 2u32, @mutable chain[..]);
+    assert_equal_bool(count == 2u64, true);
+    assert_equal_u32(chain[0u64], 10u32);
+    assert_equal_u32(chain[1u64], 20u32);
+
+    assert_equal_u32(
+        |signatures_and_lifetimes|::validate_machine_parameter_contract(|signatures_and_lifetimes|::MP_CONTRACT_INFERRED, 0u64),
+        |signatures_and_lifetimes|::CONTRACT_CHECK_ERR_INFERRED_UNRESOLVED
+    );
+    assert_equal_u32(
+        |signatures_and_lifetimes|::validate_machine_parameter_contract(|signatures_and_lifetimes|::MP_CONTRACT_NOMINAL, 1u64),
+        |signatures_and_lifetimes|::CONTRACT_CHECK_ERR_MISSING_TRAIT_PATH
+    );
+    assert_equal_u32(
+        |signatures_and_lifetimes|::validate_machine_parameter_contract(|signatures_and_lifetimes|::MP_CONTRACT_NOMINAL, 2u64),
+        |signatures_and_lifetimes|::CONTRACT_CHECK_OK
+    );
+    assert_equal_u32(|signatures_and_lifetimes|::validate_relation_family_result(true, false), |signatures_and_lifetimes|::CONTRACT_CHECK_ERR_RELATION_NOT_TYPE);
+    assert_equal_u32(|signatures_and_lifetimes|::validate_relation_family_result(true, true), |signatures_and_lifetimes|::CONTRACT_CHECK_OK);
 }
