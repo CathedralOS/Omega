@@ -152,6 +152,19 @@ pub(crate) fn native_calling_results(
         } else {
             None
         };
+    let selected_by_abi = if bindings.len() > 1 && selected.len() > 8 {
+        let mut indexed: Vec<usize> = selected
+            .iter()
+            .enumerate()
+            .filter(|(_, application)| application.target == profile.native_target())
+            .map(|(index, _)| index)
+            .collect();
+        // Stable sort preserves first-match semantics when duplicate ABIs exist.
+        indexed.sort_by(|&left, &right| selected[left].abi.cmp(&selected[right].abi));
+        Some(indexed)
+    } else {
+        None
+    };
     for supplied in bindings {
         let origin = (
             supplied.boundary,
@@ -230,9 +243,19 @@ pub(crate) fn native_calling_results(
                 display_name(),
             )));
         }
-        if let Some(application) = selected.iter().find(|application| {
-            application.abi == key && application.target == profile.native_target()
-        }) {
+        let matched_application = match &selected_by_abi {
+            Some(indexed) => {
+                let first = indexed.partition_point(|&index| selected[index].abi < key);
+                indexed
+                    .get(first)
+                    .filter(|&&index| selected[index].abi == key)
+                    .map(|&index| &selected[index])
+            }
+            None => selected.iter().find(|application| {
+                application.abi == key && application.target == profile.native_target()
+            }),
+        };
+        if let Some(application) = matched_application {
             check_binding_entry_control(&supplied.binding, profile, application, requirement)
                 .map_err(|reason| {
                     let calling_declaration = module

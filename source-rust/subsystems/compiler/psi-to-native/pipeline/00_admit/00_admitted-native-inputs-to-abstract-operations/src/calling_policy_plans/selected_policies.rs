@@ -327,7 +327,8 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         let module = calling.artifact.semantic_module();
         let mut requirements = extra_requirements.to_vec();
         let mut schemas = extra_schemas.to_vec();
-        let mut calling_applications = Vec::new();
+        let mut calling_applications: Vec<BoundaryCallingApplication> = Vec::new();
+        let mut calling_application_by_abi: Vec<usize> = Vec::new();
         for supply in bindings {
             let schema = direct_boundary_bindings::DirectBoundaryLeaf::declared_schema(
                 module,
@@ -417,18 +418,25 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                         continue;
                     }
                     let application = self.evaluate(index, signature)?;
-                    if let Some(previous) = calling_applications.iter().find(
-                        |previous: &&calling_conventions::BoundaryCallingApplication| {
-                            previous.abi == application.abi
-                        },
-                    ) {
-                        if previous != &application {
-                            return Err(refuse(
-                                "provider ABI has competing calling policy results".into(),
-                            ));
+                    match calling_application_by_abi.binary_search_by(|&existing_index| {
+                        calling_applications[existing_index]
+                            .abi
+                            .cmp(&application.abi)
+                    }) {
+                        Ok(found_position) => {
+                            if calling_applications[calling_application_by_abi[found_position]]
+                                != application
+                            {
+                                return Err(refuse(
+                                    "provider ABI has competing calling policy results".into(),
+                                ));
+                            }
                         }
-                    } else {
-                        calling_applications.push(application);
+                        Err(insert_position) => {
+                            let next_index = calling_applications.len();
+                            calling_applications.push(application);
+                            calling_application_by_abi.insert(insert_position, next_index);
+                        }
                     }
                 }
             }
@@ -445,9 +453,11 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                 .map_err(refuse)?
                 .identity(&module.identities)
                 .map_err(refuse)?;
-                if calling_applications
-                    .iter()
-                    .any(|application| application.abi == abi)
+                if calling_application_by_abi
+                    .binary_search_by(|&existing_index| {
+                        calling_applications[existing_index].abi.cmp(&abi)
+                    })
+                    .is_ok()
                 {
                     continue;
                 }

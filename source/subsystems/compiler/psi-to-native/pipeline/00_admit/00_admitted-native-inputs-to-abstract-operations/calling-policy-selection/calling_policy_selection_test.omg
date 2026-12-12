@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -335,4 +334,46 @@ machine test_calling_application_selection_and_owner_fallback()
         false
     );
     assert_true(explicit_needed.status_code == |calling_policy_selection|::CALLING_SELECT_REQUIRES_EXPLICIT_POLICY);
+}
+
+machine test_sorted_calling_abi_index_dedup_and_lookup()
+    satisfies AdmitCallingPolicySelectionTests::run
+    crashes? Trap
+{
+    let empty_entry: |calling_policy_selection|::SortedAbiIndexEntry = |calling_policy_selection|::SortedAbiIndexEntry { abi_identifier: 0u64, row_index: 0u64 };
+    mutable entries: [|calling_policy_selection|::SortedAbiIndexEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+
+    let r1: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
+        @mutable entries[..],
+        0u64,
+        300u64,
+        0u64
+    );
+    let r2: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
+        @mutable entries[..],
+        r1.entry_count,
+        100u64,
+        1u64
+    );
+    let r3: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
+        @mutable entries[..],
+        r2.entry_count,
+        200u64,
+        2u64
+    );
+    assert_true(!r1.found_existing && !r2.found_existing && !r3.found_existing && r3.entry_count == 3u64);
+    assert_true(entries[0u64].abi_identifier == 100u64 && entries[0u64].row_index == 1u64);
+    assert_true(entries[1u64].abi_identifier == 200u64 && entries[1u64].row_index == 2u64);
+    assert_true(entries[2u64].abi_identifier == 300u64 && entries[2u64].row_index == 0u64);
+
+    // Duplicate ABI lookup returns existing row_index without overwriting or growing table.
+    let dup: |calling_policy_selection|::SortedAbiInsertResult = |calling_policy_selection|::lookup_or_insert_calling_abi_index(
+        @mutable entries[..],
+        r3.entry_count,
+        200u64,
+        9u64
+    );
+    assert_true(dup.found_existing && dup.existing_row_index == 2u64 && dup.entry_count == 3u64);
+    assert_true(|calling_policy_selection|::contains_calling_abi_index(@entries[..], dup.entry_count, 100u64));
+    assert_true(!|calling_policy_selection|::contains_calling_abi_index(@entries[..], dup.entry_count, 150u64));
 }
