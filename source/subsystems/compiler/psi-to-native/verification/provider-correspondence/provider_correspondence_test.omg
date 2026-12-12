@@ -122,144 +122,181 @@ public machine test_scoped_nominees_and_provider_grants(
 }
 
 public machine test_installation_reach_publisher_rules(
-    bufs: @mutable CorrespondenceBufs
+    buffers: @mutable CorrespondenceBufs
 )
     satisfies ProviderCorrespondenceTests::run
     crashes? Trap
 {
-    // 1. Owning plan wins over competing publishers:
-    //    row 0: req A(1), plan 1, fixed [], deps [B(2)]
-    //    row 1: req B(2), plan 1, fixed [X(10)], deps []
-    //    row 2: req B(2), plan 2, fixed [Y(20)], deps []
-    let fixed1: [u32; 2] = [10u32, 20u32];
-    let deps1: [u32; 1] = [2u32];
-    let rows1: [|ir|::InstallationRowSpec; 3] = [
-        |ir|::InstallationRowSpec {
-            requirement_id: 1u32,
-            plan_id: 1,
-            fixed_start: 0,
-            fixed_len: 0,
-            deps_start: 0,
-            deps_len: 1
-        },
-        |ir|::InstallationRowSpec {
-            requirement_id: 2u32,
-            plan_id: 1,
-            fixed_start: 0,
-            fixed_len: 1,
-            deps_start: 0,
-            deps_len: 0
-        },
-        |ir|::InstallationRowSpec {
-            requirement_id: 2u32,
-            plan_id: 2,
-            fixed_start: 1,
-            fixed_len: 1,
-            deps_start: 0,
-            deps_len: 0
-        }
+    let services: [u32; 2] = [10u32, 20u32];
+    let requirements: [u32; 2] = [2u32, 99u32];
+    mutable rows: [|ir|::InstallationRowSpec; 3] = [
+        installation_row(1u32, 1, 0, 0, 1),
+        installation_row(2u32, 1, 0, 1, 0),
+        installation_row(2u32, 2, 1, 1, 0)
     ];
-    let r1: |reach|::ReachResult = |ir|::resolve_installation_reach(@mutable bufs.ws, @rows1[..], @fixed1[..], @deps1[..], @mutable bufs.scratch_deps[..]);
-    require_true(r1.status == |reach|::REACH_OK);
-    let s0: u64 = bufs.ws.out_start[0] as u64;
-    let e0: u64 = bufs.ws.out_end[0] as u64;
-    require_true(e0 == s0 + 1);
-    match s0 < 512 {
-        true -> require_true(bufs.ws.out_items[s0] == 10u32),
-        _ -> require_true(false)
-    };
+    let own: |reach|::ReachResult = |ir|::resolve_installation_reach(
+        @mutable buffers.ws,
+        @rows[..],
+        @services[..],
+        @requirements[..],
+        @mutable buffers.scratch_deps[..]
+    );
+    require_true(own.status == |reach|::REACH_OK);
+    check_single_service(@buffers.ws, 0, 10u32);
 
-    // 2. Single foreign publisher resolves cleanly:
-    //    row 0: req A(1), plan 1, fixed [], deps [B(2)]
-    //    row 1: req B(2), plan 2, fixed [X(10)], deps []
-    let rows2: [|ir|::InstallationRowSpec; 2] = [
-        |ir|::InstallationRowSpec {
-            requirement_id: 1u32,
-            plan_id: 1,
-            fixed_start: 0,
-            fixed_len: 0,
-            deps_start: 0,
-            deps_len: 1
-        },
-        |ir|::InstallationRowSpec {
-            requirement_id: 2u32,
-            plan_id: 2,
-            fixed_start: 0,
-            fixed_len: 1,
-            deps_start: 0,
-            deps_len: 0
-        }
-    ];
-    let r2: |reach|::ReachResult = |ir|::resolve_installation_reach(@mutable bufs.ws, @rows2[..], @fixed1[..], @deps1[..], @mutable bufs.scratch_deps[..]);
-    require_true(r2.status == |reach|::REACH_OK);
-    let s0_b: u64 = bufs.ws.out_start[0] as u64;
-    let e0_b: u64 = bufs.ws.out_end[0] as u64;
-    require_true(e0_b == s0_b + 1);
-    match s0_b < 512 {
-        true -> require_true(bufs.ws.out_items[s0_b] == 10u32),
-        _ -> require_true(false)
-    };
+    rows[1].plan_id = 2;
+    let foreign: |reach|::ReachResult = |ir|::resolve_installation_reach(
+        @mutable buffers.ws,
+        @rows[0..2],
+        @services[..],
+        @requirements[..],
+        @mutable buffers.scratch_deps[..]
+    );
+    require_true(foreign.status == |reach|::REACH_OK);
+    check_single_service(@buffers.ws, 0, 10u32);
 
-    // 3. Competing foreign publishers refuse even when one is unfinished:
-    //    row 0: req A(1), plan 1, deps [B(2)]
-    //    row 1: req B(2), plan 2, fixed [X(10)]
-    //    row 2: req B(2), plan 3, deps [missing(99)]
-    let deps3: [u32; 2] = [2u32, 99u32];
-    let rows3: [|ir|::InstallationRowSpec; 3] = [
-        |ir|::InstallationRowSpec {
-            requirement_id: 1u32,
-            plan_id: 1,
-            fixed_start: 0,
-            fixed_len: 0,
-            deps_start: 0,
-            deps_len: 1
-        },
-        |ir|::InstallationRowSpec {
-            requirement_id: 2u32,
-            plan_id: 2,
-            fixed_start: 0,
-            fixed_len: 1,
-            deps_start: 0,
-            deps_len: 0
-        },
-        |ir|::InstallationRowSpec {
-            requirement_id: 2u32,
-            plan_id: 3,
-            fixed_start: 0,
-            fixed_len: 0,
-            deps_start: 1,
-            deps_len: 1
-        }
-    ];
-    let r3: |reach|::ReachResult = |ir|::resolve_installation_reach(@mutable bufs.ws, @rows3[..], @fixed1[..], @deps3[..], @mutable bufs.scratch_deps[..]);
-    require_true(r3.status == |reach|::REACH_ERR_UNRESOLVED);
+    // The second publisher still competes while waiting on a missing dependency.
+    rows[2] = installation_row(2u32, 3, 0, 0, 1);
+    rows[2].deps_start = 1;
+    let pending: |reach|::ReachResult = |ir|::resolve_installation_reach(
+        @mutable buffers.ws,
+        @rows[..],
+        @services[..],
+        @requirements[..],
+        @mutable buffers.scratch_deps[..]
+    );
+    require_true(pending.status == |reach|::REACH_ERR_UNRESOLVED && pending.unresolved_count == 2);
 }
 
-public machine test_indexed_installation_reach_binary_search(
-    bufs: @mutable CorrespondenceBufs
+machine installation_row(
+    requirement: u32,
+    plan: u64,
+    fixed_start: u64,
+    fixed_count: u64,
+    dependency_count: u64
+) -> |ir|::InstallationRowSpec {
+    |ir|::InstallationRowSpec {
+        requirement_id: requirement,
+        plan_id: plan,
+        fixed_start: fixed_start,
+        fixed_len: fixed_count,
+        deps_start: 0,
+        deps_len: dependency_count
+    }
+}
+
+machine check_single_service(
+    workspace: @|reach|::ReachWorkspace,
+    row_index: u64,
+    expected: u32
+)
+    requires row_index < 64
+    crashes? Trap
+{
+    let start: u64 = workspace.out_start[row_index] as u64;
+    let end: u64 = workspace.out_end[row_index] as u64;
+    match start < 512 && end == start + 1 {
+        true -> require_true(workspace.out_items[start] == expected),
+        _ -> require_true(false)
+    }
+}
+
+public machine test_full_publisher_index_resolves_last_input_row(
+    buffers: @mutable CorrespondenceBufs
 )
     satisfies ProviderCorrespondenceTests::run
     crashes? Trap
 {
-    let _touch: u64 = bufs.ws.row_count;
-    // Sorted `(requirement_id, plan_id) -> row_position`:
-    //   req 2 published by plan 1 (row 1) and plan 2 (row 2) -> ambiguous foreign publisher
-    //   req 3 published uniquely by plan 5 (row 3) -> unambiguous foreign publisher
-    let own: [|ir|::OwnPlanEntry; 3] = [
-        |ir|::OwnPlanEntry { requirement_id: 2u32, plan_id: 1u64, row_position: 1u32 },
-        |ir|::OwnPlanEntry { requirement_id: 2u32, plan_id: 2u64, row_position: 2u32 },
-        |ir|::OwnPlanEntry { requirement_id: 3u32, plan_id: 5u64, row_position: 3u32 }
+    mutable rows: [|ir|::InstallationRowSpec; 64];
+    fill_rows(@mutable rows, 0);
+    rows[0] = installation_row(64u32, 1, 0, 0, 1);
+    rows[63] = installation_row(1u32, 2, 0, 1, 0);
+    let services: [u32; 1] = [10u32];
+    let dependencies: [u32; 1] = [1u32];
+    let result: |reach|::ReachResult = |ir|::resolve_installation_reach(
+        @mutable buffers.ws,
+        @rows[..],
+        @services[..],
+        @dependencies[..],
+        @mutable buffers.scratch_deps[..]
+    );
+    require_true(result.status == |reach|::REACH_OK);
+    check_single_service(@buffers.ws, 0, 10u32);
+
+    machine fill_rows(
+        rows: @mutable [|ir|::InstallationRowSpec; 64],
+        position: u64
+    )
+        requires position <= 64
+        terminates by 64u64 - position
+    {
+        transition position < 64 {
+            true -> {
+                rows[position] = installation_row((64u64 - position) as u32, 2, 0, 0, 0);
+                fill_rows(rows, position + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine test_duplicate_publishers_keep_first_row_for_own_and_foreign_plans(
+    buffers: @mutable CorrespondenceBufs
+)
+    satisfies ProviderCorrespondenceTests::run
+    crashes? Trap
+{
+    let services: [u32; 2] = [10u32, 20u32];
+    let dependencies: [u32; 1] = [2u32];
+    let rows: [|ir|::InstallationRowSpec; 4] = [
+        installation_row(2u32, 0, 0, 1, 0),
+        installation_row(1u32, 0, 0, 0, 1),
+        installation_row(2u32, 0, 1, 1, 0),
+        installation_row(3u32, 3, 0, 0, 1)
     ];
-    let publishers: [|ir|::PublisherEntry; 2] = [
-        |ir|::PublisherEntry { requirement_id: 2u32, unique: false, row_position: 0u32 },
-        |ir|::PublisherEntry { requirement_id: 3u32, unique: true, row_position: 3u32 }
+    let result: |reach|::ReachResult = |ir|::resolve_installation_reach(
+        @mutable buffers.ws,
+        @rows[..],
+        @services[..],
+        @dependencies[..],
+        @mutable buffers.scratch_deps[..]
+    );
+    require_true(result.status == |reach|::REACH_OK);
+    check_single_service(@buffers.ws, 1, 10u32);
+    check_single_service(@buffers.ws, 3, 10u32);
+}
+
+public machine test_later_owner_wins_but_third_plan_cannot_choose_between_publishers(
+    buffers: @mutable CorrespondenceBufs
+)
+    satisfies ProviderCorrespondenceTests::run
+    crashes? Trap
+{
+    let services: [u32; 2] = [10u32, 20u32];
+    let dependencies: [u32; 1] = [2u32];
+    mutable rows: [|ir|::InstallationRowSpec; 3] = [
+        installation_row(2u32, 3, 0, 1, 0),
+        installation_row(2u32, 1, 1, 1, 0),
+        installation_row(1u32, 3, 0, 0, 1)
     ];
-    // Owning plan wins even when req 2 has multiple publishers.
-    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 2u32, 1u64) == 1u32);
-    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 2u32, 2u64) == 2u32);
-    // Foreign plan fails on ambiguous req 2, succeeds on unique req 3.
-    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 2u32, 9u64) == |reach|::REACH_DEP_NONE);
-    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 3u32, 9u64) == 3u32);
-    // Missing req fails.
-    require_true(|ir|::resolve_indexed_dep_target(@own[..], @publishers[..], 99u32, 1u64) == |reach|::REACH_DEP_NONE);
+    let owner: |reach|::ReachResult = |ir|::resolve_installation_reach(
+        @mutable buffers.ws,
+        @rows[..],
+        @services[..],
+        @dependencies[..],
+        @mutable buffers.scratch_deps[..]
+    );
+    require_true(owner.status == |reach|::REACH_OK);
+    check_single_service(@buffers.ws, 2, 10u32);
+
+    rows[2].plan_id = 2;
+    let foreign: |reach|::ReachResult = |ir|::resolve_installation_reach(
+        @mutable buffers.ws,
+        @rows[..],
+        @services[..],
+        @dependencies[..],
+        @mutable buffers.scratch_deps[..]
+    );
+    require_true(foreign.status == |reach|::REACH_ERR_UNRESOLVED && foreign.unresolved_count == 1);
 }

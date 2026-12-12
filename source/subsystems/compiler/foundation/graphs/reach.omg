@@ -38,7 +38,6 @@ public data ReachWorkspace {
 
     // Flat CSR parent adjacency (`parent_offsets[r]..parent_offsets[r+1]` in `parent_edges`).
     parent_offsets: [u32; 65];
-    parent_cursor: [u32; 64];
     parent_edges: [u32; 256];
 
     // Topological worklist & unresolved counters.
@@ -48,7 +47,6 @@ public data ReachWorkspace {
 
     // Resolved per-row sorted & deduplicated sets in a flat output pool + scratch accumulator.
     row_acc: [u32; 512];
-    row_acc_len: [u32; 64];
     out_items: [u32; 512];
     out_items_len: u64;
     out_start: [u32; 64];
@@ -321,10 +319,14 @@ public machine reach_resolve(
     ws.ready_len = 0;
     ws.out_items_len = 0;
 
-    let pass1: ReachResult = prepare_rows(ws, count, 0);
-    match pass1.status != REACH_OK {
-        true -> pass1,
-        _ -> build_csr_and_run(ws, count)
+    let preparation: ReachResult = prepare_rows(ws, count, 0);
+    match preparation.status != REACH_OK {
+        true -> preparation,
+        _ ->
+            match ws.ready_len == count {
+                true -> run_worklist(ws, count, 0),
+                _ -> build_csr_and_run(ws, count)
+            }
     }
 
     machine zero_counts(
@@ -338,11 +340,9 @@ public machine reach_resolve(
         transition row_index < count {
             true -> {
                 ws.parent_offsets[row_index] = 0u32;
-                ws.parent_cursor[row_index] = 0u32;
                 ws.remaining[row_index] = 0u32;
                 ws.out_start[row_index] = 0u32;
                 ws.out_end[row_index] = 0u32;
-                ws.row_acc_len[row_index] = 0u32;
                 zero_counts(ws, count, row_index + 1)
             },
             _ -> {
@@ -383,27 +383,27 @@ public machine reach_resolve(
     ) -> ReachResult
         requires count <= 64 && row_index < count
     {
-        let ds: u64 = ws.row_dep_start[row_index] as u64;
-        let de: u64 = ws.row_dep_end[row_index] as u64;
-        match ds <= de && de <= 256 {
+        let dependency_start: u64 = ws.row_dep_start[row_index] as u64;
+        let dependency_end: u64 = ws.row_dep_end[row_index] as u64;
+        match dependency_start <= dependency_end && dependency_end <= 256 {
             true -> {
-                let new_end: u64 = dedup_row_deps(@mutable ws.in_deps, ds, de);
-                let safe_end: u64 = match new_end >= ds && new_end <= de {
+                let new_end: u64 = dedup_row_deps(@mutable ws.in_deps, dependency_start, dependency_end);
+                let safe_end: u64 = match new_end >= dependency_start && new_end <= dependency_end {
                     true -> new_end,
-                    _ -> ds
+                    _ -> dependency_start
                 };
                 ws.row_dep_end[row_index] = safe_end as u32;
-                let deg_res: ReachResult = count_deps(ws, count, row_index, ds, safe_end);
-                match deg_res.status != REACH_OK {
-                    true -> deg_res,
+                let degree_result: ReachResult = count_deps(ws, count, row_index, dependency_start, safe_end);
+                match degree_result.status != REACH_OK {
+                    true -> degree_result,
                     _ -> {
-                        let rem: u64 = safe_end - ds;
-                        ws.remaining[row_index] = rem as u32;
-                        match rem == 0 && ws.ready_len < 64 {
+                        let remaining: u64 = safe_end - dependency_start;
+                        ws.remaining[row_index] = remaining as u32;
+                        match remaining == 0 && ws.ready_len < 64 {
                             true -> {
-                                let q: u64 = ws.ready_len;
-                                ws.ready[q] = row_index as u32;
-                                ws.ready_len = q + 1;
+                                let queue_index: u64 = ws.ready_len;
+                                ws.ready[queue_index] = row_index as u32;
+                                ws.ready_len = queue_index + 1;
                             },
                             _ -> {
                             }
@@ -438,22 +438,22 @@ public machine reach_resolve(
     {
         transition dependency_index < end {
             true -> {
-                let dep: u32 = ws.in_deps[dependency_index];
-                match dep == REACH_DEP_NONE {
+                let dependency: u64 = ws.in_deps[dependency_index] as u64;
+                match dependency == (REACH_DEP_NONE as u64) {
                     true -> count_deps(ws, count, row_index, dependency_index + 1, end),
                     _ ->
-                        match (dep as u64) < count {
+                        match dependency < count {
                             true -> {
-                                let d: u64 = dep as u64;
-                                match ws.parent_cursor[d] < 256u32 {
+                                let offset_index: u64 = dependency + 1;
+                                match ws.parent_offsets[offset_index] < 256u32 {
                                     true -> {
-                                        ws.parent_cursor[d] = ws.parent_cursor[d] + 1u32;
+                                        ws.parent_offsets[offset_index] = ws.parent_offsets[offset_index] + 1u32;
                                         count_deps(ws, count, row_index, dependency_index + 1, end)
                                     },
                                     _ -> ReachResult {
                                             status: REACH_ERR_CAPACITY,
                                             err_row: row_index,
-                                            err_dep: d,
+                                            err_dep: dependency,
                                             unresolved_count: 0
                                         }
                                 }
@@ -461,7 +461,7 @@ public machine reach_resolve(
                             _ -> ReachResult {
                                     status: REACH_ERR_INVALID_DEP,
                                     err_row: row_index,
-                                    err_dep: dep as u64,
+                                    err_dep: dependency,
                                     unresolved_count: 0
                                 }
                         }
@@ -482,7 +482,8 @@ public machine reach_resolve(
     ) -> ReachResult
         requires count <= 64
     {
-        // Prefix-sum degrees into `parent_offsets[0..=count]` and copy starts into `parent_cursor`.
+        // Slot zero stays zero. Each degree at row_index + 1 becomes a write
+        // cursor that advances from the row's start to its exclusive end.
         let total_ok: bool = prefix_sum(ws, count, 0, 0);
         match total_ok {
             true -> {
@@ -510,25 +511,21 @@ public machine reach_resolve(
         ws: @mutable ReachWorkspace,
         count: u64,
         row_index: u64,
-        acc: u64
+        edge_count: u64
     ) -> bool
-        requires count <= 64 && row_index <= count && acc <= 256
+        requires count <= 64 && row_index <= count && edge_count <= 256
         terminates by count - row_index
     {
         transition row_index < count {
             true -> {
-                let deg: u64 = ws.parent_cursor[row_index] as u64;
-                ws.parent_offsets[row_index] = acc as u32;
-                ws.parent_cursor[row_index] = acc as u32;
-                match deg <= 256 - acc {
-                    true -> prefix_sum(ws, count, row_index + 1, acc + deg),
+                let degree: u64 = ws.parent_offsets[row_index + 1] as u64;
+                ws.parent_offsets[row_index + 1] = edge_count as u32;
+                match degree <= 256 - edge_count {
+                    true -> prefix_sum(ws, count, row_index + 1, edge_count + degree),
                     _ -> false
                 }
             },
-            _ -> {
-                ws.parent_offsets[count] = acc as u32;
-                true
-            }
+            _ -> true
         }
     }
 
@@ -542,11 +539,11 @@ public machine reach_resolve(
     {
         transition row_index < count {
             true -> {
-                let ds: u64 = ws.row_dep_start[row_index] as u64;
-                let de: u64 = ws.row_dep_end[row_index] as u64;
-                match ds <= de && de <= 256 {
+                let dependency_start: u64 = ws.row_dep_start[row_index] as u64;
+                let dependency_end: u64 = ws.row_dep_end[row_index] as u64;
+                match dependency_start <= dependency_end && dependency_end <= 256 {
                     true ->
-                        match fill_csr_deps(ws, count, row_index, ds, de) {
+                        match fill_csr_deps(ws, count, row_index, dependency_start, dependency_end) {
                             true -> fill_csr_rows(ws, count, row_index + 1),
                             _ -> false
                         },
@@ -569,18 +566,18 @@ public machine reach_resolve(
     {
         transition dependency_index < end {
             true -> {
-                let dep: u32 = ws.in_deps[dependency_index];
-                match dep == REACH_DEP_NONE {
+                let dependency: u64 = ws.in_deps[dependency_index] as u64;
+                match dependency == (REACH_DEP_NONE as u64) {
                     true -> fill_csr_deps(ws, count, row_index, dependency_index + 1, end),
                     _ ->
-                        match (dep as u64) < count {
+                        match dependency < count {
                             true -> {
-                                let d: u64 = dep as u64;
-                                let slot: u64 = ws.parent_cursor[d] as u64;
+                                let offset_index: u64 = dependency + 1;
+                                let slot: u64 = ws.parent_offsets[offset_index] as u64;
                                 match slot < 256 {
                                     true -> {
                                         ws.parent_edges[slot] = row_index as u32;
-                                        ws.parent_cursor[d] = (slot + 1) as u32;
+                                        ws.parent_offsets[offset_index] = (slot + 1) as u32;
                                         fill_csr_deps(ws, count, row_index, dependency_index + 1, end)
                                     },
                                     _ -> false
@@ -594,11 +591,7 @@ public machine reach_resolve(
         }
     }
 
-    // Because `row_acc` holds unsorted items temporarily for the active row being
-    // canonicalized, each row's resolved items are gathered directly from its
-    // own `in_fixed` plus all already-completed `in_deps` (which are guaranteed
-    // resolved by the time `remaining[r] == 0`!).
-    // This eliminates per-parent intermediate buffer duplication completely!
+    // Each ready row can gather its completed children into one shared scratch buffer.
     machine run_worklist(
         ws: @mutable ReachWorkspace,
         count: u64,
@@ -609,10 +602,10 @@ public machine reach_resolve(
     {
         transition head < ws.ready_len && head < 64 {
             true -> {
-                let pos: u64 = ws.ready[head] as u64;
-                match pos < count {
+                let row_index: u64 = ws.ready[head] as u64;
+                match row_index < count {
                     true -> {
-                        let step_result: ReachResult = process_ready(ws, count, pos);
+                        let step_result: ReachResult = process_ready(ws, count, row_index);
                         match step_result.status != REACH_OK {
                             true -> step_result,
                             _ -> run_worklist(ws, count, head + 1)
@@ -620,7 +613,7 @@ public machine reach_resolve(
                     },
                     _ -> ReachResult {
                             status: REACH_ERR_CAPACITY,
-                            err_row: pos,
+                            err_row: row_index,
                             err_dep: 0,
                             unresolved_count: 0
                         }
@@ -633,47 +626,47 @@ public machine reach_resolve(
     machine process_ready(
         ws: @mutable ReachWorkspace,
         count: u64,
-        pos: u64
+        row_index: u64
     ) -> ReachResult
-        requires count <= 64 && pos < count
+        requires count <= 64 && row_index < count
     {
-        // Gather `pos`'s own fixed items + its completed children's resolved sets into `ws.row_acc`.
-        let fs: u64 = ws.row_fixed_start[pos] as u64;
-        let fe: u64 = ws.row_fixed_end[pos] as u64;
-        let ds: u64 = ws.row_dep_start[pos] as u64;
-        let de: u64 = ws.row_dep_end[pos] as u64;
-        match fs <= fe && fe <= 512 && ds <= de && de <= 256 {
+        // Gather fixed items and completed child sets in the shared accumulator.
+        let fixed_start: u64 = ws.row_fixed_start[row_index] as u64;
+        let fixed_end: u64 = ws.row_fixed_end[row_index] as u64;
+        let dependency_start: u64 = ws.row_dep_start[row_index] as u64;
+        let dependency_end: u64 = ws.row_dep_end[row_index] as u64;
+        match fixed_start <= fixed_end && fixed_end <= 512 && dependency_start <= dependency_end && dependency_end <= 256 {
             true -> {
                 // Zero-copy pass-through: a row with no fixed items and a single
                 // dependency aliases its child's already-canonical output slice.
-                match fs == fe && de - ds == 1 && ds < 256 {
+                match fixed_start == fixed_end && dependency_end - dependency_start == 1 && dependency_start < 256 {
                     true -> {
-                        let dep: u32 = ws.in_deps[ds];
-                        let d: u64 = dep as u64;
-                        match dep != REACH_DEP_NONE && d < count && d < 64 {
+                        let dependency: u32 = ws.in_deps[dependency_start];
+                        let child_index: u64 = dependency as u64;
+                        match dependency != REACH_DEP_NONE && child_index < count && child_index < 64 {
                             true -> {
-                                ws.out_start[pos] = ws.out_start[d];
-                                ws.out_end[pos] = ws.out_end[d];
-                                notify_row_parents(ws, count, pos)
+                                ws.out_start[row_index] = ws.out_start[child_index];
+                                ws.out_end[row_index] = ws.out_end[child_index];
+                                notify_row_parents(ws, count, row_index)
                             },
                             _ -> ReachResult {
                                     status: REACH_ERR_CAPACITY,
-                                    err_row: pos,
+                                    err_row: row_index,
                                     err_dep: 0,
                                     unresolved_count: 0
                                 }
                         }
                     },
                     _ -> {
-                        let n1: u64 = append_fixed_to_acc(ws, fs, fe, 0);
-                        match n1 <= 512 {
+                        let fixed_count: u64 = append_fixed_to_acc(ws, fixed_start, fixed_end, 0);
+                        match fixed_count <= 512 {
                             true -> {
-                                let n2: u64 = append_children_to_acc(ws, count, ds, de, n1);
-                                match n2 <= 512 {
-                                    true -> publish_and_notify(ws, count, pos, n2),
+                                let item_count: u64 = append_children_to_acc(ws, count, dependency_start, dependency_end, fixed_count);
+                                match item_count <= 512 {
+                                    true -> publish_and_notify(ws, count, row_index, item_count),
                                     _ -> ReachResult {
                                             status: REACH_ERR_CAPACITY,
-                                            err_row: pos,
+                                            err_row: row_index,
                                             err_dep: 0,
                                             unresolved_count: 0
                                         }
@@ -681,7 +674,7 @@ public machine reach_resolve(
                             },
                             _ -> ReachResult {
                                     status: REACH_ERR_CAPACITY,
-                                    err_row: pos,
+                                    err_row: row_index,
                                     err_dep: 0,
                                     unresolved_count: 0
                                 }
@@ -691,7 +684,7 @@ public machine reach_resolve(
             },
             _ -> ReachResult {
                     status: REACH_ERR_CAPACITY,
-                    err_row: pos,
+                    err_row: row_index,
                     err_dep: 0,
                     unresolved_count: 0
                 }
@@ -781,15 +774,15 @@ public machine reach_resolve(
     machine notify_row_parents(
         ws: @mutable ReachWorkspace,
         count: u64,
-        pos: u64
+        row_index: u64
     ) -> ReachResult
-        requires count <= 64 && pos < count
+        requires count <= 64 && row_index < count
     {
-        let ps: u64 = ws.parent_offsets[pos] as u64;
-        let pe: u64 = ws.parent_offsets[pos + 1] as u64;
-        match ps <= pe && pe <= 256 {
+        let parent_start: u64 = ws.parent_offsets[row_index] as u64;
+        let parent_end: u64 = ws.parent_offsets[row_index + 1] as u64;
+        match parent_start <= parent_end && parent_end <= 256 {
             true -> {
-                notify_parents(ws, count, ps, pe);
+                notify_parents(ws, count, parent_start, parent_end);
                 ReachResult {
                     status: REACH_OK,
                     err_row: 0,
@@ -799,7 +792,7 @@ public machine reach_resolve(
             },
             _ -> ReachResult {
                     status: REACH_ERR_CAPACITY,
-                    err_row: pos,
+                    err_row: row_index,
                     err_dep: 0,
                     unresolved_count: 0
                 }
@@ -809,10 +802,10 @@ public machine reach_resolve(
     machine publish_and_notify(
         ws: @mutable ReachWorkspace,
         count: u64,
-        pos: u64,
+        row_index: u64,
         raw_len: u64
     ) -> ReachResult
-        requires count <= 64 && pos < count && raw_len <= 512
+        requires count <= 64 && row_index < count && raw_len <= 512
     {
         sort_u32_512(@mutable ws.row_acc, 0, raw_len);
         let out_base: u64 = ws.out_items_len;
@@ -821,14 +814,14 @@ public machine reach_resolve(
                 let end_pos: u64 = emit_dedup(ws, raw_len, 0, out_base, false, 0u32);
                 match end_pos <= 512 {
                     true -> {
-                        ws.out_start[pos] = out_base as u32;
-                        ws.out_end[pos] = end_pos as u32;
+                        ws.out_start[row_index] = out_base as u32;
+                        ws.out_end[row_index] = end_pos as u32;
                         ws.out_items_len = end_pos;
-                        notify_row_parents(ws, count, pos)
+                        notify_row_parents(ws, count, row_index)
                     },
                     _ -> ReachResult {
                             status: REACH_ERR_CAPACITY,
-                            err_row: pos,
+                            err_row: row_index,
                             err_dep: 0,
                             unresolved_count: 0
                         }
@@ -836,7 +829,7 @@ public machine reach_resolve(
             },
             _ -> ReachResult {
                     status: REACH_ERR_CAPACITY,
-                    err_row: pos,
+                    err_row: row_index,
                     err_dep: 0,
                     unresolved_count: 0
                 }
@@ -884,16 +877,16 @@ public machine reach_resolve(
     {
         transition edge_index < end {
             true -> {
-                let p: u64 = ws.parent_edges[edge_index] as u64;
-                match p < count && ws.remaining[p] > 0u32 {
+                let parent: u64 = ws.parent_edges[edge_index] as u64;
+                match parent < count && ws.remaining[parent] > 0u32 {
                     true -> {
-                        let next_rem: u32 = ws.remaining[p] - 1u32;
-                        ws.remaining[p] = next_rem;
-                        match next_rem == 0u32 && ws.ready_len < 64 {
+                        let remaining: u32 = ws.remaining[parent] - 1u32;
+                        ws.remaining[parent] = remaining;
+                        match remaining == 0u32 && ws.ready_len < 64 {
                             true -> {
-                                let q: u64 = ws.ready_len;
-                                ws.ready[q] = p as u32;
-                                ws.ready_len = q + 1;
+                                let queue_index: u64 = ws.ready_len;
+                                ws.ready[queue_index] = parent as u32;
+                                ws.ready_len = queue_index + 1;
                             },
                             _ -> {
                             }

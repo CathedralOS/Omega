@@ -76,6 +76,29 @@ machine row_matches(
     }
 }
 
+machine test_independent_rows_keep_input_order_and_canonicalize_each_set(
+    buffers: @mutable ReachTestBufs
+)
+    satisfies ReachTests::run
+    crashes? Trap
+{
+    |rch|::reach_init(@mutable buffers.ws);
+    let empty_result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
+    require_true(empty_result.status == |rch|::REACH_OK && buffers.ws.out_items_len == 0);
+
+    let unsorted: [u32; 3] = [9u32, 3u32, 9u32];
+    let zero: [u32; 1] = [0u32];
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @unsorted[..], @zero[0..0]));
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @zero[0..0], @zero[0..0]));
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @zero[..], @zero[0..0]));
+    let result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
+    require_true(result.status == |rch|::REACH_OK);
+    let expected: [u32; 2] = [3u32, 9u32];
+    require_true(row_matches(@buffers.ws, 0, @expected[..]));
+    require_true(row_matches(@buffers.ws, 1, @zero[0..0]));
+    require_true(row_matches(@buffers.ws, 2, @zero[..]));
+}
+
 machine test_staggered_children_keep_earlier_contribution(
     bufs: @mutable ReachTestBufs
 )
@@ -132,6 +155,27 @@ machine test_shared_children_and_duplicate_edges(
 
     let exp0: [u32; 3] = [1u32, 2u32, 3u32];
     require_true(row_matches(@bufs.ws, 0, @exp0[..]));
+}
+
+machine test_resolved_edges_leave_each_missing_dependency_outstanding(
+    buffers: @mutable ReachTestBufs
+)
+    satisfies ReachTests::run
+    crashes? Trap
+{
+    |rch|::reach_init(@mutable buffers.ws);
+    let first: [u32; 1] = [11u32];
+    let last: [u32; 1] = [22u32];
+    let dependencies: [u32; 5] = [3u32, |rch|::REACH_DEP_NONE, 0u32, |rch|::REACH_DEP_NONE, 0u32];
+    let shared: [u32; 1] = [0u32];
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[..], @shared[0..0]));
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[0..0], @dependencies[..]));
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[0..0], @shared[..]));
+    require_true(|rch|::reach_add_row(@mutable buffers.ws, @last[..], @shared[0..0]));
+
+    let result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
+    require_true(result.status == |rch|::REACH_ERR_UNRESOLVED && result.unresolved_count == 1);
+    require_true(buffers.ws.unresolved_rows[0] == 1u32 && buffers.ws.unresolved_rem[0] == 2u32);
 }
 
 machine test_cycles_missing_and_invalid_dependencies(
