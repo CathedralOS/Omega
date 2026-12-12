@@ -77,23 +77,31 @@ machine find_candidate(
     candidates: @[CandidateSlot],
     place: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi && hi <= candidates.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match lo == hi || fuel == 0u64 {
+    match lo == hi {
         true -> candidates.length,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let cur: u64 = candidates[mid].place;
-            match cur == place {
-                true -> mid,
-                false ->
-                    match cur < place {
-                        true -> find_candidate(candidates, place, mid + 1u64, hi, fuel - 1u64),
-                        false -> find_candidate(candidates, place, lo, mid, fuel - 1u64)
+            match lo <= mid && mid < hi {
+                false -> candidates.length,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> candidates.length,
+                        true -> {
+                            let cur: u64 = candidates[mid].place;
+                            match cur == place {
+                                true -> mid,
+                                false ->
+                                    match cur < place {
+                                        true -> find_candidate(candidates, place, mid + 1u64, hi),
+                                        false -> find_candidate(candidates, place, lo, mid)
+                                    }
+                            }
+                        }
                     }
             }
         }
@@ -113,7 +121,7 @@ machine expose_uses_loop(
     match idx == uses.length || remaining_private == 0u64 {
         true -> remaining_private,
         false -> {
-            let pos: u64 = find_candidate(@candidates[..], uses[idx], 0u64, cand_count, 64u64);
+            let pos: u64 = find_candidate(@candidates[..], uses[idx], 0u64, cand_count);
             match pos < cand_count && pos < candidates.length && candidates[pos].is_private {
                 true -> {
                     let old: CandidateSlot = candidates[pos];
@@ -217,19 +225,26 @@ machine partition_root(
     tag_count: u64,
     root: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi && hi <= tag_count && tag_count <= tags.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match lo == hi || fuel == 0u64 {
+    match lo == hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match tags[mid].root < root {
-                true -> partition_root(tags, tag_count, root, mid + 1u64, hi, fuel - 1u64),
-                false -> partition_root(tags, tag_count, root, lo, mid, fuel - 1u64)
+            match lo <= mid && mid < hi {
+                false -> lo,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> lo,
+                        true ->
+                            match tags[mid].root < root {
+                                true -> partition_root(tags, tag_count, root, mid + 1u64, hi),
+                                false -> partition_root(tags, tag_count, root, lo, mid)
+                            }
+                    }
             }
         }
     }
@@ -292,7 +307,7 @@ public machine observe_private_locations(
     match tag_count <= tags.length {
         false -> 0u64,
         true -> {
-            let start: u64 = partition_root(@tags[..], tag_count, root, 0u64, tag_count, 64u64);
+            let start: u64 = partition_root(@tags[..], tag_count, root, 0u64, tag_count);
             match start <= tag_count {
                 true -> observe_tags_loop(tags, tag_count, pool, root, has_selected, sel_start, sel_len, start),
                 false -> 0u64
@@ -306,19 +321,26 @@ machine lower_bound_u64(
     items: @[u64],
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi && hi <= items.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match lo == hi || fuel == 0u64 {
+    match lo == hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match items[mid] < target {
-                true -> lower_bound_u64(items, target, mid + 1u64, hi, fuel - 1u64),
-                false -> lower_bound_u64(items, target, lo, mid, fuel - 1u64)
+            match lo <= mid && mid < hi {
+                false -> lo,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> lo,
+                        true ->
+                            match items[mid] < target {
+                                true -> lower_bound_u64(items, target, mid + 1u64, hi),
+                                false -> lower_bound_u64(items, target, lo, mid)
+                            }
+                    }
             }
         }
     }
@@ -328,19 +350,26 @@ machine upper_bound_u64(
     items: @[u64],
     target: u64,
     lo: u64,
-    hi: u64,
-    fuel: u64
+    hi: u64
 ) -> u64
     requires lo <= hi && hi <= items.length
-    terminates by fuel
+    terminates by hi - lo
 {
-    match lo == hi || fuel == 0u64 {
+    match lo == hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match items[mid] <= target {
-                true -> upper_bound_u64(items, target, mid + 1u64, hi, fuel - 1u64),
-                false -> upper_bound_u64(items, target, lo, mid, fuel - 1u64)
+            match lo <= mid && mid < hi {
+                false -> lo,
+                true ->
+                    match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                        false -> lo,
+                        true ->
+                            match items[mid] <= target {
+                                true -> upper_bound_u64(items, target, mid + 1u64, hi),
+                                false -> upper_bound_u64(items, target, lo, mid)
+                            }
+                    }
             }
         }
     }
@@ -358,8 +387,8 @@ machine check_slots_covered_loop(
         true -> true,
         false -> {
             let slot: u64 = slots[idx];
-            let lo: u64 = lower_bound_u64(sorted_outputs, slot, 0u64, sorted_outputs.length, 64u64);
-            let hi: u64 = upper_bound_u64(sorted_outputs, slot, 0u64, sorted_outputs.length, 64u64);
+            let lo: u64 = lower_bound_u64(sorted_outputs, slot, 0u64, sorted_outputs.length);
+            let hi: u64 = upper_bound_u64(sorted_outputs, slot, 0u64, sorted_outputs.length);
             match hi >= lo && hi - lo == 1u64 {
                 false -> false,
                 true -> check_slots_covered_loop(slots, sorted_outputs, idx + 1u64)
