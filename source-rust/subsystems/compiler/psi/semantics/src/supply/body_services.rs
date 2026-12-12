@@ -287,7 +287,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
     let program = program()?;
     let program = program.values();
     let mut rows = vec![Vec::new(); machines.len()];
-    let mut predecessors = vec![Vec::new(); machines.len()];
+    let mut callers = ServiceCallers::new(machines.len());
     let mut closure = ServiceClosure::default();
     for (position, machine) in module.machines.iter().enumerate() {
         for operation in machine.operations() {
@@ -308,10 +308,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             match invocation.target {
                 CallableInvocationTarget::Machine(callee) => {
                     program.validate_actuals(machine.id, callee, invocation)?;
-                    let callee = callee_position(callee)?;
-                    if callee != position && predecessors[callee].last() != Some(&position) {
-                        predecessors[callee].push(position);
-                    }
+                    callers.record(position, callee_position(callee)?);
                 }
                 CallableInvocationTarget::Value(_, contract) => {
                     let contract = module
@@ -353,10 +350,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                         && let Ok(index) =
                             installed.binary_search_by_key(&boundary.id, |(id, _)| *id)
                     {
-                        let callee = callee_position(installed[index].1)?;
-                        if callee != position && predecessors[callee].last() != Some(&position) {
-                            predecessors[callee].push(position);
-                        }
+                        callers.record(position, callee_position(installed[index].1)?);
                     } else {
                         union(&mut rows[position], &boundary.published_service_ceiling);
                     }
@@ -374,81 +368,101 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             }
         }
     }
-    propagate_body_service_reaches(&predecessors, &mut rows);
+    callers.propagate(&mut rows);
     Ok(BodyServiceReaches { machines, rows })
 }
 
-/// One link per machine, indexed by slot. A zero handle ends the queue.
-/// Only the tail is queued without a successor.
-struct CallerQueue {
-    next: Box<[usize]>,
-    first: usize,
-    last: usize,
+// The reverse edges share a single pool. Both the edge chain and the
+// pending queue use one-based handles, so zeroed slots start empty.
+#[derive(Clone, Copy, Default)]
+struct CallerSlot {
+    first_caller: usize,
+    next_pending: usize,
 }
 
-impl CallerQueue {
+struct CallerLink {
+    caller: usize,
+    previous: usize,
+}
+
+#[derive(Default)]
+struct ServiceCallers {
+    machine_count: usize,
+    slots: Box<[CallerSlot]>,
+    links: Vec<CallerLink>,
+    first_pending: usize,
+    last_pending: usize,
+}
+
+impl ServiceCallers {
     fn new(machine_count: usize) -> Self {
         Self {
-            next: vec![0; machine_count].into_boxed_slice(),
-            first: 0,
-            last: 0,
+            machine_count,
+            ..Self::default()
         }
+    }
+
+    fn record(&mut self, caller: usize, callee: usize) {
+        if caller == callee {
+            return;
+        }
+        if self.slots.is_empty() {
+            self.slots = vec![CallerSlot::default(); self.machine_count].into_boxed_slice();
+        }
+        let previous = self.slots[callee].first_caller;
+        if previous == 0 {
+            // Discover the initial work here, without scanning every machine.
+            self.enqueue(callee);
+        } else if self.links[previous - 1].caller == caller {
+            // Each caller's invocations are recorded together.
+            return;
+        }
+        self.links.push(CallerLink { caller, previous });
+        self.slots[callee].first_caller = self.links.len();
     }
 
     fn enqueue(&mut self, slot: usize) {
         let handle = slot + 1;
-        if self.last == handle || self.next[slot] != 0 {
+        // Only the tail is queued without a successor.
+        if self.last_pending == handle || self.slots[slot].next_pending != 0 {
             return;
         }
-        if self.last == 0 {
-            self.first = handle;
+        if self.last_pending == 0 {
+            self.first_pending = handle;
         } else {
-            self.next[self.last - 1] = handle;
+            self.slots[self.last_pending - 1].next_pending = handle;
         }
-        self.last = handle;
+        self.last_pending = handle;
     }
 
     fn pop(&mut self) -> Option<usize> {
-        let slot = self.first.checked_sub(1)?;
-        self.first = std::mem::take(&mut self.next[slot]);
-        if self.first == 0 {
-            self.last = 0;
+        let slot = self.first_pending.checked_sub(1)?;
+        self.first_pending = std::mem::take(&mut self.slots[slot].next_pending);
+        if self.first_pending == 0 {
+            self.last_pending = 0;
         }
         Some(slot)
     }
-}
 
-fn propagate_body_service_reaches(predecessors: &[Vec<usize>], rows: &mut [Vec<ServiceId>]) {
-    // A terminal row can receive services but has no callers to notify.
-    let mut seeds =
-        rows.iter()
-            .zip(predecessors)
-            .enumerate()
-            .filter_map(|(slot, (services, callers))| {
-                (!services.is_empty() && !callers.is_empty()).then_some(slot)
-            });
-    let Some(first) = seeds.next() else {
-        return;
-    };
-    let mut pending = CallerQueue::new(rows.len());
-    pending.enqueue(first);
-    for slot in seeds {
-        pending.enqueue(slot);
-    }
-    while let Some(callee) = pending.pop() {
-        for &caller in &predecessors[callee] {
-            if caller == callee {
+    fn propagate(mut self, rows: &mut [Vec<ServiceId>]) {
+        while let Some(callee) = self.pop() {
+            if rows[callee].is_empty() {
                 continue;
             }
-            let changed = if caller < callee {
-                let (left, right) = rows.split_at_mut(callee);
-                union(&mut left[caller], &right[0])
-            } else {
-                let (left, right) = rows.split_at_mut(caller);
-                union(&mut right[0], &left[callee])
-            };
-            if changed && !predecessors[caller].is_empty() {
-                pending.enqueue(caller);
+            let mut link = self.slots[callee].first_caller;
+            while let Some(index) = link.checked_sub(1) {
+                let CallerLink { caller, previous } = self.links[index];
+                link = previous;
+                let changed = if caller < callee {
+                    let (left, right) = rows.split_at_mut(callee);
+                    union(&mut left[caller], &right[0])
+                } else {
+                    let (left, right) = rows.split_at_mut(caller);
+                    union(&mut right[0], &left[callee])
+                };
+                if changed && self.slots[caller].first_caller != 0 {
+                    self.enqueue(caller);
+                }
             }
         }
     }
@@ -654,17 +668,40 @@ mod tests {
     }
 
     #[test]
+    fn sparse_calls_share_links_and_revisit_initially_empty_rows() {
+        let mut callers = ServiceCallers::new(1025);
+        callers.record(0, 0);
+        assert!(callers.slots.is_empty());
+        callers.record(0, 512);
+        callers.record(0, 512);
+        callers.record(512, 1024);
+        assert_eq!(callers.links.len(), 2);
+
+        let service = ServiceId::new(8).unwrap();
+        let mut rows = vec![Vec::new(); 1025];
+        rows[1024].push(service);
+        callers.propagate(&mut rows);
+        for (slot, row) in rows.iter().enumerate() {
+            if matches!(slot, 0 | 512 | 1024) {
+                assert_eq!(row.as_slice(), &[service]);
+            } else {
+                assert!(row.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn revisiting_callers_reaches_all_services_on_three_machine_graphs() {
         let edges = [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)];
         let services = [1, 2, 3].map(|id| ServiceId::new(id).unwrap());
         for graph in 0u8..64 {
-            let mut predecessors = [Vec::new(), Vec::new(), Vec::new()];
-            for (bit, (caller, callee)) in edges.iter().copied().enumerate() {
-                if graph & (1 << bit) != 0 {
-                    predecessors[callee].push(caller);
-                }
-            }
             for seeds in 0u8..8 {
+                let mut callers = ServiceCallers::new(3);
+                for (bit, (caller, callee)) in edges.iter().copied().enumerate() {
+                    if graph & (1 << bit) != 0 {
+                        callers.record(caller, callee);
+                    }
+                }
                 let mut expected = [0u8; 3];
                 let mut rows = [Vec::new(), Vec::new(), Vec::new()];
                 for (slot, service) in services.iter().copied().enumerate() {
@@ -676,13 +713,13 @@ mod tests {
                 // Two hops suffice for every simple path on three machines.
                 for _ in 0..2 {
                     let previous = expected;
-                    for (callee, callers) in predecessors.iter().enumerate() {
-                        for &caller in callers {
+                    for (bit, (caller, callee)) in edges.iter().copied().enumerate() {
+                        if graph & (1 << bit) != 0 {
                             expected[caller] |= previous[callee];
                         }
                     }
                 }
-                propagate_body_service_reaches(&predecessors, &mut rows);
+                callers.propagate(&mut rows);
                 for (slot, row) in rows.iter().enumerate() {
                     let expected_row = services.iter().enumerate().filter_map(|(bit, service)| {
                         (expected[slot] & (1 << bit) != 0).then_some(service)

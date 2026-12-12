@@ -164,113 +164,71 @@ public machine validate_service_contract_mask(
     }
 }
 
-machine propagate_edges_once_step(
+machine propagate_call_edges(
     edges: @[CallEdgeRow],
-    idx: u64,
-    edges_len: u64,
-    reaches: @mutable [u64],
-    machines_len: u64,
+    rows: @mutable [u64],
+    slot: u64,
     changed: bool
 ) -> bool
-    requires idx <= edges_len
-    requires edges_len <= edges.length
-    requires machines_len <=
-    reaches.length
-    terminates by edges_len - idx
+    requires slot <= edges.length
+    terminates by edges.length - slot
 {
-    transition idx == edges_len {
-        true -> changed,
-        false -> {
-            let e: CallEdgeRow = edges[idx];
-            transition e.caller_idx < machines_len && e.callee_idx < machines_len && e.caller_idx != e.callee_idx {
-                false -> propagate_edges_once_step(edges, idx + 1u64, edges_len, reaches, machines_len, changed),
+    transition slot < edges.length {
+        true -> {
+            let edge: CallEdgeRow = edges[slot];
+            let caller: u64 = edge.caller_idx;
+            let callee: u64 = edge.callee_idx;
+            let updated: bool = match caller < rows.length && callee < rows.length && caller != callee {
                 true -> {
-                    let prev: u64 = reaches [e.caller_idx];
-                    let next: u64 = prev | reaches [e.callee_idx];
-                    reaches [e.caller_idx] = next;
-                    propagate_edges_once_step(edges, idx + 1u64, edges_len, reaches, machines_len, changed || next != prev)
-                }
-            }
-        }
+                    let previous: u64 = rows[caller];
+                    let merged: u64 = previous | rows[callee];
+                    match merged != previous {
+                        true -> {
+                            rows[caller] = merged;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            };
+            propagate_call_edges(edges, rows, slot + 1u64, changed || updated)
+        },
+        _ -> changed
     }
 }
 
-machine unset_bits_64(
-    mask: u64
-) -> u64
-    ensures result <= 64u64
-{
-    let x1: u64 = mask -% ((mask >> 1u64) & 6148914691236517205u64);
-    let x2: u64 = (x1 & 3689348814741910323u64) +% ((x1 >> 2u64) & 3689348814741910323u64);
-    let x3: u64 = (x2 +% (x2 >> 4u64)) & 1085102592571150095u64;
-    let count: u64 = (x3 *% 72340172838076673u64) >> 56u64;
-    match count <= 64u64 {
-        true -> 64u64 - count,
-        false -> 0u64
-    }
-}
-
-machine total_unset_bits_step(
-    reaches: @[u64],
-    idx: u64,
-    machines_len: u64,
-    acc: u64
-) -> u64
-    requires idx <= machines_len
-    requires machines_len <=
-    reaches.length
-    requires machines_len <= 1024u64
-    requires acc <= 64u64 * idx
-    terminates by machines_len - idx
-{
-    transition idx == machines_len {
-        true -> acc,
-        false -> total_unset_bits_step(reaches, idx + 1u64, machines_len, acc + unset_bits_64(reaches [idx]))
-    }
-}
-
-machine propagate_fixed_point_step(
+// Each pass covers one more hop. A simple path visits at most
+// machine_count distinct machines and uses at most edge_count edges.
+machine propagate_service_paths(
     edges: @[CallEdgeRow],
-    edges_len: u64,
-    reaches: @mutable [u64],
-    machines_len: u64,
-    rem_unset: u64
+    rows: @mutable [u64],
+    remaining: u64
 ) -> u8
-    requires edges_len <= edges.length
-    requires machines_len <=
-    reaches.length
-    requires machines_len <= 1024u64
-    terminates by rem_unset
+    terminates by remaining
 {
-    let changed: bool = propagate_edges_once_step(edges, 0u64, edges_len, reaches, machines_len, false);
-    transition !changed {
-        true -> BS_OK,
-        false -> {
-            let next_unset: u64 = total_unset_bits_step(reaches, 0u64, machines_len, 0u64);
-            transition next_unset < rem_unset {
-                true -> propagate_fixed_point_step(edges, edges_len, reaches, machines_len, next_unset),
-                false -> BS_ERR_CAPACITY
-            }
-        }
+    transition remaining > 0u64 && propagate_call_edges(edges, rows, 0u64, false) {
+        true -> propagate_service_paths(edges, rows, remaining - 1u64),
+        _ -> BS_OK
     }
 }
 
-// Mirrors the fixed-point service-reach propagation in `body_service_reaches_with`.
 public machine propagate_body_service_reaches(
     edges: @[CallEdgeRow],
-    edges_len: u64,
-    reaches: @mutable [u64],
-    machines_len: u64
+    edge_count: u64,
+    rows: @mutable [u64],
+    machine_count: u64
 ) -> u8
-    requires edges_len <= edges.length
-    requires machines_len <=
-    reaches.length
+    requires edge_count <= edges.length && machine_count <= rows.length
 {
-    transition machines_len > 1024u64 {
-        true -> BS_ERR_CAPACITY,
-        false -> {
-            let init_unset: u64 = total_unset_bits_step(reaches, 0u64, machines_len, 0u64);
-            propagate_fixed_point_step(edges, edges_len, reaches, machines_len, init_unset)
-        }
+    transition machine_count > 1u64 && edge_count > 0u64 {
+        true -> {
+            let passes: u64 = match edge_count < machine_count {
+                true -> edge_count,
+                false -> machine_count - 1u64
+            };
+            propagate_service_paths(@edges[0u64..edge_count], @mutable rows[0u64..machine_count], passes)
+        },
+        _ -> BS_OK
     }
 }
