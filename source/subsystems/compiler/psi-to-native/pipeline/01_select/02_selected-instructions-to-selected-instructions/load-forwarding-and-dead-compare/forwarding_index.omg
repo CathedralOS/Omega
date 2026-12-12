@@ -281,3 +281,209 @@ public machine constant_lookup_steps(
         }
     }
 }
+
+public data DirectedBlockEdge [copy] {
+    source_block: u64;
+    target_block: u64;
+}
+
+public const NO_PREDECESSOR_SENTINEL: u64 = 18446744073709551615u64;
+
+// Builds a flat CSR deduplicated predecessor table for edges ordered by ascending
+// `source_block`, mirroring `ForwardingIndex::build` (`predecessor_offsets` + `predecessor_blocks`).
+// Returns total deduplicated predecessor entries written into `predecessor_blocks_out`.
+public machine build_csr_predecessors(
+    block_count: u64,
+    edges: @[DirectedBlockEdge],
+    edge_count: u64,
+    last_predecessor_scratch: @mutable [u64],
+    predecessor_offsets_out: @mutable [u64],
+    predecessor_write_scratch: @mutable [u64],
+    predecessor_blocks_out: @mutable [u64]
+) -> u64
+    requires block_count <= 4096u64
+    requires edge_count <= edges.length && edge_count <= 16384u64
+    requires block_count <= last_predecessor_scratch.length
+    requires block_count + 1u64 <= predecessor_offsets_out.length
+    requires block_count <= predecessor_write_scratch.length
+    requires edge_count <= predecessor_blocks_out.length
+{
+    init_block_scratch(last_predecessor_scratch, predecessor_offsets_out, block_count, 0u64);
+    predecessor_offsets_out[block_count] = 0u64;
+    let total_dedup: u64 = count_dedup_edges(edges, edge_count, block_count, last_predecessor_scratch, predecessor_offsets_out, 0u64, 0u64);
+    prefix_sum_offsets(predecessor_offsets_out, predecessor_write_scratch, block_count, 0u64, 0u64);
+    reset_last_predecessor(last_predecessor_scratch, block_count, 0u64);
+    scatter_dedup_edges(edges, edge_count, block_count, last_predecessor_scratch, predecessor_write_scratch, predecessor_blocks_out, 0u64);
+    total_dedup
+
+    machine init_block_scratch(
+        last_pred: @mutable [u64],
+        offsets: @mutable [u64],
+        block_count: u64,
+        block_index: u64
+    )
+        requires block_count <= last_pred.length && block_count < offsets.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                last_pred[block_index] = NO_PREDECESSOR_SENTINEL;
+                offsets[block_index] = 0u64;
+                init_block_scratch(last_pred, offsets, block_count, block_index + 1u64)
+            }
+        }
+    }
+
+    machine reset_last_predecessor(
+        last_pred: @mutable [u64],
+        block_count: u64,
+        block_index: u64
+    )
+        requires block_count <= last_pred.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+            },
+            true -> {
+                last_pred[block_index] = NO_PREDECESSOR_SENTINEL;
+                reset_last_predecessor(last_pred, block_count, block_index + 1u64)
+            }
+        }
+    }
+
+    machine count_dedup_edges(
+        edges: @[DirectedBlockEdge],
+        edge_count: u64,
+        block_count: u64,
+        last_pred: @mutable [u64],
+        offsets: @mutable [u64],
+        edge_index: u64,
+        dedup_count: u64
+    ) -> u64
+        requires edge_count <= edges.length && edge_count <= 16384u64
+        requires block_count <= 4096u64 && block_count <= last_pred.length && block_count + 1u64 <= offsets.length
+        requires edge_index <= edge_count && dedup_count <= edge_index
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> dedup_count,
+            true -> {
+                let edge: DirectedBlockEdge = edges[edge_index];
+                let added: u64 = match edge.target_block < block_count && edge.target_block < last_pred.length && edge.target_block + 1u64 < offsets.length {
+                    false -> 0u64,
+                    true ->
+                        match last_pred[edge.target_block] != edge.source_block {
+                            false -> 0u64,
+                            true -> {
+                                last_pred[edge.target_block] = edge.source_block;
+                                let current_count: u64 = offsets[edge.target_block + 1u64];
+                                match current_count < 16384u64 {
+                                    true -> {
+                                        offsets[edge.target_block + 1u64] = current_count + 1u64;
+                                    },
+                                    false -> {
+                                    }
+                                };
+                                1u64
+                            }
+                        }
+                };
+                count_dedup_edges(edges, edge_count, block_count, last_pred, offsets, edge_index + 1u64, dedup_count + added)
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        offsets: @mutable [u64],
+        write_cursor: @mutable [u64],
+        block_count: u64,
+        block_index: u64,
+        running_sum: u64
+    )
+        requires block_count <= 4096u64 && block_count + 1u64 <= offsets.length && block_count <= write_cursor.length
+        requires block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {
+                offsets[block_count] = running_sum;
+            },
+            true -> {
+                let degree: u64 = offsets[block_index + 1u64];
+                offsets[block_index] = running_sum;
+                write_cursor[block_index] = running_sum;
+                let next_sum: u64 = match running_sum <= 16384u64 && degree <= 16384u64 {
+                    true -> running_sum + degree,
+                    false -> running_sum
+                };
+                prefix_sum_offsets(offsets, write_cursor, block_count, block_index + 1u64, next_sum)
+            }
+        }
+    }
+
+    machine scatter_dedup_edges(
+        edges: @[DirectedBlockEdge],
+        edge_count: u64,
+        block_count: u64,
+        last_pred: @mutable [u64],
+        write_cursor: @mutable [u64],
+        pred_blocks: @mutable [u64],
+        edge_index: u64
+    )
+        requires edge_count <= edges.length
+        requires block_count <= last_pred.length && block_count <= write_cursor.length
+        requires edge_index <= edge_count
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> {
+            },
+            true -> {
+                let edge: DirectedBlockEdge = edges[edge_index];
+                match edge.target_block < block_count && edge.target_block < last_pred.length && edge.target_block < write_cursor.length {
+                    true ->
+                        match last_pred[edge.target_block] != edge.source_block {
+                            true -> {
+                                last_pred[edge.target_block] = edge.source_block;
+                                let slot: u64 = write_cursor[edge.target_block];
+                                match slot < pred_blocks.length && slot < 16384u64 {
+                                    true -> {
+                                        pred_blocks[slot] = edge.source_block;
+                                        write_cursor[edge.target_block] = slot + 1u64;
+                                    },
+                                    false -> {
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        },
+                    false -> {
+                    }
+                };
+                scatter_dedup_edges(edges, edge_count, block_count, last_pred, write_cursor, pred_blocks, edge_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `ForwardingIndex::predecessors_of`: returns the `(start, len)` span in `predecessor_blocks`.
+public machine lookup_csr_predecessors(
+    predecessor_offsets: @[u64],
+    block_index: u64
+) -> RowSpan {
+    match block_index < predecessor_offsets.length && block_index + 1u64 < predecessor_offsets.length {
+        false -> RowSpan { start: 0u64, len: 0u64 },
+        true -> {
+            let start: u64 = predecessor_offsets[block_index];
+            let end: u64 = predecessor_offsets[block_index + 1u64];
+            match start <= end {
+                true -> RowSpan { start: start, len: end - start },
+                false -> RowSpan { start: 0u64, len: 0u64 }
+            }
+        }
+    }
+}

@@ -280,7 +280,7 @@ pub(crate) fn admit<'source>(
             return Err(StoredLoadForwardingError::UnsupportedPair);
         }
         work.scan(1)?;
-        let incoming = &index.predecessors[cursor];
+        let incoming = index.predecessors_of(cursor);
         if incoming.is_empty() {
             return Err(StoredLoadForwardingError::UnsupportedPair);
         }
@@ -310,7 +310,7 @@ pub(crate) fn admit<'source>(
                 pending.push((predecessor_index, predecessor.instructions.len()));
             }
         }
-        deferred.push((cursor, incoming.as_slice()));
+        deferred.push((cursor, incoming));
     }
     let mut merged = vec![None; function.blocks.len()];
 

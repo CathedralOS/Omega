@@ -14,11 +14,19 @@ use semantic_vocabulary::ValueId;
 #[derive(Default)]
 pub(crate) struct ForwardingIndex {
     rows_by_instruction: Vec<(SelectedInstructionId, usize)>,
-    pub(super) predecessors: Vec<Vec<usize>>,
+    predecessor_offsets: Vec<usize>,
+    predecessor_blocks: Vec<usize>,
     constants: Vec<(ValueId, Option<u64>)>,
 }
 
 impl ForwardingIndex {
+    pub(super) fn predecessors_of(&self, block_index: usize) -> &[usize] {
+        if block_index + 1 >= self.predecessor_offsets.len() {
+            return &[];
+        }
+        &self.predecessor_blocks
+            [self.predecessor_offsets[block_index]..self.predecessor_offsets[block_index + 1]]
+    }
     pub(super) fn rows_for(
         &self,
         instruction: SelectedInstructionId,
@@ -90,10 +98,11 @@ impl ForwardingIndex {
         } else {
             Vec::new()
         };
-        work.scan(function.blocks.len())?;
-        index
-            .predecessors
-            .resize_with(function.blocks.len(), Vec::new);
+        let block_count = function.blocks.len();
+        work.scan(block_count)?;
+        let mut last_predecessor = vec![usize::MAX; block_count];
+        let mut predecessor_offsets = vec![0usize; block_count + 1];
+        let mut dedup_edges: Vec<(usize, usize)> = Vec::new();
         for (block_index, block) in function.blocks.iter().enumerate() {
             if indexed {
                 work.scan(block.instructions.len())?;
@@ -121,9 +130,10 @@ impl ForwardingIndex {
                 let target = function
                     .block_index(edge.block)
                     .ok_or(StoredLoadForwardingError::SourceMismatch)?;
-                let incoming = &mut index.predecessors[target];
-                if incoming.last() != Some(&block_index) {
-                    incoming.push(block_index);
+                if last_predecessor[target] != block_index {
+                    last_predecessor[target] = block_index;
+                    predecessor_offsets[target + 1] += 1;
+                    dedup_edges.push((target, block_index));
                 }
                 if indexed {
                     work.scan(edge.bindings.len())?;
@@ -151,6 +161,20 @@ impl ForwardingIndex {
                     }
                 }
             }
+        }
+        if !dedup_edges.is_empty() {
+            for target_index in 0..block_count {
+                predecessor_offsets[target_index + 1] += predecessor_offsets[target_index];
+            }
+            let mut predecessor_blocks = vec![0usize; dedup_edges.len()];
+            let mut predecessor_write = predecessor_offsets[..block_count].to_vec();
+            for &(target, source_block) in &dedup_edges {
+                let slot = predecessor_write[target];
+                predecessor_blocks[slot] = source_block;
+                predecessor_write[target] = slot + 1;
+            }
+            index.predecessor_offsets = predecessor_offsets;
+            index.predecessor_blocks = predecessor_blocks;
         }
         if indexed {
             work.scan(function.virtual_registers.len())?;
