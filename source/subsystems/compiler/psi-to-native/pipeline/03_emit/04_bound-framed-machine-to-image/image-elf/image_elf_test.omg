@@ -1018,3 +1018,157 @@ public machine test_canonical_referenced_imports_and_custody(
     );
     require_ok(r_missing_row.status == |imp|::ELF_IMPORT_ERR_MISSING_IMPORT_ROW);
 }
+
+public machine test_shared_component_custody_layout_and_dynamic_table(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+{
+    // 1. Foreign soname and component export custody validation.
+    require_ok(|sc|::validate_foreign_soname("libplugin.so") == |sc|::SHARED_OK);
+    require_ok(|sc|::validate_foreign_soname("") == |sc|::SHARED_ERR_INVALID);
+    let nul_name: [u8; 4] = [97u8, 0u8, 98u8, 99u8];
+    require_ok(|sc|::validate_foreign_soname(@nul_name[..]) == |sc|::SHARED_ERR_INVALID);
+
+    mutable commit_a: [u8; 32];
+    commit_a[0u64] = 1u8;
+    mutable commit_b: [u8; 32];
+    commit_b[0u64] = 2u8;
+    let export_names: @[u8] = "alpha_fnbeta_fn";
+    let good_exports: [|sc|::ComponentExportCheck; 2] = [
+        |sc|::ComponentExportCheck {
+            name_start: 0u64,
+            name_length: 8u64,
+            slot_commitment: commit_a,
+            symbol_handle_valid: true,
+            is_text_function: true,
+            symbol_offset: 0u64,
+            symbol_size: 16u64
+        },
+        |sc|::ComponentExportCheck {
+            name_start: 8u64,
+            name_length: 7u64,
+            slot_commitment: commit_b,
+            symbol_handle_valid: true,
+            is_text_function: true,
+            symbol_offset: 16u64,
+            symbol_size: 16u64
+        }
+    ];
+    require_ok(|sc|::validate_component_exports_custody(@good_exports[..], export_names, 32u64) == |sc|::SHARED_OK);
+
+    // Duplicate commitment rejected.
+    let dup_exports: [|sc|::ComponentExportCheck; 2] = [
+        good_exports[0u64],
+        |sc|::ComponentExportCheck {
+            name_start: 8u64,
+            name_length: 7u64,
+            slot_commitment: commit_a,
+            symbol_handle_valid: true,
+            is_text_function: true,
+            symbol_offset: 16u64,
+            symbol_size: 16u64
+        }
+    ];
+    require_ok(|sc|::validate_component_exports_custody(@dup_exports[..], export_names, 32u64) == |sc|::SHARED_ERR_DUPLICATE_EXPORT);
+
+    // 2. Data relative relocation custody & relocation type codes.
+    require_ok(|sc|::validate_data_relative_relocation(true, 8u8, 24u64, 32u64, true, false) == |sc|::SHARED_OK);
+    require_ok(|sc|::validate_data_relative_relocation(false, 8u8, 0u64, 32u64, true, false) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|sc|::shared_relative_reloc_kind(|tp|::ARCH_X86_64) == 8u64);
+    require_ok(|sc|::shared_relative_reloc_kind(|tp|::ARCH_AARCH64) == 1027u64);
+    require_ok(|sc|::shared_jump_slot_reloc_kind(|tp|::ARCH_X86_64) == 7u64);
+    require_ok(|sc|::shared_jump_slot_reloc_kind(|tp|::ARCH_AARCH64) == 1026u64);
+
+    // 3. Full shared-component segment, GOT, dynamic, BSS, and section-table layout.
+    let layout_in: |sc|::SharedLayoutInputs = |sc|::SharedLayoutInputs {
+        arch: |tp|::ARCH_X86_64,
+        read_only_end: 600u64,
+        text_body_bytes: 20u64,
+        data_body_bytes: 32u64,
+        bss_size: 16u64,
+        bss_alignment: 8u64,
+        import_count: 1u64,
+        needed_count: 1u64,
+        has_soname: true,
+        data_relative_count: 3u64,
+        verneed_count: 1u64
+    };
+    let plan: |sc|::SharedLayoutPlan = |sc|::plan_shared_component_layout(layout_in);
+    require_ok(plan.status == |sc|::SHARED_OK && plan.page_size == 4096u64);
+    require_ok(plan.text_offset == 4096u64 && plan.procedure_offset == 32u64 && plan.text_size == 48u64);
+    require_ok(plan.data_offset == 8192u64 && plan.got_offset == 8224u64 && plan.got_size == 32u64);
+    // 1 needed + 1 soname + 8 mandatory + 3 rela + 3 jmprel + 3 verneed + 1 null = 20 entries * 16 = 320 bytes
+    require_ok(plan.dynamic_offset == 8256u64 && plan.dynamic_entry_count == 20u64 && plan.dynamic_size == 320u64);
+    require_ok(plan.initialized_end == 8576u64 && plan.bss_offset == 8576u64 && plan.memory_end == 8592u64);
+
+    // 4. Encode all 20 Elf64_Dyn entries + .rela.dyn + .rela.plt + section header + export bounds.
+    let needed: [u32; 1] = [1u32];
+    let dyn_in: |sc|::SharedDynamicTableInputs = |sc|::SharedDynamicTableInputs {
+        has_soname: true,
+        soname_offset: 12u32,
+        hash_offset: 400u64,
+        dynstr_offset: 344u64,
+        dynsym_offset: 368u64,
+        dynstr_length: 24u64,
+        got_offset: plan.got_offset,
+        data_relative_count: 3u64,
+        rela_dyn_offset: 520u64,
+        rela_dyn_size: 72u64,
+        import_count: 1u64,
+        rela_plt_offset: 496u64,
+        rela_plt_size: 24u64,
+        verneed_count: 1u64,
+        versym_offset: 440u64,
+        verneed_offset: 448u64
+    };
+    let dyn_bytes: u64 = |sc|::encode_shared_dynamic_table(@needed[..], dyn_in, @mutable bufs.table_buf[0u64..320u64]);
+    require_ok(dyn_bytes == 320u64);
+    // First tag = DT_NEEDED (1), second tag = DT_SONAME (14), final tag = DT_NULL (0).
+    require_ok(read_test_u64(@bufs.table_buf[..], 0u64) == |sc|::DT_NEEDED && read_test_u64(@bufs.table_buf[..], 8u64) == 1u64);
+    require_ok(read_test_u64(@bufs.table_buf[..], 16u64) == |sc|::DT_SONAME && read_test_u64(@bufs.table_buf[..], 24u64) == 12u64);
+    require_ok(read_test_u64(@bufs.table_buf[..], 304u64) == |sc|::DT_NULL && read_test_u64(@bufs.table_buf[..], 312u64) == 0u64);
+
+    require_ok(|sc|::encode_rela_dyn_entry(@mutable bufs.table_buf[320u64..344u64], 8192u64, |sc|::R_AARCH64_RELATIVE, 4096u64) == |sc|::SHARED_OK);
+    require_ok(read_test_u64(@bufs.table_buf[..], 328u64) == 1027u64 && read_test_u64(@bufs.table_buf[..], 336u64) == 4096u64);
+
+    require_ok(|sc|::encode_rela_plt_entry(@mutable bufs.table_buf[344u64..368u64], 8248u64, 2u32, |sc|::R_X86_64_JUMP_SLOT) == |sc|::SHARED_OK);
+    require_ok(read_test_u64(@bufs.table_buf[..], 352u64) == ((2u64 << 32u64) | 7u64));
+
+    let shdr: |sc|::SharedSectionHeader = |sc|::SharedSectionHeader {
+        name_offset: 1u32,
+        section_kind: 1u32,
+        flags: 6u64,
+        address: plan.text_offset,
+        file_offset: plan.text_offset,
+        byte_size: plan.text_size,
+        link: 0u32,
+        information: 0u32,
+        alignment: 16u64,
+        entry_size: 0u64
+    };
+    require_ok(|sc|::encode_shared_section_header(@mutable bufs.table_buf[368u64..432u64], shdr) == |sc|::SHARED_OK);
+    require_ok(read_test_u64(@bufs.table_buf[..], 384u64) == 4096u64 && read_test_u64(@bufs.table_buf[..], 400u64) == 48u64);
+
+    require_ok(|sc|::verify_export_within_load_segment(1u16, 4096u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
+    require_ok(!|sc|::verify_export_within_load_segment(1u16, 4140u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
+
+    machine read_test_u64(
+        slice: @[u8],
+        offset: u64
+    ) -> u64
+        requires slice.length >= 8u64 && offset <= slice.length - 8u64
+    {
+        |cb|::u64_from_le_bytes(
+            slice[offset],
+            slice[offset + 1u64],
+            slice[offset + 2u64],
+            slice[offset + 3u64],
+            slice[offset + 4u64],
+            slice[offset + 5u64],
+            slice[offset + 6u64],
+            slice[offset + 7u64]
+        )
+    }
+}

@@ -9,7 +9,9 @@ use target::{Architecture, NativeTarget};
 use super::ElfComponentExport;
 use crate::image_elf::bytes::name_at;
 use crate::image_elf::constants::elf_page_size;
-use crate::image_elf::dynamic_tables::{ElfDynamicSymbol, build_sysv_hash, derive_shared_import_contents};
+use crate::image_elf::dynamic_tables::{
+    ElfDynamicSymbol, build_sysv_hash, derive_shared_import_contents,
+};
 use crate::image_elf::imports::canonical_referenced_imports;
 
 const HEADER: usize = 64 + 5 * 56;
@@ -37,8 +39,17 @@ pub(super) fn emit(
         return Err(invalid("shared component has no selected exports"));
     }
     let mut entries = Vec::with_capacity(exports.len());
-    let mut names: Vec<&[u8]> = Vec::with_capacity(exports.len());
-    let mut commitments: Vec<&[u8; 32]> = Vec::with_capacity(exports.len());
+    let check_duplicates = exports.len() > 1;
+    let mut names: Vec<&[u8]> = if check_duplicates {
+        Vec::with_capacity(exports.len())
+    } else {
+        Vec::new()
+    };
+    let mut commitments: Vec<&[u8; 32]> = if check_duplicates {
+        Vec::with_capacity(exports.len())
+    } else {
+        Vec::new()
+    };
     for export in exports {
         if export.name.is_empty()
             || export.name.contains(&0)
@@ -62,18 +73,26 @@ pub(super) fn emit(
                 "component export is not a complete emitted text function",
             ));
         }
-        names.push(export.name.as_slice());
-        commitments.push(&export.slot_commitment);
+        if check_duplicates {
+            names.push(export.name.as_slice());
+            commitments.push(&export.slot_commitment);
+        }
         entries.push((export.symbol, export.name.as_slice()));
     }
-    names.sort_unstable();
-    commitments.sort_unstable();
-    if names.windows(2).any(|pair| pair[0] == pair[1])
-        || commitments.windows(2).any(|pair| pair[0] == pair[1])
-    {
-        return Err(invalid(
-            "shared component has absent, duplicate or invalid export custody",
-        ));
+    if check_duplicates {
+        if !names.is_sorted() {
+            names.sort_unstable();
+        }
+        if !commitments.is_sorted() {
+            commitments.sort_unstable();
+        }
+        if names.windows(2).any(|pair| pair[0] == pair[1])
+            || commitments.windows(2).any(|pair| pair[0] == pair[1])
+        {
+            return Err(invalid(
+                "shared component has absent, duplicate or invalid export custody",
+            ));
+        }
     }
     emit_shared_entries(image, None, &entries)
 }
@@ -210,6 +229,14 @@ fn emit_shared_entries(
     sections[5].information = 1;
     sections[5].entry_size = 24;
     let hash_offset = align(output.len(), 8)?;
+    let hash_word_count = 2usize
+        .saturating_add(tables.sysv_hash.buckets.len())
+        .saturating_add(tables.sysv_hash.chains.len());
+    output.reserve(
+        hash_offset
+            .saturating_sub(output.len())
+            .saturating_add(hash_word_count.saturating_mul(4)),
+    );
     output.resize(hash_offset, 0);
     for value in [tables.sysv_hash.bucket_count, tables.sysv_hash.chain_count]
         .into_iter()
@@ -223,6 +250,11 @@ fn emit_shared_entries(
     sections[6].link = 5;
     sections[6].entry_size = 4;
     let version_offset = align(output.len(), 2)?;
+    output.reserve(
+        version_offset
+            .saturating_sub(output.len())
+            .saturating_add(tables.versym.len().saturating_mul(2)),
+    );
     output.resize(version_offset, 0);
     for value in &tables.versym {
         output.extend_from_slice(&value.to_le_bytes());
@@ -306,11 +338,13 @@ fn emit_shared_entries(
     let dynamic_offset = got_offset
         .checked_add(got_size)
         .ok_or_else(|| invalid("component dynamic extent overflow"))?;
-    let mut dynamic = tables
-        .needed
-        .iter()
-        .map(|offset| (1u64, u64::from(*offset)))
-        .collect::<Vec<_>>();
+    let mut dynamic = Vec::with_capacity(tables.needed.len() + 19);
+    dynamic.extend(
+        tables
+            .needed
+            .iter()
+            .map(|offset| (1u64, u64::from(*offset))),
+    );
     if let Some(soname_offset) = soname_offset {
         dynamic.push((14, u64::from(soname_offset)));
     }
@@ -414,6 +448,17 @@ fn emit_shared_entries(
         }
     }
     image::apply_relocations(&mut relocated, &layout, "shared ELF component")?;
+    const SHARED_SECTION_NAMES: &[u8] = b"\0.text\0.data\0.bss\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.rela.plt\0.got.plt\0.dynamic\0.rela.dyn\0.shstrtab\0";
+    let predicted_shstrtab_end = initialized_end
+        .checked_add(SHARED_SECTION_NAMES.len())
+        .ok_or_else(|| invalid("component section names extent overflow"))?;
+    let predicted_section_offset = align(predicted_shstrtab_end, 8)?;
+    let predicted_total_bytes = predicted_section_offset
+        .checked_add(SECTION_COUNT * 64)
+        .ok_or_else(|| invalid("component section table extent overflow"))?;
+    if predicted_total_bytes > output.capacity() {
+        output.reserve_exact(predicted_total_bytes - output.len());
+    }
     output.resize(initialized_end, 0);
     put64(&mut output, got_offset, dynamic_offset as u64);
     output[text_offset..text_offset + text_size].copy_from_slice(&relocated.memory.text);
@@ -464,6 +509,13 @@ fn emit_shared_entries(
         put64(&mut output, offset + 8, symbol.value);
         put64(&mut output, offset + 16, symbol.size);
     }
+    let jump_slot_kind = match image.target.architecture {
+        Architecture::X86_64 => 7u64,
+        Architecture::Aarch64 => 1026u64,
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(invalid("ELF shared component cannot target WebAssembly"));
+        }
+    };
     for (index, binding) in tables.bindings.iter().enumerate() {
         let offset = relocation_offset + index * 24;
         put64(
@@ -471,17 +523,10 @@ fn emit_shared_entries(
             offset,
             (got_offset + (binding.request_index + 3) * 8) as u64,
         );
-        let kind = match image.target.architecture {
-            Architecture::X86_64 => 7,
-            Architecture::Aarch64 => 1026,
-            Architecture::Wasm32 | Architecture::Wasm64 => {
-                return Err(invalid("ELF shared component cannot target WebAssembly"));
-            }
-        };
         put64(
             &mut output,
             offset + 8,
-            (u64::from(binding.dynamic_symbol_index) << 32) | kind,
+            (u64::from(binding.dynamic_symbol_index) << 32) | jump_slot_kind,
         );
         put64(&mut output, offset + 16, 0);
     }
@@ -505,7 +550,6 @@ fn emit_shared_entries(
     set_section(&mut sections, 11, 6, 3, dynamic_offset, dynamic_size, 8);
     sections[11].link = 4;
     sections[11].entry_size = 16;
-    const SHARED_SECTION_NAMES: &[u8] = b"\0.text\0.data\0.bss\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.rela.plt\0.got.plt\0.dynamic\0.rela.dyn\0.shstrtab\0";
     const SHARED_SECTION_NAME_OFFSETS: [u32; 13] =
         [1, 7, 13, 18, 26, 34, 40, 53, 68, 78, 87, 96, 106];
     for (index, &name_offset) in SHARED_SECTION_NAME_OFFSETS.iter().enumerate() {
@@ -571,7 +615,12 @@ fn emit_shared_entries(
                 (data_offset + image.memory.data.len()) as u64,
             )
         };
-        if symbol.value < lo || symbol.value + symbol.size > hi {
+        if symbol.value < lo
+            || symbol
+                .value
+                .checked_add(symbol.size)
+                .is_none_or(|end| end > hi)
+        {
             return Err(invalid("component export escaped its load segment"));
         }
     }
