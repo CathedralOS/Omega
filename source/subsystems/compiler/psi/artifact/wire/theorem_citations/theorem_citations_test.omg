@@ -1,0 +1,190 @@
+use theorem_citations.omg as tc;
+
+public trait TheoremCitationsTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+machine test_supply_sites_and_parameters_roster()
+    satisfies TheoremCitationsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable table: |tc|::TheoremModuleTable;
+    table.carrier_count = 2;
+    table.carriers[0] = |tc|::MathematicalCarrier {
+        type_identity: 100,
+        carrier_key: 555,
+        has_non_empty_text: true
+    };
+    table.carriers[1] = |tc|::MathematicalCarrier {
+        type_identity: 200,
+        carrier_key: 999,
+        has_non_empty_text: true
+    };
+
+    // Machine 20 (callee) before Machine 10 (caller) to exercise logical_callees sorting.
+    table.machine_count = 2;
+    table.machines[0].machine_id = 20;
+    table.machines[0].proof_formal_count = 2;
+    table.machines[0].proof_formals[0] = |tc|::ErasedProofFormal {
+        is_generic_parameter: true,
+        generic_source_pos: 0,
+        type_identity: 100
+    };
+    table.machines[0].proof_formals[1] = |tc|::ErasedProofFormal {
+        is_generic_parameter: true,
+        generic_source_pos: 1,
+        type_identity: 100
+    };
+
+    table.machines[1].machine_id = 10;
+    table.machines[1].proof_formal_count = 1;
+    table.machines[1].proof_formals[0] = |tc|::ErasedProofFormal {
+        is_generic_parameter: true,
+        generic_source_pos: 0,
+        type_identity: 100
+    };
+    table.machines[1].op_count = 1;
+    table.machines[1].ops[0] = |tc|::CallOperation {
+        op_id: 7,
+        is_call: true,
+        has_required_contract: false,
+        callee_machine_id: 20,
+        actual_count: 2
+    };
+
+    // Sorted parameters: (10, 0), (20, 0), (20, 1).
+    table.parameter_count = 3;
+    table.parameters[0] = |tc|::TheoremParameterRow { machine_id: 10, proof_position: 0 };
+    table.parameters[1] = |tc|::TheoremParameterRow { machine_id: 20, proof_position: 0 };
+    table.parameters[2] = |tc|::TheoremParameterRow { machine_id: 20, proof_position: 1 };
+
+    // Sorted citations for call op 7 in machine 10 covering positions 0 and 1.
+    table.citation_count = 2;
+    table.citations[0] = |tc|::TheoremCitationRow {
+        machine_id: 10,
+        is_operation_site: true,
+        site_op_id: 7,
+        proof_position: 0,
+        source_kind: |tc|::SOURCE_FORMAL,
+        source_id: 0,
+        instantiation_count: 0,
+        derivation_count: 0
+    };
+    table.citations[1] = |tc|::TheoremCitationRow {
+        machine_id: 10,
+        is_operation_site: true,
+        site_op_id: 7,
+        proof_position: 1,
+        source_kind: |tc|::SOURCE_NAMED,
+        source_id: 99,
+        instantiation_count: 0,
+        derivation_count: 3
+    };
+
+    require_true(|tc|::validate_parameters_roster(@table) == |tc|::STATUS_OK);
+    require_true(|tc|::validate_theorem_supply_sites(@table) == |tc|::STATUS_OK);
+
+    // Negative twin 1: omitting a citation for one logical formal fails supply site check.
+    table.citation_count = 1;
+    require_true(|tc|::validate_theorem_supply_sites(@table) == |tc|::STATUS_MISSING_PROOF_SOURCE);
+    table.citation_count = 2;
+
+    // Negative twin 2: unordered generic header positions refused.
+    table.machines[0].proof_formals[1].generic_source_pos = 0;
+    require_true(|tc|::validate_parameters_roster(@table) == |tc|::STATUS_HEADER_UNORDERED);
+    table.machines[0].proof_formals[1].generic_source_pos = 1;
+
+    // Negative twin 3: forwarded theorem checks (matching carrier OK, mismatch & self-instantiation refused).
+    require_true(|tc|::validate_instantiation_supply(@table, 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_OK);
+    require_true(|tc|::validate_instantiation_supply(@table, 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 1, 0) == |tc|::STATUS_FORWARDED_HAS_INSTANTIATION);
+    require_true(|tc|::validate_instantiation_supply(@table, 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 0, 1) == |tc|::STATUS_FORWARDED_HAS_DERIVATION);
+    require_true(|tc|::validate_instantiation_supply(@table, 10, 20, 0, |tc|::SOURCE_NAMED, 20, 0, 3) == |tc|::STATUS_SELF_INSTANTIATION);
+    table.machines[0].proof_formals[0].type_identity = 200;
+    require_true(|tc|::validate_instantiation_supply(@table, 10, 20, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_CARRIER_KEY_MISMATCH);
+}
+
+machine test_application_subjects_and_recorded_roles()
+    satisfies TheoremCitationsTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable decls: [|tc|::ScalarDeclaration; 32];
+    // Out-of-order value IDs (9 then 3) to exercise guarded sorting.
+    decls[0] = |tc|::ScalarDeclaration { value_id: 9, scalar_type: 64, def_block: 1 };
+    decls[1] = |tc|::ScalarDeclaration { value_id: 3, scalar_type: 32, def_block: 0 };
+
+    mutable dom: [bool; 256];
+    // Block 0 dominates 0 and 1; block 1 dominates 1 only.
+    dom[0] = true;
+    dom[1] = true;
+    dom[17] = true;
+
+    mutable apps: [|tc|::TheoremApplicationRow; 32];
+    apps[0].machine_id = 1;
+    apps[0].edge_id = 1;
+    apps[0].source_block = 1;
+    apps[0].arg_count = 2;
+    apps[0].arg_value_ids[0] = 3;
+    apps[0].arg_scalar_types[0] = 32;
+    apps[0].arg_value_ids[1] = 9;
+    apps[0].arg_scalar_types[1] = 64;
+
+    // Positive: both values declared with matching carriers and dominating definitions.
+    require_true(|tc|::validate_application_subjects(@decls, 2, @dom, @apps, 1) == |tc|::STATUS_OK);
+
+    // Negative twin 1: non-dominating definition (block 1 does not dominate block 0).
+    apps[0].source_block = 0;
+    require_true(|tc|::validate_application_subjects(@decls, 2, @dom, @apps, 1) == |tc|::STATUS_SCALAR_CARRIER_OR_DOM);
+    apps[0].source_block = 1;
+
+    // Negative twin 2: duplicate scalar declaration ID refused.
+    decls[2] = |tc|::ScalarDeclaration { value_id: 3, scalar_type: 32, def_block: 0 };
+    require_true(|tc|::validate_application_subjects(@decls, 3, @dom, @apps, 1) == |tc|::STATUS_AMBIGUOUS_SCALAR_DECL);
+
+    // Recorded derivation roles: exact identities 1, 2, 3 and matching goals pass; drift fails.
+    let goals: [u64; 3] = [11, 22, 33];
+    mutable derivs: [|tc|::DerivationHeader; 3];
+    derivs[0] = |tc|::DerivationHeader {
+        identity: 1,
+        proof_system_marker: |tc|::PROOF_SYSTEM_CURRENT,
+        conclusion_digest: 11
+    };
+    derivs[1] = |tc|::DerivationHeader {
+        identity: 2,
+        proof_system_marker: |tc|::PROOF_SYSTEM_CURRENT,
+        conclusion_digest: 22
+    };
+    derivs[2] = |tc|::DerivationHeader {
+        identity: 3,
+        proof_system_marker: |tc|::PROOF_SYSTEM_CURRENT,
+        conclusion_digest: 33
+    };
+    require_true(|tc|::validate_recorded_roles(@derivs, 3, @goals) == |tc|::STATUS_OK);
+    derivs[2].conclusion_digest = 99;
+    require_true(|tc|::validate_recorded_roles(@derivs, 3, @goals) == |tc|::STATUS_RECORDED_ROLE_MISMATCH);
+}

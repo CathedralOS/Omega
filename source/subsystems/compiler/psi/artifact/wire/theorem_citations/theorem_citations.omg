@@ -1,0 +1,1358 @@
+/*
+1:1 structurally total Omega port of `terminal-wire`'s theorem citation,
+parameter roster, forwarded/instantiation correspondence, recorded derivation
+role, and application subject validator
+(`source-rust/subsystems/compiler/psi/artifact/wire/src/verification/theorem_citations.rs`).
+
+Uses flat dense tables, guarded sorts, single `partition_point` range slicing,
+and O(log P + deg) parameter-count verification with explicit ranking measures
+and zero termination escapes.
+*/
+
+public const MAX_MACHINES: u64 = 32;
+public const MAX_OPERATIONS: u64 = 32;
+public const MAX_PROOF_FORMALS: u64 = 16;
+public const MAX_CITATIONS: u64 = 64;
+public const MAX_PARAMETERS: u64 = 64;
+public const MAX_APPLICATIONS: u64 = 32;
+public const MAX_DECLARATIONS: u64 = 32;
+public const MAX_ARGS: u64 = 16;
+public const MAX_CARRIERS: u64 = 32;
+public const PROOF_SYSTEM_CURRENT: u64 = 1;
+
+public const SOURCE_FORMAL: u8 = 1;
+public const SOURCE_NAMED: u8 = 2;
+
+public const STATUS_OK: u8 = 0;
+public const STATUS_CITATIONS_UNORDERED: u8 = 1;
+public const STATUS_MISSING_CALLER: u8 = 2;
+public const STATUS_NON_OPERATION_SITE: u8 = 3;
+public const STATUS_MISSING_OR_AMBIGUOUS_OP: u8 = 4;
+public const STATUS_PUBLIC_CONTRACT_CALL: u8 = 5;
+public const STATUS_NOT_CALL_OP: u8 = 6;
+public const STATUS_MISSING_CALLEE: u8 = 7;
+public const STATUS_MISSING_PROOF_PARAM: u8 = 8;
+public const STATUS_MISSING_ACTUAL_ARG: u8 = 9;
+public const STATUS_TELESCOPE_MISMATCH: u8 = 10;
+public const STATUS_MISSING_PROOF_SOURCE: u8 = 11;
+public const STATUS_PARAMS_UNORDERED: u8 = 12;
+public const STATUS_MISSING_CARRIER: u8 = 13;
+public const STATUS_HEADER_UNORDERED: u8 = 14;
+public const STATUS_HEADER_COUNT_MISMATCH: u8 = 15;
+public const STATUS_APPS_UNORDERED: u8 = 16;
+public const STATUS_AMBIGUOUS_SCALAR_DECL: u8 = 17;
+public const STATUS_MISSING_SCALAR_DECL: u8 = 18;
+public const STATUS_SCALAR_CARRIER_OR_DOM: u8 = 19;
+public const STATUS_FORWARDED_HAS_INSTANTIATION: u8 = 20;
+public const STATUS_FORWARDED_HAS_DERIVATION: u8 = 21;
+public const STATUS_CARRIER_KEY_MISMATCH: u8 = 22;
+public const STATUS_SELF_INSTANTIATION: u8 = 23;
+public const STATUS_RECORDED_ROLE_MISMATCH: u8 = 24;
+
+public data ErasedProofFormal [copy] {
+    is_generic_parameter: bool;
+    generic_source_pos: u64;
+    type_identity: u64;
+}
+
+public data CallOperation [copy] {
+    op_id: u64;
+    is_call: bool;
+    has_required_contract: bool;
+    callee_machine_id: u64;
+    actual_count: u64;
+}
+
+public data MachineRecord [copy] {
+    machine_id: u64;
+    proof_formal_count: u64;
+    proof_formals: [ErasedProofFormal; 16];
+    op_count: u64;
+    ops: [CallOperation; 32];
+}
+
+public data MathematicalCarrier [copy] {
+    type_identity: u64;
+    carrier_key: u64;
+    has_non_empty_text: bool;
+}
+
+public data TheoremParameterRow [copy] {
+    machine_id: u64;
+    proof_position: u64;
+}
+
+public data TheoremCitationRow [copy] {
+    machine_id: u64;
+    is_operation_site: bool;
+    site_op_id: u64;
+    proof_position: u64;
+    source_kind: u8;
+    source_id: u64;
+    instantiation_count: u64;
+    derivation_count: u64;
+}
+
+public data TheoremApplicationRow [copy] {
+    machine_id: u64;
+    edge_id: u64;
+    source_block: u64;
+    arg_count: u64;
+    arg_value_ids: [u64; 16];
+    arg_scalar_types: [u64; 16];
+}
+
+public data ScalarDeclaration [copy] {
+    value_id: u64;
+    scalar_type: u64;
+    def_block: u64;
+}
+
+public data DerivationHeader [copy] {
+    identity: u64;
+    proof_system_marker: u64;
+    conclusion_digest: u64;
+}
+
+public data TheoremModuleTable [copy] {
+    machine_count: u64;
+    machines: [MachineRecord; 32];
+    carrier_count: u64;
+    carriers: [MathematicalCarrier; 32];
+    parameter_count: u64;
+    parameters: [TheoremParameterRow; 64];
+    citation_count: u64;
+    citations: [TheoremCitationRow; 64];
+    application_count: u64;
+    applications: [TheoremApplicationRow; 32];
+}
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    match v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+machine find_machine_index(
+    table: @TheoremModuleTable,
+    machine_id: u64
+) -> u64
+    ensures result <= MAX_MACHINES
+{
+    let mc: u64 = match table.machine_count > MAX_MACHINES {
+        true -> MAX_MACHINES,
+        _ -> table.machine_count
+    };
+    scan(table, mc, machine_id, 0)
+
+    machine scan(
+        table: @TheoremModuleTable,
+        mc: u64,
+        machine_id: u64,
+        i: u64
+    ) -> u64
+        requires mc <= MAX_MACHINES, i <= mc
+        ensures result <= MAX_MACHINES
+        terminates by mc - i
+    {
+        transition i < mc {
+            true ->
+                match table.machines[i].machine_id == machine_id {
+                    true -> i,
+                    _ -> scan(table, mc, machine_id, i + 1)
+                },
+            _ -> MAX_MACHINES
+        }
+    }
+}
+
+machine find_carrier_index(
+    table: @TheoremModuleTable,
+    type_identity: u64
+) -> u64
+    ensures result <= MAX_CARRIERS
+{
+    let cc: u64 = match table.carrier_count > MAX_CARRIERS {
+        true -> MAX_CARRIERS,
+        _ -> table.carrier_count
+    };
+    scan(table, cc, type_identity, 0)
+
+    machine scan(
+        table: @TheoremModuleTable,
+        cc: u64,
+        type_identity: u64,
+        i: u64
+    ) -> u64
+        requires cc <= MAX_CARRIERS, i <= cc
+        ensures result <= MAX_CARRIERS
+        terminates by cc - i
+    {
+        transition i < cc {
+            true ->
+                match table.carriers[i].type_identity == type_identity {
+                    true -> i,
+                    _ -> scan(table, cc, type_identity, i + 1)
+                },
+            _ -> MAX_CARRIERS
+        }
+    }
+}
+
+machine has_parameter(
+    table: @TheoremModuleTable,
+    machine_id: u64,
+    proof_position: u64
+) -> bool {
+    let pc: u64 = match table.parameter_count > MAX_PARAMETERS {
+        true -> MAX_PARAMETERS,
+        _ -> table.parameter_count
+    };
+    let pos: u64 = pp(table, 0, pc, machine_id, proof_position);
+    pos < pc && table.parameters[pos].machine_id == machine_id && table.parameters[pos].proof_position == proof_position
+
+    machine pp(
+        table: @TheoremModuleTable,
+        lo: u64,
+        hi: u64,
+        mid_id: u64,
+        ppos: u64
+    ) -> u64
+        requires hi <= MAX_PARAMETERS, lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                    true -> {
+                        let row: TheoremParameterRow = table.parameters[mid];
+                        let lt: bool = row.machine_id < mid_id || (row.machine_id == mid_id && row.proof_position < ppos);
+                        match lt {
+                            true -> pp(table, mid + 1, hi, mid_id, ppos),
+                            _ -> pp(table, lo, mid, mid_id, ppos)
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine citation_key_ge(
+    prev: TheoremCitationRow,
+    curr: TheoremCitationRow
+) -> bool {
+    let prev_site: u64 = match prev.is_operation_site {
+        true -> prev.site_op_id,
+        _ -> 0
+    };
+    let curr_site: u64 = match curr.is_operation_site {
+        true -> curr.site_op_id,
+        _ -> 0
+    };
+    prev.machine_id > curr.machine_id || (prev.machine_id == curr.machine_id && (prev_site > curr_site || (prev_site == curr_site && prev.proof_position >= curr.proof_position)))
+}
+
+machine count_unique_op(
+    m: @MachineRecord,
+    op_id: u64
+) -> u64 {
+    let oc: u64 = match m.op_count > MAX_OPERATIONS {
+        true -> MAX_OPERATIONS,
+        _ -> m.op_count
+    };
+    scan(m, oc, op_id, 0, 0)
+
+    machine scan(
+        m: @MachineRecord,
+        oc: u64,
+        op_id: u64,
+        i: u64,
+        hits: u64
+    ) -> u64
+        requires oc <= MAX_OPERATIONS, i <= oc, hits <= i
+        terminates by oc - i
+    {
+        transition i < oc {
+            true -> {
+                let next_hits: u64 = match m.ops[i].op_id == op_id {
+                    true -> hits + 1,
+                    _ -> hits
+                };
+                scan(m, oc, op_id, i + 1, next_hits)
+            },
+            _ -> hits
+        }
+    }
+}
+
+machine find_op_index(
+    m: @MachineRecord,
+    op_id: u64
+) -> u64
+    ensures result <= MAX_OPERATIONS
+{
+    let oc: u64 = match m.op_count > MAX_OPERATIONS {
+        true -> MAX_OPERATIONS,
+        _ -> m.op_count
+    };
+    scan(m, oc, op_id, 0)
+
+    machine scan(
+        m: @MachineRecord,
+        oc: u64,
+        op_id: u64,
+        i: u64
+    ) -> u64
+        requires oc <= MAX_OPERATIONS, i <= oc
+        ensures result <= MAX_OPERATIONS
+        terminates by oc - i
+    {
+        transition i < oc {
+            true ->
+                match m.ops[i].op_id == op_id {
+                    true -> i,
+                    _ -> scan(m, oc, op_id, i + 1)
+                },
+            _ -> MAX_OPERATIONS
+        }
+    }
+}
+
+machine machine_has_generic_formal(
+    m: @MachineRecord
+) -> bool {
+    let fc: u64 = match m.proof_formal_count > MAX_PROOF_FORMALS {
+        true -> MAX_PROOF_FORMALS,
+        _ -> m.proof_formal_count
+    };
+    scan(m, fc, 0)
+
+    machine scan(
+        m: @MachineRecord,
+        fc: u64,
+        i: u64
+    ) -> bool
+        requires fc <= MAX_PROOF_FORMALS, i <= fc
+        terminates by fc - i
+    {
+        transition i < fc {
+            true ->
+                match m.proof_formals[i].is_generic_parameter {
+                    true -> true,
+                    _ -> scan(m, fc, i + 1)
+                },
+            _ -> false
+        }
+    }
+}
+
+// Validates the complete theorem invocation roster (`validate_theorem_supply_sites`).
+public machine validate_theorem_supply_sites(
+    table: @TheoremModuleTable
+) -> u8 {
+    let cc: u64 = match table.citation_count > MAX_CITATIONS {
+        true -> MAX_CITATIONS,
+        _ -> table.citation_count
+    };
+    let cit_status: u8 = check_citations(table, cc, 0);
+    transition cit_status != STATUS_OK {
+        true -> cit_status,
+        _ -> {
+            let mc: u64 = match table.machine_count > MAX_MACHINES {
+                true -> MAX_MACHINES,
+                _ -> table.machine_count
+            };
+            mutable logical_callees: [u64; 32];
+            let lc: u64 = collect_logical_callees(table, mc, 0, 0, @mutable logical_callees);
+            match lc == 0 {
+                true -> STATUS_OK,
+                _ -> {
+                    match lc > 1 && !callees_sorted(table, @logical_callees, lc) {
+                        true -> sort_callees(table, @mutable logical_callees, lc, 1),
+                        _ -> {
+                        }
+                    };
+                    check_all_owners(table, mc, @logical_callees, lc, cc, 0)
+                }
+            }
+        }
+    }
+
+    machine check_citations(
+        table: @TheoremModuleTable,
+        cc: u64,
+        i: u64
+    ) -> u8
+        requires cc <= MAX_CITATIONS, i <= cc
+        terminates by cc - i
+    {
+        transition i < cc {
+            true -> {
+                let row: TheoremCitationRow = table.citations[i];
+                let unordered: bool = i > 0 && citation_key_ge(table.citations[i - 1], row);
+                match unordered {
+                    true -> STATUS_CITATIONS_UNORDERED,
+                    _ -> {
+                        let owner_idx: u64 = find_machine_index(table, row.machine_id);
+                        match owner_idx >= MAX_MACHINES {
+                            true -> STATUS_MISSING_CALLER,
+                            _ ->
+                                match !row.is_operation_site {
+                                    true -> STATUS_NON_OPERATION_SITE,
+                                    _ -> {
+                                        let hits: u64 = count_unique_op(@table.machines[owner_idx], row.site_op_id);
+                                        let op_idx: u64 = find_op_index(@table.machines[owner_idx], row.site_op_id);
+                                        match hits != 1 || op_idx >= MAX_OPERATIONS {
+                                            true -> STATUS_MISSING_OR_AMBIGUOUS_OP,
+                                            _ -> {
+                                                let op: CallOperation = table.machines[owner_idx].ops[op_idx];
+                                                match {
+                                                    op.has_required_contract -> STATUS_PUBLIC_CONTRACT_CALL,
+                                                    !op.is_call -> STATUS_NOT_CALL_OP,
+                                                    _ -> {
+                                                        let callee_idx: u64 = find_machine_index(table, op.callee_machine_id);
+                                                        match callee_idx >= MAX_MACHINES {
+                                                            true -> STATUS_MISSING_CALLEE,
+                                                            _ ->
+                                                                match !has_parameter(table, op.callee_machine_id, row.proof_position) {
+                                                                    true -> STATUS_MISSING_PROOF_PARAM,
+                                                                    _ ->
+                                                                        match row.proof_position >= op.actual_count {
+                                                                            true -> STATUS_MISSING_ACTUAL_ARG,
+                                                                            _ -> check_citations(table, cc, i + 1)
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> STATUS_OK
+        }
+    }
+
+    machine collect_logical_callees(
+        table: @TheoremModuleTable,
+        mc: u64,
+        i: u64,
+        out_count: u64,
+        out: @mutable [u64; 32]
+    ) -> u64
+        requires mc <= MAX_MACHINES, i <= mc, out_count <= i
+        ensures result <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true ->
+                match machine_has_generic_formal(@table.machines[i]) {
+                    true -> {
+                        out[out_count] = i;
+                        collect_logical_callees(table, mc, i + 1, out_count + 1, out)
+                    },
+                    _ -> collect_logical_callees(table, mc, i + 1, out_count, out)
+                },
+            _ -> out_count
+        }
+    }
+
+    machine callees_sorted(
+        table: @TheoremModuleTable,
+        slots: @[u64; 32],
+        lc: u64
+    ) -> bool
+        requires lc <= MAX_MACHINES
+    {
+        match lc <= 1 {
+            true -> true,
+            _ -> walk(table, slots, lc, 1)
+        }
+
+        machine walk(
+            table: @TheoremModuleTable,
+            slots: @[u64; 32],
+            lc: u64,
+            i: u64
+        ) -> bool
+            requires lc <= MAX_MACHINES, i >= 1, i <= lc
+            terminates by lc - i
+        {
+            transition i < lc {
+                true -> {
+                    let p: u64 = slots[i - 1];
+                    let c: u64 = slots[i];
+                    match p < MAX_MACHINES && c < MAX_MACHINES && table.machines[p].machine_id <= table.machines[c].machine_id {
+                        true -> walk(table, slots, lc, i + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+
+    machine sort_callees(
+        table: @TheoremModuleTable,
+        slots: @mutable [u64; 32],
+        lc: u64,
+        i: u64
+    )
+        requires lc <= MAX_MACHINES, i >= 1, i <= lc
+        terminates by lc - i
+    {
+        transition i < lc {
+            true -> {
+                let key_slot: u64 = slots[i];
+                shift(table, slots, i, key_slot);
+                sort_callees(table, slots, lc, i + 1)
+            },
+            _ -> {
+            }
+        }
+
+        machine shift(
+            table: @TheoremModuleTable,
+            slots: @mutable [u64; 32],
+            j: u64,
+            key_slot: u64
+        )
+            requires j < MAX_MACHINES
+            terminates by j
+        {
+            transition j > 0 {
+                true -> {
+                    let prev_slot: u64 = slots[j - 1];
+                    match key_slot < MAX_MACHINES && prev_slot < MAX_MACHINES && table.machines[key_slot].machine_id < table.machines[prev_slot].machine_id {
+                        true -> {
+                            slots[j] = prev_slot;
+                            shift(table, slots, j - 1, key_slot)
+                        },
+                        _ -> {
+                            slots[j] = key_slot;
+                        }
+                    }
+                },
+                _ -> {
+                    slots[0] = key_slot;
+                }
+            }
+        }
+    }
+
+    machine find_logical_callee(
+        table: @TheoremModuleTable,
+        slots: @[u64; 32],
+        lc: u64,
+        callee_id: u64
+    ) -> u64
+        requires lc <= MAX_MACHINES
+        ensures result <= MAX_MACHINES
+    {
+        let pos: u64 = pp(table, slots, 0, lc, callee_id);
+        match pos < lc {
+            true -> {
+                let slot: u64 = slots[pos];
+                match slot < MAX_MACHINES && table.machines[slot].machine_id == callee_id {
+                    true -> slot,
+                    _ -> MAX_MACHINES
+                }
+            },
+            _ -> MAX_MACHINES
+        }
+
+        machine pp(
+            table: @TheoremModuleTable,
+            slots: @[u64; 32],
+            lo: u64,
+            hi: u64,
+            target: u64
+        ) -> u64
+            requires hi <= MAX_MACHINES, lo <= hi
+            ensures result <= hi
+            terminates by hi - lo
+        {
+            transition lo < hi {
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2;
+                    match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                        true -> {
+                            let slot: u64 = slots[mid];
+                            match slot < MAX_MACHINES && table.machines[slot].machine_id < target {
+                                true -> pp(table, slots, mid + 1, hi, target),
+                                _ -> pp(table, slots, lo, mid, target)
+                            }
+                        },
+                        _ -> lo
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+
+    machine citation_site_start(
+        table: @TheoremModuleTable,
+        cc: u64,
+        owner_id: u64,
+        op_id: u64
+    ) -> u64
+        requires cc <= MAX_CITATIONS
+        ensures result <= cc
+    {
+        pp(table, 0, cc, owner_id, op_id)
+
+        machine pp(
+            table: @TheoremModuleTable,
+            lo: u64,
+            hi: u64,
+            owner_id: u64,
+            op_id: u64
+        ) -> u64
+            requires hi <= MAX_CITATIONS, lo <= hi
+            ensures result <= hi
+            terminates by hi - lo
+        {
+            transition lo < hi {
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2;
+                    match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                        true -> {
+                            let row: TheoremCitationRow = table.citations[mid];
+                            let lt: bool = row.machine_id < owner_id || (row.machine_id == owner_id && row.site_op_id < op_id);
+                            match lt {
+                                true -> pp(table, mid + 1, hi, owner_id, op_id),
+                                _ -> pp(table, lo, mid, owner_id, op_id)
+                            }
+                        },
+                        _ -> lo
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+
+    machine citation_site_end(
+        table: @TheoremModuleTable,
+        start: u64,
+        cc: u64,
+        owner_id: u64,
+        op_id: u64
+    ) -> u64
+        requires cc <= MAX_CITATIONS, start <= cc
+        ensures result >= start, result <= cc
+    {
+        pp(table, start, cc, owner_id, op_id)
+
+        machine pp(
+            table: @TheoremModuleTable,
+            lo: u64,
+            hi: u64,
+            owner_id: u64,
+            op_id: u64
+        ) -> u64
+            requires hi <= MAX_CITATIONS, lo <= hi
+            ensures result >= lo, result <= hi
+            terminates by hi - lo
+        {
+            transition lo < hi {
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2;
+                    match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                        true -> {
+                            let row: TheoremCitationRow = table.citations[mid];
+                            match row.machine_id == owner_id && row.site_op_id == op_id {
+                                true -> pp(table, mid + 1, hi, owner_id, op_id),
+                                _ -> pp(table, lo, mid, owner_id, op_id)
+                            }
+                        },
+                        _ -> lo
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+
+    machine match_logical_positions(
+        table: @TheoremModuleTable,
+        callee: @MachineRecord,
+        fc: u64,
+        cit_idx: u64,
+        cit_end: u64,
+        f_idx: u64
+    ) -> bool
+        requires fc <= MAX_PROOF_FORMALS, cit_end <= MAX_CITATIONS, cit_idx <= cit_end, f_idx <= fc
+        terminates by fc - f_idx
+    {
+        transition f_idx < fc {
+            true ->
+                match callee.proof_formals[f_idx].is_generic_parameter {
+                    true ->
+                        match cit_idx < cit_end && table.citations[cit_idx].proof_position == f_idx {
+                            true -> match_logical_positions(table, callee, fc, cit_idx + 1, cit_end, f_idx + 1),
+                            _ -> false
+                        },
+                    _ -> match_logical_positions(table, callee, fc, cit_idx, cit_end, f_idx + 1)
+                },
+            _ -> (cit_idx == cit_end)
+        }
+    }
+
+    machine check_owner_ops(
+        table: @TheoremModuleTable,
+        owner: @MachineRecord,
+        oc: u64,
+        slots: @[u64; 32],
+        lc: u64,
+        cc: u64,
+        i: u64
+    ) -> u8
+        requires oc <= MAX_OPERATIONS, lc <= MAX_MACHINES, cc <= MAX_CITATIONS, i <= oc
+        terminates by oc - i
+    {
+        transition i < oc {
+            true -> {
+                let op: CallOperation = owner.ops[i];
+                match !op.is_call {
+                    true -> check_owner_ops(table, owner, oc, slots, lc, cc, i + 1),
+                    _ -> {
+                        let cslot: u64 = find_logical_callee(table, slots, lc, op.callee_machine_id);
+                        match cslot >= MAX_MACHINES {
+                            true -> check_owner_ops(table, owner, oc, slots, lc, cc, i + 1),
+                            _ -> {
+                                let fc: u64 = clamp_u64(table.machines[cslot].proof_formal_count, MAX_PROOF_FORMALS);
+                                match op.actual_count != fc {
+                                    true -> STATUS_TELESCOPE_MISMATCH,
+                                    _ -> {
+                                        let start: u64 = citation_site_start(table, cc, owner.machine_id, op.op_id);
+                                        let end: u64 = citation_site_end(table, start, cc, owner.machine_id, op.op_id);
+                                        match match_logical_positions(table, @table.machines[cslot], fc, start, end, 0) {
+                                            true -> check_owner_ops(table, owner, oc, slots, lc, cc, i + 1),
+                                            _ -> STATUS_MISSING_PROOF_SOURCE
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> STATUS_OK
+        }
+    }
+
+    machine check_all_owners(
+        table: @TheoremModuleTable,
+        mc: u64,
+        slots: @[u64; 32],
+        lc: u64,
+        cc: u64,
+        i: u64
+    ) -> u8
+        requires mc <= MAX_MACHINES, lc <= MAX_MACHINES, cc <= MAX_CITATIONS, i <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true -> {
+                let oc: u64 = clamp_u64(table.machines[i].op_count, MAX_OPERATIONS);
+                let st: u8 = check_owner_ops(table, @table.machines[i], oc, slots, lc, cc, 0);
+                match st != STATUS_OK {
+                    true -> st,
+                    _ -> check_all_owners(table, mc, slots, lc, cc, i + 1)
+                }
+            },
+            _ -> STATUS_OK
+        }
+    }
+}
+
+// Validates theorem parameter ordering, carriers, per-machine generic-parameter header counts
+// in O(log P + deg) via `partition_point`, and theorem application ordering (`validate_parameters_with`).
+public machine validate_parameters_roster(
+    table: @TheoremModuleTable
+) -> u8 {
+    let pc: u64 = match table.parameter_count > MAX_PARAMETERS {
+        true -> MAX_PARAMETERS,
+        _ -> table.parameter_count
+    };
+    let ordered_ok: bool = pc <= 1 || params_strictly_ordered(table, pc, 1);
+    transition !ordered_ok {
+        true -> STATUS_PARAMS_UNORDERED,
+        _ -> {
+            let p_status: u8 = check_param_rows(table, pc, 0);
+            match p_status != STATUS_OK {
+                true -> p_status,
+                _ -> {
+                    let mc: u64 = match table.machine_count > MAX_MACHINES {
+                        true -> MAX_MACHINES,
+                        _ -> table.machine_count
+                    };
+                    let m_status: u8 = check_machine_headers(table, mc, pc, 0);
+                    match m_status != STATUS_OK {
+                        true -> m_status,
+                        _ -> {
+                            let ac: u64 = match table.application_count > MAX_APPLICATIONS {
+                                true -> MAX_APPLICATIONS,
+                                _ -> table.application_count
+                            };
+                            match ac <= 1 || apps_strictly_ordered(table, ac, 1) {
+                                true -> STATUS_OK,
+                                _ -> STATUS_APPS_UNORDERED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine params_strictly_ordered(
+        table: @TheoremModuleTable,
+        pc: u64,
+        i: u64
+    ) -> bool
+        requires pc <= MAX_PARAMETERS, i >= 1, i <= pc
+        terminates by pc - i
+    {
+        transition i < pc {
+            true -> {
+                let prev: TheoremParameterRow = table.parameters[i - 1];
+                let curr: TheoremParameterRow = table.parameters[i];
+                let lt: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.proof_position < curr.proof_position);
+                match lt {
+                    true -> params_strictly_ordered(table, pc, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_param_rows(
+        table: @TheoremModuleTable,
+        pc: u64,
+        i: u64
+    ) -> u8
+        requires pc <= MAX_PARAMETERS, i <= pc
+        terminates by pc - i
+    {
+        transition i < pc {
+            true -> {
+                let row: TheoremParameterRow = table.parameters[i];
+                let mslot: u64 = find_machine_index(table, row.machine_id);
+                match mslot >= MAX_MACHINES {
+                    true -> STATUS_MISSING_CALLER,
+                    _ -> {
+                        let fc: u64 = clamp_u64(table.machines[mslot].proof_formal_count, MAX_PROOF_FORMALS);
+                        match row.proof_position >= fc {
+                            true -> STATUS_MISSING_PROOF_PARAM,
+                            _ -> {
+                                let tid: u64 = table.machines[mslot].proof_formals[row.proof_position].type_identity;
+                                let cidx: u64 = find_carrier_index(table, tid);
+                                match cidx < MAX_CARRIERS && table.carriers[cidx].has_non_empty_text {
+                                    true -> check_param_rows(table, pc, i + 1),
+                                    _ -> STATUS_MISSING_CARRIER
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> STATUS_OK
+        }
+    }
+
+    machine count_params_for_machine(
+        table: @TheoremModuleTable,
+        pc: u64,
+        machine_id: u64
+    ) -> u64
+        requires pc <= MAX_PARAMETERS
+    {
+        match pc == 0 {
+            true -> 0,
+            _ -> {
+                let start: u64 = pp_start(table, 0, pc, machine_id);
+                let end: u64 = pp_end(table, start, pc, machine_id);
+                end - start
+            }
+        }
+
+        machine pp_start(
+            table: @TheoremModuleTable,
+            lo: u64,
+            hi: u64,
+            target: u64
+        ) -> u64
+            requires hi <= MAX_PARAMETERS, lo <= hi
+            ensures result <= hi
+            terminates by hi - lo
+        {
+            transition lo < hi {
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2;
+                    match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                        true ->
+                            match table.parameters[mid].machine_id < target {
+                                true -> pp_start(table, mid + 1, hi, target),
+                                _ -> pp_start(table, lo, mid, target)
+                            },
+                        _ -> lo
+                    }
+                },
+                _ -> lo
+            }
+        }
+
+        machine pp_end(
+            table: @TheoremModuleTable,
+            lo: u64,
+            hi: u64,
+            target: u64
+        ) -> u64
+            requires hi <= MAX_PARAMETERS, lo <= hi
+            ensures result >= lo, result <= hi
+            terminates by hi - lo
+        {
+            transition lo < hi {
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2;
+                    match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                        true ->
+                            match table.parameters[mid].machine_id == target {
+                                true -> pp_end(table, mid + 1, hi, target),
+                                _ -> pp_end(table, lo, mid, target)
+                            },
+                        _ -> lo
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+
+    machine check_machine_header(
+        table: @TheoremModuleTable,
+        m: @MachineRecord,
+        fc: u64,
+        i: u64,
+        has_prev: bool,
+        prev_src: u64,
+        logical_count: u64,
+        pc: u64
+    ) -> u8
+        requires fc <= MAX_PROOF_FORMALS, pc <= MAX_PARAMETERS, i <= fc, logical_count <= i
+        terminates by fc - i
+    {
+        transition i < fc {
+            true -> {
+                let formal: ErasedProofFormal = m.proof_formals[i];
+                match formal.is_generic_parameter {
+                    true ->
+                        match has_prev && prev_src >= formal.generic_source_pos {
+                            true -> STATUS_HEADER_UNORDERED,
+                            _ ->
+                                match !has_parameter(table, m.machine_id, i) {
+                                    true -> STATUS_MISSING_PROOF_PARAM,
+                                    _ -> check_machine_header(table, m, fc, i + 1, true, formal.generic_source_pos, logical_count + 1, pc)
+                                }
+                        },
+                    _ -> check_machine_header(table, m, fc, i + 1, has_prev, prev_src, logical_count, pc)
+                }
+            },
+            _ ->
+                match count_params_for_machine(table, pc, m.machine_id) == logical_count {
+                    true -> STATUS_OK,
+                    _ -> STATUS_HEADER_COUNT_MISMATCH
+                }
+        }
+    }
+
+    machine check_machine_headers(
+        table: @TheoremModuleTable,
+        mc: u64,
+        pc: u64,
+        i: u64
+    ) -> u8
+        requires mc <= MAX_MACHINES, pc <= MAX_PARAMETERS, i <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true -> {
+                let fc: u64 = clamp_u64(table.machines[i].proof_formal_count, MAX_PROOF_FORMALS);
+                let st: u8 = check_machine_header(table, @table.machines[i], fc, 0, false, 0, 0, pc);
+                match st != STATUS_OK {
+                    true -> st,
+                    _ -> check_machine_headers(table, mc, pc, i + 1)
+                }
+            },
+            _ -> STATUS_OK
+        }
+    }
+
+    machine apps_strictly_ordered(
+        table: @TheoremModuleTable,
+        ac: u64,
+        i: u64
+    ) -> bool
+        requires ac <= MAX_APPLICATIONS, i >= 1, i <= ac
+        terminates by ac - i
+    {
+        transition i < ac {
+            true -> {
+                let prev: TheoremApplicationRow = table.applications[i - 1];
+                let curr: TheoremApplicationRow = table.applications[i];
+                let lt: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.edge_id < curr.edge_id);
+                match lt {
+                    true -> apps_strictly_ordered(table, ac, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Validates logical application subjects against scalar declarations and dominance
+// (`validate_application_subjects`). `dom_matrix[a * 16 + b]` is true iff block `a` dominates block `b`.
+public machine validate_application_subjects(
+    decls_in: @[ScalarDeclaration; 32],
+    decl_count: u64,
+    dom_matrix: @[bool; 256],
+    apps: @[TheoremApplicationRow; 32],
+    app_count: u64
+) -> u8
+    requires decl_count <= MAX_DECLARATIONS, app_count <= MAX_APPLICATIONS
+{
+    transition app_count == 0 {
+        true -> STATUS_OK,
+        _ -> {
+            mutable decls: [ScalarDeclaration; 32];
+            copy_decls(decls_in, @mutable decls, decl_count, 0);
+            match decl_count > 1 && !decls_sorted(@decls, decl_count) {
+                true -> sort_decls(@mutable decls, decl_count, 1),
+                _ -> {
+                }
+            };
+            match decl_count > 1 && decls_have_dup(@decls, decl_count, 1) {
+                true -> STATUS_AMBIGUOUS_SCALAR_DECL,
+                _ -> check_apps(@decls, decl_count, dom_matrix, apps, app_count, 0)
+            }
+        }
+    }
+
+    machine copy_decls(
+        src: @[ScalarDeclaration; 32],
+        dst: @mutable [ScalarDeclaration; 32],
+        n: u64,
+        i: u64
+    )
+        requires n <= MAX_DECLARATIONS, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                dst[i] = src[i];
+                copy_decls(src, dst, n, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine decls_sorted(
+        decls: @[ScalarDeclaration; 32],
+        n: u64
+    ) -> bool
+        requires n <= MAX_DECLARATIONS
+    {
+        match n <= 1 {
+            true -> true,
+            _ -> walk(decls, n, 1)
+        }
+
+        machine walk(
+            decls: @[ScalarDeclaration; 32],
+            n: u64,
+            i: u64
+        ) -> bool
+            requires n <= MAX_DECLARATIONS, i >= 1, i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true ->
+                    match decls[i - 1].value_id <= decls[i].value_id {
+                        true -> walk(decls, n, i + 1),
+                        _ -> false
+                    },
+                _ -> true
+            }
+        }
+    }
+
+    machine sort_decls(
+        decls: @mutable [ScalarDeclaration; 32],
+        n: u64,
+        i: u64
+    )
+        requires n <= MAX_DECLARATIONS, i >= 1, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let key: ScalarDeclaration = decls[i];
+                shift(decls, i, key);
+                sort_decls(decls, n, i + 1)
+            },
+            _ -> {
+            }
+        }
+
+        machine shift(
+            decls: @mutable [ScalarDeclaration; 32],
+            j: u64,
+            key: ScalarDeclaration
+        )
+            requires j < MAX_DECLARATIONS
+            terminates by j
+        {
+            transition j > 0 {
+                true ->
+                    match key.value_id < decls[j - 1].value_id {
+                        true -> {
+                            decls[j] = decls[j - 1];
+                            shift(decls, j - 1, key)
+                        },
+                        _ -> {
+                            decls[j] = key;
+                        }
+                    },
+                _ -> {
+                    decls[0] = key;
+                }
+            }
+        }
+    }
+
+    machine decls_have_dup(
+        decls: @[ScalarDeclaration; 32],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= MAX_DECLARATIONS, i >= 1, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match decls[i - 1].value_id == decls[i].value_id {
+                    true -> true,
+                    _ -> decls_have_dup(decls, n, i + 1)
+                },
+            _ -> false
+        }
+    }
+
+    machine find_decl(
+        decls: @[ScalarDeclaration; 32],
+        n: u64,
+        value_id: u64
+    ) -> u64
+        requires n <= MAX_DECLARATIONS
+        ensures result <= MAX_DECLARATIONS
+    {
+        let pos: u64 = pp(decls, 0, n, value_id);
+        match pos < n && decls[pos].value_id == value_id {
+            true -> pos,
+            _ -> MAX_DECLARATIONS
+        }
+
+        machine pp(
+            decls: @[ScalarDeclaration; 32],
+            lo: u64,
+            hi: u64,
+            target: u64
+        ) -> u64
+            requires hi <= MAX_DECLARATIONS, lo <= hi
+            ensures result <= hi
+            terminates by hi - lo
+        {
+            transition lo < hi {
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2;
+                    match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                        true ->
+                            match decls[mid].value_id < target {
+                                true -> pp(decls, mid + 1, hi, target),
+                                _ -> pp(decls, lo, mid, target)
+                            },
+                        _ -> lo
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+
+    machine check_args(
+        decls: @[ScalarDeclaration; 32],
+        dc: u64,
+        dom_matrix: @[bool; 256],
+        app: @TheoremApplicationRow,
+        argc: u64,
+        j: u64
+    ) -> u8
+        requires dc <= MAX_DECLARATIONS, argc <= MAX_ARGS, j <= argc
+        terminates by argc - j
+    {
+        transition j < argc {
+            true -> {
+                let vid: u64 = app.arg_value_ids[j];
+                let dpos: u64 = find_decl(decls, dc, vid);
+                match dpos >= MAX_DECLARATIONS {
+                    true -> STATUS_MISSING_SCALAR_DECL,
+                    _ -> {
+                        let d: ScalarDeclaration = decls[dpos];
+                        let dom_ok: bool = d.def_block < 16 && app.source_block < 16 && dom_matrix[d.def_block * 16 + app.source_block];
+                        match d.scalar_type == app.arg_scalar_types[j] && dom_ok {
+                            true -> check_args(decls, dc, dom_matrix, app, argc, j + 1),
+                            _ -> STATUS_SCALAR_CARRIER_OR_DOM
+                        }
+                    }
+                }
+            },
+            _ -> STATUS_OK
+        }
+    }
+
+    machine check_apps(
+        decls: @[ScalarDeclaration; 32],
+        dc: u64,
+        dom_matrix: @[bool; 256],
+        apps: @[TheoremApplicationRow; 32],
+        ac: u64,
+        i: u64
+    ) -> u8
+        requires dc <= MAX_DECLARATIONS, ac <= MAX_APPLICATIONS, i <= ac
+        terminates by ac - i
+    {
+        transition i < ac {
+            true -> {
+                let argc: u64 = clamp_u64(apps[i].arg_count, MAX_ARGS);
+                let st: u8 = check_args(decls, dc, dom_matrix, @apps[i], argc, 0);
+                match st != STATUS_OK {
+                    true -> st,
+                    _ -> check_apps(decls, dc, dom_matrix, apps, ac, i + 1)
+                }
+            },
+            _ -> STATUS_OK
+        }
+    }
+}
+
+// Validates a forwarded or named instantiation supply (`validate_forwarded_theorem` & `validate_instantiation`).
+public machine validate_instantiation_supply(
+    table: @TheoremModuleTable,
+    owner_machine_id: u64,
+    cited_machine_id: u64,
+    cited_position: u64,
+    source_kind: u8,
+    source_id: u64,
+    instantiation_count: u64,
+    derivation_count: u64
+) -> u8 {
+    let cited_idx: u64 = find_machine_index(table, cited_machine_id);
+    transition cited_idx >= MAX_MACHINES || cited_position >= MAX_PROOF_FORMALS || cited_position >= table.machines[cited_idx].proof_formal_count {
+        true -> STATUS_MISSING_CALLEE,
+        _ -> {
+            let expected_tid: u64 = table.machines[cited_idx].proof_formals[cited_position].type_identity;
+            let expected_cidx: u64 = find_carrier_index(table, expected_tid);
+            match expected_cidx >= MAX_CARRIERS {
+                true -> STATUS_MISSING_CARRIER,
+                _ ->
+                    match {
+                        source_kind == SOURCE_FORMAL ->
+                            match {
+                                instantiation_count != 0 -> STATUS_FORWARDED_HAS_INSTANTIATION,
+                                derivation_count != 0 -> STATUS_FORWARDED_HAS_DERIVATION,
+                                _ -> {
+                                    let owner_idx: u64 = find_machine_index(table, owner_machine_id);
+                                    match owner_idx >= MAX_MACHINES || source_id >= MAX_PROOF_FORMALS || source_id >= table.machines[owner_idx].proof_formal_count {
+                                        true -> STATUS_MISSING_PROOF_PARAM,
+                                        _ ->
+                                            match !has_parameter(table, owner_machine_id, source_id) {
+                                                true -> STATUS_MISSING_PROOF_PARAM,
+                                                _ -> {
+                                                    let src_tid: u64 = table.machines[owner_idx].proof_formals[source_id].type_identity;
+                                                    let src_cidx: u64 = find_carrier_index(table, src_tid);
+                                                    match {
+                                                        src_cidx >= MAX_CARRIERS -> STATUS_MISSING_CARRIER,
+                                                        table.carriers[src_cidx].carrier_key != table.carriers[expected_cidx].carrier_key ->
+                                                            STATUS_CARRIER_KEY_MISMATCH,
+                                                        _ -> STATUS_OK
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            },
+                        source_kind == SOURCE_NAMED ->
+                            match source_id == cited_machine_id {
+                                true -> STATUS_SELF_INSTANTIATION,
+                                _ -> STATUS_OK
+                            },
+                        _ -> STATUS_MISSING_PROOF_SOURCE
+                    }
+            }
+        }
+    }
+}
+
+// Validates that the three recorded derivations carry exact identities 1, 2, 3,
+// `PROOF_SYSTEM_CURRENT`, and the expected conclusion digests (`recorded_roles`).
+public machine validate_recorded_roles(
+    derivations: @[DerivationHeader; 3],
+    derivation_count: u64,
+    expected_goals: @[u64; 3]
+) -> u8 {
+    transition derivation_count != 3 {
+        true -> STATUS_RECORDED_ROLE_MISMATCH,
+        _ -> check(derivations, expected_goals, 0)
+    }
+
+    machine check(
+        derivations: @[DerivationHeader; 3],
+        expected_goals: @[u64; 3],
+        i: u64
+    ) -> u8
+        requires i <= 3
+        terminates by 3u64 - i
+    {
+        transition i < 3 {
+            true -> {
+                let d: DerivationHeader = derivations[i];
+                match d.identity == i + 1 && d.proof_system_marker == PROOF_SYSTEM_CURRENT && d.conclusion_digest == expected_goals[i] {
+                    true -> check(derivations, expected_goals, i + 1),
+                    _ -> STATUS_RECORDED_ROLE_MISMATCH
+                }
+            },
+            _ -> STATUS_OK
+        }
+    }
+}

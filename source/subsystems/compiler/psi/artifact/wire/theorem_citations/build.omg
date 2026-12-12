@@ -1,0 +1,8 @@
+use theorem_citations_test.omg as tctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_theorem_citations" };
+    _ = builder.tests.group::<|tctest|::TheoremCitationsTests::run>();
+}
