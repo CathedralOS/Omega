@@ -94,8 +94,7 @@ machine digest_to_hex64(
     {
         transition i < 32 {
             true -> step(d, out, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(

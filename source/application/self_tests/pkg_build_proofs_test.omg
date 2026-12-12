@@ -1065,8 +1065,7 @@ machine g9_r2_twins_clk_fs(
             |cli|::reset_excl_facts(ef);
             |cli|::record_excl_facts_from_ir(p_clk, prog, ir, cs, clk_main_d, ef);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     svc_m = 0;
     std_m = 0;
@@ -1139,8 +1138,7 @@ machine g9_r2_twins_clk_fs(
             |cli|::reset_excl_facts(ef);
             |cli|::record_excl_facts_from_ir(p_fs, prog, ir, cs, fs_main_d, ef);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     svc_m = 0;
     std_m = 0;
@@ -1475,8 +1473,7 @@ machine g9_r3_twins_b2_b3(
             |cli|::reset_excl_facts(ef);
             |cli|::record_excl_facts_from_ir(p_r3b2, prog, ir, cs, r3b2_main_d, ef);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let b_ta: @[u8] = "use {omega}/language/core/authority/time_authority.omg as ta; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|ta|::ExecutionDelay>(builder); }";
     let b_fsq: @[u8] = "use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemMetadataQuery>(builder); }";
@@ -1679,8 +1676,7 @@ machine g9_r3_b4_cap129(
     {
         transition idx < 129 {
             true -> step_m(dst, tpl, idx),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_m(
             dst: @mutable [u8; 1952],
@@ -1693,8 +1689,7 @@ machine g9_r3_b4_cap129(
             let off: u64 = idx * 15;
             transition off <= 1920 {
                 true -> write_one(dst, tpl, idx, off),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine write_one(
@@ -1722,8 +1717,7 @@ machine g9_r3_b4_cap129(
     {
         transition k < src.length && k < 64 && dst_off <= 1935 && dst_off + k < 1952 {
             true -> step_c(dst, src, dst_off, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_c(
             dst: @mutable [u8; 1952],

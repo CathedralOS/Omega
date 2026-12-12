@@ -402,8 +402,7 @@ machine run_project(
             _ -> {
                 match pool.streaming_mode {
                     true -> report_stream_summary(pool, true),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 |lr_pol|::report_load_fail_pool(
                     path,
@@ -443,18 +442,15 @@ machine run_project(
     {
         match pool.streaming_mode {
             true -> report_stream_summary(pool, false),
-            _ -> {
-            }
+            _ -> {}
         };
         match plan.verbose {
             true -> report_verbose_info(plan, path, out_path, pool),
-            _ -> {
-            }
+            _ -> {}
         };
         match plan.timings {
             true -> report_timings_load(pool, load_us),
-            _ -> {
-            }
+            _ -> {}
         };
         let t_cmd: u64 = |time_host|::TimeHost::monotonic_ticks();
         mutable pol: |lr_hlp|::BuildPolicyState;
@@ -468,18 +464,15 @@ machine run_project(
         let total_us: u64 = |lr_hlp|::elapsed_us_since(t_start);
         match plan.timings {
             true -> report_timings_done(plan, ver_rc, cmd_us, total_us),
-            _ -> {
-            }
+            _ -> {}
         };
         match plan.stats {
             true -> report_pipeline_stats(plan, pool, sidx, prog, ver_rc, load_us, cmd_us, total_us),
-            _ -> {
-            }
+            _ -> {}
         };
         match plan.dump_mask != 0 && ver_rc == 0 {
             true -> report_pipeline_dumps(plan, pool, sidx, prog),
-            _ -> {
-            }
+            _ -> {}
         };
         ver_rc
 
@@ -503,8 +496,7 @@ machine run_project(
         {
             match pool.streaming_mode {
                 true -> |loader|::materialize_stream_stubs(pool, @pool.buf[0..plen], prog, sidx, ts),
-                _ -> {
-                }
+                _ -> {}
             };
             let base_tgt: u8 = match plan.target == |cli|::TGT_NONE {
                 true -> |cli|::TGT_WINDOWS_X86_64,
@@ -580,8 +572,7 @@ machine run_project(
     {
         transition plan.report_len > 0 {
             true -> blocks? write_report_file_leaf(av, plan, path, pool, rc),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -606,34 +597,29 @@ machine run_project(
         |lr_hlp|::write_err_u64(pool.pkg_count);
         match plan.floor_only {
             true -> |stderr_svc|::ErrorConsole::write(" floor_only=true"),
-            _ -> {
-            }
+            _ -> {}
         };
         match plan.verify {
             true -> |stderr_svc|::ErrorConsole::write(" verify=true"),
-            _ -> {
-            }
+            _ -> {}
         };
         match plan.disable_optimization {
             true -> |stderr_svc|::ErrorConsole::write(" opt=off"),
-            _ -> {
-            }
+            _ -> {}
         };
         match plan.disable_opt_mask != 0 {
             true -> {
                 |stderr_svc|::ErrorConsole::write(" disable_opt_mask=");
                 |lr_hlp|::write_err_u64(plan.disable_opt_mask);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match plan.validator_mask != 0 {
             true -> {
                 |stderr_svc|::ErrorConsole::write(" validator_mask=");
                 |lr_hlp|::write_err_u64(plan.validator_mask);
             },
-            _ -> {
-            }
+            _ -> {}
         };
         |stderr_svc|::ErrorConsole::write_line("");
     }
@@ -780,8 +766,7 @@ machine run_project(
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match (mask & |pir|::DUMP_SYMBOLS) != 0 {
                 true -> {
@@ -791,8 +776,7 @@ machine run_project(
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match (mask & |pir|::DUMP_TYPES) != 0 {
                 true -> {
@@ -802,8 +786,7 @@ machine run_project(
                     |lr_hlp|::write_err_u64(prog.param_count);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match (mask & |pir|::DUMP_SPECS) != 0 {
                 true -> {
@@ -813,8 +796,7 @@ machine run_project(
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
 
@@ -832,8 +814,7 @@ machine run_project(
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match (mask & |pir|::DUMP_CHECKED) != 0 {
                 true -> {
@@ -841,8 +822,7 @@ machine run_project(
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line(" verdict=ok");
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match (mask & |pir|::DUMP_PSI_OPT) != 0 {
                 true -> {
@@ -852,8 +832,7 @@ machine run_project(
                         _ -> |stderr_svc|::ErrorConsole::write_line("enabled")
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             match (mask & |pir|::DUMP_PUBLISHED) != 0 {
                 true -> {
@@ -861,8 +840,7 @@ machine run_project(
                     |lr_hlp|::write_err_u64(decls);
                     |stderr_svc|::ErrorConsole::write_line("");
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -885,8 +863,7 @@ machine run_project(
         let vrc: i32 = |lr_pol|::os_handle_check_loaded(path, pool, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
         match (plan.verbose || plan.timings) && vrc == 0 {
             true -> |stderr_svc|::ErrorConsole::write_line("verify: ok"),
-            _ -> {
-            }
+            _ -> {}
         };
         vrc
     }
@@ -910,8 +887,7 @@ machine run_project(
         };
         transition rl > 0 && rs <= re && re <= 2048 {
             true -> blocks? do_write_rep(@av.buf[rs..re], plan, path, pool, rc),
-            _ -> {
-            }
+            _ -> {}
         }
         machine do_write_rep(
             rpath: @[u8],
@@ -950,8 +926,7 @@ machine run_project(
             rep_app(@mutable rbuf, @mutable rlen, "}\n");
             transition |bytes|::no_nul(rpath) && rlen <= 512 {
                 true -> blocks? emit_rep(rpath, @rbuf[0..rlen]),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine emit_rep(
@@ -965,8 +940,7 @@ machine run_project(
         {
             let wr: |fs|::UnitResult = blocks? |cli|::cli_host_write_file(rpath as + |fshost|::Path, data);
             match wr {
-                |fs|::UnitResult::Ok -> {
-                },
+                |fs|::UnitResult::Ok -> {},
                 _ -> |lr_hlp|::report_err_simple("--report-file", rpath, "cannot write report file")
             }
         }
@@ -980,8 +954,7 @@ machine run_project(
             let base: u64 = $pos;
             transition base <= 512 && s.length <= 512 - base {
                 true -> walk(dst, base, s, 0, pos),
-                _ -> {
-                }
+                _ -> {}
             }
             machine walk(
                 dst: @mutable [u8; 512],
@@ -1070,8 +1043,7 @@ machine run_project(
                 terminates?
             {
                 transition k == 0 {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> step_r(dst, pos, tmp, k - 1)
                 }
             }
@@ -1090,8 +1062,7 @@ machine run_project(
                         dst[p] = tmp[idx];
                         $pos = p + 1;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 transition {
                     _ -> emit_r(dst, pos, tmp, idx)
@@ -1286,8 +1257,7 @@ public machine run_os_argv(
             plan.input_len = av.arg_len[1];
             plan.verbose = av.argc >= 3;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let parse_rc: u8 = match is_sc {
         true -> |cli_spec|::EXIT_COMPLETE,

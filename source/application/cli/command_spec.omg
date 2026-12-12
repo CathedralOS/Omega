@@ -233,8 +233,7 @@ public machine argv_push(
                     _ -> copy(av, base, s, i + 1)
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1594,8 +1593,7 @@ machine validate_plan_constraints(
         true -> {
             p.disable_opt_mask = psi_mask;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let saved_psi: bool = (p.cmd == SCMD_BUILD || p.cmd == SCMD_CHECK) && arg_span_is_psi(av, p.input_start as u64, p.input_len as u64);
     let bad_saved_psi: bool = saved_psi && saved_psi_has_disallowed_flag(p);
@@ -1643,8 +1641,7 @@ machine validate_plan_constraints(
         bad_test_mode -> {
             p.exit_code = EXIT_USAGE_ERROR;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1753,8 +1750,7 @@ public machine parse_spec_cli(
                 p.input_start = av.arg_start[i];
                 p.input_len = av.arg_len[i];
             },
-            _ -> {
-            }
+            _ -> {}
         };
         p.source_format_paths_mask = p.source_format_paths_mask | bit;
         transition {
@@ -2055,8 +2051,7 @@ public machine cli_verify_saved_psi(
         {
             transition i < 64 {
                 true -> step(av, s, out, i),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine step(
@@ -2086,8 +2081,7 @@ machine tsv_append(
     let base: u64 = $len;
     transition dst.length <= 4096 && base <= dst.length && s.length <= dst.length - base {
         true -> walk(dst, base, s, 0, len),
-        _ -> {
-        }
+        _ -> {}
     }
     machine walk(
         dst: @mutable [u8],
@@ -2125,8 +2119,7 @@ machine tsv_append_digit(
             dst[base] = b;
             $len = base + 1;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -2195,8 +2188,7 @@ public machine cli_run_psi_batch(
             true -> {
                 tsv.cases_ok = tsv.cases_ok + 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let tab: [u8; 1] = "\t";
         let nl: [u8; 1] = "\n";

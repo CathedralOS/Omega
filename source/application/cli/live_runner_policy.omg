@@ -290,8 +290,7 @@ public machine report_load_fail_pool(
             report_load_fail(path, stage, pool.err_is_sum_case_call, |lr_hlp|::CompilerFailure { code: failure.code, position: site.offset }, ts, prog);
             match stage == |loader|::LOAD_ERR_INDEX && site.found {
                 true -> |lr_hlp|::write_project_site(pool, site.file, failure.position),
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -577,8 +576,7 @@ public machine load_build_policies_leaf(
     };
     match root_ok && pool.pkg_count > 1 {
         true -> blocks? load_dep_pkg_policies(pool, prog_src, prog, sidx, active_target, ts, pol, 1),
-        _ -> {
-        }
+        _ -> {}
     };
     root_ok
 
@@ -598,8 +596,7 @@ public machine load_build_policies_leaf(
     {
         transition pidx < pool.pkg_count && pidx < 16 {
             true -> blocks? step_dp(pool, prog_src, prog, sidx, active_target, ts, pol, pidx),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_dp(
             pool: @|pl_pool|::ProjectPool,
@@ -620,8 +617,7 @@ public machine load_build_policies_leaf(
             let dl: u64 = pool.pkg_dir_len[pidx];
             match pool.pkg_is_bundled[pidx] == 0 && dl > 0 && ds <= |loader|::POOL_CAP && dl <= |loader|::POOL_CAP - ds {
                 true -> blocks? read_dep_build(@pool.buf[ds..ds + dl], pidx as u16, prog_src, prog, sidx, active_target, ts, pol),
-                _ -> {
-                }
+                _ -> {}
             };
             transition {
                 _ -> blocks? load_dep_pkg_policies(pool, prog_src, prog, sidx, active_target, ts, pol, pidx + 1)
@@ -645,8 +641,7 @@ public machine load_build_policies_leaf(
             let plen: u64 = |lr_hlp|::join_dir_file(pkg_dir, "build.omg", @mutable pbuf[..]);
             transition plen > 0 && plen <= 512 {
                 true -> blocks? check_dep_nul(@pbuf[0..plen], owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine check_dep_nul(
@@ -665,8 +660,7 @@ public machine load_build_policies_leaf(
         {
             transition |bytes|::no_nul(bpath) {
                 true -> blocks? do_rd_dep(bpath, owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine do_rd_dep(
@@ -690,11 +684,9 @@ public machine load_build_policies_leaf(
                 |fs|::IoResult::Ok { count } ->
                     match count <= |lr_hlp|::CLI_SRC_CAP {
                         true -> parse_dep_build(@b_buf[0..count], owner_pkg, prog_src, prog, sidx, active_target, ts, pol),
-                        _ -> {
-                        }
+                        _ -> {}
                     },
-                _ -> {
-                }
+                _ -> {}
             };
         }
         machine parse_dep_build(
@@ -718,8 +710,7 @@ public machine load_build_policies_leaf(
                     cfg.owner_pkg_id = owner_pkg;
                     apply_dep_cfg(bsrc, @cfg, prog_src, prog, sidx, active_target, pol);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
         }
         machine apply_dep_cfg(
@@ -763,8 +754,7 @@ public machine load_build_policies_leaf(
                         @mutable pol.nat_ffi_count,
                         @mutable pol.elf_imports
                     ),
-                _ -> {
-                }
+                _ -> {}
             };
         }
     }
@@ -833,8 +823,7 @@ public machine load_build_policies_leaf(
         {
             transition i < src_p.length {
                 true -> write_b(src_p, dst, i),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine write_b(
@@ -1097,8 +1086,7 @@ public machine load_build_policies_leaf(
                     cp(bsrc, s, n, 0, pol);
                     pol.bad_opt_name_len = n;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             machine cp(
                 bsrc: @[u8],
@@ -1112,8 +1100,7 @@ public machine load_build_policies_leaf(
             {
                 transition i < n {
                     true -> wr(bsrc, s, n, i, pol),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
                 machine wr(
                     bsrc: @[u8],
@@ -1265,8 +1252,7 @@ public machine load_build_policies_leaf(
                                 0
                             );
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     pol.prov.admitted_unsafe_mask = pol.prov.admitted_unsafe_mask | step_prov.admitted_unsafe_mask;
                     prog.index_expansion_terms = cfg.index_expansion_terms;
@@ -1287,12 +1273,10 @@ public machine load_build_policies_leaf(
                                 @mutable pol.nat_ffi_count,
                                 @mutable pol.elf_imports
                             ),
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             mutable chk_pos: u64 = 0;
             let cyc_bad: bool = !is_non_terminal && rc == 0 && !|bchk|::pol_check_provider_cycles_cfg(bsrc, cfg, prog_src, prog, @pol.prov, @mutable chk_pos);
@@ -1335,8 +1319,7 @@ public machine load_build_policies_leaf(
                 true -> {
                     pol.unsafe_parent_rejected = true;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             false
         }
@@ -1356,8 +1339,7 @@ public machine load_build_policies_leaf(
                 true -> {
                     $next_len = |lr_hlp|::join_dir_file(@cur_path[0..dlen], @bsrc[ie_s..ie_s + ie_l], next_buf);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             true
         }
@@ -1370,8 +1352,7 @@ public machine load_build_policies_leaf(
         {
             transition k < src_t.count && k < 16 {
                 true -> step_m(dst, src_t, k),
-                _ -> {
-                }
+                _ -> {}
             }
             machine step_m(
                 dst: @mutable |sa_cor|::ExclTargetList,
@@ -1384,8 +1365,7 @@ public machine load_build_policies_leaf(
                 let c: u64 = dst.count;
                 match c < 16 {
                     true -> write_m(dst, src_t, k, c),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 merge_excl_targets(dst, src_t, k + 1);
             }
@@ -1575,8 +1555,7 @@ public machine os_handle_check_loaded(
                 cs.err_kind = excl_rc;
                 cs.err_pos = pol.err_pos;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let ok: bool = ok0 && excl_rc == 0;
         match ok {
@@ -1585,8 +1564,7 @@ public machine os_handle_check_loaded(
                 |lr_hlp|::report_project_failure("--check", path, "check", pool, ts, prog, @ir, @cs);
                 match pol.dump_psi {
                     true -> |lr_hlp|::report_err_psi_dump(@ir, @cs),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 false
             }
@@ -1661,8 +1639,7 @@ public machine os_exec_psi_module_with_host(
                 |lr_hlp|::write_err_elapsed(elapsed_us);
                 |stderr_svc|::ErrorConsole::write_line("");
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition res.outcome {
             |psi_wire|::PSI_OUTCOME_RETURNED -> psi_process_status(res.exit_code),
@@ -1842,8 +1819,7 @@ public machine os_exec_psi_module_with_host(
                 |lr_hlp|::write_err_elapsed(elapsed_us);
                 |stderr_svc|::ErrorConsole::write_line("");
             },
-            _ -> {
-            }
+            _ -> {}
         };
         let bo_s: u64 = plan.batch_outputs_start as u64;
         let bo_l: u64 = plan.batch_outputs_len as u64;
@@ -1856,8 +1832,7 @@ public machine os_exec_psi_module_with_host(
             _ -> {
                 match tsv.results_len <= 2048 {
                     true -> |console|::Console::write(@tsv.results_buf[0..tsv.results_len]),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 match brc == 0 {
                     true -> 0,
@@ -1986,8 +1961,7 @@ public machine os_publish_loaded_psi(
             cs.err_kind = excl_rc;
             cs.err_pos = pol.err_pos;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let ok: bool = ok0 && excl_rc == 0;
     transition {
@@ -2182,8 +2156,7 @@ public machine os_handle_build_loaded(
             cs.err_kind = excl_rc;
             cs.err_pos = pol.err_pos;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let main_id: u64 = match excl_rc == 0 {
         true -> main_id0,
@@ -2310,8 +2283,7 @@ public machine os_handle_build_loaded(
                 write_requirement_name(source, parent);
                 |stderr_svc|::ErrorConsole::write("::");
             },
-            false -> {
-            }
+            false -> {}
         };
         write_requirement_name(source, declaration);
         |stderr_svc|::ErrorConsole::write_line("` cannot establish result provenance owned by another issuer; a checked provider must return the qualified value");
@@ -2328,8 +2300,7 @@ public machine os_handle_build_loaded(
         let name_length: u64 = declaration.name_len;
         match name_start <= source.length && name_length <= source.length - name_start {
             true -> |stderr_svc|::ErrorConsole::write(@source[name_start..name_start + name_length]),
-            false -> {
-            }
+            false -> {}
         };
     }
 
@@ -2892,8 +2863,7 @@ public machine excl_ledger_add_edge(
 {
     transition from_sid > 0 && from_sid < 4096 && to_sid > 0 && to_sid < 4096 && from_sid != to_sid {
         true -> do_add(l, from_sid, to_sid),
-        _ -> {
-        }
+        _ -> {}
     }
     machine do_add(
         l: @mutable |lr_hlp|::StreamExclLedger,
@@ -2930,8 +2900,7 @@ public machine excl_ledger_add_seed(
             l.seeds[sc] = sid as u16;
             l.seed_count = sc + 1;
         },
-        _ -> {
-        }
+        _ -> {}
     };
 }
 public machine ledger_intern_ref(
@@ -3038,8 +3007,7 @@ machine ledger_bfs_check(
         let cur: u64 = $ql;
         transition sid < vis.length && cur < q.length {
             true -> check_e(vis, q, ql, cur, sid),
-            _ -> {
-            }
+            _ -> {}
         }
         machine check_e(
             vis: @mutable [bool],
@@ -3053,8 +3021,7 @@ machine ledger_bfs_check(
         {
             match !vis[sid] {
                 true -> do_e(vis, q, ql, cur, sid),
-                _ -> {
-                }
+                _ -> {}
             };
         }
         machine do_e(
@@ -3083,8 +3050,7 @@ machine ledger_bfs_check(
     {
         transition i < l.seed_count && i < 128 {
             true -> step_sa(l, vis, q, ql, i),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_sa(
             l: @|lr_hlp|::StreamExclLedger,
@@ -3099,8 +3065,7 @@ machine ledger_bfs_check(
             let sid: u64 = l.seeds[i] as u64;
             match sid > 0 && sid < 4096 {
                 true -> enq(vis, q, ql, sid),
-                _ -> {
-                }
+                _ -> {}
             };
             seed_all(l, vis, q, ql, i + 1);
         }
@@ -3171,8 +3136,7 @@ machine ledger_bfs_check(
     {
         transition eid > 0 && eid < 16384 && steps < 16384 {
             true -> step_out(l, vis, q, ql, eid, steps),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_out(
             l: @|lr_hlp|::StreamExclLedger,
@@ -3188,8 +3152,7 @@ machine ledger_bfs_check(
             let to_sid: u64 = l.edge_to[eid] as u64;
             match to_sid > 0 && to_sid < 4096 {
                 true -> enq(vis, q, ql, to_sid),
-                _ -> {
-                }
+                _ -> {}
             };
             walk_out(l, vis, q, ql, l.edge_next[eid] as u64, steps + 1);
         }
@@ -3345,15 +3308,13 @@ public machine flush_batch_link(
                 link.has_dll_import = 1;
                 link.dll_imp_mask = link.dll_imp_mask | out.dll_imp_mask;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match out.has_iat_fixup != 0 {
             true -> {
                 link.has_iat_fixup = 1;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         stats.total_code_bytes = link.out_view.len;
         |emit|::reset_output(out);
@@ -3460,8 +3421,7 @@ public machine flush_batch_link(
                 link.main_code_off = goff;
                 link.has_main = true;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         transition {
             _ -> rec_decls(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did + 1)
@@ -3548,8 +3508,7 @@ public machine flush_batch_link(
                     true -> {
                         link.overflowed = true;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 false
             }
@@ -3584,8 +3543,7 @@ public machine finish_all(
             stats.fail_file_idx = ledger.hit_fidx;
             stats.fail_pos = ledger.hit_pos;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let all_ok: bool = pre_ok && excl_ok;
     transition link.enabled {
@@ -3606,8 +3564,7 @@ public machine finish_all(
                         true -> {
                             stats.total_code_bytes = stats.total_code_bytes + out.len;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 }
             };
