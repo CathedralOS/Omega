@@ -235,7 +235,10 @@ impl ValueRange {
         if other.min <= 0 {
             return None;
         }
-        let max_mag = other.max - 1;
+        self.remainder_with_limit(other.max - 1, carrier)
+    }
+
+    const fn remainder_with_limit(self, max_mag: i128, carrier: Self) -> Option<Self> {
         let (lo, hi) = if self.min >= 0 {
             (0, min2(self.max, max_mag))
         } else if self.max <= 0 {
@@ -362,6 +365,66 @@ impl ValueRange {
         let lo = clamp_i128(self.min.saturating_sub(other.max), carrier.min, carrier.max);
         let hi = clamp_i128(self.max.saturating_sub(other.min), carrier.min, carrier.max);
         Self { min: lo, max: hi }
+    }
+
+    /// Saturation is monotone. Clamp the extrema, even when the entire result
+    /// interval lies beyond one end of the carrier. Saturating first to i128
+    /// also handles products of two u64 endpoints that exceed i128::MAX.
+    const fn clamped_corners(carrier: Self, corners: [i128; 4]) -> Self {
+        let [lower_left, lower_right, upper_left, upper_right] = corners;
+        let minimum = min4(lower_left, lower_right, upper_left, upper_right);
+        let maximum = max4(lower_left, lower_right, upper_left, upper_right);
+        Self {
+            min: clamp_i128(minimum, carrier.min, carrier.max),
+            max: clamp_i128(maximum, carrier.min, carrier.max),
+        }
+    }
+
+    pub const fn saturating_mul(self, other: Self, carrier: Self) -> Self {
+        Self::clamped_corners(
+            carrier,
+            [
+                self.min.saturating_mul(other.min),
+                self.min.saturating_mul(other.max),
+                self.max.saturating_mul(other.min),
+                self.max.saturating_mul(other.max),
+            ],
+        )
+    }
+
+    /// On either side of zero the quotient has its extrema at corners.
+    /// A nonzero proof can still leave an interval straddling zero.
+    pub const fn saturating_div(self, divisor: Self, carrier: Self) -> Self {
+        if divisor.min <= 0 && divisor.max >= 0 {
+            return carrier;
+        }
+        Self::clamped_corners(
+            carrier,
+            [
+                self.min.saturating_div(divisor.min),
+                self.min.saturating_div(divisor.max),
+                self.max.saturating_div(divisor.min),
+                self.max.saturating_div(divisor.max),
+            ],
+        )
+    }
+
+    /// Truncating remainder has the dividend's sign and magnitude strictly
+    /// below the divisor's magnitude. MIN %| -1 is zero.
+    pub const fn saturating_rem(self, divisor: Self, carrier: Self) -> Self {
+        if divisor.min <= 0 && divisor.max >= 0 {
+            return carrier;
+        }
+        let limit = if divisor.max < 0 {
+            // Subtract one from the magnitude without negating i128::MIN.
+            -(divisor.min + 1)
+        } else {
+            divisor.max - 1
+        };
+        match self.remainder_with_limit(limit, carrier) {
+            Some(range) => range,
+            None => carrier,
+        }
     }
 
     /// Refines `(self, other)` along the `branch_taken` edge of `self == other`.
@@ -1003,6 +1066,66 @@ mod tests {
 
     fn i64_ty() -> IntegerType {
         IntegerType::new(IntegerSign::Signed, 64).unwrap()
+    }
+
+    #[test]
+    fn saturating_ranges_cover_all_four_bit_intervals() {
+        for carrier in [
+            ValueRange { min: -8, max: 7 },
+            ValueRange { min: 0, max: 15 },
+        ] {
+            let intervals = || {
+                (carrier.min..=carrier.max)
+                    .flat_map(|min| (min..=carrier.max).map(move |max| ValueRange { min, max }))
+            };
+            for left in intervals() {
+                for right in intervals() {
+                    let product = left.saturating_mul(right, carrier);
+                    let quotient = left.saturating_div(right, carrier);
+                    let remainder = left.saturating_rem(right, carrier);
+                    let crosses_zero = right.min <= 0 && right.max >= 0;
+                    if crosses_zero {
+                        assert_eq!(quotient, carrier);
+                        assert_eq!(remainder, carrier);
+                    }
+                    let mut products = (carrier.max, carrier.min);
+                    let mut quotients = (carrier.max, carrier.min);
+                    for dividend in left.min..=left.max {
+                        for divisor in right.min..=right.max {
+                            let multiplied = (dividend * divisor).clamp(carrier.min, carrier.max);
+                            products = (products.0.min(multiplied), products.1.max(multiplied));
+                            if divisor != 0 {
+                                let divided = (dividend / divisor).clamp(carrier.min, carrier.max);
+                                quotients = (quotients.0.min(divided), quotients.1.max(divided));
+                                assert!(
+                                    (remainder.min..=remainder.max).contains(&(dividend % divisor))
+                                );
+                            }
+                        }
+                    }
+                    assert_eq!((product.min, product.max), products);
+                    if !crosses_zero {
+                        assert_eq!((quotient.min, quotient.max), quotients);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn saturating_ranges_keep_word_overflow_at_the_correct_endpoint() {
+        let unsigned = ValueRange::from_scalar_type(ScalarType::Integer(u64_ty())).unwrap();
+        let signed = ValueRange::from_scalar_type(ScalarType::Integer(i64_ty())).unwrap();
+        let point = |value| ValueRange {
+            min: value,
+            max: value,
+        };
+        let maximum = point(unsigned.max);
+        assert_eq!(maximum.saturating_mul(maximum, unsigned), maximum);
+        let minimum = point(signed.min);
+        assert_eq!(minimum.saturating_div(point(-1), signed), point(signed.max));
+        assert_eq!(minimum.saturating_rem(point(-1), signed), point(0));
+        assert_eq!(minimum.saturating_mul(point(2), signed), minimum);
     }
 
     #[test]

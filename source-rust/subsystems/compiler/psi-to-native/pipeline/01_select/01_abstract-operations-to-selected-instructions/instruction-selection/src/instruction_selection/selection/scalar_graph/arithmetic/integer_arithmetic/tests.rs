@@ -1693,6 +1693,126 @@ fn function_with_blocks(
 }
 
 #[test]
+fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
+    use legalized_operations::{LegalizedSaturatingOperator, LegalizedScalarComparison};
+    use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
+
+    let input = ValueId::new(1).unwrap();
+    let operand = ValueId::new(2).unwrap();
+    let result = ValueId::new(3).unwrap();
+    let limit = ValueId::new(4).unwrap();
+    let comparison = ValueId::new(5).unwrap();
+    let obligation = ObligationId::new(1).unwrap();
+    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(
+        b"saturating-nonzero-divisor",
+    );
+    let cases = [
+        (LegalizedSaturatingOperator::Multiply, 17, 256, 15),
+        (
+            LegalizedSaturatingOperator::Divide {
+                obligation,
+                accepted_fact,
+            },
+            2,
+            1,
+            1,
+        ),
+        (
+            LegalizedSaturatingOperator::Remainder {
+                obligation,
+                accepted_fact,
+            },
+            -8,
+            7,
+            6,
+        ),
+    ];
+    for (operator, constant, threshold, maximum) in cases {
+        let instructions = vec![
+            inst(
+                2,
+                Some(def(2, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(constant)),
+            ),
+            inst(
+                3,
+                Some(def(3, i64_type())),
+                LegalizedScalarInstructionKind::SaturatingBinary {
+                    operator,
+                    left: input,
+                    right: operand,
+                },
+            ),
+            inst(
+                4,
+                Some(def(4, i64_type())),
+                LegalizedScalarInstructionKind::Constant(IntegerValue::Signed(threshold)),
+            ),
+            inst(
+                5,
+                Some(def(5, ClosedScalarType::Boolean)),
+                LegalizedScalarInstructionKind::Compare {
+                    predicate: LegalizedScalarComparison::LessThan,
+                    operand_type: i64_type(),
+                    right_operand_type: i64_type(),
+                    left: result,
+                    right: limit,
+                },
+            ),
+        ];
+        let block = LegalizedScalarBlock {
+            id: BlockId::new(1).unwrap(),
+            parameters: Vec::new(),
+            structural_parameters: Default::default(),
+            instructions,
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(1).unwrap(),
+                value: LegalizedScalarReturnValue::Value {
+                    value: comparison,
+                    scalar_type: ClosedScalarType::Boolean,
+                },
+                work: Vec::new(),
+                effect: effect(),
+                ownership: Vec::new(),
+            }),
+        };
+        let function = function_with_blocks(vec![(input, i64_type())], vec![block]);
+        let required = crate::instruction_selection::selection::value_transport::required_values(
+            &function,
+            &[input, result, comparison],
+        );
+        for (bound, expected) in [(maximum, Some(true)), (maximum + 1, None)] {
+            let ranges = MachineValueRanges {
+                parameters: vec![(input, ValueRange { min: 0, max: bound })],
+                return_range: None,
+            };
+            let analysis = ImmediateConstants::analyze_with_aliases(
+                &function,
+                ImmediateCapabilities {
+                    architecture: target::Architecture::Aarch64,
+                    add_i64_immediate: true,
+                    subtract_i64_immediate: true,
+                    compare_i64_immediate: true,
+                },
+                &[usize::MAX],
+                &[input],
+                &required,
+                None,
+                None,
+                &[],
+                Some(&ranges),
+            );
+            let folded = analysis.static_compare(&function.blocks[0].instructions[3]);
+            assert_eq!(
+                folded.map(|comparison| comparison.result),
+                expected,
+                "{operator:?} with bound {bound}"
+            );
+        }
+    }
+}
+
+#[test]
 fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
     use legalized_operations::LegalizedExactIntegerOperator;
 

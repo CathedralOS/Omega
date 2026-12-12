@@ -923,12 +923,14 @@ fn transfer_instruction(
             left,
             right,
         } => match (get(*left), get(*right)) {
-            (Some(l), Some(r)) => match operator {
-                LegalizedSaturatingOperator::Add => l.saturating_add(r, carrier),
-                LegalizedSaturatingOperator::Subtract => l.saturating_sub(r, carrier),
-                LegalizedSaturatingOperator::Multiply
-                | LegalizedSaturatingOperator::Divide { .. }
-                | LegalizedSaturatingOperator::Remainder { .. } => carrier,
+            (Some(left), Some(right)) => match operator {
+                LegalizedSaturatingOperator::Add => left.saturating_add(right, carrier),
+                LegalizedSaturatingOperator::Subtract => left.saturating_sub(right, carrier),
+                LegalizedSaturatingOperator::Multiply => left.saturating_mul(right, carrier),
+                LegalizedSaturatingOperator::Divide { .. } => left.saturating_div(right, carrier),
+                LegalizedSaturatingOperator::Remainder { .. } => {
+                    left.saturating_rem(right, carrier)
+                }
             },
             _ => carrier,
         },
