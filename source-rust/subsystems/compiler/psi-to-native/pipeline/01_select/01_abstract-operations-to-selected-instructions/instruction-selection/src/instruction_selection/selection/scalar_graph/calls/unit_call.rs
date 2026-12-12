@@ -60,7 +60,9 @@ pub(crate) fn emit(
     )?;
     let hidden =
         super::super::structural::indirect_results::prepare_call(source, operation, builder)?;
-    let mut result_registers = Vec::new();
+    let mut inline_result_registers = [selected_instructions::VirtualRegisterId(0); 4];
+    let mut inline_result_len = 0usize;
+    let mut overflow_result_registers = Vec::new();
     if let Some(pointer) = hidden {
         operands.push(pointer);
     } else if let Some(result) = &call.structural_result {
@@ -68,7 +70,11 @@ pub(crate) fn emit(
             .result_placement
             .as_ref()
             .ok_or_else(|| SelectedInstructionError::custody())?;
-        result_registers.reserve(result_placement.locations.len());
+        let is_vector128 =
+            result_placement.shape.class == calling_conventions::ValueClass::Vector128;
+        if result_placement.locations.len() > inline_result_registers.len() {
+            overflow_result_registers.reserve(result_placement.locations.len());
+        }
         for location in &result_placement.locations {
             let ValueLocation::Register {
                 value_byte_offset,
@@ -78,10 +84,7 @@ pub(crate) fn emit(
             else {
                 return Err(SelectedInstructionError::custody());
             };
-            let register = if result_placement.shape.class
-                == calling_conventions::ValueClass::Vector128
-                && *byte_size == 16
-            {
+            let register = if is_vector128 && *byte_size == 16 {
                 let copy_key = builder
                     .constraints
                     .keys
@@ -103,9 +106,26 @@ pub(crate) fn emit(
                 )?
             };
             operands.push(register);
-            result_registers.push(register);
+            if overflow_result_registers.is_empty()
+                && inline_result_len < inline_result_registers.len()
+            {
+                inline_result_registers[inline_result_len] = register;
+                inline_result_len += 1;
+            } else {
+                if overflow_result_registers.is_empty() {
+                    overflow_result_registers
+                        .extend_from_slice(&inline_result_registers[..inline_result_len]);
+                }
+                overflow_result_registers.push(register);
+            }
         }
     }
+    let result_registers: &[selected_instructions::VirtualRegisterId] =
+        if overflow_result_registers.is_empty() {
+            &inline_result_registers[..inline_result_len]
+        } else {
+            &overflow_result_registers
+        };
     if let Some(selector) = call.target.selector() {
         let (_, input, site, scalar_type) = builder
             .resolve(selector)
@@ -159,7 +179,7 @@ pub(crate) fn emit(
     if hidden.is_some() {
         return super::super::structural::indirect_results::finish_call(source, operation, builder);
     }
-    retain_result(source, operation, &result_registers, builder)
+    retain_result(source, operation, result_registers, builder)
 }
 
 pub(crate) fn retain_result(
@@ -185,13 +205,11 @@ pub(crate) fn retain_result(
             },
             _ => None,
         };
+        let is_vector128 = placement.shape.class == calling_conventions::ValueClass::Vector128;
         if reference.is_none()
             && !placement.locations.is_empty()
             && placement.locations.len() == result_registers.len()
-            && placement.shape.class != calling_conventions::ValueClass::Vector128
-            && crate::instruction_selection::selection::aggregate_result_input::direct_fragments(
-                placement,
-            )
+            && !is_vector128
             && result.claims.is_empty()
             && result.qualification_establishments.is_empty()
             && matches!(
@@ -199,14 +217,17 @@ pub(crate) fn retain_result(
                 terminal_psi::StructuralMultiplicity::Unrestricted
                     | terminal_psi::StructuralMultiplicity::Affine
             )
-            && !super::super::structural::aggregates::place_aliasing::is_view_descriptor(
-                source,
-                result.structural_type,
-            )
             && builder
                 .transport
                 .place_aliasing
                 .is_fragment_eligible(result.place)
+            && crate::instruction_selection::selection::aggregate_result_input::direct_fragments(
+                placement,
+            )
+            && !super::super::structural::aggregates::place_aliasing::is_view_descriptor(
+                source,
+                result.structural_type,
+            )
         {
             for (location, &value) in placement.locations.iter().zip(result_registers) {
                 let ValueLocation::Register {
@@ -255,6 +276,22 @@ pub(crate) fn retain_result(
             }
             return Ok(());
         }
+        if placement.locations.len() != result_registers.len() {
+            return Err(SelectedInstructionError::custody());
+        }
+        let block = match builder.open_block.as_ref().map(|open| open.origin) {
+            Some(selected_instructions::SelectedBlockOrigin::Source(open_block_id))
+                if source.block(open_block_id).is_some_and(|block| {
+                    block
+                        .instructions
+                        .iter()
+                        .any(|row| row.operation == operation.operation)
+                }) =>
+            {
+                open_block_id
+            }
+            _ => super::super::block_containing_operation(source, operation.operation)?,
+        };
         let storage = reference.map_or(placement.shape, |(shape, _)| shape);
         let slot = builder.transport.push_structural_local_slot(
             operation.operation,
@@ -262,7 +299,6 @@ pub(crate) fn retain_result(
             storage.byte_size.max(1),
             storage.alignment,
         );
-        let block = super::super::block_containing_operation(source, operation.operation)?;
         let pointer = super::super::structural_case::register(builder, result.place, 0, 64, false)?;
         super::super::structural_case::memory(
             builder,
@@ -274,18 +310,16 @@ pub(crate) fn retain_result(
         )?;
         // Foreign result custody requires separate emitted spans for the capture.
         // Preserve the invocation owner so native peepholes keep those rows intact.
+        let operation_provenance = super::super::structural::provenance(operation);
         let capture_provenance = if matches!(
             operation.kind,
             LegalizedScalarInstructionKind::NormalizedForeignCall(_)
         ) {
-            super::super::structural::provenance(operation)
+            operation_provenance.clone()
         } else {
             Default::default()
         };
         builder.emit_local_frame_address(slot, pointer, capture_provenance.clone())?;
-        if placement.locations.len() != result_registers.len() {
-            return Err(SelectedInstructionError::custody());
-        }
         for (location, &value) in placement.locations.iter().zip(result_registers) {
             let ValueLocation::Register {
                 value_byte_offset,
@@ -295,9 +329,7 @@ pub(crate) fn retain_result(
             else {
                 return Err(SelectedInstructionError::custody());
             };
-            if placement.shape.class == calling_conventions::ValueClass::Vector128
-                && *byte_size == 16
-            {
+            if is_vector128 && *byte_size == 16 {
                 let store128_key = builder
                     .constraints
                     .keys
@@ -309,7 +341,7 @@ pub(crate) fn retain_result(
                     pointer,
                     *value_byte_offset,
                     16,
-                    super::super::structural::provenance(operation),
+                    operation_provenance.clone(),
                 )?;
                 super::super::structural_case::memory(
                     builder,
@@ -364,7 +396,7 @@ pub(crate) fn retain_result(
                 pointer,
                 *value_byte_offset,
                 *byte_size,
-                super::super::structural::provenance(operation),
+                operation_provenance.clone(),
             )?;
             super::super::structural_case::memory(
                 builder,
@@ -397,7 +429,7 @@ pub(crate) fn retain_result(
                 pointer,
                 descriptor.codec_byte_offset,
                 descriptor.codec_byte_size,
-                super::super::structural::provenance(operation),
+                operation_provenance,
             )?;
             super::super::structural_case::memory(
                 builder,

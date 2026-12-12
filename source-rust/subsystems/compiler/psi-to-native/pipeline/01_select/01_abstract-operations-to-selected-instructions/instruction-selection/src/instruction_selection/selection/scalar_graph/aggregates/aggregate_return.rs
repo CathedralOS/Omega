@@ -1,6 +1,7 @@
 use super::super::structural_case::{frame_address_pointer, memory};
 use super::super::{
     Builder, SelectedInstructionKind, SelectedInstructionProvenance, ValueLocation,
+    VirtualRegisterId,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::aggregate_result_input::{
@@ -22,26 +23,13 @@ pub(crate) fn build(
     )],
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<SelectedTerminator, SelectedInstructionError> {
-    let (place, placement, slot) =
+    let (place, placement, candidate_slot, require_backing_when_missing) =
         if let Some((place, placement, slot)) = returned_descriptor(source, &returned.value) {
-            let slot = slot.filter(|slot| {
-                builder
-                    .transport
-                    .local_slots
-                    .iter()
-                    .any(|home| home.id == *slot)
-            });
-            (place, placement, slot)
+            (place, placement, slot, false)
         } else if let Some((parameter, placement)) = returned_parameter(source, &returned.value) {
             let place = parameter.semantic.place;
             let slot = selected_instructions::LocalStorageSlotId::StructuralParameter { place };
-            let slot = builder
-                .transport
-                .local_slots
-                .iter()
-                .any(|home| home.id == slot)
-                .then_some(slot);
-            (place, placement, slot)
+            (place, placement, Some(slot), false)
         } else {
             let (slot, placement) =
                 crate::instruction_selection::selection::aggregate_result_input::returned(
@@ -52,57 +40,71 @@ pub(crate) fn build(
             let place = slot
                 .structural_place()
                 .ok_or_else(|| SelectedInstructionError::custody())?;
-            let slot = (builder
-                .transport
-                .local_slots
-                .iter()
-                .any(|home| home.id == slot)
-                || (!builder
-                    .transport
-                    .pointers
-                    .iter()
-                    .any(|(owner, _)| *owner == place)
-                    && !builder
-                        .transport
-                        .fragments
-                        .iter()
-                        .any(|fragment| fragment.place == place)))
-            .then_some(slot);
-            (place, placement, slot)
+            (place, placement, Some(slot), true)
         };
     let empty_return =
         crate::instruction_selection::selection::scalar_call_abi::empty_aggregate_placement(
             placement,
         );
-    let slot = slot.filter(|_| !empty_return);
-    if slot.is_some_and(|slot| {
-        builder
-            .transport
-            .local_slots
-            .iter()
-            .filter(|home| {
-                home.id == slot
-                    && home.byte_size == placement.shape.byte_size
-                    && home.alignment == placement.shape.alignment
-            })
-            .count()
-            != 1
-    }) {
-        return Err(SelectedInstructionError::custody());
-    }
-    let pointer = if let Some(slot) = slot {
-        let pointer =
-            frame_address_pointer(builder, block.id, place, slot, placement.shape.byte_size)?;
-        Some(pointer)
+    let pointer = if empty_return {
+        None
     } else {
-        builder
-            .transport
-            .pointers
-            .iter()
-            .find(|(owner, _)| *owner == place)
-            .map(|(_, pointer)| *pointer)
+        let mut resolved_slot = None;
+        let mut resolved_pointer = None;
+        if let Some(slot) = candidate_slot {
+            let mut has_id = false;
+            let mut matching_shape_count = 0usize;
+            for home in &builder.transport.local_slots {
+                if home.id == slot {
+                    has_id = true;
+                    if home.byte_size == placement.shape.byte_size
+                        && home.alignment == placement.shape.alignment
+                    {
+                        matching_shape_count += 1;
+                    }
+                }
+            }
+            if has_id {
+                if matching_shape_count != 1 {
+                    return Err(SelectedInstructionError::custody());
+                }
+                resolved_slot = Some(slot);
+            } else if require_backing_when_missing {
+                resolved_pointer = builder
+                    .transport
+                    .pointers
+                    .iter()
+                    .find(|(owner, _)| *owner == place)
+                    .map(|(_, pointer)| *pointer);
+                if resolved_pointer.is_none()
+                    && !builder
+                        .transport
+                        .fragments
+                        .iter()
+                        .any(|fragment| fragment.place == place)
+                {
+                    return Err(SelectedInstructionError::custody());
+                }
+            }
+        }
+        if let Some(slot) = resolved_slot {
+            let pointer =
+                frame_address_pointer(builder, block.id, place, slot, placement.shape.byte_size)?;
+            Some(pointer)
+        } else if let Some(pointer) = resolved_pointer {
+            Some(pointer)
+        } else if !require_backing_when_missing {
+            builder
+                .transport
+                .pointers
+                .iter()
+                .find(|(owner, _)| *owner == place)
+                .map(|(_, pointer)| *pointer)
+        } else {
+            None
+        }
     };
-    if indirect_result(placement).is_some() {
+    if !empty_return && indirect_result(placement).is_some() {
         super::super::structural::indirect_results::returned(
             function,
             source,
@@ -124,7 +126,8 @@ pub(crate) fn build(
             psi_return_edge: returned.edge,
         });
     }
-    let scalar_return = builder.constraints.keys.return_aggregate.is_empty()
+    let scalar_return = !empty_return
+        && builder.constraints.keys.return_aggregate.is_empty()
         && matches!(
             placement.locations.as_slice(),
             [ValueLocation::Register {
@@ -141,19 +144,42 @@ pub(crate) fn build(
     } else {
         &builder.constraints.keys.return_aggregate
     };
-    let key = keys.iter().find(|key| {
-        row(builder.catalog, **key).is_ok_and(|row| row.operands.len() == placement.locations.len()
-            && row.operands.iter().zip(&placement.locations).all(|(operand, location)| {
-                matches!(location, ValueLocation::Register { register, .. }
-                    if operand.fixed_view.is_some()
-                        && operand.fixed_view == if placement.shape.class == calling_conventions::ValueClass::Vector128 {
-                            environment.fixed_vector128_register_view(*register)
-                        } else {
-                            environment.fixed_register_view(*register)
-                        })
-            }))
-    }).copied().ok_or_else(|| SelectedInstructionError::custody())?;
-    let mut registers = Vec::new();
+    let is_vector128 = placement.shape.class == calling_conventions::ValueClass::Vector128;
+    let key =
+        keys.iter()
+            .find(|key| {
+                row(builder.catalog, **key).is_ok_and(|row| {
+                    row.operands.len() == placement.locations.len()
+                        && row.operands.iter().zip(&placement.locations).all(
+                            |(operand, location)| {
+                                matches!(location, ValueLocation::Register { register, .. }
+                                if operand.fixed_view.is_some()
+                                    && operand.fixed_view == if is_vector128 {
+                                        environment.fixed_vector128_register_view(*register)
+                                    } else {
+                                        environment.fixed_register_view(*register)
+                                    })
+                            },
+                        )
+                })
+            })
+            .copied()
+            .ok_or_else(|| SelectedInstructionError::custody())?;
+    let mut inline_registers = [VirtualRegisterId(0); 4];
+    let mut inline_len = 0usize;
+    let mut overflow_registers = Vec::new();
+    let mut push_register = |register: VirtualRegisterId| {
+        if overflow_registers.is_empty() && inline_len < inline_registers.len() {
+            inline_registers[inline_len] = register;
+            inline_len += 1;
+        } else {
+            if overflow_registers.is_empty() {
+                overflow_registers.reserve(placement.locations.len());
+                overflow_registers.extend_from_slice(&inline_registers[..inline_len]);
+            }
+            overflow_registers.push(register);
+        }
+    };
     if let Some(pointer) = pointer {
         for location in &placement.locations {
             let ValueLocation::Register {
@@ -173,9 +199,7 @@ pub(crate) fn build(
                 *byte_size,
                 Default::default(),
             )?;
-            if placement.shape.class == calling_conventions::ValueClass::Vector128
-                && *byte_size == 16
-            {
+            if is_vector128 && *byte_size == 16 {
                 let load128_key = builder
                     .constraints
                     .keys
@@ -204,7 +228,7 @@ pub(crate) fn build(
                     &[pointer, register],
                     Default::default(),
                 )?;
-                registers.push(register);
+                push_register(register);
                 continue;
             }
             let register =
@@ -224,9 +248,9 @@ pub(crate) fn build(
                 displacement,
                 *byte_size,
             )?;
-            registers.push(register);
+            push_register(register);
         }
-    } else {
+    } else if !empty_return {
         for location in &placement.locations {
             let ValueLocation::Register {
                 value_byte_offset,
@@ -237,26 +261,22 @@ pub(crate) fn build(
                 return Err(SelectedInstructionError::custody());
             };
             let offset = *value_byte_offset;
-            let expect_vector128 = placement.shape.class
-                == calling_conventions::ValueClass::Vector128
-                && *byte_size == 16;
+            let expect_vector128 = is_vector128 && *byte_size == 16;
             let input = builder
                 .transport
                 .fragments
                 .iter()
                 .find(|fragment| {
-                    let is_vector128 =
+                    let fragment_is_vector128 =
                         builder.registers[fragment.register.0 as usize].class != builder.class;
                     fragment.place == place
                         && fragment.byte_offset == offset
                         && fragment.byte_size >= *byte_size
-                        && is_vector128 == expect_vector128
+                        && fragment_is_vector128 == expect_vector128
                 })
                 .map(|fragment| fragment.register)
                 .ok_or_else(|| SelectedInstructionError::custody())?;
-            if placement.shape.class == calling_conventions::ValueClass::Vector128
-                && *byte_size == 16
-            {
+            if expect_vector128 {
                 let copy_key = builder
                     .constraints
                     .keys
@@ -272,14 +292,15 @@ pub(crate) fn build(
                     &[input, output],
                     Default::default(),
                 )?;
-                registers.push(output);
+                push_register(output);
                 continue;
             }
             let output = super::super::structural::transport_register(builder, place, offset)?;
             builder.emit_copy_i64(input, output, Default::default())?;
-            registers.push(output);
+            push_register(output);
         }
     }
+    drop(push_register);
     for (owner, call) in cleanup_calls {
         super::super::cleanup_call::emit(
             function,
@@ -292,6 +313,11 @@ pub(crate) fn build(
         )?;
     }
 
+    let registers: &mut [VirtualRegisterId] = if overflow_registers.is_empty() {
+        &mut inline_registers[..inline_len]
+    } else {
+        &mut overflow_registers
+    };
     if !cleanup_calls.is_empty() {
         for (index, register) in registers.iter_mut().enumerate() {
             let ValueLocation::Register {
@@ -302,9 +328,7 @@ pub(crate) fn build(
             else {
                 return Err(SelectedInstructionError::custody());
             };
-            if placement.shape.class == calling_conventions::ValueClass::Vector128
-                && byte_size == 16
-            {
+            if is_vector128 && byte_size == 16 {
                 let copy_key = builder
                     .constraints
                     .keys
@@ -343,7 +367,7 @@ pub(crate) fn build(
             }
         },
         key,
-        &registers,
+        registers,
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 edges: vec![returned.edge],

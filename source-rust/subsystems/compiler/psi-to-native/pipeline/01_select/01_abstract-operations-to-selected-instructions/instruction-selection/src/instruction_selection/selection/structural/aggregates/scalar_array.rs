@@ -82,7 +82,13 @@ impl ByteSliceArrayAliasPlan {
         for block in &function.blocks {
             for row in &block.instructions {
                 match &row.kind {
-                    Kind::EstablishScalarArray { elements, .. } if !elements.is_empty() => {
+                    Kind::EstablishScalarArray {
+                        elements, storage, ..
+                    } if !elements.is_empty()
+                        && storage.element() == u8_ty
+                        && storage.shape().alignment == 1
+                        && storage.shape().byte_size == elements.len() as u32 =>
+                    {
                         has_u8_array = true;
                     }
                     Kind::Constant(IntegerValue::Unsigned(raw)) => {
@@ -162,6 +168,7 @@ impl ByteSliceArrayAliasPlan {
         let mut read_ops: Vec<OperationId> = Vec::new();
         for block in &function.blocks {
             block_reads.clear();
+            let mut block_reads_sorted = true;
             for row in &block.instructions {
                 match &row.kind {
                     Kind::ByteSequenceRead {
@@ -171,15 +178,20 @@ impl ByteSliceArrayAliasPlan {
                         length,
                         ..
                     } => {
-                        if row.ownership.is_empty()
+                        if let Some(result) = row.result
+                            && result.scalar_type == u8_ty
+                            && row.ownership.is_empty()
                             && source.path.is_empty()
                             && indices.is_empty()
                             && immutable_byte_seqs.binary_search(&source.place).is_ok()
                             && !function.parameters.iter().any(|p| p.value == *length)
-                            && let Some(result) = row.result
-                            && result.scalar_type == u8_ty
                             && let Ok(slot) = constants.binary_search_by_key(index, |(v, _)| *v)
                         {
+                            if let Some(&(last_value, ..)) = block_reads.last()
+                                && last_value > result.value
+                            {
+                                block_reads_sorted = false;
+                            }
                             block_reads.push((
                                 result.value,
                                 row.operation,
@@ -199,39 +211,45 @@ impl ByteSliceArrayAliasPlan {
                             || result.multiplicity != StructuralMultiplicity::Unrestricted
                             || !result.claims.is_empty()
                             || !result.qualification_establishments.is_empty()
-                            || publication
-                                .is_some_and(|pub_fn| pub_fn.byte_literal(row.operation).is_some())
-                            || !place_aliasing.is_immutable_result(result.place)
                             || storage.element() != u8_ty
                             || storage.shape().byte_size != elements.len() as u32
                             || storage.shape().alignment != 1
                             || block_reads.len() < elements.len()
+                            || !place_aliasing.is_immutable_result(result.place)
+                            || publication
+                                .is_some_and(|pub_fn| pub_fn.byte_literal(row.operation).is_some())
                         {
                             continue;
                         }
+                        if !block_reads_sorted {
+                            block_reads.sort_unstable_by_key(|(v, ..)| *v);
+                            block_reads_sorted = true;
+                        }
                         let mut matched_seq: Option<PlaceId> = None;
-                        let mut base_offset: Option<u64> = None;
+                        let mut base_offset: Option<u32> = None;
                         read_ops.clear();
                         let mut ok = true;
                         for (ordinal, element) in elements.iter().enumerate() {
-                            let Some(&(_, read_op, seq, offset)) =
-                                block_reads.iter().find(|(v, ..)| v == element)
+                            let Ok(read_position) =
+                                block_reads.binary_search_by_key(element, |(v, ..)| *v)
                             else {
                                 ok = false;
                                 break;
                             };
+                            let (_, read_op, seq, offset) = block_reads[read_position];
                             match (matched_seq, base_offset) {
                                 (None, None) => {
-                                    if u32::try_from(offset).is_err() {
+                                    let Ok(base) = u32::try_from(offset) else {
                                         ok = false;
                                         break;
-                                    }
+                                    };
                                     matched_seq = Some(seq);
-                                    base_offset = Some(offset);
+                                    base_offset = Some(base);
                                 }
                                 (Some(prev_seq), Some(base)) => {
                                     if seq != prev_seq
-                                        || base.checked_add(ordinal as u64) != Some(offset)
+                                        || u64::from(base).checked_add(ordinal as u64)
+                                            != Some(offset)
                                     {
                                         ok = false;
                                         break;
@@ -242,8 +260,7 @@ impl ByteSliceArrayAliasPlan {
                             read_ops.push(read_op);
                         }
                         if ok
-                            && let (Some(sequence), Some(base)) = (matched_seq, base_offset)
-                            && let Ok(base_offset) = u32::try_from(base)
+                            && let (Some(sequence), Some(base_offset)) = (matched_seq, base_offset)
                         {
                             aliases.push(ByteSliceArrayAlias {
                                 operation: row.operation,

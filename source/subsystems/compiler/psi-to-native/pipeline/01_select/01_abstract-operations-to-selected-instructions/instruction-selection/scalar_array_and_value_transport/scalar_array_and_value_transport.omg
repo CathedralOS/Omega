@@ -275,6 +275,172 @@ public machine match_consecutive_byte_reads(
     }
 }
 
+// Mirrors `ByteSliceArrayAliasPlan::analyze` first-pass and second-pass shape
+// gate for `[u8; N]` scalar array candidates.
+public machine is_byte_slice_array_candidate_shape(
+    element_count: u64,
+    element_is_u8: bool,
+    shape_byte_size: u64,
+    shape_alignment: u64
+) -> bool {
+    element_count > 0u64 && element_is_u8 && shape_alignment == 1u64 && shape_byte_size == element_count
+}
+
+// Mirrors `ByteSliceArrayAliasPlan::analyze` O(E log R) binary-search matching
+// over `block_reads` sorted by `value_id`.
+public machine match_consecutive_byte_reads_sorted(
+    element_values: @[u32],
+    sorted_block_reads: @[BlockByteRead],
+    matched_read_operations_out: @mutable [u32]
+) -> ByteSliceAliasMatch
+    requires element_values.length <= 1024u64
+    requires sorted_block_reads.length <= 1048576u64
+    requires matched_read_operations_out.length >= element_values.length
+{
+    transition element_values.length == 0u64 {
+        true -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+        false -> match_sorted_loop(element_values, sorted_block_reads, matched_read_operations_out, 0u64, false, 0u32, 0u64)
+    }
+
+    machine binary_search_block_read(
+        sorted_block_reads: @[BlockByteRead],
+        target_value_id: u32,
+        low_index: u64,
+        remaining_length: u64
+    ) -> ReadLookup
+        requires sorted_block_reads.length <= 1048576u64
+        requires low_index <= sorted_block_reads.length
+        requires remaining_length <= sorted_block_reads.length
+        terminates by remaining_length
+    {
+        transition remaining_length > 0u64 {
+            false -> ReadLookup {
+                    found: false,
+                    operation_id: 0u32,
+                    sequence_place_id: 0u32,
+                    constant_offset: 0u64
+                },
+            true -> {
+                let half_length: u64 = remaining_length / 2u64;
+                transition half_length < remaining_length {
+                    false -> ReadLookup {
+                            found: false,
+                            operation_id: 0u32,
+                            sequence_place_id: 0u32,
+                            constant_offset: 0u64
+                        },
+                    true -> {
+                        let midpoint_index: u64 = low_index + half_length;
+                        transition midpoint_index < sorted_block_reads.length {
+                            false -> ReadLookup {
+                                    found: false,
+                                    operation_id: 0u32,
+                                    sequence_place_id: 0u32,
+                                    constant_offset: 0u64
+                                },
+                            true -> {
+                                let entry: BlockByteRead = sorted_block_reads[midpoint_index];
+                                match entry.value_id == target_value_id {
+                                    true ->
+                                        ReadLookup {
+                                            found: true,
+                                            operation_id: entry.operation_id,
+                                            sequence_place_id: entry.sequence_place_id,
+                                            constant_offset: entry.constant_offset
+                                        },
+                                    false ->
+                                        match entry.value_id < target_value_id {
+                                            true -> {
+                                                let next_remaining_length: u64 = remaining_length - (half_length + 1u64);
+                                                binary_search_block_read(sorted_block_reads, target_value_id, midpoint_index + 1u64, next_remaining_length)
+                                            },
+                                            false -> binary_search_block_read(sorted_block_reads, target_value_id, low_index, half_length)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_sorted_loop(
+        element_values: @[u32],
+        sorted_block_reads: @[BlockByteRead],
+        matched_read_operations_out: @mutable [u32],
+        ordinal: u64,
+        has_base: bool,
+        matched_sequence_place_id: u32,
+        base_offset: u64
+    ) -> ByteSliceAliasMatch
+        requires element_values.length <= 1024u64
+        requires sorted_block_reads.length <= 1048576u64
+        requires matched_read_operations_out.length >= element_values.length
+        requires ordinal <= element_values.length
+        requires base_offset <= 4294967295u64
+        terminates by element_values.length - ordinal
+    {
+        transition ordinal < element_values.length {
+            false ->
+                match has_base {
+                    true -> ByteSliceAliasMatch {
+                            matched: true,
+                            sequence_place_id: matched_sequence_place_id,
+                            base_offset: base_offset as u32
+                        },
+                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 }
+                },
+            true -> {
+                let element_value_id: u32 = element_values[ordinal];
+                let lookup: ReadLookup = binary_search_block_read(sorted_block_reads, element_value_id, 0u64, sorted_block_reads.length);
+                match lookup.found {
+                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+                    true -> {
+                        match has_base {
+                            false -> {
+                                transition lookup.constant_offset <= 4294967295u64 {
+                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+                                    true -> {
+                                        matched_read_operations_out[ordinal] = lookup.operation_id;
+                                        match_sorted_loop(
+                                            element_values,
+                                            sorted_block_reads,
+                                            matched_read_operations_out,
+                                            ordinal + 1u64,
+                                            true,
+                                            lookup.sequence_place_id,
+                                            lookup.constant_offset
+                                        )
+                                    }
+                                }
+                            },
+                            true -> {
+                                let expected_offset: u64 = base_offset + ordinal;
+                                match lookup.sequence_place_id == matched_sequence_place_id && lookup.constant_offset == expected_offset {
+                                    false -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
+                                    true -> {
+                                        matched_read_operations_out[ordinal] = lookup.operation_id;
+                                        match_sorted_loop(
+                                            element_values,
+                                            sorted_block_reads,
+                                            matched_read_operations_out,
+                                            ordinal + 1u64,
+                                            true,
+                                            matched_sequence_place_id,
+                                            base_offset
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `value_transport::is_elidable_pure_scalar`.
 public machine is_elidable_pure_scalar_policy(
     has_ownership: bool,
