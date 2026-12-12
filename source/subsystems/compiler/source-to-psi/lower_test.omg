@@ -273,6 +273,17 @@ machine lower_named_float_operations(
     require_true(|index|::scan_file(missing, ts, prog) && !lower_plain(missing, prog, mono, 1, ts, ir));
     let mismatch: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(left: f64, right: f32) -> f64 { |fp|::F64::maximum(left, right) }";
     require_true(|index|::scan_file(mismatch, ts, prog) && !lower_plain(mismatch, prog, mono, 1, ts, ir));
+    let finite: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> bool { |fp|::F64::is_finite(value) }";
+    require_true(|index|::scan_file(finite, ts, prog) && lower_plain(finite, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCLASS
+        && ir.insts[2].imm == |psi|::FCLASS_IS_FINITE && ir.insts[2].type_id == |psi|::TY_BOOL);
+    let infinite: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> bool { |fp|::F32::is_infinite(value) }";
+    require_true(|index|::scan_file(infinite, ts, prog) && lower_plain(infinite, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCLASS
+        && ir.insts[2].imm == |psi|::FCLASS_IS_INF && ir.insts[2].type_id == |psi|::TY_BOOL);
+    let widen: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f32) -> f64 { |fp|::F64::from_f32(value) }";
+    require_true(|index|::scan_file(widen, ts, prog) && lower_plain(widen, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FCVT
+        && ir.insts[2].imm == (|psi|::FCVT_F2F << 4) && ir.insts[2].type_id == |psi|::TY_F64);
+    let wrong_carrier: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> bool { |fp|::F32::is_finite(value) }";
+    require_true(|index|::scan_file(wrong_carrier, ts, prog) && !lower_plain(wrong_carrier, prog, mono, 1, ts, ir));
     let square_root: @[u8] = "use {omega}/language/core/float/float_operations.omg as fp; machine calc(value: f64) -> f64 { |fp|::F64::square_root(value) }";
     require_true(|index|::scan_file(square_root, ts, prog) && lower_plain(square_root, prog, mono, 1, ts, ir) && ir.ok && ir.insts[2].op == |psi|::OP_FSQRT
         && ir.insts[2].arg0 == ir.insts[1].dst && ir.insts[2].type_id == |psi|::TY_F64);

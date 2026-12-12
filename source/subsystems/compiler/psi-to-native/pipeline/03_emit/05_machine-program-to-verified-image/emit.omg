@@ -2950,7 +2950,7 @@ machine emit_fcvt_plan(
     }
 }
 
-// Register-aware OP_FCLASS (97): is_nan / is_finite via ucomiss/ucomisd x0, x0.
+// Classify the original register bits, including both infinities and NaN payloads.
 machine emit_fclass_plan(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
@@ -2984,21 +2984,7 @@ machine emit_fclass_plan(
             true -> true,
             _ -> |xpln|::x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64)
         };
-        ok_l && (
-            match is_f64 {
-                true -> |xops|::push_u8(out, 102),
-                _ -> true
-            }
-        ) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 46) && |xops|::push_u8(out, |xops|::x64_modrm_rr(x0, x0)) // ucomiss/sd x0, x0
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(
-            out,
-            match ins.imm == 0 {
-                true -> 154,
-                _ -> 155
-            }
-        ) && |xops|::push_u8(out, 192) // setp / setnp al
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx eax, al
-            && match dr != |ra|::REG_NONE {
+        ok_l && |xpln|::classify_xmm(out, x0, is_f64, ins.imm) && match dr != |ra|::REG_NONE {
             true -> |xpln|::x64_mov_rr(out, dr, 0),
             _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, ins.dst)
         }

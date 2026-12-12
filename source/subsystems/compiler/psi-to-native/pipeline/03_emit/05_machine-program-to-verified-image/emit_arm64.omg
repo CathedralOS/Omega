@@ -5154,22 +5154,25 @@ machine emit_a64_inst(
             true -> true,
             _ -> |enc|::a64_load_val_fp(plan, pc, inst.arg0, REG_V0, is_f64, out)
         };
-        ok0 && emit_word(
+        // Compare the signless IEEE encoding at its own width. For f32,
+        // cmp w16,w17 discards the high bits of the vector transfer.
+        let condition: u32 = match inst.imm {
+            |psi|::FCLASS_IS_NAN -> COND_HI,
+            |psi|::FCLASS_IS_FINITE -> COND_LO,
+            _ -> COND_EQ
+        };
+        let infinity: u64 = match is_f64 {
+            true -> 0xffe0000000000000u64,
+            _ -> 0xff000000u64
+        };
+        ok0 && inst.imm <= |psi|::FCLASS_IS_INF && emit_word(out, enc_fmov_d_to_x(REG_X16, vn)) && emit_word(out, enc_lsl_imm(REG_X16, REG_X16, 1))
+            && emit_mov_imm64(out, REG_X17, infinity) && emit_word(
             out,
             match is_f64 {
-                true -> enc_fcmp_d(vn, vn),
-                _ -> enc_fcmp_s(vn, vn)
+                true -> enc_cmp(REG_X16, REG_X17),
+                _ -> enc_cmp_w(REG_X16, REG_X17)
             }
-        ) && emit_word(
-            out,
-            enc_cset(
-                rd,
-                match inst.imm == 0 {
-                    true -> COND_NE,
-                    _ -> COND_EQ
-                }
-            )
-        ) && match dr != |ra|::REG_NONE {
+        ) && emit_word(out, enc_cset(rd, condition)) && match dr != |ra|::REG_NONE {
             true -> true,
             _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out)
         }
