@@ -290,6 +290,13 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
     require_true(|lf|::has_edge_use(@bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], 1u32));
     require_true(!|lf|::has_edge_use(@bufs.lf_edges[..], 1u64, @bufs.lf_subs[..], 3u32));
 
+    // Bitmask + sorted high-unit filter membership (1:1 with Rust liveness/compute/flow.rs).
+    let high_filter: [u16; 3] = [64u16, 130u16, 200u16];
+    require_true(|lf|::unit_in_filter_bitmask_or_sorted(2u16, 0x04u64, @high_filter[..], 3u64));
+    require_true(!|lf|::unit_in_filter_bitmask_or_sorted(3u16, 0x04u64, @high_filter[..], 3u64));
+    require_true(|lf|::unit_in_filter_bitmask_or_sorted(130u16, 0x04u64, @high_filter[..], 3u64));
+    require_true(!|lf|::unit_in_filter_bitmask_or_sorted(131u16, 0x04u64, @high_filter[..], 3u64));
+
     // Constraint validation: valid tied early-clobber def (op 1 tied to use op 0).
     bufs.lf_cops[0u64] = |lf|::ConstraintOperand {
         instruction_id: 1u32,

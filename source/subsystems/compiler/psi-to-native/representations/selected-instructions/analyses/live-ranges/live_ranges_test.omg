@@ -35,8 +35,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -260,4 +259,26 @@ public machine test_virtual_interferences_rle_search_and_in_place_dedup(
     require_true(|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_h, |intf|::InterferencePair { lower: 5u32, higher: 6u32 }));
     require_true(!|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_h, |intf|::InterferencePair { lower: 2u32, higher: 8u32 }));
     require_true(!|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], dedup_h, |intf|::InterferencePair { lower: 3u32, higher: 7u32 }));
+}
+
+public machine test_architectural_unit_bitmask_dedup_and_membership(
+    bufs: @mutable LiveRangesTestBufs
+)
+    satisfies LiveRangesTests::run
+    crashes? Trap
+{
+    bufs.carried[0u64] = true;
+    let raw_units: [u16; 7] = [3u16, 70u16, 3u16, 140u16, 70u16, 140u16, 12u16];
+    mutable unique_units: [u16; 8] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
+    let unique_count: u64 = |ca|::dedup_unit_list_bitmask(@raw_units[..], 7u64, @mutable unique_units[..]);
+    require_true(unique_count == 4u64);
+    require_true(unique_units[0u64] == 3u16 && unique_units[1u64] == 70u16 && unique_units[2u64] == 140u16 && unique_units[3u64] == 12u16);
+
+    let use_mask: |ca|::UnitLowMask128 = |ca|::unit_set_low_mask(@unique_units[..], unique_count);
+    require_true(|ca|::unit_in_mask_or_slice(3u16, @unique_units[..], unique_count, use_mask));
+    require_true(|ca|::unit_in_mask_or_slice(70u16, @unique_units[..], unique_count, use_mask));
+    require_true(|ca|::unit_in_mask_or_slice(140u16, @unique_units[..], unique_count, use_mask));
+    require_true(!|ca|::unit_in_mask_or_slice(5u16, @unique_units[..], unique_count, use_mask));
+    require_true(!|ca|::unit_in_mask_or_slice(71u16, @unique_units[..], unique_count, use_mask));
+    require_true(!|ca|::unit_in_mask_or_slice(141u16, @unique_units[..], unique_count, use_mask));
 }
