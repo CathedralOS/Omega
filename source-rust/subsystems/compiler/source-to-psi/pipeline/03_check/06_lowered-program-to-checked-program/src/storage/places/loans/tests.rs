@@ -182,7 +182,7 @@ machine count(path: @[u8]) -> u64
     ensures result <= path.length
 {
     transition path.length > 0 {
-        true -> path.length - 1,
+        true -> (path.length - 1),
         false -> 0
     }
 }
