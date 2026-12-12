@@ -353,9 +353,12 @@ def rooted_application_cases():
     pure = b'public machine entry_start()->u8 {42}'
     effect = b'public machine entry_start() reaches |process_exit|::ProcessExit {|process_exit|::ProcessExit::exit_process(-257i32);}'
 
-    def trial(name, build=config, entry=pure, outcome='root', *, fallback=default, extra=(), entry_unit=0, application_files=(), entry_prefix=wrapper):
+    def trial(name, build=config, entry=pure, outcome='root', *, fallback=default, extra=(), entry_unit=0, application_files=(), core_files=(), entry_prefix=wrapper):
         product = [(0, entry_prefix + b'\n' + entry), *product_core]
         product_paths = list(paths)
+        for path, source in core_files:
+            product.append((1, source))
+            product_paths.append(path)
         for path, source in application_files:
             product.append((0, source))
             product_paths.append(path)
@@ -372,6 +375,48 @@ def rooted_application_cases():
             if isinstance(outcome, bytes):
                 position += build.index(outcome)
         return name, wire, b'\0' + struct.pack('<II', 2, position)
+
+    # Wasm locators are inert on Alpha, but even a non-activated helper must
+    # resolve the two core constructors and validate the decoded coordinates.
+    external = (b'public data DllImport<const M:u64,const N:u64,const V:u64> {'
+                b'case WasmImport(module:[u8; M],name:[u8; N]); } '
+                b'public data ForeignBinding<const M:u64,const N:u64,const V:u64> {'
+                b'case DllImport(import:DllImport<M,N,V>); }')
+    native = b'use {omega}/language/core/process/external_binding.omg as link; '
+    slot = b'Build::bind_native::<|files|::Files::path_open>(builder,wasm32_wasi,'
+    locator = (b'|link|::ForeignBinding::DllImport{import:|link|::DllImport::WasmImport{'
+               b'module:"wasi_snapshot_preview1",name:"path_open"}}'
+               b');')
+    operation = slot + locator
+    files = [('files.omg', b'public boundary trait Files { machine path_open() -> u8 reaches Files; }')]
+    def binding(name, call, outcome='root', *, imports=native, extra=()):
+        build = imports + b'use files.omg; ' + config[:-1] + call + b'}'
+        return trial('build-wasm-' + name, build, outcome=outcome, application_files=[*files, *extra],
+                     core_files=[('process/external_binding.omg', external)])
+
+    for target in ('wasm32_wasi', 'wasm32_freestanding', 'wasm32_wasi_p2', 'wasm64_wasi', 'wasm64_freestanding'):
+        yield binding(target, operation.replace(b'wasm32_wasi', target.encode()), 42)
+    yield binding('reordered', operation.replace(b'module:"wasi_snapshot_preview1",name:"path_open"',
+                                                b'name:"\\xc3\\xa9",module:"wasi:cli/exit@0.2.0"'), 42)
+    yield binding('spoofed-core', operation, imports=b'use substitute.omg as link;', extra=[('substitute.omg', external)])
+    yield binding('wrong-member', operation.replace(b'Files::path_open', b'Files::missing'))
+    yield binding('shadowed-target', b'let wasm32_wasi: Source = Source::Bundled{name:"system"};' + operation)
+    yield binding('wrong-binding', operation.replace(b'::ForeignBinding', b'::DllImport'))
+    yield binding('wrong-locator', operation.replace(b'::DllImport::WasmImport', b'::ForeignBinding::WasmImport'))
+    yield binding('foreign-tag', operation.replace(b'::WasmImport', b'::PeByName'))
+    yield binding('missing-module', operation.replace(b'module:"wasi_snapshot_preview1",', b''))
+    yield binding('duplicate-name', operation.replace(b'module:', b'name:'))
+    yield binding('wrong-payload', operation.replace(b'import:', b'export:'))
+    yield binding('untagged', slot + b'0);')
+    yield binding('desktop', operation.replace(b'wasm32_wasi', b'linux_x86_64'))
+    yield binding('alpha', operation.replace(b'wasm32_wasi', b'alpha_bootstrap'))
+    yield binding('empty-module', operation.replace(b'wasi_snapshot_preview1', b''))
+    yield binding('empty-name', operation.replace(b'"path_open"', b'""'))
+    yield binding('nul', operation.replace(b'"path_open"', b'"path\\0open"'))
+    yield binding('hex-nul', operation.replace(b'wasi_snapshot_preview1', b'wasi\\x00'))
+    yield binding('malformed-utf8', operation.replace(b'"path_open"', b'"\\xc0\\x80"'))
+    yield binding('non-string', operation.replace(b'"path_open"', b'42'))
+    yield binding('inactive-invalid', b'} machine unused(builder:@mutable BuildPlan){' + slot + b'0);')
 
     yield trial('literal-in-service-position', config.replace(b'|process_exit|::ProcessExit,', b'4096,'))
     yield trial('literal-in-provider-position', config.replace(b'|main_file|::NativeProcessExit>', b'true>'))
