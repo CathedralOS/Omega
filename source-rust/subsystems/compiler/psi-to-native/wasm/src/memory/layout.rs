@@ -1,4 +1,4 @@
-﻿//! Wasm target-aware structural and scalar storage layout resolution.
+//! Wasm target-aware structural and scalar storage layout resolution.
 //!
 //! Computes exact byte sizes, alignments, struct field offsets, tagged-union
 //! (`Sum` / `Mixed` / `TargetSum`) tag & payload offsets, fat slice descriptors,
@@ -97,7 +97,7 @@ impl WasmLayouts {
         };
         let mut visiting = Vec::new();
         for decl in declarations {
-            engine.resolve(decl.id, &by_id, &mut visiting);
+            let _ = engine.resolve_size_align(decl.id, &by_id, &mut visiting);
         }
         engine
     }
@@ -172,10 +172,7 @@ impl WasmLayouts {
             | StructuralFieldType::PredicateByteSequence { carrier, .. } => {
                 self.byte_sequence_size_align(*carrier)
             }
-            StructuralFieldType::Structural(id) => {
-                let layout = self.resolve(*id, by_id, visiting);
-                (layout.size, layout.align)
-            }
+            StructuralFieldType::Structural(id) => self.resolve_size_align(*id, by_id, visiting),
             StructuralFieldType::Erased { .. } => (0, 1),
         }
     }
@@ -193,22 +190,17 @@ impl WasmLayouts {
         }
     }
 
-    fn resolve(
+    fn resolve_size_align(
         &mut self,
         id: StructuralTypeId,
         by_id: &FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration>,
         visiting: &mut Vec<StructuralTypeId>,
-    ) -> WasmTypeLayout {
+    ) -> (u64, u64) {
         if let Some(existing) = self.layouts.get(&id) {
-            return existing.clone();
+            return (existing.size, existing.align);
         }
         if visiting.contains(&id) {
-            return WasmTypeLayout {
-                id,
-                size: self.pointer_size,
-                align: self.pointer_align,
-                kind: WasmTypeLayoutKind::PointerSized,
-            };
+            return (self.pointer_size, self.pointer_align);
         }
         visiting.push(id);
         let computed = match by_id.get(&id) {
@@ -221,8 +213,9 @@ impl WasmLayouts {
             Some(decl) => self.compute_decl(decl, by_id, visiting),
         };
         visiting.pop();
-        self.layouts.insert(id, computed.clone());
-        computed
+        let size_align = (computed.size, computed.align);
+        self.layouts.insert(id, computed);
+        size_align
     }
 
     fn compute_decl(
@@ -288,20 +281,21 @@ impl WasmLayouts {
                 }
             }
             StructuralTypeShape::FixedArray { element, length } => {
-                let elem = self.resolve(*element, by_id, visiting);
+                let (elem_size, elem_align) = self.resolve_size_align(*element, by_id, visiting);
                 let count = match length {
                     ArrayExtent::Literal(n) => *n,
                     _ => 0,
                 };
-                let stride = align_up(elem.size, elem.align.max(1));
+                let eff_align = elem_align.max(1);
+                let stride = align_up(elem_size, eff_align);
                 let total = stride.saturating_mul(count);
                 WasmTypeLayout {
                     id: decl.id,
                     size: total,
-                    align: elem.align.max(1),
+                    align: eff_align,
                     kind: WasmTypeLayoutKind::FixedBytes {
                         element_size: stride,
-                        element_align: elem.align.max(1),
+                        element_align: eff_align,
                         count,
                     },
                 }
@@ -500,29 +494,33 @@ impl WasmLayouts {
         max_align = max_align.max(shared_align);
 
         let payload_base = shared_end;
-        let mut payload_max_end = payload_base;
+        let mut max_case_end = 0u64;
         let mut payload_max_align = 1u64;
-        let mut per_case_raw = Vec::with_capacity(cases.len());
-        for (ord, c) in cases.iter().enumerate() {
-            let (cfields, cend, cal) = self.layout_fields_seq(0, &c.fields, by_id, visiting);
-            payload_max_align = payload_max_align.max(cal);
-            per_case_raw.push((c, ord, cfields, cend));
+        let mut case_layouts = Vec::with_capacity(cases.len());
+        for (case_ordinal, case_decl) in cases.iter().enumerate() {
+            let (case_fields, case_end, case_align) =
+                self.layout_fields_seq(0, &case_decl.fields, by_id, visiting);
+            payload_max_align = payload_max_align.max(case_align);
+            max_case_end = max_case_end.max(case_end);
+            case_layouts.push(WasmSumCaseLayout {
+                id: case_decl.id,
+                ordinal: case_ordinal,
+                tag_value: case_ordinal as i64,
+                fields: case_fields,
+            });
         }
 
         let aligned_payload_start = align_up(payload_base, payload_max_align);
-        let mut case_layouts = Vec::with_capacity(cases.len());
-        for (c, ord, mut cfields, cend) in per_case_raw {
-            for f in &mut cfields {
-                f.offset += aligned_payload_start;
+        for case_layout in &mut case_layouts {
+            for field in &mut case_layout.fields {
+                field.offset += aligned_payload_start;
             }
-            payload_max_end = payload_max_end.max(aligned_payload_start + cend);
-            case_layouts.push(WasmSumCaseLayout {
-                id: c.id,
-                ordinal: ord,
-                tag_value: ord as i64,
-                fields: cfields,
-            });
         }
+        let payload_max_end = if cases.is_empty() {
+            payload_base
+        } else {
+            payload_base.max(aligned_payload_start + max_case_end)
+        };
         max_align = max_align.max(payload_max_align);
         let total_size = align_up(payload_max_end.max(4), max_align);
 
@@ -538,5 +536,173 @@ impl WasmLayouts {
                 cases: case_layouts,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldType, StructuralMultiplicity, TerminalIdentityIndex,
+    };
+
+    fn make_decl(id: u32, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            id: StructuralTypeId::new(u64::from(id)).unwrap(),
+            identity: TerminalIdentityIndex(id),
+            shape,
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            has_erased_lifetimes: false,
+            no_code_affine_cleanup: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+        }
+    }
+
+    fn make_field(
+        id: u32,
+        field_type: StructuralFieldType,
+        relevance: BindingRelevance,
+    ) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralFieldId::new(u64::from(id)).unwrap(),
+            identity: TerminalIdentityIndex(id),
+            relevance,
+            storage: None,
+            field_type,
+            inline_carrier: None,
+        }
+    }
+
+    #[test]
+    fn wasm_layouts_resolves_records_sums_arrays_and_cycles_without_cloning() {
+        let u8_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let addr_ty = ScalarType::Integer(IntegerType::supported_address_representation());
+
+        let rec_id = StructuralTypeId::new(1).unwrap();
+        let arr_id = StructuralTypeId::new(2).unwrap();
+        let sum_id = StructuralTypeId::new(3).unwrap();
+        let cyc_id = StructuralTypeId::new(4).unwrap();
+
+        let decls = vec![
+            // Record { flag: bool (1/1), erased (0/1), ptr: usize (4/4 or 8/8), val: u64 (8/8) }
+            make_decl(
+                1,
+                StructuralTypeShape::Record {
+                    fields: vec![
+                        make_field(
+                            1,
+                            StructuralFieldType::Scalar(ScalarType::Boolean),
+                            BindingRelevance::Relevant,
+                        ),
+                        make_field(
+                            2,
+                            StructuralFieldType::Scalar(u64_ty),
+                            BindingRelevance::Erased,
+                        ),
+                        make_field(
+                            3,
+                            StructuralFieldType::Scalar(addr_ty),
+                            BindingRelevance::Relevant,
+                        ),
+                        make_field(
+                            4,
+                            StructuralFieldType::Scalar(u64_ty),
+                            BindingRelevance::Relevant,
+                        ),
+                    ],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            // FixedArray<Record, 3>
+            make_decl(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: rec_id,
+                    length: ArrayExtent::Literal(3),
+                },
+            ),
+            // Mixed Sum: shared u8 (offset 4) + case0 (u8) / case1 (u64 -> aligns payload to 8, total 16)
+            make_decl(
+                3,
+                StructuralTypeShape::Mixed {
+                    fields: vec![make_field(
+                        10,
+                        StructuralFieldType::Scalar(u8_ty),
+                        BindingRelevance::Relevant,
+                    )],
+                    cases: vec![
+                        StructuralCaseDeclaration {
+                            declaration_identity: Default::default(),
+                            id: StructuralCaseId::new(1).unwrap(),
+                            identity: TerminalIdentityIndex(11),
+                            fields: vec![make_field(
+                                11,
+                                StructuralFieldType::Scalar(u8_ty),
+                                BindingRelevance::Relevant,
+                            )],
+                        },
+                        StructuralCaseDeclaration {
+                            declaration_identity: Default::default(),
+                            id: StructuralCaseId::new(2).unwrap(),
+                            identity: TerminalIdentityIndex(12),
+                            fields: vec![make_field(
+                                12,
+                                StructuralFieldType::Scalar(u64_ty),
+                                BindingRelevance::Relevant,
+                            )],
+                        },
+                    ],
+                },
+            ),
+            // Self-referential record falls back to pointer size/align on cycle.
+            make_decl(
+                4,
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(
+                        20,
+                        StructuralFieldType::Structural(cyc_id),
+                        BindingRelevance::Relevant,
+                    )],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+
+        let lay32 = WasmLayouts::build(&decls, &NativeTarget::wasm32_wasi());
+        let rec32 = lay32.get(rec_id).expect("record layout on wasm32");
+        assert_eq!((rec32.size, rec32.align), (16, 8));
+        assert_eq!(lay32.get(arr_id).unwrap().size, 48);
+        let sum32 = lay32.get(sum_id).expect("sum layout on wasm32");
+        assert_eq!((sum32.size, sum32.align), (16, 8));
+        if let WasmTypeLayoutKind::Sum {
+            shared_fields,
+            cases,
+            ..
+        } = &sum32.kind
+        {
+            assert_eq!(shared_fields[0].offset, 4);
+            assert_eq!(cases[0].fields[0].offset, 8);
+            assert_eq!(cases[1].fields[0].offset, 8);
+        } else {
+            panic!("expected Sum layout");
+        }
+        let cyc32 = lay32.get(cyc_id).expect("cyclic layout on wasm32");
+        assert_eq!((cyc32.size, cyc32.align), (4, 4));
+
+        let lay64 = WasmLayouts::build(&decls, &NativeTarget::wasm64_wasi());
+        let rec64 = lay64.get(rec_id).expect("record layout on wasm64");
+        assert_eq!((rec64.size, rec64.align), (24, 8));
+        assert_eq!(lay64.get(arr_id).unwrap().size, 72);
+        let cyc64 = lay64.get(cyc_id).expect("cyclic layout on wasm64");
+        assert_eq!((cyc64.size, cyc64.align), (8, 8));
     }
 }
