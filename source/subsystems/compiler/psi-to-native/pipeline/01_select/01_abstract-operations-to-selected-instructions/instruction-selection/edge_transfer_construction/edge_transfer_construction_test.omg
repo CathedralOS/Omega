@@ -1,0 +1,240 @@
+use edge_transfer_construction.omg as etc;
+
+public trait EdgeTransferConstructionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_nested_loop_heat_and_branch_inversion()
+    satisfies EdgeTransferConstructionTests::run
+    crashes? Trap
+{
+    // Exact 5-block nested-loop CFG from `flips_loop_guard_to_fall_through_and_preserves_conditional_backedge`:
+    //   0 (entry) -> Jump 1
+    //   1 (inner header) -> {2, 3}
+    //   2 (inner latch)  -> {1, 3}
+    //   3 (outer latch)  -> {0, 4}
+    //   4 (return exit)  -> {}
+    mutable blocks: [|etc|::CfgBlockInfo; 5];
+    blocks[0u64] = |etc|::CfgBlockInfo {
+        successor_start: 0u32,
+        successor_count: 1u32,
+        pred_start: 0u32,
+        pred_count: 1u32,
+        is_unconditional_jump: true,
+        jump_target: 1u32
+    };
+    blocks[1u64] = |etc|::CfgBlockInfo {
+        successor_start: 1u32,
+        successor_count: 2u32,
+        pred_start: 1u32,
+        pred_count: 2u32,
+        is_unconditional_jump: false,
+        jump_target: |etc|::NONE_BLOCK
+    };
+    blocks[2u64] = |etc|::CfgBlockInfo {
+        successor_start: 3u32,
+        successor_count: 2u32,
+        pred_start: 3u32,
+        pred_count: 1u32,
+        is_unconditional_jump: false,
+        jump_target: |etc|::NONE_BLOCK
+    };
+    blocks[3u64] = |etc|::CfgBlockInfo {
+        successor_start: 5u32,
+        successor_count: 2u32,
+        pred_start: 4u32,
+        pred_count: 2u32,
+        is_unconditional_jump: false,
+        jump_target: |etc|::NONE_BLOCK
+    };
+    blocks[4u64] = |etc|::CfgBlockInfo {
+        successor_start: 7u32,
+        successor_count: 0u32,
+        pred_start: 6u32,
+        pred_count: 1u32,
+        is_unconditional_jump: false,
+        jump_target: |etc|::NONE_BLOCK
+    };
+
+    mutable succ_pool: [u32; 7];
+    succ_pool[0u64] = 1u32;
+    succ_pool[1u64] = 2u32;
+    succ_pool[2u64] = 3u32;
+    succ_pool[3u64] = 1u32;
+    succ_pool[4u64] = 3u32;
+    succ_pool[5u64] = 0u32;
+    succ_pool[6u64] = 4u32;
+
+    mutable pred_pool: [u32; 7];
+    pred_pool[0u64] = 3u32;
+    pred_pool[1u64] = 0u32;
+    pred_pool[2u64] = 2u32;
+    pred_pool[3u64] = 1u32;
+    pred_pool[4u64] = 1u32;
+    pred_pool[5u64] = 2u32;
+    pred_pool[6u64] = 3u32;
+
+    mutable exits: [bool; 5];
+    mutable visited: [bool; 5];
+    mutable dfs_nodes: [u32; 20];
+    mutable dfs_expanded: [bool; 20];
+    mutable rpo_order: [u32; 5];
+    mutable rpo_num: [u32; 5];
+    mutable idom: [u32; 5];
+    mutable loop_depth: [u32; 5];
+    mutable seen_stamp: [u32; 5];
+    mutable loop_worklist: [u32; 5];
+    mutable heat: [u32; 5];
+
+    let rpo_len: u64 = |etc|::compute_block_heat(
+        @blocks[..],
+        @succ_pool[..],
+        @pred_pool[..],
+        0u32,
+        @mutable exits[..],
+        @mutable visited[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_expanded[..],
+        @mutable rpo_order[..],
+        @mutable rpo_num[..],
+        @mutable idom[..],
+        @mutable loop_depth[..],
+        @mutable seen_stamp[..],
+        @mutable loop_worklist[..],
+        @mutable heat[..]
+    );
+    require_true(rpo_len == 5u64);
+    require_true(heat[4u64] == 0u32);
+    require_true(heat[3u64] == 2u32);
+    require_true(heat[1u64] == 3u32);
+    require_true(heat[2u64] == 3u32);
+    require_true(|etc|::dominates_in_idom_tree(@idom[..], 1u32, 2u32));
+    require_true(!|etc|::dominates_in_idom_tree(@idom[..], 2u32, 1u32));
+
+    mutable claimed: [bool; 5];
+    mutable ft_next: [u32; 5];
+    ft_next[0u64] = |etc|::NONE_BLOCK;
+    ft_next[1u64] = |etc|::NONE_BLOCK;
+    ft_next[2u64] = |etc|::NONE_BLOCK;
+    ft_next[3u64] = |etc|::NONE_BLOCK;
+    ft_next[4u64] = |etc|::NONE_BLOCK;
+
+    // Block 1 (header): taken=2 (heat 3, not dominating 1) vs fallthrough=3 (heat 2) -> INVERTS to U64GreaterOrEqual!
+    let header_dec: |etc|::BranchInversionDecision = |etc|::decide_branch_inversion(
+        |etc|::ConditionalBranchKind::U64LessThan,
+        1u32,
+        2u32,
+        3u32,
+        0u32,
+        true,
+        true,
+        @claimed[..],
+        @ft_next[..],
+        @heat[..],
+        @idom[..]
+    );
+    require_true(header_dec.should_invert);
+    let header_is_ge: bool = match header_dec.inverted_kind {
+        |etc|::ConditionalBranchKind::U64GreaterOrEqual -> true,
+        _ -> false
+    };
+    require_true(header_is_ge);
+
+    // Block 2 (latch): taken=1 (heat 3, DOMINATES 2 -> backedge!) vs fallthrough=3 (heat 2) -> KEEPS!
+    let latch_dec: |etc|::BranchInversionDecision = |etc|::decide_branch_inversion(
+        |etc|::ConditionalBranchKind::U64LessThan,
+        2u32,
+        1u32,
+        3u32,
+        0u32,
+        true,
+        true,
+        @claimed[..],
+        @ft_next[..],
+        @heat[..],
+        @idom[..]
+    );
+    require_true(!latch_dec.should_invert);
+}
+
+public machine test_fallthrough_bridge_avoidance_and_cycles()
+    satisfies EdgeTransferConstructionTests::run
+    crashes? Trap
+{
+    mutable claimed: [bool; 4];
+    claimed[3u64] = true;
+    mutable ft_next: [u32; 4];
+    ft_next[0u64] = 3u32;
+    ft_next[1u64] = |etc|::NONE_BLOCK;
+    ft_next[2u64] = |etc|::NONE_BLOCK;
+    ft_next[3u64] = |etc|::NONE_BLOCK;
+
+    mutable empty_heat: [u32; 4];
+    empty_heat[0u64] = 1u32;
+    empty_heat[1u64] = 1u32;
+    empty_heat[2u64] = 1u32;
+    empty_heat[3u64] = 1u32;
+    mutable empty_idom: [u32; 4];
+    empty_idom[0u64] = |etc|::NONE_BLOCK;
+    empty_idom[1u64] = |etc|::NONE_BLOCK;
+    empty_idom[2u64] = |etc|::NONE_BLOCK;
+    empty_idom[3u64] = |etc|::NONE_BLOCK;
+
+    // Fallthrough 3 is claimed -> flip NonZero to Zero so 2 falls through directly!
+    let flip_dec: |etc|::BranchInversionDecision = |etc|::decide_branch_inversion(
+        |etc|::ConditionalBranchKind::NonZero,
+        1u32,
+        2u32,
+        3u32,
+        0u32,
+        true,
+        true,
+        @claimed[..],
+        @ft_next[..],
+        @empty_heat[..],
+        @empty_idom[..]
+    );
+    require_true(flip_dec.should_invert);
+    let flip_is_zero: bool = match flip_dec.inverted_kind {
+        |etc|::ConditionalBranchKind::Zero -> true,
+        _ -> false
+    };
+    require_true(flip_is_zero);
+
+    // Self-loop taken target (1 -> 1) would close a cycle -> keep original direction!
+    let cycle_dec: |etc|::BranchInversionDecision = |etc|::decide_branch_inversion(
+        |etc|::ConditionalBranchKind::Zero,
+        1u32,
+        1u32,
+        0u32,
+        0u32,
+        true,
+        true,
+        @claimed[..],
+        @ft_next[..],
+        @empty_heat[..],
+        @empty_idom[..]
+    );
+    require_true(!cycle_dec.should_invert);
+}

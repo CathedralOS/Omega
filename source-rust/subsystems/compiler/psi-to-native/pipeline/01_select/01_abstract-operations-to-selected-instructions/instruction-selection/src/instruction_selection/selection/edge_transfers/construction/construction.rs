@@ -42,10 +42,23 @@ pub(crate) fn prepare(
             .map(|work| work.preparation.len() + work.cleanup.len())
             .sum::<usize>();
     let mut bridges = Vec::new();
-    let mut unbridged_fallthroughs = Vec::new();
-    let mut fallthrough_next = Vec::<(SelectedBlockId, SelectedBlockId)>::new();
     let entry_block = function.entry_block;
-    let heat = BlockHeatAnalysis::compute(&function.blocks, entry_block);
+    let max_block_id = function
+        .blocks
+        .iter()
+        .map(|block| block.id.0 as usize)
+        .max()
+        .unwrap_or(0);
+    let mut fallthrough_chains = FallthroughChainIndex::with_capacity(max_block_id + 1);
+    let has_conditional_branch = function
+        .blocks
+        .iter()
+        .any(|block| is_conditional_branch_terminator(&block.terminator));
+    let heat = if has_conditional_branch {
+        BlockHeatAnalysis::compute(&function.blocks, entry_block)
+    } else {
+        BlockHeatAnalysis::empty()
+    };
     let copy_float64 = constraints.keys.copy_float64.and_then(|key| {
         let class = crate::instruction_selection::selection::constraints::row(catalog, key)
             .ok()?
@@ -56,23 +69,16 @@ pub(crate) fn prepare(
     });
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
     for source in &mut function.blocks {
-        maybe_invert_branch_for_fallthrough(
-            source,
-            entry_block,
-            &edge_work,
-            &unbridged_fallthroughs,
-            &fallthrough_next,
-            &heat,
-        );
-        let conditional = matches!(
-            source.terminator,
-            SelectedTerminator::ConditionalBranch { .. }
-                | SelectedTerminator::ConditionalBranchZero { .. }
-                | selected_instructions::conditional_branch_less_pair_pattern!(..)
-                | selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(..)
-                | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
-                | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
-        );
+        if has_conditional_branch {
+            maybe_invert_branch_for_fallthrough(
+                source,
+                entry_block,
+                &edge_work,
+                &fallthrough_chains,
+                &heat,
+            );
+        }
+        let conditional = is_conditional_branch_terminator(&source.terminator);
         for (position, successor) in terminator_successors_mut(&mut source.terminator)
             .into_iter()
             .enumerate()
@@ -83,7 +89,7 @@ pub(crate) fn prepare(
                     successor.role == SelectedSuccessorRole::Semantic
                         && Some(work.edge) == successor.psi_edge
                 })
-                .map(|position| edge_work.remove(position));
+                .map(|position| edge_work.swap_remove(position));
             let wide_case_payload = work.as_ref().is_some_and(|work| work.wide_case_payload);
             let (preparation, mut cleanup) = work.map_or_else(
                 || (Vec::new(), Vec::new()),
@@ -121,24 +127,12 @@ pub(crate) fn prepare(
                 if !conditional || position != 1 {
                     continue;
                 }
-                let mut current = successor.block;
-                let mut closes_cycle = current == source.id;
-                while !closes_cycle {
-                    let Some((_, next)) = fallthrough_next
-                        .iter()
-                        .find(|(origin, _)| *origin == current)
-                    else {
-                        break;
-                    };
-                    current = *next;
-                    closes_cycle = current == source.id;
-                }
-                if successor.block != entry_block
-                    && !unbridged_fallthroughs.contains(&successor.block)
-                    && !closes_cycle
-                {
-                    unbridged_fallthroughs.push(successor.block);
-                    fallthrough_next.push((source.id, successor.block));
+                if fallthrough_chains.can_fall_through_directly(
+                    source.id,
+                    successor.block,
+                    entry_block,
+                ) {
+                    fallthrough_chains.record(source.id, successor.block);
                     continue;
                 }
             }
@@ -427,29 +421,92 @@ fn successor_needs_no_work(successor: &SelectedSuccessor, edge_work: &[super::Ed
     !has_work && !payload_work && !has_active_bindings && !has_active_structural
 }
 
-fn can_fall_through_directly(
-    source_id: SelectedBlockId,
-    target: SelectedBlockId,
-    entry_block: SelectedBlockId,
-    unbridged_fallthroughs: &[SelectedBlockId],
-    fallthrough_next: &[(SelectedBlockId, SelectedBlockId)],
-) -> bool {
-    if target == entry_block || unbridged_fallthroughs.contains(&target) {
-        return false;
+fn is_conditional_branch_terminator(terminator: &SelectedTerminator) -> bool {
+    matches!(
+        terminator,
+        SelectedTerminator::ConditionalBranch { .. }
+            | SelectedTerminator::ConditionalBranchZero { .. }
+            | selected_instructions::conditional_branch_less_pair_pattern!(..)
+            | selected_instructions::conditional_branch_greater_or_equal_pair_pattern!(..)
+            | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+    )
+}
+
+struct FallthroughChainIndex {
+    claimed: Vec<bool>,
+    next_target: Vec<Option<SelectedBlockId>>,
+}
+
+impl FallthroughChainIndex {
+    fn with_capacity(block_slot_count: usize) -> Self {
+        Self {
+            claimed: vec![false; block_slot_count],
+            next_target: vec![None; block_slot_count],
+        }
     }
-    let mut current = target;
-    let mut closes_cycle = current == source_id;
-    while !closes_cycle {
-        let Some((_, next)) = fallthrough_next
+
+    #[cfg(test)]
+    fn from_edges(
+        claimed_targets: &[SelectedBlockId],
+        edges: &[(SelectedBlockId, SelectedBlockId)],
+    ) -> Self {
+        let max_id = claimed_targets
             .iter()
-            .find(|(origin, _)| *origin == current)
-        else {
-            break;
-        };
-        current = *next;
-        closes_cycle = current == source_id;
+            .copied()
+            .chain(edges.iter().flat_map(|&(a, b)| [a, b]))
+            .map(|id| id.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut table = Self::with_capacity(max_id);
+        for &target in claimed_targets {
+            table.claimed[target.0 as usize] = true;
+        }
+        for &(origin, target) in edges {
+            table.next_target[origin.0 as usize] = Some(target);
+        }
+        table
     }
-    !closes_cycle
+
+    fn record(&mut self, source_id: SelectedBlockId, target: SelectedBlockId) {
+        let target_idx = target.0 as usize;
+        if target_idx >= self.claimed.len() {
+            self.claimed.resize(target_idx + 1, false);
+        }
+        self.claimed[target_idx] = true;
+        let source_idx = source_id.0 as usize;
+        if source_idx >= self.next_target.len() {
+            self.next_target.resize(source_idx + 1, None);
+        }
+        self.next_target[source_idx] = Some(target);
+    }
+
+    fn can_fall_through_directly(
+        &self,
+        source_id: SelectedBlockId,
+        target: SelectedBlockId,
+        entry_block: SelectedBlockId,
+    ) -> bool {
+        if target == entry_block
+            || self
+                .claimed
+                .get(target.0 as usize)
+                .copied()
+                .unwrap_or(false)
+        {
+            return false;
+        }
+        let mut current = target;
+        let mut closes_cycle = current == source_id;
+        while !closes_cycle {
+            let Some(next) = self.next_target.get(current.0 as usize).copied().flatten() else {
+                break;
+            };
+            current = next;
+            closes_cycle = current == source_id;
+        }
+        !closes_cycle
+    }
 }
 
 // Rank blocks by static execution heat:
@@ -465,7 +522,6 @@ struct BlockHeatAnalysis {
 }
 
 impl BlockHeatAnalysis {
-    #[cfg(test)]
     fn empty() -> Self {
         Self {
             block_index: Vec::new(),
@@ -491,28 +547,32 @@ impl BlockHeatAnalysis {
 
         // 1. Function-exit blocks (no intra-function successors, or Jump chains to them).
         let mut exits = vec![false; n];
+        let mut any_exit = false;
         for (idx, block) in blocks.iter().enumerate() {
             if terminator_successors(&block.terminator).is_empty() {
                 exits[idx] = true;
+                any_exit = true;
             }
         }
-        loop {
-            let mut changed = false;
-            for (idx, block) in blocks.iter().enumerate() {
-                if exits[idx] {
-                    continue;
+        if any_exit {
+            loop {
+                let mut changed = false;
+                for (idx, block) in blocks.iter().enumerate() {
+                    if exits[idx] {
+                        continue;
+                    }
+                    if let SelectedTerminator::Jump { successor, .. } = &block.terminator
+                        && let Some(&target_idx) = block_index.get(successor.block.0 as usize)
+                        && target_idx != usize::MAX
+                        && exits[target_idx]
+                    {
+                        exits[idx] = true;
+                        changed = true;
+                    }
                 }
-                if let SelectedTerminator::Jump { successor, .. } = &block.terminator
-                    && let Some(&target_idx) = block_index.get(successor.block.0 as usize)
-                    && target_idx != usize::MAX
-                    && exits[target_idx]
-                {
-                    exits[idx] = true;
-                    changed = true;
+                if !changed {
+                    break;
                 }
-            }
-            if !changed {
-                break;
             }
         }
 
@@ -624,8 +684,9 @@ impl BlockHeatAnalysis {
         // reverse-walk predecessors inside each loop body.
         let mut backedges_by_header: Vec<Vec<usize>> = vec![Vec::new(); n];
         for &u in &rpo {
+            let u_rpo = rpo_num[u];
             for &h in &succs[u] {
-                if dominates_idx(h, u) {
+                if rpo_num[h] <= u_rpo && dominates_idx(h, u) {
                     backedges_by_header[h].push(u);
                 }
             }
@@ -720,8 +781,7 @@ fn maybe_invert_branch_for_fallthrough(
     source: &mut SelectedBlock,
     entry_block: SelectedBlockId,
     edge_work: &[super::EdgeWork],
-    unbridged_fallthroughs: &[SelectedBlockId],
-    fallthrough_next: &[(SelectedBlockId, SelectedBlockId)],
+    fallthrough_chains: &FallthroughChainIndex,
     heat: &BlockHeatAnalysis,
 ) {
     let pair = match &source.terminator {
@@ -788,22 +848,10 @@ fn maybe_invert_branch_for_fallthrough(
     };
     let fallthrough_no_work = successor_needs_no_work(fallthrough, edge_work);
     let fallthrough_ok = fallthrough_no_work
-        && can_fall_through_directly(
-            source.id,
-            fallthrough.block,
-            entry_block,
-            unbridged_fallthroughs,
-            fallthrough_next,
-        );
+        && fallthrough_chains.can_fall_through_directly(source.id, fallthrough.block, entry_block);
     let taken_no_work = successor_needs_no_work(taken, edge_work);
     let taken_direct_ok = taken_no_work
-        && can_fall_through_directly(
-            source.id,
-            taken.block,
-            entry_block,
-            unbridged_fallthroughs,
-            fallthrough_next,
-        );
+        && fallthrough_chains.can_fall_through_directly(source.id, taken.block, entry_block);
     let avoid_fallthrough_bridge = !fallthrough_ok && taken_direct_ok;
     let fallthrough_heat = heat.block_heat(fallthrough.block);
     let taken_heat = heat.block_heat(taken.block);
@@ -820,9 +868,28 @@ fn maybe_invert_branch_for_fallthrough(
         return;
     }
 
+    let dummy_inst = selected_instructions::SelectedInstruction {
+        id: SelectedInstructionId(0),
+        kind: SelectedInstructionKind::Jump,
+        constraint: register_model::RegisterConstraintKey::instruction(0),
+        operands: Vec::new(),
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
     let placeholder = SelectedTerminator::Jump {
-        instruction: selected_instructions::terminator_instruction(&source.terminator).clone(),
-        successor: fallthrough.clone(),
+        instruction: dummy_inst,
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: None,
+            block: SelectedBlockId(0),
+            source_target: fallthrough.source_target,
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
     };
     let old = std::mem::replace(&mut source.terminator, placeholder);
     source.terminator = match old {
@@ -928,7 +995,7 @@ fn maybe_invert_branch_for_fallthrough(
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockHeatAnalysis, maybe_invert_branch_for_fallthrough};
+    use super::{BlockHeatAnalysis, FallthroughChainIndex, maybe_invert_branch_for_fallthrough};
     use register_model::RegisterConstraintKey;
     use selected_instructions::{
         SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedInstruction,
@@ -989,9 +1056,10 @@ mod tests {
         let entry = SelectedBlockId(0);
         let claimed = vec![SelectedBlockId(3)];
         let next = vec![(SelectedBlockId(0), SelectedBlockId(3))];
+        let chains = FallthroughChainIndex::from_edges(&claimed, &next);
         let heat = BlockHeatAnalysis::empty();
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next, &heat);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &chains, &heat);
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchZero {
@@ -1023,9 +1091,10 @@ mod tests {
             },
         };
         let entry = SelectedBlockId(0);
+        let chains = FallthroughChainIndex::from_edges(&[], &[]);
         let heat = BlockHeatAnalysis::empty();
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[], &heat);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &chains, &heat);
 
         assert!(matches!(
             block.terminator,
@@ -1051,9 +1120,10 @@ mod tests {
         let entry = SelectedBlockId(0);
         let claimed = vec![SelectedBlockId(3)];
         let next = vec![(SelectedBlockId(0), SelectedBlockId(3))];
+        let chains = FallthroughChainIndex::from_edges(&claimed, &next);
         let heat = BlockHeatAnalysis::empty();
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next, &heat);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &chains, &heat);
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -1089,9 +1159,10 @@ mod tests {
         };
         let entry = SelectedBlockId(0);
         // Block 3 unconditionally exits; block 2 continues inside the function.
+        let chains = FallthroughChainIndex::from_edges(&[], &[]);
         let heat = heat_from_exits(&[false, false, false, true]);
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[], &heat);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &chains, &heat);
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -1126,8 +1197,9 @@ mod tests {
             },
         };
         let entry = SelectedBlockId(0);
+        let chains = FallthroughChainIndex::from_edges(&[], &[]);
         let both_exit_heat = heat_from_exits(&[false, false, true, true]);
-        maybe_invert_branch_for_fallthrough(&mut both_exit, entry, &[], &[], &[], &both_exit_heat);
+        maybe_invert_branch_for_fallthrough(&mut both_exit, entry, &[], &chains, &both_exit_heat);
         assert!(matches!(
             both_exit.terminator,
             SelectedTerminator::ConditionalBranchU64LessThan { .. }
@@ -1149,7 +1221,7 @@ mod tests {
             },
         };
         let backedge_heat = heat_from_exits(&[false, false, false, true]);
-        maybe_invert_branch_for_fallthrough(&mut backedge, entry, &[], &[], &[], &backedge_heat);
+        maybe_invert_branch_for_fallthrough(&mut backedge, entry, &[], &chains, &backedge_heat);
         assert!(matches!(
             backedge.terminator,
             SelectedTerminator::ConditionalBranchU64LessThan { .. }
@@ -1236,8 +1308,9 @@ mod tests {
         assert!(!heat.dominates(SelectedBlockId(2), SelectedBlockId(1)));
 
         // Block 1 (header): taken=2 (heat 3, not dominating 1) vs fallthrough=3 (heat 2) -> INVERTS!
+        let chains = FallthroughChainIndex::from_edges(&[], &[]);
         let mut header = blocks[1].clone();
-        maybe_invert_branch_for_fallthrough(&mut header, SelectedBlockId(0), &[], &[], &[], &heat);
+        maybe_invert_branch_for_fallthrough(&mut header, SelectedBlockId(0), &[], &chains, &heat);
         assert!(matches!(
             header.terminator,
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -1249,7 +1322,7 @@ mod tests {
 
         // Block 2 (latch): taken=1 (heat 3, DOMINATES 2 -> backedge!) vs fallthrough=3 (heat 2) -> KEEPS!
         let mut latch = blocks[2].clone();
-        maybe_invert_branch_for_fallthrough(&mut latch, SelectedBlockId(0), &[], &[], &[], &heat);
+        maybe_invert_branch_for_fallthrough(&mut latch, SelectedBlockId(0), &[], &chains, &heat);
         assert!(matches!(
             latch.terminator,
             SelectedTerminator::ConditionalBranchU64LessThan {
