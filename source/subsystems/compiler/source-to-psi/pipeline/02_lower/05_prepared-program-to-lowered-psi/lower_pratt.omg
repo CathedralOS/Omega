@@ -6071,7 +6071,14 @@ public machine lower_simple_atom(
         _ -> |lex|::TOK_EOF
     };
     let base_exp: u16 = |llfp|::compute_atom_base_exp(prog, ts, i, k0, k1, expected_ty);
-    let base_res: |lcor|::ExprResult = dispatch_atom(src, prog, mono, prov, ts, i, k0, k1, base, base_exp, ir);
+    let aggregate: u64 = match k0 == |lex|::TOK_IDENT && (k1 == |lex|::TOK_DOT || k1 == |lex|::TOK_LBRACKET) {
+        true -> |mcor|::aggregate_binding(src, prog, @mono.cur_subst, |lcor|::tok_abs_start(ts, i, base), |lcor|::tok_len(ts, i)),
+        _ -> 0
+    };
+    let base_res: |lcor|::ExprResult = match aggregate > 0 {
+        true -> |llfp|::aggregate_projection(src, prog, @ts.tokens[..], ts.count, i, base, aggregate, base_exp, ir),
+        _ -> dispatch_atom(src, prog, mono, prov, ts, i, k0, k1, base, base_exp, ir)
+    };
     transition base_res.val_id > 0 && base_res.next_tok < 4093 && |lcor|::tok_kind(ts, base_res.next_tok) == |lex|::TOK_AS {
         true -> |lcst|::apply_cast(src, prog, ts, base_res, |psi|::TY_NONE, base, ir),
         _ -> base_res
@@ -6511,14 +6518,11 @@ public machine lower_simple_atom(
         let requirement: |ptab|::GenericParam = |mono|::get_non_lt_gparam(prog, trait_id, index);
         let comma: u64 = |mcor|::find_top_byte(src, start, end, 44);
         let finish: u64 = |mcor|::trim_end(src, start, comma);
-        let same: bool = conformance.kind == |arena|::GPARAM_CONST && requirement.kind == |arena|::GPARAM_CONST && |psi|::int_bit_width(conformance.const_ty_id) > 0
-            && conformance.const_ty_id == requirement.const_ty_id && finish > start && |lcor|::spans_equal(
-            src,
-            start,
-            finish - start,
-            conformance.name_start,
-            conformance.name_len
-        );
+        let provided_shape: |pops|::StaticAggregate = |mcor|::aggregate_shape(src, prog, conformance);
+        let required_shape: |pops|::StaticAggregate = |mcor|::aggregate_shape(src, prog, requirement);
+        let same: bool = conformance.kind == |arena|::GPARAM_CONST && requirement.kind == |arena|::GPARAM_CONST && (|psi|::int_bit_width(conformance.const_ty_id) > 0
+            || |mcor|::same_aggregate_shape(@provided_shape, @required_shape)) && conformance.const_ty_id == requirement.const_ty_id && finish > start
+            && |lcor|::spans_equal(src, start, finish - start, conformance.name_start, conformance.name_len);
         transition {
             same && comma >= start && comma < end -> forwards_const_arguments(src, prog, sat, trait_id, comma + 1, end, count, index + 1),
             same && comma == end -> (index + 1 == count),

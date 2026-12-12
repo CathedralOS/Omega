@@ -679,18 +679,21 @@ public machine scan_one_gparam(
             true -> end_i + 1,
             _ -> end_i
         };
-        let ta_s: u64 = match gp_k == |arena|::GPARAM_TRAIT_IMPL {
+        let ta_s: u64 = match gp_k == |arena|::GPARAM_TRAIT_IMPL || is_arr_const {
             true -> ts_s,
             _ -> 0
         };
-        let ta_l: u64 = match gp_k == |arena|::GPARAM_TRAIT_IMPL {
+        let ta_l: u64 = match gp_k == |arena|::GPARAM_TRAIT_IMPL || is_arr_const {
             true -> t_len,
             _ -> 0
         };
         let gp: |ptab|::GenericParam = |ptab|::GenericParam {
             kind: gp_k,
             prop_bound: 0,
-            const_ty_id: sc,
+            const_ty_id: match is_arr_const {
+                true -> |psi|::TY_ARRAY,
+                _ -> sc
+            },
             name_start: ns,
             name_len: nl,
             trait_decl_id: 0,

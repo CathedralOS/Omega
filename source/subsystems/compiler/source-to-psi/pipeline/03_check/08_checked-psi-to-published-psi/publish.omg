@@ -200,7 +200,7 @@ public machine verify_provider_demand_closure(
         requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let res: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, owner, 0);
+        let res: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, prov, owner, 0);
         transition res.ambiguous {
             true -> PUB_ERR_AMBIGUOUS_PROVIDER,
             _ ->

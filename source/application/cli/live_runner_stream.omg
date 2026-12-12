@@ -1228,7 +1228,7 @@ machine ledger_record_machine(
             _ -> {
             }
         };
-        let pl: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, pd, 0);
+        let pl: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, prov, pd, 0);
         match pl.found && !pl.ambiguous && pl.prov_kind == |arena|::PROV_CHECKED && pl.prov_decl > 0 && pl.prov_decl < |arena|::MAX_DECLS {
             true -> link_sat_rows(src, prog, sidx, pkg_id, fhash, pl.prov_decl, to_d, to_sid, l, 1),
             _ -> {

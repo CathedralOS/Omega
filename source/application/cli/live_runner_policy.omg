@@ -2238,7 +2238,8 @@ public machine os_handle_build_loaded(
         true -> |elf64|::collect_elf_import_patches(@mutable out, @mutable pol.elf_imports, prog, 0),
         false -> |elf64|::ElfImportPatchResult { ok: true, refused_issuer_decl: 0 }
     };
-    let linked: u64 = match main_id > 0 && imports.ok {
+    let missing_table_issuer: bool = main_id > 0 && pol.nat_ffi_count > 0 && unissued_table_call(src, prog, pol, @out, 0);
+    let linked: u64 = match main_id > 0 && imports.ok && !missing_table_issuer {
         true -> |native|::finish_program(eff_target, main_id, @mutable out),
         _ -> 0
     };
@@ -2246,6 +2247,12 @@ public machine os_handle_build_loaded(
         linked > 0 && eff_target == |cli|::TGT_LINUX_X86_64 && pol.elf_imports.spec.call_patch_count > 0 ->
             blocks? emit_dynamic_elf64(eff_target, validator_mask, path, out_path, linked, @out, @pol.elf_imports.spec),
         linked > 0 -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, linked, @out),
+        missing_table_issuer -> {
+            |stderr_svc|::ErrorConsole::write("error: build ");
+            |stderr_svc|::ErrorConsole::write(path);
+            |stderr_svc|::ErrorConsole::write_line(" (err=65, stage=check, pos=0): native function table needs provenance from an admitted foreign issuer");
+            1
+        },
         imports.refused_issuer_decl > 0 && imports.refused_issuer_decl < |arena|::MAX_DECLS -> {
             report_result_issuer_refusal(path, src, prog, imports.refused_issuer_decl);
             1
@@ -2259,6 +2266,74 @@ public machine os_handle_build_loaded(
             1
         }
     }
+    // Only reached field calls require issuer evidence. Resolve the retained
+    // binding on the original requirement even for a specialized call.
+    machine unissued_table_call(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pol: @|lr_hlp|::BuildPolicyState,
+        out: @|obuf|::OutputBuffer,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < out.fixup_count && index < |obuf|::OUT_MAX_FIXUPS {
+            true -> {
+                let fixup: |obuf|::Fixup = out.fixups[index];
+                let requirement: u64 = |pops|::foreign_binding_requirement(prog, fixup.target_id as u64);
+                transition fixup.kind == |obuf|::FIXUP_CALL && requirement > 0 && requirement < |arena|::MAX_DECLS && field_dispatch(pol, requirement, 0)
+                        && bare_table(src, prog, prog.decls[requirement], 0) {
+                    true -> true,
+                    _ -> unissued_table_call(src, prog, pol, out, index + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine field_dispatch(
+        pol: @|lr_hlp|::BuildPolicyState,
+        requirement: u64,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index >= pol.nat_ffi_count || index >= 32 -> false,
+            pol.nat_ffi_req_did[index] == requirement -> {
+                pol.nat_ffi_sym[index] == |sa_cor|::NAT_BIND_FUNCTION_FIELD
+            },
+            _ -> field_dispatch(pol, requirement, index + 1)
+        }
+    }
+
+    machine bare_table(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        let first: u64 = declaration.first_param;
+        transition index < declaration.param_count && first < |arena|::MAX_PARAMS && index < |arena|::MAX_PARAMS - first {
+            true -> {
+                let parameter: |ptab|::Param = prog.params[first + index];
+                let start: u64 = parameter.type_start;
+                let length: u64 = parameter.type_len;
+                let record: u64 = match length > 1 && start < src.length && length <= src.length - start && src[start] == 64 {
+                    true -> |arena|::lookup_decl_scoped(src, prog, 0, declaration.file_id, |arena|::DECL_DATA, false, start + 1, length - 1),
+                    _ -> 0
+                };
+                transition record > 0 && record < |arena|::MAX_DECLS && prog.decls[record].member_count > 0 {
+                    true -> true,
+                    _ -> bare_table(src, prog, declaration, index + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+
     machine report_result_issuer_refusal(
         path: @[u8],
         source: @[u8],

@@ -1114,7 +1114,7 @@ machine eval_bnd_call(
 {
     let bnd_did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_BOUNDARY, false, bs, bl);
     let pl: |ptab|::ProviderLookupRes = match bnd_did > 0 && bnd_did < |arena|::MAX_DECLS {
-        true -> |arena|::lookup_provider(prov, bnd_did, 0),
+        true -> |arena|::selected_provider(prog, prov, bnd_did, 0),
         _ -> |ptab|::ProviderLookupRes { found: false, ambiguous: false, prov_kind: 0, prov_decl: 0 }
     };
     let impl_did: u64 = match pl.found && !pl.ambiguous && pl.prov_kind == |arena|::PROV_CHECKED && pl.prov_decl > 0 && pl.prov_decl < |arena|::MAX_DECLS {

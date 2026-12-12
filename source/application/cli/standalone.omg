@@ -2207,7 +2207,7 @@ public machine verify_excluded_services_closure_with_facts_ex(
     )
         terminates?
     {
-        let pl: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, slot_did, 0);
+        let pl: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, prov, slot_did, 0);
         match pl.found && !pl.ambiguous && pl.prov_kind == |arena|::PROV_CHECKED && pl.prov_decl > 0 && pl.prov_decl < |arena|::MAX_DECLS {
             true -> scan_sat_rows(prog, pl.prov_decl, req_op_did, visited, queue, q_len, 1),
             _ -> {

@@ -5878,13 +5878,15 @@ public machine lower_let(
             d.align,
             n_pos
         );
-        let is_sum_ctor: bool = is_sum && expr_i < 4091 && |lcor|::tok_kind(ts, expr_i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, expr_i + 1) == |lex|::TOK_COLON2
-            && |lcor|::tok_kind(ts, expr_i + 2) == |lex|::TOK_IDENT;
-        let is_q_sum_ctor: bool = is_sum && expr_i < 4087 && |lcor|::tok_kind(ts, expr_i) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, expr_i + 1) == |lex|::TOK_IDENT
-            && |lcor|::tok_kind(ts, expr_i + 2) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, expr_i + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, expr_i + 4) == |lex|::TOK_IDENT
-            && |lcor|::tok_kind(ts, expr_i + 5) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, expr_i + 6) == |lex|::TOK_IDENT;
+        let variant_token: u64 = match is_sum && expr_i < 4091 && (|lcor|::tok_kind(ts, expr_i + 1) == |lex|::TOK_COLON2 || |ldin|::is_qual_ident_prefix(
+                ts,
+                expr_i
+            )) {
+            true -> |lmat|::sum_constructor_token(src, prog, ts, expr_i, did, base, ir),
+            _ -> 0
+        };
         transition {
-            pid > 0 && (is_sum_ctor || is_q_sum_ctor) -> |lmat|::lower_sum_init(src, prog, mono, prov, ts, expr_i, pid, did, base, ir),
+            pid > 0 && variant_token > 0 -> |lmat|::lower_sum_init(src, prog, mono, prov, ts, variant_token, pid, did, base, ir),
             pid > 0 && is_lit && !is_some_rec && !|psi|::is_qual_type(ty) -> lower_record_init(src, prog, mono, prov, ts, expr_i, pid, did, base, ir),
             pid > 0 -> init_record_expr(src, prog, mono, prov, ts, expr_i, pid, n_pos, ty, base, ir),
             _ -> 0

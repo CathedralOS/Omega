@@ -1794,6 +1794,91 @@ public machine emit_scope_cleanups(
 }
 
 // Leaf atom (integer literal, negative integer literal, bool literal, or local/param read — acyclic).
+// Runtime reads and contract observations share the closed component value.
+public machine aggregate_projection(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    tokens: @[|lex|::Token],
+    count: u64,
+    first: u64,
+    base: u64,
+    aggregate: u64,
+    expected: u16,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let position: u64 = |lcor|::stok_abs_start(tokens, count, first, base);
+    transition aggregate > 0 && aggregate <= prog.static_aggregate_count && aggregate < 128 && first < 4091 {
+        true -> {
+            let value: |pops|::StaticAggregate = prog.static_aggregates[aggregate];
+            let selector: u16 = |lcor|::stok_kind(tokens, count, first + 1);
+            let name: u64 = |lcor|::stok_abs_start(tokens, count, first + 2, base);
+            let length: u64 = |lcor|::stok_len(tokens, count, first + 2);
+            let owner: u64 = |psi|::data_decl_id(value.carrier);
+            transition {
+                value.carrier == |psi|::TY_ARRAY && selector == |lex|::TOK_LBRACKET && |lcor|::stok_kind(tokens, count, first + 2) == |lex|::TOK_INT && |lcor|::stok_kind(tokens, count, first + 3) == |lex|::TOK_RBRACKET -> {
+                    let index: |lex|::ParsedInt = |lex|::parse_int_span(src, name, length);
+                    transition index.ok {
+                        true -> emit(@value, index.val, value.element, expected, first + 4, position, ir),
+                        _ -> |lcor|::err_expr_d(ir, 112, position)
+                    }
+                },
+                selector == |lex|::TOK_DOT && owner > 0 && owner < |arena|::MAX_DECLS && |lcor|::stok_kind(tokens, count, first + 2) == |lex|::TOK_IDENT ->
+                    field(src, prog, @value, prog.decls[owner].first_member, 0, name, length, expected, first + 3, position, ir),
+                _ -> |lcor|::err_expr_d(ir, 112, position)
+            }
+        },
+        _ -> |lcor|::err_expr_d(ir, 112, position)
+    }
+    machine field(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        value: @|pops|::StaticAggregate,
+        member: u64,
+        index: u64,
+        name: u64,
+        length: u64,
+        expected: u16,
+        next: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        transition member > 0 && member < |arena|::MAX_MEMBERS && index < value.count && index < 16 {
+            true -> {
+                let declaration: |ptab|::Member = prog.members[member];
+                transition |lcor|::spans_equal(src, name, length, declaration.name_start, declaration.name_len) {
+                    true -> emit(value, index, |mcor|::resolve_fast_builtin(src, declaration.type_start, declaration.type_len), expected, next, position, ir),
+                    _ -> field(src, prog, value, member + 1, index + 1, name, length, expected, next, position, ir)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 112, position)
+        }
+    }
+    machine emit(
+        value: @|pops|::StaticAggregate,
+        index: u64,
+        carrier: u16,
+        expected: u16,
+        next: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let result_value: u64 = match index < value.count && index < 16 && carrier != |psi|::TY_NONE && (expected == |psi|::TY_NONE || expected == carrier) {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, carrier, 0, 0, value.values[index], position, ir),
+            _ -> 0
+        };
+        match result_value > 0 {
+            true -> |lcor|::ExprResult { val_id: result_value, type_id: carrier, next_tok: next },
+            _ -> |lcor|::err_expr_d(ir, 112, position)
+        }
+    }
+}
+
 public machine lower_leaf(
     src: @[u8],
     ts: @|lex|::TokenStream,
@@ -3880,12 +3965,18 @@ public machine call_sat_row_ex(
                 _ -> row.impl_decl
             }
     };
-    |lcor|::PathCallTarget {
-        kind: 1,
-        callee_id: callee_id,
-        contract_id: contract_id,
-        allow_bnd: allow_bnd,
-        invoke_bit: 0
+    transition callee_id == row.impl_decl && |mcor|::forwarded_crash_requirement(src, prog, callee_id) != 0 {
+        true -> {
+            _ = |mono|::fail_mono(mono, |arena|::CHK_TRAIT_IMPL_MISMATCH, args_s);
+            |lcor|::PathCallTarget { .. }
+        },
+        _ -> |lcor|::PathCallTarget {
+                kind: 1,
+                callee_id: callee_id,
+                contract_id: contract_id,
+                allow_bnd: allow_bnd,
+                invoke_bit: 0
+            }
     }
 }
 
@@ -4184,9 +4275,9 @@ public machine from_boundary_slot_ex(
     terminates?
 {
     let req_did: u64 = |lcor|::find_boundary_req_op(src, prog, slot_did, op_s, op_l);
-    let pl_exact: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, slot_did, slot_arg_hash);
+    let pl_exact: |ptab|::ProviderLookupRes = |arena|::selected_provider(prog, prov, slot_did, slot_arg_hash);
     let pl: |ptab|::ProviderLookupRes = match !pl_exact.found && !pl_exact.ambiguous && slot_arg_hash != 0 {
-        true -> |arena|::lookup_provider(prov, slot_did, 0),
+        true -> |arena|::selected_provider(prog, prov, slot_did, 0),
         _ -> pl_exact
     };
     transition {
@@ -4470,21 +4561,29 @@ public machine resolve_path_call(
         terminates?
     {
         let tid: u64 = prog.decls[sat_did].const_val;
-        let is_bnd: bool = tid > 0 && tid < |arena|::MAX_DECLS && is_bnd_trait(prog, tid);
-        transition is_bnd {
-            true -> fail_direct(mono, pos),
+        let boundary: bool = tid > 0 && tid < |arena|::MAX_DECLS && prog.decls[tid].kind == |arena|::DECL_BOUNDARY;
+        let requirement: u64 = match boundary {
+            true -> |lcor|::find_boundary_req_op(src, prog, tid, op_s, op_l),
+            _ -> 0
+        };
+        // The declaring receiver controls access even when a boundary child
+        // inherits an ordinary operation. An unresolved receiver stays closed.
+        let owner: u64 = match requirement > 0 && requirement < |arena|::MAX_DECLS {
+            true -> prog.decls[requirement].parent_decl,
+            _ -> 0
+        };
+        let ordinary: bool = owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_TRAIT && requirement < |arena|::MAX_DECLS
+            && (prog.decls[requirement].flags & |arena|::FLAG_BOUNDARY_OP) == 0;
+        let row: u64 = match ordinary {
+            true -> |lcor|::find_sat_row_for_op(src, prog, sat_did, op_s, op_l),
+            _ -> 0
+        };
+        transition {
+            ordinary && row > 0 && row < |arena|::MAX_SAT_ROWS && prog.sat_rows[row].trait_op_decl == requirement ->
+                call_sat_row_ex(src, prog, mono, row, sat_did, requirement, true, 0, 0, 0),
+            boundary -> fail_direct(mono, pos),
             _ -> dispatch_sat(src, prog, mono, sat_did, op_s, op_l, 0, false)
         }
-    }
-
-    machine is_bnd_trait(
-        prog: @|pops|::ProgramArena,
-        tid: u64
-    ) -> bool
-        requires tid < |arena|::MAX_DECLS
-        terminates?
-    {
-        prog.decls[tid].kind == |arena|::DECL_BOUNDARY
     }
 
     machine fail_direct(

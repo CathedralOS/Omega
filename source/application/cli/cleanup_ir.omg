@@ -778,6 +778,7 @@ public machine rewrite_psi_mod_nat_ffi(
                     true -> |pw_cod|::HOST_SVC_FOREIGN_MEMSET,
                     _ -> 0
                 },
+            sym == |sa_cor|::NAT_BIND_FUNCTION_FIELD -> 0,
             sym > 0 -> |pw_cod|::HOST_SVC_FOREIGN_BASE + (sym as u64),
             _ -> 0
         };

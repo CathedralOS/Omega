@@ -7520,18 +7520,16 @@ machine lower_sum_brace_fields(
     }
 }
 
-// Standalone helper: parse sum variant construction `[|alias|::]Sum::V[;|(e1, ...);|{ f: e1, ... };]` -> next_tok (0 = fail).
-public machine lower_sum_init(
+// A path can also call a provider returning the expected sum. Only its
+// resolved data owner distinguishes that call from a case constructor.
+public machine sum_constructor_token(
     src: @[u8],
-    prog: @mutable |pops|::ProgramArena,
-    mono: @mutable |mcor|::MonoTable,
-    prov: @|ptab|::ProviderTable,
+    prog: @|pops|::ProgramArena,
     ts: @|lex|::TokenStream,
     i: u64,
-    pid: u64,
     did: u64,
     base: u64,
-    ir: @mutable |psi|::TerminalMachine
+    ir: @|psi|::TerminalMachine
 ) -> u64
     terminates?
 {
@@ -7544,15 +7542,14 @@ public machine lower_sum_init(
     };
     let named_did: u64 = match is_q && i < 4087 {
         true ->
-            |lcor|::lookup_qualified_decl(
+            |lali|::lookup_data_or_alias_qual(
                 src,
                 prog,
                 cur_fid,
                 |lcor|::tok_abs_start(ts, i + 1, base),
                 |lcor|::tok_len(ts, i + 1),
                 |lcor|::tok_abs_start(ts, i + 4, base),
-                |lcor|::tok_len(ts, i + 4),
-                |arena|::DECL_DATA
+                |lcor|::tok_len(ts, i + 4)
             ),
         _ -> |lali|::lookup_data_or_alias_unqual(src, prog, cur_fid, pos, |lcor|::tok_len(ts, i))
     };
@@ -7564,7 +7561,28 @@ public machine lower_sum_init(
             ts,
             head_i + 1
         ) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, head_i + 2) == |lex|::TOK_IDENT {
-        true -> lookup_v(src, prog, mono, prov, ts, head_i + 2, pid, did, pos, base, ir),
+        true -> (head_i + 2),
+        _ -> 0
+    }
+}
+
+public machine lower_sum_init(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    variant_token: u64,
+    pid: u64,
+    did: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    let pos: u64 = |lcor|::tok_abs_start(ts, variant_token, base);
+    transition variant_token > 0 && variant_token < 4093 {
+        true -> lookup_v(src, prog, mono, prov, ts, variant_token, pid, did, pos, base, ir),
         _ -> |lcor|::fail_zero_d(ir, 191, pos)
     }
     machine lookup_v(
