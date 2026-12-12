@@ -10,6 +10,8 @@ pub(crate) fn access_borrow_factory(
     program: &resolved::SymbolResolvedTrees,
     target_symbol: symbols::SymbolHandle,
 ) -> Result<Option<typed::expression::AccessBorrowOperationRequest>, Diagnostic> {
+    use language_core::sealed_intrinsics::{PlacementContent, PlacementOperation, SealedIntrinsic};
+
     if !target_symbol.is_valid() {
         return Ok(None);
     }
@@ -19,16 +21,43 @@ pub(crate) fn access_borrow_factory(
                 .with_refusal_kind(TypingRefusalKind::SealedViewPrototypeInvalid),
         );
     }
-    let found = if program.symbols.get(target_symbol).kind == symbols::SymbolKind::Machine {
-        program.machines.by_symbol(target_symbol)
-    } else {
-        program.machines.iter().find(|machine| {
-            machine.symbol == target_symbol
-                || program
-                    .machine_state_handles(machine.states)
-                    .iter()
-                    .any(|state| program.machine_state(*state).symbol == target_symbol)
-        })
+    let symbol_entry = program.symbols.get(target_symbol);
+    let found = match symbol_entry.kind {
+        symbols::SymbolKind::Machine => {
+            if program.symbols.sealed_intrinsic(target_symbol)
+                != Some(SealedIntrinsic::PlacementLifecycle {
+                    operation: PlacementOperation::View,
+                    content: PlacementContent::Resident,
+                })
+            {
+                return Ok(None);
+            }
+            program.machines.by_symbol(target_symbol)
+        }
+        symbols::SymbolKind::State => {
+            let parent = symbol_entry.parent;
+            let direct = parent
+                .is_valid()
+                .then(|| program.machines.by_symbol(parent))
+                .flatten()
+                .filter(|machine| {
+                    program
+                        .machine_state_handles(machine.states)
+                        .iter()
+                        .any(|state| program.machine_state(*state).symbol == target_symbol)
+                });
+            direct.or_else(|| {
+                program.machines.iter().find(|machine| {
+                    machine.symbol == target_symbol
+                        || program
+                            .machine_state_handles(machine.states)
+                            .iter()
+                            .any(|state| program.machine_state(*state).symbol == target_symbol)
+                })
+            })
+        }
+        symbols::SymbolKind::Operator => program.machines.by_symbol(target_symbol),
+        _ => return Ok(None),
     };
     let Some(machine) = found else {
         return Ok(None);
@@ -204,23 +233,34 @@ fn resident_backing(
     {
         return None;
     }
-    let domain = |name: &str| {
-        let mut definitions = program.domain_definitions.iter().filter(|definition| {
-        program
-            .symbols
-            .core_vocabulary(definition.symbol)
-            .is_some_and(|vocabulary| vocabulary.is_extent_domain_named(name))
-            && matches!(&definition.target_type, TypeReference::Named { symbol, .. } if symbol == extent)
-    });
-        let definition = definitions.next()?;
-        definitions.next().is_none().then_some(definition)
-    };
-    let granted = domain("Granted")?;
-    let resident = domain("Resident")?;
     let constraints = type_constraints(program).span(qualified.constraints)?;
     if constraints.len() != 2 {
         return None;
     }
+    let mut granted: Option<&resolved::domain::DomainDefinition> = None;
+    let mut resident: Option<&resolved::domain::DomainDefinition> = None;
+    for definition in program.domain_definitions.iter() {
+        let Some(vocabulary) = program.symbols.core_vocabulary(definition.symbol) else {
+            continue;
+        };
+        if !matches!(&definition.target_type, TypeReference::Named { symbol, .. } if symbol == extent)
+        {
+            continue;
+        }
+        if vocabulary.is_extent_domain_named("Granted") {
+            if granted.is_some() {
+                return None;
+            }
+            granted = Some(definition);
+        } else if vocabulary.is_extent_domain_named("Resident") {
+            if resident.is_some() {
+                return None;
+            }
+            resident = Some(definition);
+        }
+    }
+    let granted = granted?;
+    let resident = resident?;
     let names = |name: &resolved::name::DiagnosticName,
                  definition: &resolved::domain::DomainDefinition| {
         program

@@ -1,0 +1,317 @@
+// Stage 03 sealed borrowed-view prototype validation and resident-backing resolution.
+// Mirrors `03_symbol-resolved-trees-to-typed-trees/src/types/access_borrow_factory.rs`.
+
+public const SYMBOL_KIND_OTHER: u8 = 0u8;
+public const SYMBOL_KIND_MACHINE: u8 = 1u8;
+public const SYMBOL_KIND_STATE: u8 = 2u8;
+public const SYMBOL_KIND_OPERATOR: u8 = 3u8;
+
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+
+public const DOMAIN_ROLE_OTHER: u8 = 0u8;
+public const DOMAIN_ROLE_GRANTED: u8 = 1u8;
+public const DOMAIN_ROLE_RESIDENT: u8 = 2u8;
+
+public const CONSTRAINT_KIND_NAMED_GRANTED: u8 = 1u8;
+public const CONSTRAINT_KIND_DOMAIN_GRANTED: u8 = 2u8;
+public const CONSTRAINT_KIND_DOMAIN_RESIDENT: u8 = 3u8;
+public const CONSTRAINT_KIND_OTHER: u8 = 4u8;
+
+public const FACTORY_OUTCOME_NOT_FACTORY: u8 = 0u8;
+public const FACTORY_OUTCOME_INVALID: u8 = 1u8;
+public const FACTORY_OUTCOME_ORDINARY: u8 = 2u8;
+public const FACTORY_OUTCOME_RESIDENT: u8 = 3u8;
+
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data DomainDefinitionDescriptor [copy] {
+    symbol: SymbolKey;
+    target_symbol: SymbolKey;
+    extent_role: u8;
+}
+
+public data ExtentDomainPair [copy] {
+    found_unique: bool;
+    granted_symbol: SymbolKey;
+    resident_symbol: SymbolKey;
+}
+
+public data ConstraintDescriptor [copy] {
+    kind: u8;
+    argument_count: u64;
+    placement_symbol: SymbolKey;
+    schema_symbol: SymbolKey;
+}
+
+public data PrototypeDescriptor [copy] {
+    symbol_kind: u8;
+    is_live_declaration: bool;
+    is_sealed_resident_view: bool;
+    is_unique_declaration: bool;
+    is_public: bool;
+    has_canonical_clauses: bool;
+    state_count: u64;
+    parameter_count: u64;
+    source_access: u8;
+    source_has_lifetime: bool;
+    parameter_is_const: bool;
+    parameter_is_mutable: bool;
+    parameter_is_erased: bool;
+    has_contracts: bool;
+    all_binders_are_type: bool;
+    binder_count: u64;
+    source_referee_matches_source_formal: bool;
+    result_access: u8;
+    result_has_lifetime: bool;
+    result_referee_matches_view_formal: bool;
+}
+
+public data AccessBorrowFactoryResult [copy] {
+    outcome: u8;
+    access: u8;
+    granted_symbol: SymbolKey;
+    resident_symbol: SymbolKey;
+}
+
+machine invalid_symbol(
+) -> SymbolKey {
+    SymbolKey { arena_index: 0u32, generation: 0u32 }
+}
+
+machine symbols_equal(
+    left: SymbolKey,
+    right: SymbolKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+machine find_extent_domains_loop(
+    domains: @[DomainDefinitionDescriptor],
+    domain_index: u64,
+    extent_symbol: SymbolKey,
+    granted_count: u64,
+    granted_symbol: SymbolKey,
+    resident_count: u64,
+    resident_symbol: SymbolKey
+) -> ExtentDomainPair
+    requires domain_index <= domains.length, granted_count <= domain_index, resident_count <= domain_index
+    terminates by (domains.length - domain_index)
+{
+    transition domain_index < domains.length {
+        false ->
+            ExtentDomainPair {
+                found_unique: granted_count == 1u64 && resident_count == 1u64,
+                granted_symbol: granted_symbol,
+                resident_symbol: resident_symbol
+            },
+        true -> {
+            let definition: DomainDefinitionDescriptor = domains[domain_index];
+            match symbols_equal(definition.target_symbol, extent_symbol) {
+                false -> find_extent_domains_loop(domains, domain_index + 1u64, extent_symbol, granted_count, granted_symbol, resident_count, resident_symbol),
+                true ->
+                    match {
+                        definition.extent_role == DOMAIN_ROLE_GRANTED ->
+                            match granted_count >= 1u64 {
+                                true -> ExtentDomainPair {
+                                        found_unique: false,
+                                        granted_symbol: invalid_symbol(),
+                                        resident_symbol: invalid_symbol()
+                                    },
+                                false ->
+                                    find_extent_domains_loop(
+                                        domains,
+                                        domain_index + 1u64,
+                                        extent_symbol,
+                                        granted_count + 1u64,
+                                        definition.symbol,
+                                        resident_count,
+                                        resident_symbol
+                                    )
+                            },
+                        definition.extent_role == DOMAIN_ROLE_RESIDENT ->
+                            match resident_count >= 1u64 {
+                                true -> ExtentDomainPair {
+                                        found_unique: false,
+                                        granted_symbol: invalid_symbol(),
+                                        resident_symbol: invalid_symbol()
+                                    },
+                                false ->
+                                    find_extent_domains_loop(
+                                        domains,
+                                        domain_index + 1u64,
+                                        extent_symbol,
+                                        granted_count,
+                                        granted_symbol,
+                                        resident_count + 1u64,
+                                        definition.symbol
+                                    )
+                            },
+                        _ ->
+                            find_extent_domains_loop(
+                                domains,
+                                domain_index + 1u64,
+                                extent_symbol,
+                                granted_count,
+                                granted_symbol,
+                                resident_count,
+                                resident_symbol
+                            )
+                    }
+            }
+        }
+    }
+}
+
+// Single-pass resolution of unique `Granted` and `Resident` extent domains.
+public machine find_extent_domains(
+    domains: @[DomainDefinitionDescriptor],
+    extent_symbol: SymbolKey
+) -> ExtentDomainPair {
+    find_extent_domains_loop(domains, 0u64, extent_symbol, 0u64, invalid_symbol(), 0u64, invalid_symbol())
+}
+
+machine validate_constraints_pair(
+    constraints: @[ConstraintDescriptor],
+    placement_formal: SymbolKey,
+    schema_formal: SymbolKey
+) -> bool {
+    match constraints.length == 2u64 {
+        false -> false,
+        true -> {
+            let first: ConstraintDescriptor = constraints[0u64];
+            let second: ConstraintDescriptor = constraints[1u64];
+            let first_is_granted: bool = first.kind == CONSTRAINT_KIND_NAMED_GRANTED || (first.kind == CONSTRAINT_KIND_DOMAIN_GRANTED && first.argument_count == 0u64);
+            let second_is_granted: bool = second.kind == CONSTRAINT_KIND_NAMED_GRANTED || (second.kind == CONSTRAINT_KIND_DOMAIN_GRANTED && second.argument_count == 0u64);
+            let first_is_resident: bool = first.kind == CONSTRAINT_KIND_DOMAIN_RESIDENT && first.argument_count == 2u64 && symbols_equal(
+                first.placement_symbol,
+                placement_formal
+            ) && symbols_equal(first.schema_symbol, schema_formal);
+            let second_is_resident: bool = second.kind == CONSTRAINT_KIND_DOMAIN_RESIDENT && second.argument_count == 2u64 && symbols_equal(
+                second.placement_symbol,
+                placement_formal
+            ) && symbols_equal(second.schema_symbol, schema_formal);
+            (first_is_granted && second_is_resident) || (second_is_granted && first_is_resident)
+        }
+    }
+}
+
+// Mirrors `resident_backing`: checks constraint count before scanning domains in a single pass.
+public machine validate_resident_backing(
+    is_extent_base: bool,
+    extent_symbol: SymbolKey,
+    placement_formal: SymbolKey,
+    schema_formal: SymbolKey,
+    constraints: @[ConstraintDescriptor],
+    domains: @[DomainDefinitionDescriptor]
+) -> ExtentDomainPair {
+    match is_extent_base && constraints.length == 2u64 {
+        false -> ExtentDomainPair {
+                found_unique: false,
+                granted_symbol: invalid_symbol(),
+                resident_symbol: invalid_symbol()
+            },
+        true ->
+            match validate_constraints_pair(constraints, placement_formal, schema_formal) {
+                false -> ExtentDomainPair {
+                        found_unique: false,
+                        granted_symbol: invalid_symbol(),
+                        resident_symbol: invalid_symbol()
+                    },
+                true -> find_extent_domains(domains, extent_symbol)
+            }
+    }
+}
+
+// Mirrors `access_borrow_factory` and `access_borrow_factory_of`.
+public machine classify_access_borrow_factory(
+    prototype: PrototypeDescriptor,
+    is_extent_base: bool,
+    extent_symbol: SymbolKey,
+    placement_formal: SymbolKey,
+    schema_formal: SymbolKey,
+    constraints: @[ConstraintDescriptor],
+    domains: @[DomainDefinitionDescriptor]
+) -> AccessBorrowFactoryResult {
+    let not_factory: AccessBorrowFactoryResult = AccessBorrowFactoryResult {
+        outcome: FACTORY_OUTCOME_NOT_FACTORY,
+        access: ACCESS_NONE,
+        granted_symbol: invalid_symbol(),
+        resident_symbol: invalid_symbol()
+    };
+    let invalid_factory: AccessBorrowFactoryResult = AccessBorrowFactoryResult {
+        outcome: FACTORY_OUTCOME_INVALID,
+        access: ACCESS_NONE,
+        granted_symbol: invalid_symbol(),
+        resident_symbol: invalid_symbol()
+    };
+    match prototype.is_live_declaration {
+        false -> invalid_factory,
+        true ->
+            match prototype.symbol_kind == SYMBOL_KIND_OTHER {
+                true -> not_factory,
+                false ->
+                    match prototype.is_sealed_resident_view {
+                        false -> not_factory,
+                        true ->
+                            match prototype.is_unique_declaration {
+                                false -> invalid_factory,
+                                true ->
+                                    match prototype.is_public {
+                                        false -> not_factory,
+                                        true -> {
+                                            let polarity_matches: bool = (prototype.source_access == ACCESS_SHARED || prototype.source_access == ACCESS_MUTABLE)
+                                                && !prototype.source_has_lifetime && !prototype.parameter_is_const && prototype.parameter_is_mutable == (prototype.source_access == ACCESS_MUTABLE)
+                                                && !prototype.parameter_is_erased && !prototype.has_contracts && prototype.result_access == prototype.source_access
+                                                && !prototype.result_has_lifetime && prototype.result_referee_matches_view_formal;
+                                            let shape_valid: bool = prototype.has_canonical_clauses && prototype.state_count == 1u64 && prototype.parameter_count == 1u64
+                                                && prototype.all_binders_are_type && polarity_matches;
+                                            match shape_valid {
+                                                false -> invalid_factory,
+                                                true ->
+                                                    match {
+                                                        prototype.binder_count == 2u64 ->
+                                                            match prototype.source_referee_matches_source_formal {
+                                                                false -> invalid_factory,
+                                                                true ->
+                                                                    AccessBorrowFactoryResult {
+                                                                        outcome: FACTORY_OUTCOME_ORDINARY,
+                                                                        access: prototype.source_access,
+                                                                        granted_symbol: invalid_symbol(),
+                                                                        resident_symbol: invalid_symbol()
+                                                                    }
+                                                            },
+                                                        prototype.binder_count == 3u64 -> {
+                                                            let resolved_domains: ExtentDomainPair = validate_resident_backing(
+                                                                is_extent_base,
+                                                                extent_symbol,
+                                                                placement_formal,
+                                                                schema_formal,
+                                                                constraints,
+                                                                domains
+                                                            );
+                                                            match resolved_domains.found_unique {
+                                                                false -> invalid_factory,
+                                                                true ->
+                                                                    AccessBorrowFactoryResult {
+                                                                        outcome: FACTORY_OUTCOME_RESIDENT,
+                                                                        access: prototype.source_access,
+                                                                        granted_symbol: resolved_domains.granted_symbol,
+                                                                        resident_symbol: resolved_domains.resident_symbol
+                                                                    }
+                                                            }
+                                                        },
+                                                        _ -> invalid_factory
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}

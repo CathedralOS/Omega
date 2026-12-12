@@ -1,0 +1,220 @@
+use access_borrow_factory.omg as abf;
+
+public data Trap {}
+
+public trait Stage03AccessBorrowFactoryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine make_symbol(
+    arena_index: u32,
+    generation: u32
+) -> |abf|::SymbolKey {
+    |abf|::SymbolKey { arena_index: arena_index, generation: generation }
+}
+
+machine make_valid_prototype(
+    access: u8,
+    binder_count: u64
+) -> |abf|::PrototypeDescriptor {
+    |abf|::PrototypeDescriptor {
+        symbol_kind: |abf|::SYMBOL_KIND_MACHINE,
+        is_live_declaration: true,
+        is_sealed_resident_view: true,
+        is_unique_declaration: true,
+        is_public: true,
+        has_canonical_clauses: true,
+        state_count: 1u64,
+        parameter_count: 1u64,
+        source_access: access,
+        source_has_lifetime: false,
+        parameter_is_const: false,
+        parameter_is_mutable: access == |abf|::ACCESS_MUTABLE,
+        parameter_is_erased: false,
+        has_contracts: false,
+        all_binders_are_type: true,
+        binder_count: binder_count,
+        source_referee_matches_source_formal: true,
+        result_access: access,
+        result_has_lifetime: false,
+        result_referee_matches_view_formal: true
+    }
+}
+
+public machine test_ordinary_factory_and_fast_path_skips()
+    satisfies Stage03AccessBorrowFactoryTests::run
+    crashes? Trap
+{
+    let extent_symbol: |abf|::SymbolKey = make_symbol(10u32, 1u32);
+    let placement_formal: |abf|::SymbolKey = make_symbol(11u32, 1u32);
+    let schema_formal: |abf|::SymbolKey = make_symbol(12u32, 1u32);
+    let empty_constraints: [|abf|::ConstraintDescriptor; 1] = [|abf|::ConstraintDescriptor { kind: |abf|::CONSTRAINT_KIND_OTHER, argument_count: 0u64, placement_symbol: placement_formal, schema_symbol: schema_formal }];
+    let empty_domains: [|abf|::DomainDefinitionDescriptor; 1] = [|abf|::DomainDefinitionDescriptor { symbol: make_symbol(20u32, 1u32), target_symbol: extent_symbol, extent_role: |abf|::DOMAIN_ROLE_OTHER }];
+
+    let shared_proto: |abf|::PrototypeDescriptor = make_valid_prototype(|abf|::ACCESS_SHARED, 2u64);
+    let shared_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+        shared_proto,
+        false,
+        extent_symbol,
+        placement_formal,
+        schema_formal,
+        @empty_constraints[0u64..0u64],
+        @empty_domains[0u64..0u64]
+    );
+    assert_true(shared_result.outcome == |abf|::FACTORY_OUTCOME_ORDINARY);
+    assert_true(shared_result.access == |abf|::ACCESS_SHARED);
+
+    let mutable_proto: |abf|::PrototypeDescriptor = make_valid_prototype(|abf|::ACCESS_MUTABLE, 2u64);
+    let mutable_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+        mutable_proto,
+        false,
+        extent_symbol,
+        placement_formal,
+        schema_formal,
+        @empty_constraints[0u64..0u64],
+        @empty_domains[0u64..0u64]
+    );
+    assert_true(mutable_result.outcome == |abf|::FACTORY_OUTCOME_ORDINARY);
+    assert_true(mutable_result.access == |abf|::ACCESS_MUTABLE);
+
+    mutable non_machine_proto: |abf|::PrototypeDescriptor = shared_proto;
+    non_machine_proto.symbol_kind = |abf|::SYMBOL_KIND_OTHER;
+    let non_machine_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+        non_machine_proto,
+        false,
+        extent_symbol,
+        placement_formal,
+        schema_formal,
+        @empty_constraints[0u64..0u64],
+        @empty_domains[0u64..0u64]
+    );
+    assert_true(non_machine_result.outcome == |abf|::FACTORY_OUTCOME_NOT_FACTORY);
+
+    mutable mismatched_polarity_proto: |abf|::PrototypeDescriptor = shared_proto;
+    mismatched_polarity_proto.result_access = |abf|::ACCESS_MUTABLE;
+    let mismatched_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+        mismatched_polarity_proto,
+        false,
+        extent_symbol,
+        placement_formal,
+        schema_formal,
+        @empty_constraints[0u64..0u64],
+        @empty_domains[0u64..0u64]
+    );
+    assert_true(mismatched_result.outcome == |abf|::FACTORY_OUTCOME_INVALID);
+}
+
+public machine test_resident_backing_single_pass_domains_and_constraints()
+    satisfies Stage03AccessBorrowFactoryTests::run
+    crashes? Trap
+{
+    let extent_symbol: |abf|::SymbolKey = make_symbol(30u32, 1u32);
+    let other_extent: |abf|::SymbolKey = make_symbol(31u32, 1u32);
+    let granted_symbol: |abf|::SymbolKey = make_symbol(40u32, 1u32);
+    let resident_symbol: |abf|::SymbolKey = make_symbol(41u32, 1u32);
+    let placement_formal: |abf|::SymbolKey = make_symbol(50u32, 1u32);
+    let schema_formal: |abf|::SymbolKey = make_symbol(51u32, 1u32);
+
+    let domains: [|abf|::DomainDefinitionDescriptor; 3] = [
+        |abf|::DomainDefinitionDescriptor {
+            symbol: make_symbol(39u32, 1u32),
+            target_symbol: other_extent,
+            extent_role: |abf|::DOMAIN_ROLE_GRANTED
+        },
+        |abf|::DomainDefinitionDescriptor {
+            symbol: granted_symbol,
+            target_symbol: extent_symbol,
+            extent_role: |abf|::DOMAIN_ROLE_GRANTED
+        },
+        |abf|::DomainDefinitionDescriptor {
+            symbol: resident_symbol,
+            target_symbol: extent_symbol,
+            extent_role: |abf|::DOMAIN_ROLE_RESIDENT
+        }
+    ];
+    let reversed_constraints: [|abf|::ConstraintDescriptor; 2] = [
+        |abf|::ConstraintDescriptor {
+            kind: |abf|::CONSTRAINT_KIND_DOMAIN_RESIDENT,
+            argument_count: 2u64,
+            placement_symbol: placement_formal,
+            schema_symbol: schema_formal
+        },
+        |abf|::ConstraintDescriptor {
+            kind: |abf|::CONSTRAINT_KIND_NAMED_GRANTED,
+            argument_count: 0u64,
+            placement_symbol: make_symbol(0u32, 0u32),
+            schema_symbol: make_symbol(0u32, 0u32)
+        }
+    ];
+
+    let resident_proto: |abf|::PrototypeDescriptor = make_valid_prototype(|abf|::ACCESS_MUTABLE, 3u64);
+    let ok_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+        resident_proto,
+        true,
+        extent_symbol,
+        placement_formal,
+        schema_formal,
+        @reversed_constraints[..],
+        @domains[..]
+    );
+    assert_true(ok_result.outcome == |abf|::FACTORY_OUTCOME_RESIDENT);
+    assert_true(ok_result.access == |abf|::ACCESS_MUTABLE);
+    assert_true(ok_result.granted_symbol.arena_index == 40u32);
+    assert_true(ok_result.resident_symbol.arena_index == 41u32);
+
+    // Duplicate `Granted` domain for the same extent must fail uniqueness.
+    let duplicate_domains: [|abf|::DomainDefinitionDescriptor; 3] = [
+        |abf|::DomainDefinitionDescriptor {
+            symbol: granted_symbol,
+            target_symbol: extent_symbol,
+            extent_role: |abf|::DOMAIN_ROLE_GRANTED
+        },
+        |abf|::DomainDefinitionDescriptor {
+            symbol: make_symbol(42u32, 1u32),
+            target_symbol: extent_symbol,
+            extent_role: |abf|::DOMAIN_ROLE_GRANTED
+        },
+        |abf|::DomainDefinitionDescriptor {
+            symbol: resident_symbol,
+            target_symbol: extent_symbol,
+            extent_role: |abf|::DOMAIN_ROLE_RESIDENT
+        }
+    ];
+    let dup_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+        resident_proto,
+        true,
+        extent_symbol,
+        placement_formal,
+        schema_formal,
+        @reversed_constraints[..],
+        @duplicate_domains[..]
+    );
+    assert_true(dup_result.outcome == |abf|::FACTORY_OUTCOME_INVALID);
+
+    // Wrong constraint count must fail before accepting.
+    let short_result: |abf|::AccessBorrowFactoryResult = |abf|::classify_access_borrow_factory(
+        resident_proto,
+        true,
+        extent_symbol,
+        placement_formal,
+        schema_formal,
+        @reversed_constraints[0u64..1u64],
+        @domains[..]
+    );
+    assert_true(short_result.outcome == |abf|::FACTORY_OUTCOME_INVALID);
+}
