@@ -1,5 +1,6 @@
 use invocations_and_parameter_domains.omg;
 use membership_domain_selections.omg;
+use runtime_callables.omg;
 
 public trait Stage03ContractsAndSignaturesTests {
     machine run()
@@ -202,4 +203,160 @@ public machine test_membership_domain_selection_reconciliation()
         1u32
     );
     assert_equal_u32(conflict_outcome.status, |membership_domain_selections|::SELECTION_STATUS_CONFLICTING_DECLARATIONS);
+}
+
+// 5. Named requirement contract eligibility and boundary-slot runtime view rejection.
+public machine test_requirement_contract_eligibility_and_boundary_view()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    let const_only: [u32; 2] = [
+        |runtime_callables|::TRAIT_PARAM_CONST,
+        |runtime_callables|::TRAIT_PARAM_VALUE
+    ];
+    assert_equal_u32(|runtime_callables|::classify_named_requirement_contract_eligibility(true, false, @const_only[..]), |runtime_callables|::REQ_CONTRACT_OK);
+    assert_equal_u32(
+        |runtime_callables|::classify_named_requirement_contract_eligibility(true, true, @const_only[..]),
+        |runtime_callables|::REQ_CONTRACT_NEEDS_CLOSED_TRAIT_APP
+    );
+
+    let with_type: [u32; 2] = [
+        |runtime_callables|::TRAIT_PARAM_TYPE,
+        |runtime_callables|::TRAIT_PARAM_CONST
+    ];
+    assert_equal_u32(
+        |runtime_callables|::classify_named_requirement_contract_eligibility(true, false, @with_type[..]),
+        |runtime_callables|::REQ_CONTRACT_NEEDS_CLOSED_TRAIT_APP
+    );
+
+    let nodes: [|runtime_callables|::CallableCarrierNode; 3] = [
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CONSTRAINED,
+            inner_type_index: 1u32,
+            contract_id: 0u32
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CALLABLE,
+            inner_type_index: 0u32,
+            contract_id: 42u32
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_OTHER,
+            inner_type_index: 0u32,
+            contract_id: 0u32
+        }
+    ];
+    // Runtime destination with boundary-slot view -> REJECT; const initializer -> ALLOW.
+    assert_equal_u32(|runtime_callables|::classify_runtime_boundary_slot_view(false, true, @nodes[..], 0u32), |runtime_callables|::BOUNDARY_VIEW_REJECT);
+    assert_equal_u32(|runtime_callables|::classify_runtime_boundary_slot_view(true, true, @nodes[..], 0u32), |runtime_callables|::BOUNDARY_VIEW_ALLOW);
+    assert_equal_u32(|runtime_callables|::classify_runtime_boundary_slot_view(false, true, @nodes[..], 2u32), |runtime_callables|::BOUNDARY_VIEW_ALLOW);
+}
+
+// 6. Finite-family callable parameter checking enforces arity, const-only restriction, and carrier match.
+public machine test_finite_callable_family_parameter_validation()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    let machine_params: [|runtime_callables|::MachineFamilyParamRow; 3] = [
+        |runtime_callables|::MachineFamilyParamRow {
+            param_kind: |runtime_callables|::TRAIT_PARAM_TYPE,
+            carrier_id: 0u32
+        },
+        |runtime_callables|::MachineFamilyParamRow {
+            param_kind: |runtime_callables|::TRAIT_PARAM_VALUE,
+            carrier_id: 8u32
+        },
+        |runtime_callables|::MachineFamilyParamRow {
+            param_kind: |runtime_callables|::TRAIT_PARAM_CONST,
+            carrier_id: 1u32
+        }
+    ];
+    let matching_family: [|runtime_callables|::FamilySignatureParamRow; 2] = [
+        |runtime_callables|::FamilySignatureParamRow { is_const: false, carrier_id: 8u32 },
+        |runtime_callables|::FamilySignatureParamRow { is_const: true, carrier_id: 1u32 }
+    ];
+    assert_equal_u32(
+        |runtime_callables|::check_finite_callable_family_parameters(1u64, @machine_params[..], @matching_family[..]),
+        |runtime_callables|::FAMILY_CHECK_OK
+    );
+
+    // Const-only machine param cannot satisfy runtime-capable (`!is_const`) family slot.
+    let runtime_family: [|runtime_callables|::FamilySignatureParamRow; 2] = [
+        |runtime_callables|::FamilySignatureParamRow { is_const: false, carrier_id: 8u32 },
+        |runtime_callables|::FamilySignatureParamRow { is_const: false, carrier_id: 1u32 }
+    ];
+    assert_equal_u32(
+        |runtime_callables|::check_finite_callable_family_parameters(1u64, @machine_params[..], @runtime_family[..]),
+        |runtime_callables|::FAMILY_CHECK_CONST_ONLY_VIOLATION
+    );
+
+    let wrong_carrier: [|runtime_callables|::FamilySignatureParamRow; 2] = [
+        |runtime_callables|::FamilySignatureParamRow { is_const: false, carrier_id: 16u32 },
+        |runtime_callables|::FamilySignatureParamRow { is_const: true, carrier_id: 1u32 }
+    ];
+    assert_equal_u32(
+        |runtime_callables|::check_finite_callable_family_parameters(1u64, @machine_params[..], @wrong_carrier[..]),
+        |runtime_callables|::FAMILY_CHECK_CARRIER_MISMATCH
+    );
+}
+
+// 7. Runtime callee peeling handles Constrained wrappers, cycles, and operator parameter modes.
+public machine test_callee_contract_peel_and_operator_modes()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap
+{
+    let nodes: [|runtime_callables|::CallableCarrierNode; 4] = [
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CONSTRAINED,
+            inner_type_index: 1u32,
+            contract_id: 0u32
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CALLABLE,
+            inner_type_index: 0u32,
+            contract_id: 77u32
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_CONSTRAINED,
+            inner_type_index: 2u32,
+            contract_id: 0u32
+        },
+        |runtime_callables|::CallableCarrierNode {
+            valid: true,
+            node_kind: |runtime_callables|::CALLABLE_NODE_OTHER,
+            inner_type_index: 0u32,
+            contract_id: 0u32
+        }
+    ];
+    let ok: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@nodes[..], 0u32);
+    assert_equal_u32(ok.status, |runtime_callables|::CALLEE_PEEL_OK);
+    assert_equal_u32(ok.carrier_index, 1u32);
+    assert_equal_u32(ok.contract_id, 77u32);
+
+    let cyclic: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@nodes[..], 2u32);
+    assert_equal_u32(cyclic.status, |runtime_callables|::CALLEE_PEEL_STALE_OR_CYCLIC);
+
+    let non_callable: |runtime_callables|::CalleeContractPeelOutcome = |runtime_callables|::peel_runtime_callee_contract(@nodes[..], 3u32);
+    assert_equal_u32(non_callable.status, |runtime_callables|::CALLEE_PEEL_NOT_CALLABLE);
+
+    let m_a: [|runtime_callables|::OperatorParamModeRow; 2] = [
+        |runtime_callables|::OperatorParamModeRow { is_mutable: false, is_const: true },
+        |runtime_callables|::OperatorParamModeRow { is_mutable: true, is_const: false }
+    ];
+    let m_b: [|runtime_callables|::OperatorParamModeRow; 2] = [
+        |runtime_callables|::OperatorParamModeRow { is_mutable: false, is_const: true },
+        |runtime_callables|::OperatorParamModeRow { is_mutable: true, is_const: false }
+    ];
+    let m_c: [|runtime_callables|::OperatorParamModeRow; 2] = [
+        |runtime_callables|::OperatorParamModeRow { is_mutable: false, is_const: false },
+        |runtime_callables|::OperatorParamModeRow { is_mutable: true, is_const: false }
+    ];
+    assert_equal_bool(|runtime_callables|::operator_parameter_modes_equal(@m_a[..], @m_b[..]), true);
+    assert_equal_bool(|runtime_callables|::operator_parameter_modes_equal(@m_a[..], @m_c[..]), false);
 }

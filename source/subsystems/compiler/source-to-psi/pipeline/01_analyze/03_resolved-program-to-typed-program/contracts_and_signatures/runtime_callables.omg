@@ -1,0 +1,292 @@
+// Stage 03 runtime callable contract eligibility, boundary-slot view rejection,
+// finite-family callable parameter checking, callee carrier peeling, and
+// pending operator token-shape mode comparison.
+// Mirrors `expressions/runtime_callables.rs` in the Rust compiler.
+
+public const REQ_CONTRACT_OK: u32 = 0u32;
+public const REQ_CONTRACT_OWNER_MISMATCH: u32 = 1u32;
+public const REQ_CONTRACT_NEEDS_CLOSED_TRAIT_APP: u32 = 2u32;
+
+public const TRAIT_PARAM_TYPE: u32 = 0u32;
+public const TRAIT_PARAM_CONST: u32 = 1u32;
+public const TRAIT_PARAM_VALUE: u32 = 2u32;
+
+public const CALLABLE_NODE_OTHER: u32 = 0u32;
+public const CALLABLE_NODE_CONSTRAINED: u32 = 1u32;
+public const CALLABLE_NODE_CALLABLE: u32 = 2u32;
+public const CALLABLE_NODE_STATIC_RECORD_SCHEMA: u32 = 3u32;
+
+public const BOUNDARY_VIEW_ALLOW: u32 = 0u32;
+public const BOUNDARY_VIEW_REJECT: u32 = 1u32;
+
+public const FAMILY_CHECK_OK: u32 = 0u32;
+public const FAMILY_CHECK_ARITY_MISMATCH: u32 = 1u32;
+public const FAMILY_CHECK_NON_VALUE_PARAM: u32 = 2u32;
+public const FAMILY_CHECK_CONST_ONLY_VIOLATION: u32 = 3u32;
+public const FAMILY_CHECK_CARRIER_MISMATCH: u32 = 4u32;
+
+public const CALLEE_PEEL_OK: u32 = 0u32;
+public const CALLEE_PEEL_STALE_OR_CYCLIC: u32 = 1u32;
+public const CALLEE_PEEL_NOT_CALLABLE: u32 = 2u32;
+
+public data CallableCarrierNode [copy] {
+    valid: bool;
+    node_kind: u32;
+    inner_type_index: u32;
+    contract_id: u32;
+}
+
+public data CalleeContractPeelOutcome [copy] {
+    status: u32;
+    carrier_index: u32;
+    contract_id: u32;
+}
+
+public data MachineFamilyParamRow [copy] {
+    param_kind: u32;
+    carrier_id: u32;
+}
+
+public data FamilySignatureParamRow [copy] {
+    is_const: bool;
+    carrier_id: u32;
+}
+
+public data OperatorParamModeRow [copy] {
+    is_mutable: bool;
+    is_const: bool;
+}
+
+// Mirrors `finish_requirement_types`: a named runtime callable requirement
+// requires its owning trait to match `lexical_owner`, have no lifetime
+// parameters, and have only const/value type parameters (or none).
+public machine classify_named_requirement_contract_eligibility(
+    owner_matches_lexical_owner: bool,
+    has_lifetime_parameters: bool,
+    trait_type_param_kinds: @[u32]
+) -> u32 {
+    match !owner_matches_lexical_owner {
+        true -> REQ_CONTRACT_OWNER_MISMATCH,
+        false ->
+            match has_lifetime_parameters {
+                true -> REQ_CONTRACT_NEEDS_CLOSED_TRAIT_APP,
+                false ->
+                    match all_const_or_value(trait_type_param_kinds, 0u64) {
+                        true -> REQ_CONTRACT_OK,
+                        false -> REQ_CONTRACT_NEEDS_CLOSED_TRAIT_APP
+                    }
+            }
+    }
+
+    machine all_const_or_value(
+        kinds: @[u32],
+        cursor: u64
+    ) -> bool
+        requires cursor <= kinds.length
+        terminates by kinds.length - cursor
+    {
+        transition cursor >= kinds.length {
+            true -> true,
+            false -> {
+                let kind: u32 = kinds[cursor];
+                match kind == TRAIT_PARAM_CONST || kind == TRAIT_PARAM_VALUE {
+                    true -> all_const_or_value(kinds, cursor + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reject_runtime_boundary_slot_view`: a `const` initializer is always
+// allowed; otherwise peeling `Constrained` wrappers to a `Callable` or static
+// record schema refuses any boundary-slot source view.
+public machine classify_runtime_boundary_slot_view(
+    owner_is_const: bool,
+    source_names_boundary_slot: bool,
+    carrier_nodes: @[CallableCarrierNode],
+    destination_index: u32
+) -> u32
+    requires carrier_nodes.length <= 1048576u64
+{
+    match owner_is_const || !source_names_boundary_slot {
+        true -> BOUNDARY_VIEW_ALLOW,
+        false ->
+            match is_runtime_view_or_callable(carrier_nodes, destination_index, 0u64) {
+                true -> BOUNDARY_VIEW_REJECT,
+                false -> BOUNDARY_VIEW_ALLOW
+            }
+    }
+
+    machine is_runtime_view_or_callable(
+        nodes: @[CallableCarrierNode],
+        current: u32,
+        steps: u64
+    ) -> bool
+        requires nodes.length <= 1048576u64
+        requires steps <= nodes.length
+        terminates by nodes.length - steps
+    {
+        transition steps >= nodes.length || (current as u64) >= nodes.length {
+            true -> false,
+            false -> {
+                let node: CallableCarrierNode = nodes[current as u64];
+                match !node.valid {
+                    true -> false,
+                    false ->
+                        match node.node_kind == CALLABLE_NODE_CONSTRAINED {
+                            true -> is_runtime_view_or_callable(nodes, node.inner_type_index, steps + 1u64),
+                            false -> node.node_kind == CALLABLE_NODE_CALLABLE || node.node_kind == CALLABLE_NODE_STATIC_RECORD_SCHEMA
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `prepare_named_value` finite-family parameter validation: verifies
+// closed static argument arity, `const`/`value` parameter kinds, `const`-only
+// restriction against runtime-capable families, and carrier identity match.
+public machine check_finite_callable_family_parameters(
+    static_argument_count: u64,
+    machine_params: @[MachineFamilyParamRow],
+    family_params: @[FamilySignatureParamRow]
+) -> u32
+    requires static_argument_count <= 1048576u64
+    requires family_params.length <= 1048576u64
+{
+    match machine_params.length != static_argument_count + family_params.length {
+        true -> FAMILY_CHECK_ARITY_MISMATCH,
+        false -> scan_family_params(static_argument_count, machine_params, family_params, 0u64)
+    }
+
+    machine scan_family_params(
+        static_count: u64,
+        machine_params: @[MachineFamilyParamRow],
+        family_params: @[FamilySignatureParamRow],
+        cursor: u64
+    ) -> u32
+        requires static_count <= 1048576u64
+        requires family_params.length <= 1048576u64
+        requires cursor <= family_params.length
+        terminates by family_params.length - cursor
+    {
+        transition cursor >= family_params.length {
+            true -> FAMILY_CHECK_OK,
+            false -> {
+                let machine_index: u64 = static_count + cursor;
+                transition machine_index >= machine_params.length {
+                    true -> FAMILY_CHECK_ARITY_MISMATCH,
+                    false -> {
+                        let m_param: MachineFamilyParamRow = machine_params[machine_index];
+                        let f_param: FamilySignatureParamRow = family_params[cursor];
+                        let is_const: bool = m_param.param_kind == TRAIT_PARAM_CONST;
+                        let is_value: bool = m_param.param_kind == TRAIT_PARAM_VALUE;
+                        match !is_const && !is_value {
+                            true -> FAMILY_CHECK_NON_VALUE_PARAM,
+                            false ->
+                                match is_const && !f_param.is_const {
+                                    true -> FAMILY_CHECK_CONST_ONLY_VIOLATION,
+                                    false ->
+                                        match m_param.carrier_id != f_param.carrier_id {
+                                            true -> FAMILY_CHECK_CARRIER_MISMATCH,
+                                            false -> scan_family_params(static_count, machine_params, family_params, cursor + 1u64)
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `bind_calls_in_cohort` callee carrier peeling: walks `Constrained`
+// wrappers with cycle detection to locate the underlying `Callable` contract.
+public machine peel_runtime_callee_contract(
+    carrier_nodes: @[CallableCarrierNode],
+    start_index: u32
+) -> CalleeContractPeelOutcome
+    requires carrier_nodes.length <= 1048576u64
+{
+    peel_step(carrier_nodes, start_index, 0u64)
+
+    machine peel_step(
+        nodes: @[CallableCarrierNode],
+        current: u32,
+        steps: u64
+    ) -> CalleeContractPeelOutcome
+        requires nodes.length <= 1048576u64
+        requires steps <= nodes.length
+        terminates by nodes.length - steps
+    {
+        transition steps >= nodes.length || (current as u64) >= nodes.length {
+            true -> CalleeContractPeelOutcome {
+                    status: CALLEE_PEEL_STALE_OR_CYCLIC,
+                    carrier_index: current,
+                    contract_id: 0u32
+                },
+            false -> {
+                let node: CallableCarrierNode = nodes[current as u64];
+                match !node.valid {
+                    true -> CalleeContractPeelOutcome {
+                            status: CALLEE_PEEL_STALE_OR_CYCLIC,
+                            carrier_index: current,
+                            contract_id: 0u32
+                        },
+                    false ->
+                        match node.node_kind == CALLABLE_NODE_CONSTRAINED {
+                            true -> peel_step(nodes, node.inner_type_index, steps + 1u64),
+                            false ->
+                                match node.node_kind == CALLABLE_NODE_CALLABLE {
+                                    true -> CalleeContractPeelOutcome {
+                                            status: CALLEE_PEEL_OK,
+                                            carrier_index: current,
+                                            contract_id: node.contract_id
+                                        },
+                                    false -> CalleeContractPeelOutcome {
+                                            status: CALLEE_PEEL_NOT_CALLABLE,
+                                            carrier_index: current,
+                                            contract_id: 0u32
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_pending_token_shapes` zero-alloc parameter mode comparison:
+// checks `(is_mutable, is_const)` equality without allocating intermediate vectors.
+public machine operator_parameter_modes_equal(
+    earlier: @[OperatorParamModeRow],
+    later: @[OperatorParamModeRow]
+) -> bool {
+    match earlier.length != later.length {
+        true -> false,
+        false -> scan_modes(earlier, later, 0u64)
+    }
+
+    machine scan_modes(
+        earlier: @[OperatorParamModeRow],
+        later: @[OperatorParamModeRow],
+        cursor: u64
+    ) -> bool
+        requires earlier.length == later.length
+        requires cursor <= earlier.length
+        terminates by earlier.length - cursor
+    {
+        transition cursor >= earlier.length {
+            true -> true,
+            false -> {
+                let a: OperatorParamModeRow = earlier[cursor];
+                let b: OperatorParamModeRow = later[cursor];
+                match a.is_mutable == b.is_mutable && a.is_const == b.is_const {
+                    true -> scan_modes(earlier, later, cursor + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
