@@ -96,7 +96,7 @@ machine close_scalar(
             transition {
                 !bodies(bytes, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable known[..], 0, graph.body_start, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
-                !linked(@graph, @summary, parameters, operations, arguments, 0) || !reachable(@graph, layout.entry) -> Inspection::UnsupportedShape,
+                !linked(@graph, @summary, parameters, operations, arguments, 0) || !valid_call_graph(@graph, layout.entry) -> Inspection::UnsupportedShape,
                 !attached(layout, metadata, @known[0..graph.count]) -> Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
                 _ -> Inspection::Program { summary: move summary }
             }
@@ -354,23 +354,22 @@ data Reachability {
     finished: u64;
 }
 
-machine reachable(
+// Inspection retains all checked bodies. The entry selects the observed
+// signature, while every component must have valid call targets and no cycle.
+machine valid_call_graph(
     graph: @|scope|::ScalarGraph,
     entry: |prefix|::CallableEntry
 ) -> bool {
+    let valid_entry: bool = match entry {
+        |prefix|::CallableEntry::None -> true,
+        |prefix|::CallableEntry::Machine { id } -> |scope|::machine_index(graph, id) < graph.count,
+        _ -> false
+    };
     mutable walk: Reachability;
     walk.count = graph.count;
     walk.used = 0;
     walk.finished = 0;
-    transition call_rows(graph, @mutable walk, 0) {
-        false -> false,
-        true ->
-            match entry {
-                |prefix|::CallableEntry::None -> visit_components(@mutable walk, 0),
-                |prefix|::CallableEntry::Machine { id } -> (start_component(@mutable walk, |scope|::machine_index(graph, id)) && walk.finished == graph.count),
-                _ -> false
-            }
-    }
+    valid_entry && call_rows(graph, @mutable walk, 0) && visit_components(@mutable walk, 0)
 }
 
 machine call_rows(
@@ -485,7 +484,6 @@ machine append_target(
     }
 }
 
-// Libraries have no process entry. Visit all independently exported components.
 machine visit_components(
     walk: @mutable Reachability,
     index: u64

@@ -98,12 +98,9 @@ def check_build_products(producer, receiver, root, run, inspected, republish):
     struct.pack_into("<Q", cycle, site + 1, 2)
     control("cycle-in-later-component", raw, cycle, None)
 
-    # Selecting #2 now leaves #1 unreachable. An absent MachineId or an
-    # unknown entry tag must also refuse without printing a partial report.
-    for name, tag in (("unreachable-sibling", b"\1\1" + struct.pack("<Q", 2)),
-                      ("absent-machine", b"\1\1" + struct.pack("<Q", 99)),
+    for name, tag in (("absent-machine", b"\1\1" + struct.pack("<Q", 99)),
                       ("unknown-entry-tag", b"\2")):
-        control(name, raw, payload[:12] + tag + payload[13:], None if name == "unreachable-sibling" else 1)
+        control(name, raw, payload[:12] + tag + payload[13:], 1)
     raw, payload = artifacts["exports"]
     edge = only(payload, struct.pack("<BQQI", 2, 1, 1, 0))
     control("absent-independent-return-value", raw, payload[:edge + 9] + struct.pack("<Q", 77) + payload[edge + 17:], 1)
