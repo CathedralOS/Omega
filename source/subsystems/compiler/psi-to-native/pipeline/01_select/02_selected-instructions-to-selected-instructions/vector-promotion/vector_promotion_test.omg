@@ -73,9 +73,28 @@ public machine test_addressing_and_cfg_dominators()
     // Call in block 3 puts blocks {1, 3} in a call cycle, not 0 or 2.
     let cyc_call3: u64 = |vp|::compute_in_call_cycle(5u64, @succs[..], @preds[..], |vp|::bit_u64(3u64));
     require_true(cyc_call3 == (|vp|::bit_u64(1u64) | |vp|::bit_u64(3u64)));
+    // Calls in BOTH block 1 and block 3 (same SCC) still yield exact {1, 3} with SCC deduplication.
+    let cyc_both: u64 = |vp|::compute_in_call_cycle(5u64, @succs[..], @preds[..], |vp|::bit_u64(1u64) | |vp|::bit_u64(3u64));
+    require_true(cyc_both == (|vp|::bit_u64(1u64) | |vp|::bit_u64(3u64)));
     // Call in block 2 (not on any cycle) puts no blocks in a call cycle.
     let cyc_call2: u64 = |vp|::compute_in_call_cycle(5u64, @succs[..], @preds[..], |vp|::bit_u64(2u64));
     require_true(cyc_call2 == 0u64);
+
+    // Bitset chunk liveness across the same CFG (0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> 1):
+    // Chunk 0 used in B3 and killed in B1 -> live-in at B3, B2, B0 (via B2), NOT B1.
+    // Chunk 1 read on structural edge leaving B1 -> live-in at B1, B3 (via 3->1), B2 (via 2->3), B0.
+    let chunk_uses: [u64; 5] = [0u64, 0u64, 0u64, |vp|::bit_u64(0u64), 0u64];
+    let chunk_kills: [u64; 5] = [0u64, |vp|::bit_u64(0u64), 0u64, 0u64, 0u64];
+    let edge_reads: [u64; 5] = [0u64, |vp|::bit_u64(1u64), 0u64, 0u64, 0u64];
+    mutable chunk_live_in: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    |vp|::compute_chunk_liveness(5u64, @succs[..], @chunk_uses[..], @chunk_kills[..], @edge_reads[..], @mutable chunk_live_in[..]);
+    let c0: u64 = |vp|::bit_u64(0u64);
+    let c1: u64 = |vp|::bit_u64(1u64);
+    require_true(chunk_live_in[0u64] == (c0 | c1));
+    require_true(chunk_live_in[1u64] == c1);
+    require_true(chunk_live_in[2u64] == (c0 | c1));
+    require_true(chunk_live_in[3u64] == (c0 | c1));
+    require_true(chunk_live_in[4u64] == 0u64);
 }
 
 public machine test_edge_copy_and_movemask_fusion()
