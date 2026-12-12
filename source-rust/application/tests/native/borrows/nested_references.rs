@@ -80,6 +80,67 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn a_field_window_keeps_the_row_selected_on_this_iteration() {
+    let body = r#"
+use {omega}/language/core/math/nat.omg;
+
+data Row { bytes: [u8; 4]; length: u64; }
+data Table { rows: [Row; 2]; }
+
+machine label(row: @Row) -> @[u8] {
+    transition row.length <= 4 {
+        true -> (@row.bytes[0..row.length]),
+        false -> (@row.bytes[0..4])
+    }
+}
+
+machine first(bytes: @[u8]) -> u8 {
+    transition bytes.length > 0 {
+        true -> (bytes[0]),
+        false -> (0)
+    }
+}
+
+machine find(table: @mutable Table, index: u64) -> bool
+    terminates by (index, 2u64) -> |nat|::Nat::BoundedDistance
+{
+    transition index < 2 {
+        true -> {
+            let row: @Row = @table.rows[index];
+            let bytes: @[u8] = label(row);
+            EDIT
+            let ok: bool = first(bytes) == 71;
+            transition ok {
+                true -> (true),
+                false -> find(table, index + 1)
+            }
+        },
+        false -> (false)
+    }
+}
+
+machine main() crashes? Trap {
+    mutable table: Table;
+    table.rows[1] = Row { bytes: [71, 29, 0, 0], length: 2 };
+    transition find(@mutable table, 0) && !find(@mutable table, 2) {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}"#;
+    let program = Program::new(&body.replace("EDIT", ""), &[]);
+    program.assert_psi_returns();
+    program.assert_native_returns();
+
+    let edit = body.replace("EDIT", "table.rows[index].bytes[0] = 0;");
+    let refused = Program::new(&edit, &[]).check();
+    let diagnostic = super::report(&refused);
+    assert!(
+        !refused.status.success() && diagnostic.contains("conflicting loans"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
 fn a_view_returned_through_a_selected_row_keeps_its_backing() {
     let program = Program::new(
         r#"
