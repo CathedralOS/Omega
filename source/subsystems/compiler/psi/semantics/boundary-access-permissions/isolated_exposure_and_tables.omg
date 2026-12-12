@@ -188,13 +188,13 @@ machine propagate_dfs_loop(
     exposed: @mutable ExposedSet,
     stack: @mutable [u64],
     sp: u64,
-    fuel: u64
+    rem_exposed: u64
 )
-    requires sp <= stack.length
+    requires sp <= stack.length && stack.length <= IE_MAX_WORK && rem_exposed <= IE_MAX_NODES
     reaches none
-    terminates by fuel
+    terminates by 65u64 * rem_exposed + sp
 {
-    transition fuel == 0u64 || sp == 0u64 {
+    transition sp == 0u64 {
         true -> {
         },
         _ -> {
@@ -202,10 +202,21 @@ machine propagate_dfs_loop(
             let cur: u64 = stack[next_sp];
             transition exposed_insert(exposed, cur) {
                 true -> {
-                    let pushed_sp: u64 = push_successors_loop(edges, cur, 0u64, stack, next_sp);
-                    propagate_dfs_loop(edges, exposed, stack, pushed_sp, fuel - 1u64)
+                    transition rem_exposed > 0u64 {
+                        true -> {
+                            let next_rem: u64 = rem_exposed - 1u64;
+                            let pushed_sp: u64 = push_successors_loop(edges, cur, 0u64, stack, next_sp);
+                            transition (65u64 * next_rem + pushed_sp < 65u64 * rem_exposed + sp) {
+                                true -> propagate_dfs_loop(edges, exposed, stack, pushed_sp, next_rem),
+                                _ -> {
+                                }
+                            }
+                        },
+                        _ -> {
+                        }
+                    }
                 },
-                _ -> propagate_dfs_loop(edges, exposed, stack, next_sp, fuel - 1u64)
+                _ -> propagate_dfs_loop(edges, exposed, stack, next_sp, rem_exposed)
             }
         }
     }
@@ -274,7 +285,7 @@ public machine propagate_exposure_and_filter_candidates(
     exposed_reset(@mutable exposed);
     mutable stack: [u64; 64];
     let sp: u64 = seed_stack_loop(seeds, 0u64, @mutable stack[..], 0u64);
-    propagate_dfs_loop(edges, @mutable exposed, @mutable stack[..], sp, IE_MAX_WORK);
+    propagate_dfs_loop(edges, @mutable exposed, @mutable stack[..], sp, IE_MAX_NODES);
     filter_candidates_loop(candidates, @exposed, 0u64, 0u64, cand_len)
 }
 
