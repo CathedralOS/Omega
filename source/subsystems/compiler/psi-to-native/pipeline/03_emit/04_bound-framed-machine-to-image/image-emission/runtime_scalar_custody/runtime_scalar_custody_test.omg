@@ -1,0 +1,136 @@
+use runtime_scalar_custody.omg as rsc;
+
+public trait RuntimeScalarCustodyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_write_byte_settlement(
+    byte_count: u64,
+    scratch_byte_offset: u64,
+    register_id: u32
+) -> |rsc|::RuntimeScalarSettlement {
+    |rsc|::RuntimeScalarSettlement {
+        code_offset: 64u64,
+        byte_count: byte_count,
+        execution_kind: |rsc|::EXECUTION_BUILTIN_WRITE_BYTE_I32,
+        realization_kind: |rsc|::REALIZATION_HOSTED_WRITE_BYTE_I32,
+        native_result_is_unit: true,
+        scalar_argument_count: 0u32,
+        argument_count: 0u32,
+        byte_sequence_argument_count: 0u32,
+        completion_claim_source_count: 0u32,
+        completion_receipt_count: 0u32,
+        completion_provider_custody_count: 0u32,
+        runtime_scalar_argument_count: 1u32,
+        first_runtime_argument: |rsc|::RuntimeScalarArgument {
+            parameter_index: 0u32,
+            source_kind: |rsc|::ARG_SOURCE_SELECTED_BOUNDARY,
+            scalar_is_signed_i32: true,
+            scratch_byte_offset: scratch_byte_offset,
+            shape_is_integer_4_4: true,
+            location_count: 1u32,
+            location_kind: |rsc|::LOCATION_REGISTER,
+            register_id: register_id,
+            value_byte_offset: 0u32,
+            location_byte_size: 4u32,
+            code_offset: 64u64,
+            byte_count: byte_count
+        }
+    }
+}
+
+machine make_process_exit_settlement(
+    byte_count: u64,
+    register_id: u32
+) -> |rsc|::RuntimeScalarSettlement {
+    |rsc|::RuntimeScalarSettlement {
+        code_offset: 32u64,
+        byte_count: byte_count,
+        execution_kind: |rsc|::EXECUTION_BUILTIN_EXIT_PROCESS_I32,
+        realization_kind: |rsc|::REALIZATION_HOSTED_EXIT_PROCESS_I32,
+        native_result_is_unit: true,
+        scalar_argument_count: 0u32,
+        argument_count: 0u32,
+        byte_sequence_argument_count: 0u32,
+        completion_claim_source_count: 0u32,
+        completion_receipt_count: 0u32,
+        completion_provider_custody_count: 0u32,
+        runtime_scalar_argument_count: 1u32,
+        first_runtime_argument: |rsc|::RuntimeScalarArgument {
+            parameter_index: 0u32,
+            source_kind: |rsc|::ARG_SOURCE_SELECTED_PROCESS_EXIT,
+            scalar_is_signed_i32: true,
+            scratch_byte_offset: 0u64,
+            shape_is_integer_4_4: true,
+            location_count: 1u32,
+            location_kind: |rsc|::LOCATION_REGISTER,
+            register_id: register_id,
+            value_byte_offset: 0u32,
+            location_byte_size: 4u32,
+            code_offset: 32u64,
+            byte_count: byte_count
+        }
+    }
+}
+
+public machine test_selected_byte_output_custody_positive_and_negative_twins()
+    satisfies RuntimeScalarCustodyTests::run
+    crashes? Trap
+{
+    let linux_x64: |rsc|::RuntimeScalarSettlement = make_write_byte_settlement(40u64, 16u64, 7u32);
+    let decoded_ok: |rsc|::DecodedByteOutput = |rsc|::DecodedByteOutput { valid: true, register_id: 7u32, scratch_byte_offset: 16u32 };
+    assert_true(|rsc|::selected_byte_output_bytes_are_exact(|rsc|::TARGET_LINUX_X64, linux_x64, 128u64, false, 0u64, decoded_ok));
+
+    // Wrong target byte count (42 expected on macOS x64) must fail closed
+    assert_true(!|rsc|::selected_byte_output_bytes_are_exact(|rsc|::TARGET_MACOS_X64, linux_x64, 128u64, false, 0u64, decoded_ok));
+    let macos_x64: |rsc|::RuntimeScalarSettlement = make_write_byte_settlement(42u64, 16u64, 7u32);
+    assert_true(|rsc|::selected_byte_output_bytes_are_exact(|rsc|::TARGET_MACOS_X64, macos_x64, 128u64, false, 0u64, decoded_ok));
+
+    // AArch64 uses target-checked byte count and rejects scratch offset > u32::MAX
+    let linux_arm64: |rsc|::RuntimeScalarSettlement = make_write_byte_settlement(36u64, 24u64, 0u32);
+    let decoded_arm: |rsc|::DecodedByteOutput = |rsc|::DecodedByteOutput { valid: true, register_id: 0u32, scratch_byte_offset: 24u32 };
+    assert_true(|rsc|::selected_byte_output_bytes_are_exact(|rsc|::TARGET_LINUX_ARM64, linux_arm64, 128u64, true, 36u64, decoded_arm));
+    let huge_offset_arm64: |rsc|::RuntimeScalarSettlement = make_write_byte_settlement(36u64, 4294967296u64, 0u32);
+    assert_true(!|rsc|::selected_byte_output_shape_is_exact(|rsc|::TARGET_LINUX_ARM64, huge_offset_arm64, true, 36u64));
+
+    // Register mismatch and span overflow must fail closed
+    let decoded_wrong_reg: |rsc|::DecodedByteOutput = |rsc|::DecodedByteOutput { valid: true, register_id: 6u32, scratch_byte_offset: 16u32 };
+    assert_true(!|rsc|::selected_byte_output_bytes_are_exact(|rsc|::TARGET_LINUX_X64, linux_x64, 128u64, false, 0u64, decoded_wrong_reg));
+    assert_true(!|rsc|::selected_byte_output_bytes_are_exact(|rsc|::TARGET_LINUX_X64, linux_x64, 100u64, false, 0u64, decoded_ok));
+}
+
+public machine test_process_exit_custody_positive_and_negative_twins()
+    satisfies RuntimeScalarCustodyTests::run
+    crashes? Trap
+{
+    let x64_exit: |rsc|::RuntimeScalarSettlement = make_process_exit_settlement(12u64, 5u32);
+    let decoded_x64: |rsc|::DecodedProcessExit = |rsc|::DecodedProcessExit { valid: true, register_id: 5u32 };
+    assert_true(|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_LINUX_X64, x64_exit, 64u64, decoded_x64));
+    assert_true(|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_MACOS_X64, x64_exit, 64u64, decoded_x64));
+    assert_true(!|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_LINUX_ARM64, x64_exit, 64u64, decoded_x64));
+
+    let arm64_exit: |rsc|::RuntimeScalarSettlement = make_process_exit_settlement(16u64, 0u32);
+    let decoded_arm64: |rsc|::DecodedProcessExit = |rsc|::DecodedProcessExit { valid: true, register_id: 0u32 };
+    assert_true(|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_LINUX_ARM64, arm64_exit, 64u64, decoded_arm64));
+    assert_true(|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_MACOS_ARM64, arm64_exit, 64u64, decoded_arm64));
+
+    // Wrong register or unsupported target fails closed
+    let decoded_bad_reg: |rsc|::DecodedProcessExit = |rsc|::DecodedProcessExit { valid: true, register_id: 1u32 };
+    assert_true(!|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_LINUX_ARM64, arm64_exit, 64u64, decoded_bad_reg));
+    assert_true(!|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_OTHER, arm64_exit, 64u64, decoded_arm64));
+}

@@ -4,24 +4,55 @@ use terminal_psi::{StructuralFieldDeclaration, StructuralFieldType, StructuralTy
 
 #[derive(Default)]
 pub(crate) struct EstablishedLoanFreedom {
-    rows: Vec<(StructuralTypeId, bool)>,
+    dense: Vec<u8>,
+    sparse: Vec<(StructuralTypeId, bool)>,
 }
 
 impl EstablishedLoanFreedom {
+    const DENSE_LIMIT: usize = 4096;
+
     fn get(&self, id: StructuralTypeId) -> Option<bool> {
-        self.rows
+        if let Ok(index) = usize::try_from(id.get())
+            && index < Self::DENSE_LIMIT
+        {
+            return match self.dense.get(index).copied().unwrap_or(0) {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            };
+        }
+        self.sparse
             .binary_search_by_key(&id, |(candidate, _)| *candidate)
             .ok()
-            .map(|position| self.rows[position].1)
+            .map(|position| self.sparse[position].1)
     }
 
     fn set(&mut self, id: StructuralTypeId, value: bool) {
+        if let Ok(index) = usize::try_from(id.get())
+            && index < Self::DENSE_LIMIT
+        {
+            if index >= self.dense.len() {
+                self.dense.resize(index + 1, 0);
+            }
+            self.dense[index] = if value { 2 } else { 1 };
+            return;
+        }
+        if let Some(last) = self.sparse.last_mut() {
+            if last.0 < id {
+                self.sparse.push((id, value));
+                return;
+            }
+            if last.0 == id {
+                last.1 = value;
+                return;
+            }
+        }
         match self
-            .rows
+            .sparse
             .binary_search_by_key(&id, |(candidate, _)| *candidate)
         {
-            Ok(position) => self.rows[position].1 = value,
-            Err(position) => self.rows.insert(position, (id, value)),
+            Ok(position) => self.sparse[position].1 = value,
+            Err(position) => self.sparse.insert(position, (id, value)),
         }
     }
 }
