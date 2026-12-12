@@ -65,36 +65,62 @@ pub(super) fn boolean_constraint(
 
 fn classify_single_conjunct(scope: &DispatchScope<'_>, conjunct: ExpressionHandle) -> ArmShape {
     let program = scope.program;
-    if let Some(claim) = classify_membership_union(scope, conjunct) {
-        return if claim.covered.is_some() {
-            ArmShape::Finite(vec![FiniteConstraint::Case(claim)])
-        } else {
-            ArmShape::UncountedCase(claim)
-        };
-    }
-    if let Some(value) = closed_boolean_guard(program, conjunct) {
-        return if value {
-            ArmShape::Default
-        } else {
-            ArmShape::Opaque
-        };
-    }
-    if let ExpressionNode::Binary(binary) = program.tables.bodies.expressions.expression(conjunct) {
-        if let Some(constraint) = boolean_constraint(program, binary) {
-            return ArmShape::Finite(vec![constraint]);
+    match program.tables.bodies.expressions.expression(conjunct) {
+        ExpressionNode::Membership(_) => match classify_membership_union(scope, conjunct) {
+            Some(claim) if claim.covered.is_some() => {
+                ArmShape::Finite(vec![FiniteConstraint::Case(claim)])
+            }
+            Some(claim) => ArmShape::UncountedCase(claim),
+            None => ArmShape::Opaque,
+        },
+        ExpressionNode::Boolean(value) => {
+            if *value {
+                ArmShape::Default
+            } else {
+                ArmShape::Opaque
+            }
         }
-        if matches!(
-            binary.operator,
-            BinaryOperator::Equal | BinaryOperator::NotEqual
-        ) {
-            return ArmShape::Compare {
+        ExpressionNode::Name(_) => match boolean_value(program, conjunct) {
+            Some(true) => ArmShape::Default,
+            _ => ArmShape::Opaque,
+        },
+        ExpressionNode::Binary(binary) => match binary.operator {
+            BinaryOperator::Or => match classify_membership_union(scope, conjunct) {
+                Some(claim) if claim.covered.is_some() => {
+                    ArmShape::Finite(vec![FiniteConstraint::Case(claim)])
+                }
+                Some(claim) => ArmShape::UncountedCase(claim),
+                None => ArmShape::Opaque,
+            },
+            BinaryOperator::Equal => {
+                if let (Some(left), Some(right)) = (
+                    boolean_value(program, binary.left),
+                    boolean_value(program, binary.right),
+                ) {
+                    return if left == right {
+                        ArmShape::Default
+                    } else {
+                        ArmShape::Opaque
+                    };
+                }
+                if let Some(constraint) = boolean_constraint(program, binary) {
+                    return ArmShape::Finite(vec![constraint]);
+                }
+                ArmShape::Compare {
+                    left: binary.left,
+                    right: binary.right,
+                    negated: false,
+                }
+            }
+            BinaryOperator::NotEqual => ArmShape::Compare {
                 left: binary.left,
                 right: binary.right,
-                negated: binary.operator == BinaryOperator::NotEqual,
-            };
-        }
+                negated: true,
+            },
+            _ => ArmShape::Opaque,
+        },
+        _ => ArmShape::Opaque,
     }
-    ArmShape::Opaque
 }
 
 pub(super) fn classify_arm(scope: &DispatchScope<'_>, guard: &TransitionGuardNode) -> ArmShape {
@@ -275,8 +301,8 @@ fn classify_declared_domain(
     let data_index = if target.is_valid() {
         program
             .data_definitions
-            .iter()
-            .position(|definition| definition.symbol == *target)
+            .position_by_symbol(*target)
+            .map(|position| position as usize)
     } else {
         data_definition_index(program, name)
     };
@@ -353,8 +379,7 @@ pub(super) fn find_case(
     if membership.case_type_symbol.is_valid() {
         let data_index = program
             .data_definitions
-            .iter()
-            .position(|definition| definition.symbol == membership.case_type_symbol)?;
+            .position_by_symbol(membership.case_type_symbol)? as usize;
         let variant = variant_index(program, &program.data_definitions[data_index], |variant| {
             variant.symbol == membership.case_symbol
         })?;
@@ -385,8 +410,8 @@ pub(crate) fn data_definition_index(
             )?;
         return program
             .data_definitions
-            .iter()
-            .position(|definition| definition.symbol == symbol);
+            .position_by_symbol(symbol)
+            .map(|position| position as usize);
     }
     program
         .data_definitions

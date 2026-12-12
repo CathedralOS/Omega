@@ -447,3 +447,28 @@ public machine test_unique_coverage_compaction_and_guard_mutation_risk()
     require_true(!|ss|::check_guard_storage_mutation_risk(@exprs[..], 0u32, @mutable worklist[..], 64u64));
     require_true(|ss|::check_guard_storage_mutation_risk(@exprs[..], 4u32, @mutable worklist[..], 64u64));
 }
+
+public machine test_indexed_data_positions_and_binding_pass_convergence()
+    satisfies ExhaustivenessTests::run
+    crashes? Trap
+{
+    let empty_slot: |ss|::DataPositionSlot = |ss|::DataPositionSlot { present: false, data_index: 0u32 };
+    let slots: [|ss|::DataPositionSlot; 4] = [
+        empty_slot,
+        |ss|::DataPositionSlot { present: true, data_index: 7u32 },
+        empty_slot,
+        |ss|::DataPositionSlot { present: true, data_index: 12u32 }
+    ];
+
+    require_true(|ss|::lookup_data_definition_position(@slots[..], 1u32, true) == 7u32);
+    require_true(|ss|::lookup_data_definition_position(@slots[..], 3u32, true) == 12u32);
+    require_true(|ss|::lookup_data_definition_position(@slots[..], 2u32, true) == |ss|::SUBJ_ABSENT);
+    require_true(|ss|::lookup_data_definition_position(@slots[..], 1u32, false) == |ss|::SUBJ_ABSENT);
+    require_true(|ss|::lookup_data_definition_position(@slots[..], 9u32, true) == |ss|::SUBJ_ABSENT);
+
+    let settled: |ss|::CoveragePassPlan = |ss|::plan_coverage_binding_passes(0u64);
+    require_true(!settled.needs_extra_passes && settled.max_extra_passes == 0u64);
+
+    let pending: |ss|::CoveragePassPlan = |ss|::plan_coverage_binding_passes(3u64);
+    require_true(pending.needs_extra_passes && pending.max_extra_passes == 3u64);
+}

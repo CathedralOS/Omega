@@ -108,19 +108,26 @@ pub(super) struct CoverageBinding {
     pub(super) shared: bool,
 }
 
+#[cfg(test)]
 pub(super) fn coverage_bindings(scope: &DispatchScope<'_>) -> Vec<CoverageBinding> {
+    coverage_bindings_with_pending(scope).0
+}
+
+pub(super) fn coverage_bindings_with_pending(
+    scope: &DispatchScope<'_>,
+) -> (Vec<CoverageBinding>, usize) {
     let program = scope.program;
     let parameters = program.state_parameters(scope.state.parameters);
-    let binding = |symbol, reference: &TypeReference, mutable: bool| CoverageBinding {
-        symbol: symbol_key(symbol),
-        primitive: comparison_primitive_type(program, reference).is_some(),
-        snapshot: live_symbol(program, symbol)
-            && !mutable
-            && scalar_value_type(program, reference).is_some(),
-        shared: live_symbol(program, symbol)
-            && !mutable
-            && shared_read_type(program, reference, false),
+    let binding = |symbol, reference: &TypeReference, mutable: bool| {
+        let immutable_live = !mutable && live_symbol(program, symbol);
+        CoverageBinding {
+            symbol: symbol_key(symbol),
+            primitive: comparison_primitive_type(program, reference).is_some(),
+            snapshot: immutable_live && scalar_value_type(program, reference).is_some(),
+            shared: immutable_live && shared_read_type(program, reference, false),
+        }
     };
+    let mut unresolved_inferred_locals = 0usize;
     let mut bindings = parameters
         .iter()
         .map(|parameter| {
@@ -134,9 +141,15 @@ pub(super) fn coverage_bindings(scope: &DispatchScope<'_>) -> Vec<CoverageBindin
             program
                 .state_locals(scope.state)
                 .map(|(local, declared_type)| {
-                    let inferred = (local.is_operand_capture || local.type_is_inferred)
-                        .then(|| subject_declared_type(scope, local.initial_value))
-                        .flatten();
+                    let inferred = if local.is_operand_capture || local.type_is_inferred {
+                        let resolved = subject_declared_type(scope, local.initial_value);
+                        if resolved.is_none() {
+                            unresolved_inferred_locals += 1;
+                        }
+                        resolved
+                    } else {
+                        None
+                    };
                     binding(
                         local.symbol,
                         inferred.as_deref().unwrap_or(declared_type),
@@ -165,7 +178,7 @@ pub(super) fn coverage_bindings(scope: &DispatchScope<'_>) -> Vec<CoverageBindin
             .windows(2)
             .all(|pair| pair[0].symbol != pair[1].symbol)
         {
-            return bindings;
+            return (bindings, unresolved_inferred_locals);
         }
         let mut read = 0usize;
         let mut write = 0usize;
@@ -185,7 +198,7 @@ pub(super) fn coverage_bindings(scope: &DispatchScope<'_>) -> Vec<CoverageBindin
         }
         bindings.truncate(write);
     }
-    bindings
+    (bindings, unresolved_inferred_locals)
 }
 
 pub(super) fn comparison_primitive_type<'program>(
