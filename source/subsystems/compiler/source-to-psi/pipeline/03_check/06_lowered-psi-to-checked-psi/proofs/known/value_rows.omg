@@ -48,7 +48,7 @@ machine insert_u64_sorted(
     val: u64
 )
     requires pos < buf.length
-    terminates?
+    terminates by pos
 {
     match pos == 0u64 {
         true -> {
@@ -76,7 +76,7 @@ machine sort_u64_slice(
 )
     requires len <= buf.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> {
@@ -99,7 +99,7 @@ machine dedup_sorted_u64(
     requires read_pos <= len
     requires write_pos <= read_pos
     ensures result <= len
-    terminates?
+    terminates by len - read_pos
 {
     match read_pos < len {
         false -> write_pos,
@@ -137,7 +137,7 @@ machine filter_in_namespace(
     requires pos <= raw_len
     requires written <= members.length
     ensures result <= members.length
-    terminates?
+    terminates by raw_len - pos
 {
     match pos < raw_len {
         false -> written,
@@ -165,7 +165,6 @@ public machine build_value_family(
 ) -> ValueFamilyMeta
     requires raw_len <= raw_values.length
     ensures result.member_count <= members.length
-    terminates?
 {
     let n: u64 = filter_in_namespace(raw_values, raw_len, 0u64, ns_start, ns_end, members, 0u64);
     sort_u64_slice(members, 0u64, n);
@@ -205,15 +204,25 @@ machine bsearch_lower_u64(
     requires hi <= limit
     requires lo <= hi
     ensures result <= limit
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + ((hi - lo) / 2u64);
             match buf[mid] < target {
-                true -> bsearch_lower_u64(buf, mid + 1u64, hi, limit, target),
-                false -> bsearch_lower_u64(buf, lo, mid, limit, target)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> bsearch_lower_u64(buf, next_lo, hi, limit, target),
+                        false -> lo
+                    }
+                },
+                false ->
+                    match mid - lo < hi - lo {
+                        true -> bsearch_lower_u64(buf, lo, mid, limit, target),
+                        false -> lo
+                    }
             }
         }
     }
@@ -226,7 +235,6 @@ public machine value_family_index(
     value_id: u64
 ) -> u64
     requires fam.member_count <= members.length
-    terminates?
 {
     match fam.member_count == 0u64 {
         true -> INVALID_POS,
@@ -266,7 +274,7 @@ machine fill_u64_range(
 )
     requires len <= buf.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> {
@@ -286,7 +294,6 @@ public machine value_rows_init(
     requires fam.member_count <= rows.length
     ensures result.overflow_count == 0u64
     ensures result.family.member_count == fam.member_count
-    terminates?
 {
     fill_u64_range(rows, 0u64, fam.member_count, default_value);
     ValueRowsMeta {
@@ -308,7 +315,6 @@ public machine value_rows_get(
     requires meta.family.member_count <= rows.length
     requires meta.overflow_count <= overflow_keys.length
     requires meta.overflow_count <= overflow_vals.length
-    terminates?
 {
     match in_namespace(meta.family, value_id) {
         false -> LookupU64 { present: false, value: 0u64 },
@@ -343,7 +349,7 @@ machine shift_u64_right(
 )
     requires idx < buf.length
     requires stop <= idx
-    terminates?
+    terminates by idx - stop
 {
     match idx > stop {
         false -> {
@@ -371,7 +377,6 @@ public machine value_rows_set(
     ensures result.meta.family.member_count == meta.family.member_count
     ensures result.meta.overflow_count <= overflow_keys.length
     ensures result.meta.overflow_count <= overflow_vals.length
-    terminates?
 {
     match in_namespace(meta.family, value_id) {
         false -> SetRowResult { ok: false, meta: meta },
@@ -382,33 +387,81 @@ public machine value_rows_set(
                     rows[fidx] = new_val;
                     SetRowResult { ok: true, meta: meta }
                 },
-                false -> {
-                    let oidx: u64 = bsearch_lower_u64(overflow_keys, 0u64, meta.overflow_count, meta.overflow_count, value_id);
-                    match oidx < meta.overflow_count && overflow_keys[oidx] == value_id {
-                        true -> {
-                            overflow_vals[oidx] = new_val;
-                            SetRowResult { ok: true, meta: meta }
-                        },
-                        false ->
-                            match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
+                false ->
+                    match meta.overflow_count == 0u64 {
+                        true ->
+                            match 0u64 < overflow_keys.length && 0u64 < overflow_vals.length {
                                 false -> SetRowResult { ok: false, meta: meta },
                                 true -> {
-                                    shift_u64_right(overflow_keys, meta.overflow_count, oidx);
-                                    shift_u64_right(overflow_vals, meta.overflow_count, oidx);
-                                    overflow_keys[oidx] = value_id;
-                                    overflow_vals[oidx] = new_val;
+                                    overflow_keys[0u64] = value_id;
+                                    overflow_vals[0u64] = new_val;
                                     SetRowResult {
                                         ok: true,
                                         meta: ValueRowsMeta {
                                             family: meta.family,
-                                            overflow_count: meta.overflow_count + 1u64,
+                                            overflow_count: 1u64,
                                             default_value: meta.default_value
                                         }
                                     }
                                 }
+                            },
+                        false -> {
+                            let last_idx: u64 = meta.overflow_count - 1u64;
+                            let last_key: u64 = overflow_keys[last_idx];
+                            match value_id > last_key {
+                                true ->
+                                    match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
+                                        false -> SetRowResult { ok: false, meta: meta },
+                                        true -> {
+                                            overflow_keys[meta.overflow_count] = value_id;
+                                            overflow_vals[meta.overflow_count] = new_val;
+                                            SetRowResult {
+                                                ok: true,
+                                                meta: ValueRowsMeta {
+                                                    family: meta.family,
+                                                    overflow_count: meta.overflow_count + 1u64,
+                                                    default_value: meta.default_value
+                                                }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match value_id == last_key {
+                                        true -> {
+                                            overflow_vals[last_idx] = new_val;
+                                            SetRowResult { ok: true, meta: meta }
+                                        },
+                                        false -> {
+                                            let oidx: u64 = bsearch_lower_u64(overflow_keys, 0u64, last_idx, meta.overflow_count, value_id);
+                                            match oidx < meta.overflow_count && overflow_keys[oidx] == value_id {
+                                                true -> {
+                                                    overflow_vals[oidx] = new_val;
+                                                    SetRowResult { ok: true, meta: meta }
+                                                },
+                                                false ->
+                                                    match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
+                                                        false -> SetRowResult { ok: false, meta: meta },
+                                                        true -> {
+                                                            shift_u64_right(overflow_keys, meta.overflow_count, oidx);
+                                                            shift_u64_right(overflow_vals, meta.overflow_count, oidx);
+                                                            overflow_keys[oidx] = value_id;
+                                                            overflow_vals[oidx] = new_val;
+                                                            SetRowResult {
+                                                                ok: true,
+                                                                meta: ValueRowsMeta {
+                                                                    family: meta.family,
+                                                                    overflow_count: meta.overflow_count + 1u64,
+                                                                    default_value: meta.default_value
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
                             }
+                        }
                     }
-                }
             }
         }
     }

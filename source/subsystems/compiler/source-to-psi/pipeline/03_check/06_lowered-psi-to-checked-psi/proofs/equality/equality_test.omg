@@ -6,8 +6,7 @@ use rearrangement.omg as rear;
 
 public trait EqualityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -74,7 +73,6 @@ machine make_lam(
 public machine test_single_pass_abstraction_under_binders()
     satisfies EqualityTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|abs|::TermNode; 64];
     // 0: f, 1: a, 2: b, 3: Two, 4: f(a) [target]
@@ -131,7 +129,6 @@ public machine test_single_pass_abstraction_under_binders()
 public machine test_summands_counting_and_budget_guard()
     satisfies EqualityTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|abs|::TermNode; 32];
     // 0: add, 1: mul, 2: a, 3: b, 4: c, 5: d, 6: e
@@ -169,7 +166,6 @@ public machine test_summands_counting_and_budget_guard()
 public machine test_expansion_attempts_one_way_and_mutual()
     satisfies EqualityTests::run
     crashes? Trap
-    terminates?
 {
     mutable offsets: [u64; 8];
     mutable entries: [u64; 16];
@@ -237,7 +233,6 @@ public machine test_expansion_attempts_one_way_and_mutual()
 public machine test_ac_flatten_commute_and_canonicalize()
     satisfies EqualityTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|abs|::TermNode; 64];
     // 0: op(+), 1: a(key=10), 2: b(key=20), 3: c(key=30), 4: d(key=40)

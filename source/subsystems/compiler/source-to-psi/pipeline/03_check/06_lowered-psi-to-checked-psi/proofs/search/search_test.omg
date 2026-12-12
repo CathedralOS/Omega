@@ -5,8 +5,7 @@ use reach.omg as rch;
 
 public trait SearchTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -76,7 +75,6 @@ machine mk_cmp(
 public machine test_implication_and_exact_fact_tables()
     satisfies SearchTests::run
     crashes? Trap
-    terminates?
 {
     let zero_leaf: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
     // Nodes:
@@ -135,7 +133,6 @@ public machine test_implication_and_exact_fact_tables()
 public machine test_unanimous_disjunction_and_bound_merge()
     satisfies SearchTests::run
     crashes? Trap
-    terminates?
 {
     let z: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
     // Arm 0 = Conjunction(v1 >= 0, v2 <= 5)  [v1 has lower, v2 has upper]
@@ -195,7 +192,6 @@ public machine test_unanimous_disjunction_and_bound_merge()
 public machine test_search_activity_budgets()
     satisfies SearchTests::run
     crashes? Trap
-    terminates?
 {
     let a0: |ft|::ProofSearchActivity = |ft|::activity_with_mode(|ft|::MODE_FULL);
     assert_true(|ft|::activity_index_expansion_terms(a0) == |ft|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS);
@@ -238,7 +234,6 @@ public machine test_search_activity_budgets()
 public machine test_reach_beyond_rules()
     satisfies SearchTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|rch|::is_contiguous_low_bit_mask(0u64));
     assert_true(|rch|::is_contiguous_low_bit_mask(63u64));

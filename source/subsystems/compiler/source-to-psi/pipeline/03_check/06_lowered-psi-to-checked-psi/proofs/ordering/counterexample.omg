@@ -82,7 +82,7 @@ public machine seed_carrier_edges(
     requires pos <= node_count
     requires edge_count <= edges.length
     ensures result.edge_count <= edges.length
-    terminates?
+    terminates by node_count - pos
 {
     match pos < node_count {
         false -> EdgePushResult { ok: true, edge_count: edge_count },
@@ -204,7 +204,7 @@ machine zero_i64_slice(
 )
     requires len <= buf.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> {
@@ -227,7 +227,7 @@ machine bellman_ford_pass(
     requires edge_count <= edges.length
     requires pos <= edge_count
     requires node_count <= dist.length
-    terminates?
+    terminates by edge_count - pos
 {
     match pos < edge_count {
         false -> RelaxPassResult { ok: true, changed: changed },
@@ -271,7 +271,7 @@ machine bellman_ford_rounds(
 ) -> bool
     requires edge_count <= edges.length
     requires node_count <= dist.length
-    terminates?
+    terminates by rounds_left
 {
     match rounds_left == 0u64 {
         true -> true,
@@ -299,7 +299,7 @@ machine check_no_negative_cycle(
     requires edge_count <= edges.length
     requires pos <= edge_count
     requires node_count <= dist.length
-    terminates?
+    terminates by edge_count - pos
 {
     match pos < edge_count {
         false -> true,
@@ -335,7 +335,7 @@ machine normalize_origin(
 ) -> bool
     requires node_count <= dist.length
     requires pos <= node_count
-    terminates?
+    terminates by node_count - pos
 {
     match pos < node_count {
         false -> true,
@@ -362,7 +362,6 @@ public machine solve_bellman_ford(
     requires edge_count <= edges.length
     requires node_count <= dist.length
     requires node_count >= 1u64
-    terminates?
 {
     zero_i64_slice(dist, 0u64, node_count);
     let ok: bool = bellman_ford_rounds(edges, edge_count, node_count, dist, node_count - 1u64);
@@ -391,7 +390,6 @@ public machine violate_goal(
     requires edge_count <= edges.length
     requires node_count <= dist.length
     requires node_count >= 1u64
-    terminates?
 {
     match goal.relation == ATOM_LESS_OR_EQUAL {
         true -> {
@@ -460,7 +458,7 @@ machine init_lower_bounds(
     requires node_count <= carriers.length
     requires node_count <= lower.length
     requires pos <= node_count
-    terminates?
+    terminates by node_count - pos
 {
     match pos < node_count {
         false -> true,
@@ -495,7 +493,7 @@ machine propagate_lower_pass(
     requires edge_count <= edges.length
     requires pos <= edge_count
     requires node_count <= lower.length
-    terminates?
+    terminates by edge_count - pos
 {
     match pos < edge_count {
         false -> RelaxPassResult { ok: true, changed: changed },
@@ -539,7 +537,7 @@ machine propagate_lower_rounds(
 ) -> bool
     requires edge_count <= edges.length
     requires node_count <= lower.length
-    terminates?
+    terminates by rounds_left
 {
     match rounds_left == 0u64 {
         true -> true,
@@ -569,7 +567,6 @@ public machine lower_endpoint(
     requires node_count <= carriers.length
     requires node_count <= lower.length
     requires node_count >= 1u64
-    terminates?
 {
     match target_node < node_count {
         false -> |po|::OptI64 { present: false, value: 0i64 },
@@ -625,7 +622,6 @@ public machine fix_weighted_in(
     requires node_count <= lower_scratch.length
     requires node_count >= 1u64
     ensures result.edge_count <= edges.length
-    terminates?
 {
     let lo: |po|::OptI64 = lower_endpoint(edges, edge_count, carriers, node_count, term.node, lower_scratch);
     match lo.present {

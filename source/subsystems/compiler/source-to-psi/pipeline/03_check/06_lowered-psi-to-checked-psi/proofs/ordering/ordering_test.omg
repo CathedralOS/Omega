@@ -5,8 +5,7 @@ use counterexample.omg as ce;
 
 public trait OrderingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_shifted_chain_and_equality_reversal()
     satisfies OrderingTests::run
     crashes? Trap
-    terminates?
 {
     // Nodes: 0 = Zero, 1 = a, 2 = b, 3 = c (all i64).
     let carriers: [u64; 4] = [
@@ -186,7 +184,6 @@ public machine test_shifted_chain_and_equality_reversal()
 public machine test_meet_at_zero_and_carriers()
     satisfies OrderingTests::run
     crashes? Trap
-    terminates?
 {
     // Nodes: 0 = Zero, 1 = x (u8: [0, 255]), 2 = y (i8: [-128, 127]), 3 = z (u8).
     let carriers: [u64; 4] = [
@@ -312,7 +309,6 @@ public machine test_meet_at_zero_and_carriers()
 public machine test_positive_cycle_contradiction()
     satisfies OrderingTests::run
     crashes? Trap
-    terminates?
 {
     let carriers: [u64; 4] = [
         |po|::CARRIER_NONE,
@@ -440,7 +436,6 @@ public machine test_positive_cycle_contradiction()
 public machine test_counterexample_and_weighted_projection()
     satisfies OrderingTests::run
     crashes? Trap
-    terminates?
 {
     // Nodes: 0 = Zero, 1 = rest (u16), 2 = count (u16).
     let carriers: [u64; 3] = [|po|::CARRIER_NONE, |po|::CARRIER_U16, |po|::CARRIER_U16];

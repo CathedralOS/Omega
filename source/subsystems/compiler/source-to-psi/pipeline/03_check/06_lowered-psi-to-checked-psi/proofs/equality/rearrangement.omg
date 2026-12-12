@@ -67,7 +67,7 @@ machine count_summands_step(
     requires len <= nodes.length
     requires sp <= stack.length
     requires rp <= results.length
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 {
         true ->
@@ -291,7 +291,6 @@ public machine count_summands(
     root: u64
 ) -> SummandCountResult
     requires len <= nodes.length
-    terminates?
 {
     mutable stack: [SummandFrame; 64];
     mutable results: [u64; 64];
@@ -318,7 +317,7 @@ machine is_mutual_dist_step(
     pos: u64
 ) -> bool
     requires pos <= dists.length
-    terminates?
+    terminates by dists.length - pos
 {
     match pos < dists.length {
         false -> false,
@@ -342,7 +341,7 @@ machine dir_seen_step(
 ) -> bool
     requires dir_len <= dirs.length
     requires pos <= dir_len
-    terminates?
+    terminates by dir_len - pos
 {
     match pos < dir_len {
         false -> false,
@@ -376,7 +375,7 @@ machine partition_dists_step(
     requires pos <= dists.length
     requires one_way_len <= one_way.length
     requires dir_len <= dirs.length
-    terminates?
+    terminates by dists.length - pos
 {
     match pos < dists.length {
         false -> PartitionDistsResult { one_way_len: one_way_len, dir_len: dir_len },
@@ -417,7 +416,7 @@ machine copy_u64_slice_step(
     requires pos <= count
     requires dst_at <= dst.length
     ensures result >= dst_at && result <= dst.length
-    terminates?
+    terminates by count - pos
 {
     match pos < count && dst_at < dst.length {
         false -> dst_at,
@@ -439,7 +438,7 @@ machine append_matching_dir_step(
     requires pos <= dists.length
     requires dst_at <= dst.length
     ensures result >= dst_at && result <= dst.length
-    terminates?
+    terminates by dists.length - pos
 {
     match pos < dists.length && dst_at < dst.length {
         false -> dst_at,
@@ -473,7 +472,7 @@ machine emit_mutual_attempts_step(
     requires dir_pos <= dir_len
     requires attempt_idx < offsets_out.length
     requires entry_cursor <= entries_out.length
-    terminates?
+    terminates by dir_len - dir_pos
 {
     match dir_pos < dir_len {
         false -> ExpansionAttemptsResult {
@@ -529,7 +528,6 @@ public machine build_expansion_attempts(
     entries_out: @mutable [u64]
 ) -> ExpansionAttemptsResult
     requires offsets_out.length >= 2u64
-    terminates?
 {
     offsets_out[0u64] = 0u64;
     offsets_out[1u64] = 0u64;
@@ -586,7 +584,7 @@ machine flatten_assoc_step(
     requires sp <= stack.length
     requires out_len <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 || fuel == 0u64 {
         true -> out_len,
@@ -630,7 +628,7 @@ machine sort_insert_step(
     requires j < ops.length
     requires swaps <= 4611686018427387903u64
     ensures result <= 4611686018427387903u64
-    terminates?
+    terminates by j
 {
     match j == 0u64 {
         true -> swaps,
@@ -670,7 +668,7 @@ machine sort_operands_step(
     requires i <= count
     requires swaps <= 4611686018427387903u64
     ensures result <= 4611686018427387903u64
-    terminates?
+    terminates by count - i
 {
     match i < count {
         false -> swaps,
@@ -692,7 +690,7 @@ machine rebuild_right_nested_step(
 ) -> |abs|::ArenaWriteResult
     requires len <= nodes.length
     requires idx <= ops.length
-    terminates?
+    terminates by idx
 {
     match idx == 0u64 {
         true -> |abs|::ArenaWriteResult { ok: true, handle: acc, next_len: len },
@@ -735,7 +733,6 @@ public machine canonicalize_ac_operands(
     operands_out: @mutable [u64]
 ) -> AcCanonicalResult
     requires len <= nodes.length
-    terminates?
 {
     mutable stack: [u64; 64];
     stack[0u64] = root;

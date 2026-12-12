@@ -250,7 +250,7 @@ machine insert_key_ord(
     val: KeyOrdinal
 )
     requires pos < buf.length
-    terminates?
+    terminates by pos
 {
     match pos == 0u64 {
         true -> {
@@ -278,7 +278,7 @@ machine sort_key_ords(
 )
     requires len <= buf.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> {
@@ -303,15 +303,25 @@ machine partition_lower(
     requires hi <= limit
     requires lo <= hi
     ensures result <= limit
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + ((hi - lo) / 2u64);
             match key_only_less(table[mid], has_key, key) {
-                true -> partition_lower(table, mid + 1u64, hi, limit, has_key, key),
-                false -> partition_lower(table, lo, mid, limit, has_key, key)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> partition_lower(table, next_lo, hi, limit, has_key, key),
+                        false -> lo
+                    }
+                },
+                false ->
+                    match mid - lo < hi - lo {
+                        true -> partition_lower(table, lo, mid, limit, has_key, key),
+                        false -> lo
+                    }
             }
         }
     }
@@ -329,15 +339,25 @@ machine partition_upper(
     requires hi <= limit
     requires lo <= hi
     ensures result <= limit
-    terminates?
+    terminates by hi - lo
 {
     match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + ((hi - lo) / 2u64);
             match key_only_le(table[mid], has_key, key) {
-                true -> partition_upper(table, mid + 1u64, hi, limit, has_key, key),
-                false -> partition_upper(table, lo, mid, limit, has_key, key)
+                true -> {
+                    let next_lo: u64 = mid + 1u64;
+                    match hi - next_lo < hi - lo {
+                        true -> partition_upper(table, next_lo, hi, limit, has_key, key),
+                        false -> lo
+                    }
+                },
+                false ->
+                    match mid - lo < hi - lo {
+                        true -> partition_upper(table, lo, mid, limit, has_key, key),
+                        false -> lo
+                    }
             }
         }
     }
@@ -356,7 +376,7 @@ machine fill_implications(
     requires pos <= fact_count
     requires written <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by fact_count - pos
 {
     match pos < fact_count {
         false -> written,
@@ -393,7 +413,6 @@ public machine build_implication_conclusions(
 ) -> u64
     requires fact_count <= fact_nodes.length
     ensures result <= out.length
-    terminates?
 {
     let n: u64 = fill_implications(nodes, fact_nodes, fact_count, 0u64, out, 0u64);
     sort_key_ords(out, 0u64, n);
@@ -408,15 +427,25 @@ public machine implication_candidates(
     requires table_len <= table.length
     ensures result.start <= table_len
     ensures result.end <= table_len
-    terminates?
 {
     match table_len == 0u64 {
         true -> RangeU64 { start: 0u64, end: 0u64 },
         false -> {
             let k: u64 = implication_conclusion_key(goal);
             let s: u64 = partition_lower(table, 0u64, table_len, table_len, true, k);
-            let e: u64 = partition_upper(table, 0u64, table_len, table_len, true, k);
-            RangeU64 { start: s, end: e }
+            match s < table_len && table[s].has_key && table[s].key == k {
+                false -> RangeU64 { start: s, end: s },
+                true -> {
+                    let next: u64 = s + 1u64;
+                    match next < table_len && table[next].has_key && table[next].key == k {
+                        false -> RangeU64 { start: s, end: next },
+                        true -> {
+                            let e: u64 = partition_upper(table, next, table_len, table_len, true, k);
+                            RangeU64 { start: s, end: e }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -432,7 +461,7 @@ machine fill_exact_facts(
     requires fact_count <= fact_nodes.length
     requires fact_count <= out.length
     requires pos <= fact_count
-    terminates?
+    terminates by fact_count - pos
 {
     match pos < fact_count {
         false -> {
@@ -461,7 +490,6 @@ public machine build_exact_facts(
     requires fact_count <= fact_nodes.length
     requires fact_count <= out.length
     ensures result == fact_count
-    terminates?
 {
     fill_exact_facts(nodes, fact_nodes, fact_count, 0u64, out);
     sort_key_ords(out, 0u64, fact_count);
@@ -485,7 +513,7 @@ machine scan_exact_bucket(
 ) -> u64
     requires end <= table.length
     requires pos <= end
-    terminates?
+    terminates by end - pos
 {
     match pos < end {
         false -> INVALID_U64,
@@ -517,14 +545,29 @@ public machine exact_fact_find(
     goal: PropNode
 ) -> u64
     requires table_len <= table.length
-    terminates?
 {
-    let ek: KeyOrdinal = exact_fact_key(goal);
-    let s: u64 = partition_lower(table, 0u64, table_len, table_len, ek.has_key, ek.key);
-    let e: u64 = partition_upper(table, 0u64, table_len, table_len, ek.has_key, ek.key);
-    match s <= e {
-        true -> scan_exact_bucket(table, s, e, nodes, fact_nodes, goal),
-        false -> INVALID_U64
+    match table_len == 0u64 {
+        true -> INVALID_U64,
+        false -> {
+            let ek: KeyOrdinal = exact_fact_key(goal);
+            let s: u64 = partition_lower(table, 0u64, table_len, table_len, ek.has_key, ek.key);
+            match s < table_len && table[s].has_key == ek.has_key && table[s].key == ek.key {
+                false -> INVALID_U64,
+                true -> {
+                    let next: u64 = s + 1u64;
+                    match next < table_len && table[next].has_key == ek.has_key && table[next].key == ek.key {
+                        false -> scan_exact_bucket(table, s, next, nodes, fact_nodes, goal),
+                        true -> {
+                            let e: u64 = partition_upper(table, next, table_len, table_len, ek.has_key, ek.key);
+                            match s <= e {
+                                true -> scan_exact_bucket(table, s, e, nodes, fact_nodes, goal),
+                                false -> INVALID_U64
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -605,7 +648,7 @@ machine push_children(
     requires pos <= end
     requires sp <= stack.length
     ensures result <= stack.length
-    terminates?
+    terminates by end - pos
 {
     match pos < end {
         false -> sp,
@@ -631,7 +674,7 @@ machine arm_bound_dir_loop(
     fuel: u64
 ) -> DirectBound
     requires sp <= stack.length
-    terminates?
+    terminates by fuel
 {
     match fuel == 0u64 || sp == 0u64 {
         true -> DirectBound {
@@ -696,7 +739,6 @@ public machine arm_direct_bound_directions(
     stack: @mutable [u64]
 ) -> DirectBound
     requires stack.length >= 1u64
-    terminates?
 {
     stack[0u64] = arm_id;
     let fuel: u64 = stack.length;
@@ -711,7 +753,7 @@ machine slice_contains_u64(
 ) -> bool
     requires len <= buf.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> false,
@@ -735,7 +777,7 @@ machine collect_arm0_candidates(
     requires sp <= stack.length
     requires cand_len <= cands.length
     ensures result <= cands.length
-    terminates?
+    terminates by fuel
 {
     match fuel == 0u64 || sp == 0u64 {
         true -> cand_len,
@@ -801,7 +843,7 @@ machine check_candidate_all_arms(
     requires arm_start <= arm_pos
     requires arm_pos <= arm_end
     requires stack.length >= 1u64
-    terminates?
+    terminates by arm_end - arm_pos
 {
     match !all_lower && !all_upper {
         true -> false,
@@ -845,7 +887,7 @@ machine filter_unanimous_cands(
     requires stack.length >= 1u64
     requires written <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by cand_len - cand_pos
 {
     match cand_pos < cand_len {
         false -> written,
@@ -879,7 +921,6 @@ public machine unanimous_disjunction_bound_values(
     requires arm_start <= arm_end
     requires stack.length >= 1u64
     ensures result <= out.length
-    terminates?
 {
     match arm_start < arm_end && arm_end - arm_start <= 64u64 {
         false -> 0u64,

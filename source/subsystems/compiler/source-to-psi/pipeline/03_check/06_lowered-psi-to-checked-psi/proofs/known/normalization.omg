@@ -77,7 +77,7 @@ machine init_result_rows(
 )
     requires len <= rows.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> {
@@ -101,7 +101,6 @@ public machine begin_preparation(
 ) -> NormalizedPremisesMeta
     requires declared <= rows.length
     ensures result.eq_fact_len == 0u64
-    terminates?
 {
     init_result_rows(rows, 0u64, declared);
     NormalizedPremisesMeta {
@@ -121,7 +120,7 @@ machine inherit_declared_loop(
 )
     requires len <= child_facts.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> {
@@ -157,7 +156,6 @@ public machine inherit_declared_proofs(
     child_fact_count: u64
 )
     requires child_fact_count <= child_facts.length
-    terminates?
 {
     inherit_declared_loop(child_meta, parent_meta, parent_facts, child_facts, 0u64, child_fact_count)
 }
@@ -184,7 +182,7 @@ machine verify_selected_equations(
     requires len <= parent_eq_facts.length - eq_start
     requires len <= selected.length
     requires pos <= len
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> MatchEqResult { matched: true, all_shared: all_shared },
@@ -241,7 +239,6 @@ public machine check_inherited(
     selected_len: u64
 ) -> InheritedOutcome
     requires selected_len <= selected.length
-    terminates?
 {
     let old: u64 = parent_declaration(child_meta, parent_meta, index);
     match old < parent_rows.length && old < parent_facts.length && index < child_facts.length {
@@ -322,7 +319,7 @@ machine append_eq_facts(
     requires pos <= len
     requires written <= eq_facts.length
     ensures result <= eq_facts.length
-    terminates?
+    terminates by len - pos
 {
     match pos < len {
         false -> written,
@@ -354,7 +351,6 @@ public machine record_normalized_row(
     requires meta.eq_fact_len <= eq_facts.length
     requires selected_len <= selected.length
     ensures result.eq_fact_len <= eq_facts.length
-    terminates?
 {
     match index < meta.declared_count && index < rows.length {
         false -> meta,
