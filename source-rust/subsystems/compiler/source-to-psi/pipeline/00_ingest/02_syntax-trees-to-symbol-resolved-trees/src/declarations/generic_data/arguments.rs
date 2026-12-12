@@ -118,44 +118,27 @@ pub(crate) fn canonicalize_lifetime_bearing_type_argument(
     outer_lifetime_parameters: &[Identifier],
     outer_lifetime_arguments: &[Identifier],
 ) -> Option<TypeReferenceHandle> {
-    let node = syntax_type_references(syntax)
-        .type_reference(type_reference)
-        .clone();
-    match node {
+    enum Action<A> {
+        Reference(TypeReferenceHandle, A),
+        Slice(TypeReferenceHandle),
+        FixedArray(TypeReferenceHandle, usize),
+        RebindGeneric(Identifier),
+        Unchanged,
+        Reject,
+    }
+    let action = match syntax_type_references(syntax).type_reference(type_reference) {
         TypeReferenceNode::Reference {
             referee,
             access,
             lifetime: None,
-        } => {
-            let referee = canonicalize_lifetime_bearing_type_argument(
-                syntax,
-                referee,
-                outer_lifetime_parameters,
-                outer_lifetime_arguments,
-            )?;
-            Some(syntax.type_references.insert_reference(referee, access))
-        }
-        TypeReferenceNode::Slice { element_type } => {
-            let element_type = canonicalize_lifetime_bearing_type_argument(
-                syntax,
-                element_type,
-                outer_lifetime_parameters,
-                outer_lifetime_arguments,
-            )?;
-            Some(
-                syntax
-                    .type_references
-                    .insert(TypeReferenceNode::Slice { element_type }),
-            )
-        }
+        } => Action::Reference(*referee, *access),
+        TypeReferenceNode::Slice { element_type } => Action::Slice(*element_type),
         TypeReferenceNode::Generic {
             base_name,
             lifetime_arguments,
             arguments,
         } if !lifetime_arguments.is_empty()
-            && syntax_type_references(syntax)
-                .type_reference_handles(arguments)
-                .is_empty()
+            && arguments.is_empty()
             && exact_synthesized_lifetime_instance(
                 syntax,
                 base_name.as_str(syntax),
@@ -169,40 +152,84 @@ pub(crate) fn canonicalize_lifetime_bearing_type_argument(
                     .zip(outer_lifetime_arguments)
                     .all(|(nested, outer)| nested.as_str(syntax) == outer.as_str(syntax))
             {
-                return None;
+                Action::Reject
+            } else if lifetime_arguments
+                .iter()
+                .zip(outer_lifetime_parameters)
+                .all(|(nested, param)| nested.as_str(syntax) == param.as_str(syntax))
+            {
+                Action::Unchanged
+            } else {
+                Action::RebindGeneric(base_name.clone())
             }
-            Some(
-                syntax
-                    .tables
-                    .type_references
-                    .insert(TypeReferenceNode::Generic {
-                        base_name,
-                        lifetime_arguments: outer_lifetime_parameters.to_vec(),
-                        arguments: HandleSpan::empty(),
-                    }),
-            )
         }
         TypeReferenceNode::FixedArray {
             element_type,
             length: FixedArrayLength::Literal(length),
-        } => {
-            let element_type = canonicalize_lifetime_bearing_type_argument(
+        } => Action::FixedArray(*element_type, *length),
+        _ => Action::Unchanged,
+    };
+    match action {
+        Action::Unchanged => Some(type_reference),
+        Action::Reject => None,
+        Action::Reference(referee, access) => {
+            let next = canonicalize_lifetime_bearing_type_argument(
+                syntax,
+                referee,
+                outer_lifetime_parameters,
+                outer_lifetime_arguments,
+            )?;
+            if next == referee {
+                Some(type_reference)
+            } else {
+                Some(syntax.type_references.insert_reference(next, access))
+            }
+        }
+        Action::Slice(element_type) => {
+            let next = canonicalize_lifetime_bearing_type_argument(
                 syntax,
                 element_type,
                 outer_lifetime_parameters,
                 outer_lifetime_arguments,
             )?;
-            Some(
-                syntax
-                    .tables
-                    .type_references
-                    .insert(TypeReferenceNode::FixedArray {
-                        element_type,
-                        length: FixedArrayLength::Literal(length),
-                    }),
-            )
+            if next == element_type {
+                Some(type_reference)
+            } else {
+                Some(
+                    syntax
+                        .type_references
+                        .insert(TypeReferenceNode::Slice { element_type: next }),
+                )
+            }
         }
-        _ => Some(type_reference),
+        Action::FixedArray(element_type, length) => {
+            let next = canonicalize_lifetime_bearing_type_argument(
+                syntax,
+                element_type,
+                outer_lifetime_parameters,
+                outer_lifetime_arguments,
+            )?;
+            if next == element_type {
+                Some(type_reference)
+            } else {
+                Some(
+                    syntax
+                        .tables
+                        .type_references
+                        .insert(TypeReferenceNode::FixedArray {
+                            element_type: next,
+                            length: FixedArrayLength::Literal(length),
+                        }),
+                )
+            }
+        }
+        Action::RebindGeneric(base_name) => Some(syntax.tables.type_references.insert(
+            TypeReferenceNode::Generic {
+                base_name,
+                lifetime_arguments: outer_lifetime_parameters.to_vec(),
+                arguments: HandleSpan::empty(),
+            },
+        )),
     }
 }
 
@@ -486,9 +513,10 @@ pub(crate) fn closed_argument_identity(
                 ));
             }
             if arguments.is_empty() {
+                let base_str = base_name.as_str(syntax);
                 let mut candidates = syntax.root_items().filter_map(|item| match item {
                     Item::Data(data)
-                        if data.name.as_str(syntax) == base_name.as_str(syntax)
+                        if data.name.as_str(syntax) == base_str
                             && data.lifetime_parameters.len() == lifetime_arguments.len()
                             && data.generic_instance.is_some() =>
                     {
@@ -562,7 +590,7 @@ pub(crate) fn closed_argument_identity(
             constraints,
         } => {
             let base = closed_argument_identity(syntax, selection, *base_type, false)?;
-            let mut identities = Vec::new();
+            let mut identities = Vec::with_capacity(constraints.count() as usize);
             for constraint in syntax_type_references(syntax)
                 .constraints(*constraints)
                 .iter()
@@ -585,13 +613,9 @@ pub(crate) fn closed_argument_identity(
                         name,
                         arguments: _,
                     }) => {
+                        let name_str = name.as_str(syntax);
                         if let Some(selection) = selection {
-                            match selection.domain(
-                                syntax,
-                                name.as_str(syntax),
-                                name.source_span(),
-                                None,
-                            ) {
+                            match selection.domain(syntax, name_str, name.source_span(), None) {
                                 Some(domain) => {
                                     if closed_argument_identity(
                                         syntax,
@@ -605,19 +629,19 @@ pub(crate) fn closed_argument_identity(
                                         return None;
                                     }
                                     let declaration = syntax
-                                    .root_item_handles()
-                                    .iter()
-                                    .copied()
-                                    .find(|handle| {
-                                        matches!(syntax.root_item(*handle), Item::Domain(candidate)
-                                            if std::ptr::eq(candidate, domain))
-                                    })?;
+                                        .root_item_handles()
+                                        .iter()
+                                        .copied()
+                                        .find(|handle| {
+                                            matches!(syntax.root_item(*handle), Item::Domain(candidate)
+                                                if std::ptr::eq(candidate, domain))
+                                        })?;
                                     ClosedConstraintIdentity::Declaration(declaration)
                                 }
                                 None => {
                                     if selection.contested_domain(
                                         syntax,
-                                        name.as_str(syntax),
+                                        name_str,
                                         name.source_span(),
                                     ) {
                                         return None;
@@ -632,16 +656,16 @@ pub(crate) fn closed_argument_identity(
                                 }
                             }
                         } else {
+                            let is_qualified = name_str.contains("::");
                             let mut candidates =
                                 syntax.root_item_handles().iter().copied().filter(|handle| {
                                     let Some(domain) = syntax.root_item(*handle).as_domain() else {
                                         return false;
                                     };
-                                    let matching_name = domain.name.as_str(syntax)
-                                        == name.as_str(syntax)
-                                        || (!name.as_str(syntax).contains("::")
-                                            && domain.name.as_str(syntax).rsplit("::").next()
-                                                == Some(name.as_str(syntax)));
+                                    let domain_name = domain.name.as_str(syntax);
+                                    let matching_name = domain_name == name_str
+                                        || (!is_qualified
+                                            && domain_name.rsplit("::").next() == Some(name_str));
                                     matching_name
                                         && closed_argument_identity(
                                             syntax,
@@ -936,67 +960,121 @@ pub(crate) fn normalize_machine_domain_heads(
 fn normalize_domain_head_node(
     syntax: &mut SyntaxTrees,
     selection: Option<&declaration_selection::ConstantSelection>,
-    handle: TypeReferenceHandle,
+    mut handle: TypeReferenceHandle,
 ) {
-    match syntax.type_references.type_reference(handle).clone() {
-        TypeReferenceNode::Generic {
-            base_name,
-            lifetime_arguments,
-            arguments,
-        } => {
-            let nested = syntax_type_references(syntax)
-                .type_reference_handles(arguments)
-                .to_vec();
-            if lifetime_arguments.is_empty()
-                && selected_data_item(syntax, selection, &base_name).is_none()
-                && let Some(head) = domain_application_head(syntax, selection, &base_name)
-            {
-                let name =
-                    Identifier::new(head.declared_name.as_str(syntax), base_name.source_span());
-                let constraints =
-                    syntax
-                        .type_references
-                        .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
-                            name,
-                            arguments,
-                        })]);
-                let base_type = head.carrier.materialize(syntax);
-                syntax.type_references.replace_type_reference(
-                    handle,
-                    TypeReferenceNode::Constrained {
-                        base_type,
-                        constraints,
-                    },
-                );
+    loop {
+        enum Action {
+            Generic {
+                rewrite: Option<(Identifier, HandleSpan<TypeReferenceHandle>, DomainCarrier)>,
+                nested: Vec<TypeReferenceHandle>,
+            },
+            Constrained {
+                base_type: TypeReferenceHandle,
+                domain_arguments: Vec<TypeReferenceHandle>,
+            },
+            Done,
+        }
+        let action = match syntax.type_references.type_reference(handle) {
+            TypeReferenceNode::Reference { referee, .. } => {
+                handle = *referee;
+                continue;
             }
-            for nested in nested {
-                normalize_domain_head_node(syntax, selection, nested);
+            TypeReferenceNode::FixedArray { element_type, .. }
+            | TypeReferenceNode::Slice { element_type } => {
+                handle = *element_type;
+                continue;
             }
-        }
-        TypeReferenceNode::Reference { referee, .. } => {
-            normalize_domain_head_node(syntax, selection, referee);
-        }
-        TypeReferenceNode::FixedArray { element_type, .. }
-        | TypeReferenceNode::Slice { element_type } => {
-            normalize_domain_head_node(syntax, selection, element_type);
-        }
-        TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } => {
-            normalize_domain_head_node(syntax, selection, base_type);
-            for constraint in syntax.type_references.constraints(constraints).to_vec() {
-                let TypeConstraintNode::Domain(domain) = constraint else {
-                    continue;
+            TypeReferenceNode::Generic {
+                base_name,
+                lifetime_arguments,
+                arguments,
+            } => {
+                let nested = if arguments.is_empty() {
+                    Vec::new()
+                } else {
+                    syntax_type_references(syntax)
+                        .type_reference_handles(*arguments)
+                        .to_vec()
                 };
-                for argument in syntax_type_references(syntax)
-                    .type_reference_handles(domain.arguments)
-                    .to_vec()
+                let rewrite = if lifetime_arguments.is_empty()
+                    && selected_data_item(syntax, selection, base_name).is_none()
                 {
-                    normalize_domain_head_node(syntax, selection, argument);
+                    domain_application_head(syntax, selection, base_name).map(|head| {
+                        let name = Identifier::new(
+                            head.declared_name.as_str(syntax),
+                            base_name.source_span(),
+                        );
+                        (name, *arguments, head.carrier)
+                    })
+                } else {
+                    None
+                };
+                Action::Generic { rewrite, nested }
+            }
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                if constraints.is_empty() {
+                    handle = *base_type;
+                    continue;
+                }
+                let mut domain_arguments = Vec::new();
+                for constraint in syntax.type_references.constraints(*constraints) {
+                    if let TypeConstraintNode::Domain(domain) = constraint
+                        && !domain.arguments.is_empty()
+                    {
+                        domain_arguments.extend_from_slice(
+                            syntax_type_references(syntax).type_reference_handles(domain.arguments),
+                        );
+                    }
+                }
+                if domain_arguments.is_empty() {
+                    handle = *base_type;
+                    continue;
+                }
+                Action::Constrained {
+                    base_type: *base_type,
+                    domain_arguments,
                 }
             }
+            _ => Action::Done,
+        };
+        match action {
+            Action::Generic { rewrite, nested } => {
+                if let Some((name, arguments, carrier)) = rewrite {
+                    let constraints =
+                        syntax
+                            .type_references
+                            .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
+                                name,
+                                arguments,
+                            })]);
+                    let base_type = carrier.materialize(syntax);
+                    syntax.type_references.replace_type_reference(
+                        handle,
+                        TypeReferenceNode::Constrained {
+                            base_type,
+                            constraints,
+                        },
+                    );
+                }
+                for nested in nested {
+                    normalize_domain_head_node(syntax, selection, nested);
+                }
+                return;
+            }
+            Action::Constrained {
+                base_type,
+                domain_arguments,
+            } => {
+                normalize_domain_head_node(syntax, selection, base_type);
+                for argument in domain_arguments {
+                    normalize_domain_head_node(syntax, selection, argument);
+                }
+                return;
+            }
+            Action::Done => return,
         }
-        _ => {}
     }
 }

@@ -1,4 +1,5 @@
 use generic_data_substitution.omg as gds;
+use synthesis_and_arguments.omg as gdsa;
 
 public trait GenericDataSubstitutionTests {
     machine run()
@@ -161,4 +162,109 @@ public machine test_lazy_const_bindings_and_guards()
     assert_true(|gds|::needs_impossible_variant_fold(2u64));
     assert_true(!|gds|::needs_binder_shadow_clone(true, false));
     assert_true(|gds|::needs_binder_shadow_clone(true, true));
+}
+
+public machine test_template_admission_and_domain_telescope()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let ok_params: [|gdsa|::DataParamKind; 2] = [
+        |gdsa|::DataParamKind::TypeParam,
+        |gdsa|::DataParamKind::ValueParam
+    ];
+    assert_true(|gdsa|::is_synthesizable_generic_data(@ok_params[..], false, false));
+    assert_true(!|gdsa|::is_synthesizable_generic_data(@ok_params[..], true, false));
+    assert_true(!|gdsa|::is_synthesizable_generic_data(@ok_params[..], false, true));
+
+    let pkg_params: [|gdsa|::DataParamKind; 2] = [
+        |gdsa|::DataParamKind::TypeParam,
+        |gdsa|::DataParamKind::SomeTypeParam
+    ];
+    assert_true(!|gdsa|::is_synthesizable_generic_data(@pkg_params[..], false, false));
+
+    let generic_dom: |gdsa|::DomainIndexTelescope = |gdsa|::classify_domain_index_telescope(@ok_params[..], 101u64, true, 101u64);
+    assert_true(generic_dom.generic_carrier);
+    assert_true(generic_dom.index_start == 1u64);
+
+    let fixed_dom: |gdsa|::DomainIndexTelescope = |gdsa|::classify_domain_index_telescope(@ok_params[..], 101u64, true, 202u64);
+    assert_true(!fixed_dom.generic_carrier);
+    assert_true(fixed_dom.index_start == 0u64);
+}
+
+public machine test_positional_lifetime_canonicalization()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let nested: [u64; 2] = [10u64, 20u64];
+    let outer_args_same: [u64; 2] = [10u64, 20u64];
+    let outer_params_diff: [u64; 2] = [1u64, 2u64];
+    let outer_args_swapped: [u64; 2] = [20u64, 10u64];
+
+    assert_true(
+        match |gdsa|::plan_lifetime_canonicalization(true, @nested[..], @outer_params_diff[..], @outer_args_same[..]) {
+            |gdsa|::LifetimeCanonOutcome::ReboundToOuter -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gdsa|::plan_lifetime_canonicalization(true, @nested[..], @outer_args_same[..], @outer_args_same[..]) {
+            |gdsa|::LifetimeCanonOutcome::Unchanged -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gdsa|::plan_lifetime_canonicalization(true, @nested[..], @outer_params_diff[..], @outer_args_swapped[..]) {
+            |gdsa|::LifetimeCanonOutcome::Rejected -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_closed_instance_rewrite_planning()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let existing: [|gdsa|::SynthesizedInstanceRow; 1] = [|gdsa|::SynthesizedInstanceRow { template_id: 5u32, arg_identity_hash: 777u64, display_name_hash: 900u64 }];
+    let type_only: [|gdsa|::DataParamKind; 1] = [|gdsa|::DataParamKind::TypeParam];
+    let with_const: [|gdsa|::DataParamKind; 2] = [
+        |gdsa|::DataParamKind::TypeParam,
+        |gdsa|::DataParamKind::ConstParam
+    ];
+
+    let reuse: |gdsa|::InstanceSynthesisPlan = |gdsa|::plan_closed_instance_rewrite(@existing[..], 5u32, 777u64, 900u64, false, @type_only[..], 0u64);
+    assert_true(
+        match reuse.action {
+            |gdsa|::InstanceRewriteAction::ReusePrior -> true,
+            _ -> false
+        }
+    );
+    assert_true(reuse.prior_index == 0u64);
+
+    let skip: |gdsa|::InstanceSynthesisPlan = |gdsa|::plan_closed_instance_rewrite(@existing[..], 5u32, 888u64, 901u64, false, @type_only[..], 0u64);
+    assert_true(
+        match skip.action {
+            |gdsa|::InstanceRewriteAction::SkipNonStoragePosition -> true,
+            _ -> false
+        }
+    );
+
+    let fresh: |gdsa|::InstanceSynthesisPlan = |gdsa|::plan_closed_instance_rewrite(@existing[..], 5u32, 888u64, 901u64, true, @type_only[..], 0u64);
+    assert_true(
+        match fresh.action {
+            |gdsa|::InstanceRewriteAction::SynthesizeFreshDisplay -> true,
+            _ -> false
+        }
+    );
+    assert_true(!fresh.needs_const_eval_maps);
+    assert_true(!fresh.needs_fact_evaluation);
+
+    let disambig: |gdsa|::InstanceSynthesisPlan = |gdsa|::plan_closed_instance_rewrite(@existing[..], 6u32, 888u64, 900u64, true, @with_const[..], 2u64);
+    assert_true(
+        match disambig.action {
+            |gdsa|::InstanceRewriteAction::SynthesizeDisambiguated -> true,
+            _ -> false
+        }
+    );
+    assert_true(disambig.needs_const_eval_maps);
+    assert_true(disambig.needs_fact_evaluation);
 }
