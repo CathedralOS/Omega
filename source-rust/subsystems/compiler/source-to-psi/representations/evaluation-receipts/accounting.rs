@@ -293,6 +293,19 @@ fn lookup_sorted<'a, K: Ord, V>(table: &'a [(K, V)], key: &K) -> Option<&'a V> {
 }
 
 fn upsert_sorted<K: Ord, V>(table: &mut Vec<(K, V)>, key: K, value: V) {
+    if let Some((last_key, last_value)) = table.last_mut() {
+        match (*last_key).cmp(&key) {
+            std::cmp::Ordering::Less => {
+                table.push((key, value));
+                return;
+            }
+            std::cmp::Ordering::Equal => {
+                *last_value = value;
+                return;
+            }
+            std::cmp::Ordering::Greater => {}
+        }
+    }
     match table.binary_search_by(|(existing, _)| existing.cmp(&key)) {
         Ok(index) => table[index].1 = value,
         Err(index) => table.insert(index, (key, value)),

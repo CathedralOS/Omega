@@ -177,6 +177,25 @@ impl RuntimeCallableLowering {
         owner: SymbolHandle,
     ) -> RuntimeCallableContractHandle {
         let key = (requirement.arena_index(), requirement.generation());
+        if let Some(&(last_key, last_handle)) = self.requirements.last() {
+            match last_key.cmp(&key) {
+                std::cmp::Ordering::Less => {
+                    let handle = declarations.insert(RuntimeCallableContract {
+                        signature: crate::source_state::signature::StateSignature {
+                            symbol: requirement,
+                            ..Default::default()
+                        },
+                        lexical_owner: owner,
+                        resolved_source: None,
+                    });
+                    self.requirements.push((key, handle));
+                    self.pending_requirements.push(handle);
+                    return handle;
+                }
+                std::cmp::Ordering::Equal => return last_handle,
+                std::cmp::Ordering::Greater => {}
+            }
+        }
         match self
             .requirements
             .binary_search_by_key(&key, |(key, _)| *key)
