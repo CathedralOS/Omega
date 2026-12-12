@@ -320,11 +320,24 @@ struct PlaceTarget {
 }
 
 fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
+    let conditional_block_count = function
+        .blocks
+        .iter()
+        .filter(|block| {
+            matches!(
+                block.operations.last(),
+                Some(AbstractOperation::Conditional { .. })
+            )
+        })
+        .take(2)
+        .count();
+    if conditional_block_count < 2 {
+        return None;
+    }
+
     let preds = build_predecessor_map(function);
     let consts = collect_integer_constants(function);
     let defs = collect_value_definitions(function);
-    let place_decls = collect_structural_param_decls(function);
-    let length_sources = collect_length_sources(function);
 
     // Collect all recognized counted loops first.
     let mut loops_by_header: FlatMap<BlockId, CountedLoop> = FlatMap::new();
@@ -337,6 +350,9 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
     if loops_by_header.len() < 2 {
         return None;
     }
+
+    let place_decls = collect_structural_param_decls(function);
+    let length_sources = collect_length_sources(function);
 
     for l1 in loops_by_header.values() {
         // Case A: direct adjacency H1.when_false -> H2
@@ -812,24 +828,35 @@ fn check_legality_and_plan(
         bridge_scalar_map = map_scalar_bindings(&l1.exit_successor.bindings);
         bridge_place_map = map_place_bindings(&l1.exit_successor.structural_bindings)?;
 
-        for op in &bridge_block.operations[..bridge_block.operations.len() - 1] {
-            if !is_pure_header_op(op) {
-                return None;
-            }
-            // Any operand used by a hoisted bridge op must not depend on L1's body or iv1.
-            let mut op_copy = op.clone();
-            if !remap_bridge_op_for_hoist(
-                &mut op_copy,
+        let bridge_body_ops = &bridge_block.operations[..bridge_block.operations.len() - 1];
+        if !bridge_body_ops.is_empty() {
+            let (hoist_scalar_map, hoist_place_map) = build_bridge_hoist_maps(
                 l1,
                 &bridge_scalar_map,
                 &bridge_place_map,
                 &l1_blocks,
                 defs,
                 place_decls,
-            ) {
-                return None;
+            )?;
+            hoisted_bridge_ops.reserve(bridge_body_ops.len());
+            for op in bridge_body_ops {
+                if !is_pure_header_op(op) {
+                    return None;
+                }
+                // Any operand used by a hoisted bridge op must not depend on L1's body or iv1.
+                let mut op_copy = op.clone();
+                if !remap_bridge_op_for_hoist(
+                    &mut op_copy,
+                    l1,
+                    &hoist_scalar_map,
+                    &hoist_place_map,
+                    &l1_blocks,
+                    defs,
+                ) {
+                    return None;
+                }
+                hoisted_bridge_ops.push(op_copy);
             }
-            hoisted_bridge_ops.push(op_copy);
         }
     }
 
@@ -943,53 +970,42 @@ fn check_legality_and_plan(
         .iter()
         .filter_map(defined_scalar_value)
         .collect();
-    for block in &function.blocks {
-        if block.block == l2.header || block.block == l2.body {
-            continue;
+    if !h2_defined_ops.items.is_empty() {
+        for block in &function.blocks {
+            if block.block == l2.header || block.block == l2.body {
+                continue;
+            }
+            for op in &block.operations {
+                let mut leaked = false;
+                visit_used_scalar_values(op, |v| {
+                    if h2_defined_ops.contains(&v) {
+                        leaked = true;
+                    }
+                });
+                if leaked {
+                    return None;
+                }
+            }
         }
-        for op in &block.operations {
-            let mut leaked = false;
+        // Also ensure H2's pure ops other than `cond2` are not used in B2 (or if they are
+        // pure constants/lengths, fail closed unless unused in B2).
+        for op in &b2_block.operations {
+            let mut uses_h2_op = false;
             visit_used_scalar_values(op, |v| {
                 if h2_defined_ops.contains(&v) {
-                    leaked = true;
+                    uses_h2_op = true;
                 }
             });
-            if leaked {
+            if uses_h2_op {
                 return None;
             }
-        }
-    }
-    // Also ensure H2's pure ops other than `cond2` are not used in B2 (or if they are
-    // pure constants/lengths, fail closed unless unused in B2).
-    for op in &b2_block.operations {
-        let mut uses_h2_op = false;
-        visit_used_scalar_values(op, |v| {
-            if h2_defined_ops.contains(&v) {
-                uses_h2_op = true;
-            }
-        });
-        if uses_h2_op {
-            return None;
         }
     }
 
     // Verify every operation in B1 and B2 belongs to the safe allowlist and collect memory accesses.
     let mut b1_accesses = Vec::new();
     let mut b1_last_write_at_iv: FlatMap<PlaceId, (ValueId, Option<ScalarType>)> = FlatMap::new();
-    let mut b1_scalar_types: FlatMap<ValueId, ScalarType> = FlatMap::new();
-    for p in &function.parameters {
-        b1_scalar_types.insert(p.value, p.scalar_type);
-    }
-    for block in &function.blocks {
-        for p in &block.parameters {
-            b1_scalar_types.insert(p.value, p.scalar_type);
-        }
-        for op in &block.operations {
-            if let Some((v, ty)) = defined_scalar_value_and_type(op) {
-                b1_scalar_types.insert(v, ty);
-            }
-        }
-    }
+    let mut b1_scalar_types: Option<FlatMap<ValueId, ScalarType>> = None;
 
     for op in &b1_block.operations[..b1_block.operations.len() - 1] {
         if !is_allowed_body_op(op) {
@@ -999,8 +1015,24 @@ fn check_legality_and_plan(
             classify_memory_access(op, l1.iv_header, l1.iv_body, &resolve_place_root)?
         {
             if access.kind == AccessKind::Write && access.index == IndexKind::Iv {
-                if let Some((written_val, written_ty)) = written_scalar_value(op, &b1_scalar_types)
-                {
+                let scalar_types = b1_scalar_types.get_or_insert_with(|| {
+                    let mut rows = Vec::with_capacity(function.parameters.len());
+                    for p in &function.parameters {
+                        rows.push((p.value, p.scalar_type));
+                    }
+                    for block in &function.blocks {
+                        for p in &block.parameters {
+                            rows.push((p.value, p.scalar_type));
+                        }
+                        for block_op in &block.operations {
+                            if let Some((v, ty)) = defined_scalar_value_and_type(block_op) {
+                                rows.push((v, ty));
+                            }
+                        }
+                    }
+                    FlatMap::from_rows(rows)
+                });
+                if let Some((written_val, written_ty)) = written_scalar_value(op, scalar_types) {
                     b1_last_write_at_iv.insert(access.root_place, (written_val, written_ty));
                 } else {
                     b1_last_write_at_iv.remove(&access.root_place);
@@ -1247,19 +1279,18 @@ fn check_legality_and_plan(
     })
 }
 
-fn remap_bridge_op_for_hoist(
-    op: &mut AbstractOperation,
+fn build_bridge_hoist_maps(
     l1: &CountedLoop,
     bridge_scalar_map: &FlatMap<ValueId, ValueId>,
     bridge_place_map: &FlatMap<PlaceId, PlaceId>,
     l1_blocks: &FlatSet<BlockId>,
     defs: &FlatMap<ValueId, Option<BlockId>>,
     place_decls: &FlatMap<PlaceId, StructuralParameterDeclaration>,
-) -> bool {
+) -> Option<(FlatMap<ValueId, ValueId>, FlatMap<PlaceId, PlaceTarget>)> {
     let mut scalar_map = FlatMap::new();
     for (&bp, &h1_val) in bridge_scalar_map {
         if h1_val == l1.iv_header {
-            return false;
+            return None;
         }
         let pre_val = l1
             .entry_scalar_bindings
@@ -1272,7 +1303,7 @@ fn remap_bridge_op_for_hoist(
             .flatten()
             .is_some_and(|b| l1_blocks.contains(&b))
         {
-            return false;
+            return None;
         }
         scalar_map.insert(bp, pre_val);
     }
@@ -1301,7 +1332,17 @@ fn remap_bridge_op_for_hoist(
             },
         );
     }
+    Some((scalar_map, place_map))
+}
 
+fn remap_bridge_op_for_hoist(
+    op: &mut AbstractOperation,
+    l1: &CountedLoop,
+    scalar_map: &FlatMap<ValueId, ValueId>,
+    place_map: &FlatMap<PlaceId, PlaceTarget>,
+    l1_blocks: &FlatSet<BlockId>,
+    defs: &FlatMap<ValueId, Option<BlockId>>,
+) -> bool {
     // Check that no used scalar is defined inside L1 (except remapped ones).
     let mut ok = true;
     visit_used_scalar_values(op, |v| {
@@ -1322,7 +1363,7 @@ fn remap_bridge_op_for_hoist(
     if !ok {
         return false;
     }
-    substitute_op(op, &scalar_map, &place_map)
+    substitute_op(op, scalar_map, place_map)
 }
 
 fn apply_fusion(function: &mut AbstractFunction, plan: FusionPlan) {

@@ -286,3 +286,145 @@ public machine test_component_suppliers_abi_and_assumptions()
     ];
     require_ok(|cs|::validate_unique_assumptions(@dup_assumptions[..], @mutable b_scratch[..], @mutable d_scratch[..]) == |cs|::CS_ERR_DUPLICATE_ASSUMPTION);
 }
+
+public machine test_loop_fusion_recognition_bounds_bridge_and_forwarding()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    // 1. Counted loop recognition.
+    mutable cand: |lf|::CountedLoopCandidate;
+    cand.entry_block_id = 0u64;
+    cand.preheader_block_id = 1u64;
+    cand.header_block_id = 2u64;
+    cand.body_block_id = 3u64;
+    cand.exit_block_id = 4u64;
+    cand.header_pred_count = 2u64;
+    cand.header_pred_0 = 1u64;
+    cand.header_pred_1 = 3u64;
+    cand.header_term_is_conditional = true;
+    cand.header_cleanups_empty = true;
+    cand.body_pred_count = 1u64;
+    cand.body_pred_0 = 2u64;
+    cand.body_term_is_jump_to_header = true;
+    cand.body_cleanups_empty = true;
+    cand.preheader_edge_valid_and_clean = true;
+    cand.header_ops_pure = true;
+    cand.has_less_than_iv_bound = true;
+    cand.iv_is_integer_header_param = true;
+    cand.bound_defined_in_body = false;
+    cand.iv_init_is_zero_const = true;
+    cand.has_unit_add_increment = true;
+    cand.other_header_scalars_invariant = true;
+    cand.header_structural_params_invariant = true;
+    require_ok(|lf|::recognize_counted_loop_candidate(@cand));
+
+    // Bound defined inside body is refused.
+    mutable bad_bound: |lf|::CountedLoopCandidate = cand;
+    bad_bound.bound_defined_in_body = true;
+    require_ok(!|lf|::recognize_counted_loop_candidate(@bad_bound));
+
+    // 2. Multi-hop origin resolution & trip-count equivalence via length_sources.
+    let empty_map: [|lf|::FlatMapRow; 0] = [];
+    let l2_entry: [|lf|::FlatMapRow; 1] = [|lf|::FlatMapRow { key: 20u64, value: 15u64 }];
+    let bridge_m: [|lf|::FlatMapRow; 1] = [|lf|::FlatMapRow { key: 15u64, value: 10u64 }];
+    let l1_entry: [|lf|::FlatMapRow; 1] = [|lf|::FlatMapRow { key: 10u64, value: 5u64 }];
+    let origin: u64 = |lf|::resolve_binding_chain(20u64, @empty_map[..], @l2_entry[..], @bridge_m[..], @empty_map[..], @l1_entry[..]);
+    require_ok(origin == 5u64);
+
+    // Distinct bound values 100 and 200 whose length_sources resolve to the same root place 5.
+    let len_srcs: [|lf|::FlatMapRow; 2] = [
+        |lf|::FlatMapRow { key: 100u64, value: 10u64 },
+        |lf|::FlatMapRow { key: 200u64, value: 20u64 }
+    ];
+    require_ok(|lf|::bounds_provably_equal(
+        100u64,
+        200u64,
+        @empty_map[..],
+        @len_srcs[..],
+        @empty_map[..],
+        @l2_entry[..],
+        @bridge_m[..],
+        @empty_map[..],
+        @l1_entry[..]
+    ));
+
+    // Structural parameter alias-freedom check.
+    let distinct_roots: [u64; 3] = [1u64, 2u64, 3u64];
+    let aliased_roots: [u64; 3] = [1u64, 2u64, 1u64];
+    require_ok(|lf|::check_structural_params_alias_free(@distinct_roots[..]));
+    require_ok(!|lf|::check_structural_params_alias_free(@aliased_roots[..]));
+
+    // 3. Bridge hoist operand gate.
+    let used_ok: [u64; 2] = [50u64, 60u64];
+    let hoist_map: [|lf|::FlatMapRow; 1] = [|lf|::FlatMapRow { key: 60u64, value: 5u64 }];
+    let defs_map: [|lf|::FlatMapRow; 2] = [
+        |lf|::FlatMapRow { key: 50u64, value: 1u64 },
+        |lf|::FlatMapRow { key: 70u64, value: 3u64 }
+    ];
+    require_ok(|lf|::check_bridge_hoist_operands_ok(true, @used_ok[..], 10u64, 11u64, 12u64, 13u64, 2u64, 3u64, @hoist_map[..], @defs_map[..]));
+    let used_l1_body: [u64; 1] = [70u64];
+    require_ok(!|lf|::check_bridge_hoist_operands_ok(true, @used_l1_body[..], 10u64, 11u64, 12u64, 13u64, 2u64, 3u64, @hoist_map[..], @defs_map[..]));
+
+    // 4. Same-index SSA producer-consumer forwarding across B1 -> B2.
+    mutable b1_ops: [|lf|::BodyOpForwardingRow; 16];
+    b1_ops[0u64] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_WRITE_IV,
+        defined_value: 0u64,
+        root_place: 5u64,
+        scalar_type_tag: 1u64,
+        written_value: 42u64,
+        has_scalar_write_value: true,
+        uses_iv2_next: false
+    };
+
+    mutable b2_ops: [|lf|::BodyOpForwardingRow; 16];
+    // Op 0: read tmp[i] (same root 5, type 1) -> forwarded to 42 and skipped!
+    b2_ops[0u64] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_READ_IV,
+        defined_value: 80u64,
+        root_place: 5u64,
+        scalar_type_tag: 1u64,
+        written_value: 0u64,
+        has_scalar_write_value: false,
+        uses_iv2_next: false
+    };
+    // Op 1: write tmp[i] in B2 -> invalidates forwarding for subsequent reads.
+    b2_ops[1u64] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_WRITE_IV,
+        defined_value: 0u64,
+        root_place: 5u64,
+        scalar_type_tag: 1u64,
+        written_value: 81u64,
+        has_scalar_write_value: true,
+        uses_iv2_next: false
+    };
+    // Op 2: second read tmp[i] after B2 write -> NOT forwarded.
+    b2_ops[2u64] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_READ_IV,
+        defined_value: 82u64,
+        root_place: 5u64,
+        scalar_type_tag: 1u64,
+        written_value: 0u64,
+        has_scalar_write_value: false,
+        uses_iv2_next: false
+    };
+    // Op 3: iv2_next definition (value 99) -> skipped.
+    b2_ops[3u64] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_OTHER,
+        defined_value: 99u64,
+        root_place: 0u64,
+        scalar_type_tag: 0u64,
+        written_value: 0u64,
+        has_scalar_write_value: false,
+        uses_iv2_next: false
+    };
+
+    let fwd: |lf|::SsaForwardingPlan = |lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 4u64, 99u64);
+    require_ok(fwd.valid && fwd.forwarded_count == 1u64 && fwd.skipped_count == 2u64);
+    require_ok(fwd.forwarded[0u64].read_value == 80u64 && fwd.forwarded[0u64].forwarded_value == 42u64);
+    require_ok(fwd.skipped_indices[0u64] == 0u64 && fwd.skipped_indices[1u64] == 3u64);
+
+    // Non-skipped op using iv2_next invalidates the plan.
+    b2_ops[2u64].uses_iv2_next = true;
+    require_ok(!|lf|::plan_body2_ssa_forwarding(@b1_ops, 1u64, @b2_ops, 4u64, 99u64).valid);
+}
