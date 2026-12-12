@@ -239,6 +239,32 @@ public machine test_sparse_cycles_and_reused_traversal_storage()
     assert_true(chain.is_acyclic);
 }
 
+public machine test_live_parents_reuse_slots_across_cycles_and_shared_paths()
+    satisfies ReferenceEndsTests::run
+    crashes? Trap
+{
+    let dependencies: [|re|::DepPair; 8] = [
+        |re|::DepPair { child_idx: 0u64, parent_idx: 1u64 },
+        |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 },
+        |re|::DepPair { child_idx: 2u64, parent_idx: 1u64 },
+        |re|::DepPair { child_idx: 3u64, parent_idx: 1u64 },
+        |re|::DepPair { child_idx: 4u64, parent_idx: 2u64 },
+        |re|::DepPair { child_idx: 4u64, parent_idx: 3u64 },
+        |re|::DepPair { child_idx: 5u64, parent_idx: 5u64 },
+        |re|::DepPair { child_idx: 7u64, parent_idx: 5u64 }
+    ];
+    mutable slots: [|re|::LiveSlot; 7];
+    mutable previous_parent: [u64; 8];
+    mutable live: [bool; 7] = [false, false, false, false, true, false, true];
+    |re|::propagate_live_deps(@dependencies[..], @mutable live[..], 7u64, @mutable slots[..], @mutable previous_parent[..]);
+    assert_true(live[0] && live[1] && live[2] && live[3] && live[4] && !live[5] && live[6]);
+
+    // The old edge from 4 to 3 must disappear, even with the same buffers.
+    mutable other: [bool; 5] = [false, false, false, false, true];
+    |re|::propagate_live_deps(@dependencies[..5], @mutable other[..], 5u64, @mutable slots[..], @mutable previous_parent[..]);
+    assert_true(other[0] && other[1] && other[2] && !other[3] && other[4]);
+}
+
 public machine test_live_dep_propagation_and_kahn_ordering()
     satisfies ReferenceEndsTests::run
     crashes? Trap
@@ -249,7 +275,9 @@ public machine test_live_dep_propagation_and_kahn_ordering()
         |re|::DepPair { child_idx: 1u64, parent_idx: 0u64 }
     ];
     mutable live: [bool; 3] = [false, false, true];
-    |re|::propagate_live_deps(@chain_deps[..], @mutable live[..], 3u64);
+    mutable live_slots: [|re|::LiveSlot; 3];
+    mutable previous_parent: [u64; 2];
+    |re|::propagate_live_deps(@chain_deps[..], @mutable live[..], 3u64, @mutable live_slots[..], @mutable previous_parent[..]);
     assert_true(live[0u64] && live[1u64] && live[2u64]);
 
     // Ordering: child 2 must end before parent 1, parent 1 before parent 0 -> [2, 1, 0].
@@ -340,6 +368,11 @@ machine check_release_orders(
             mutable previous_parent: [u64; 6];
             mutable ready_heap: [u64; 3];
             mutable heap_order: [u64; 3];
+            // With every child in range, retaining a live child and pruning
+            // its ancestors must yield complementary live and release sets.
+            mutable live: [bool; 3] = [!linear_selected[0], !linear_selected[1], !linear_selected[2]];
+            mutable live_slots: [|re|::LiveSlot; 3];
+            |re|::propagate_live_deps(@dependencies[..], @mutable live[..], 3u64, @mutable live_slots[..], @mutable previous_parent[..]);
             let linear: |re|::OrderResult = |re|::order_reference_ends(
                 3u64,
                 @mutable linear_selected[..],
@@ -348,6 +381,7 @@ machine check_release_orders(
                 @mutable emitted[..],
                 @mutable linear_order[..]
             );
+            let same_liveness: bool = live[0] != linear_selected[0] && live[1] != linear_selected[1] && live[2] != linear_selected[2];
             let heap: |re|::OrderResult = |re|::order_reference_ends_heap(
                 3u64,
                 @mutable heap_selected[..],
@@ -360,7 +394,7 @@ machine check_release_orders(
             let same_selection: bool = linear_selected[0] == heap_selected[0] && linear_selected[1] == heap_selected[1] && linear_selected[2] == heap_selected[2];
             let same_order: bool = (linear.emitted_count < 1u64 || linear_order[0] == heap_order[0]) && (linear.emitted_count < 2u64 || linear_order[1] == heap_order[1])
                 && (linear.emitted_count < 3u64 || linear_order[2] == heap_order[2]);
-            transition linear.status == heap.status && linear.emitted_count == heap.emitted_count && same_selection && same_order {
+            transition linear.status == heap.status && linear.emitted_count == heap.emitted_count && same_liveness && same_selection && same_order {
                 true -> check_release_orders(mask + 1u64),
                 _ -> false
             }

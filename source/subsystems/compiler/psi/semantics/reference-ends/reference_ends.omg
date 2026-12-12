@@ -1,7 +1,7 @@
 // 1:1 Omega port of `references/reference_ends.rs`:
 // - dense-first block-graph cycle & unsafe-block analysis (zero-alloc Tarjan SCC)
 // - dead-tail cutoff eligibility per place
-// - live-dependency upward closure (`propagate_live_dependencies`)
+// - live-dependency upward closure (`LiveParents::propagate`)
 // - parent-after-child pruning & lexicographic Kahn topological ordering (`order_reference_ends`)
 
 public const ERR_OK: u32 = 0u32;
@@ -419,61 +419,143 @@ public data DepPair [copy] {
     parent_idx: u64;
 }
 
-// Mirrors `propagate_live_dependencies` over dense candidate indices.
-public machine propagate_live_deps(
-    deps: @[DepPair],
-    live: @mutable [bool],
-    count: u64
-)
-    requires count <= live.length
-{
-    propagate_live_rounds(deps, live, count, count)
+// One-based links let zero terminate both the parent list and the work stack.
+// Each candidate enters the stack on its first live observation.
+public data LiveSlot [copy] {
+    first_parent: u64;
+    next_child: u64;
 }
 
-machine propagate_live_step(
-    deps: @[DepPair],
-    live: @mutable [bool],
-    count: u64,
-    idx: u64,
-    changed: bool
-) -> bool
-    requires count <= live.length
-    requires idx <= deps.length
-    terminates by deps.length - idx
+machine clear_live_slots(
+    slots: @mutable [LiveSlot],
+    count: u64
+)
+    requires count <= slots.length
+    terminates by count
 {
-    match idx >= deps.length {
-        true -> changed,
-        false -> {
-            let d: DepPair = deps[idx];
-            match d.child_idx < count && d.parent_idx < count && live[d.child_idx] && !live[d.parent_idx] {
-                true -> {
-                    live[d.parent_idx] = true;
-                    propagate_live_step(deps, live, count, idx + 1u64, true)
-                },
-                false -> propagate_live_step(deps, live, count, idx + 1u64, changed)
-            }
+    transition count > 0u64 {
+        true -> {
+            slots[count - 1u64] = LiveSlot { first_parent: 0u64, next_child: 0u64 };
+            clear_live_slots(slots, count - 1u64)
+        },
+        _ -> {
         }
     }
 }
 
-machine propagate_live_rounds(
-    deps: @[DepPair],
+// Input edges need no sorting. Seed the stack on the first valid edge of
+// each initially live child, so every stack entry has a parent to visit.
+machine index_live_parents(
+    dependencies: @[DepPair],
+    live: @[bool],
+    count: u64,
+    slots: @mutable [LiveSlot],
+    previous_parent: @mutable [u64],
+    edge_index: u64,
+    head: u64
+) -> u64
+    requires count <= live.length && count <= slots.length
+    requires edge_index <= dependencies.length && dependencies.length <= previous_parent.length
+    terminates by dependencies.length - edge_index
+{
+    transition edge_index < dependencies.length {
+        true -> {
+            let edge: DepPair = dependencies[edge_index];
+            let child: u64 = edge.child_idx;
+            let next_head: u64 = match child < count && edge.parent_idx < count {
+                true -> {
+                    let previous: u64 = slots[child].first_parent;
+                    previous_parent[edge_index] = previous;
+                    slots[child].first_parent = edge_index + 1u64;
+                    match previous == 0u64 && live[child] {
+                        true -> {
+                            slots[child].next_child = head;
+                            child + 1u64
+                        },
+                        false -> head
+                    }
+                },
+                false -> head
+            };
+            index_live_parents(dependencies, live, count, slots, previous_parent, edge_index + 1u64, next_head)
+        },
+        _ -> head
+    }
+}
+
+// Each step consumes one edge. Popping a finished child before pushing
+// its parent also handles fan-out and cycles without revisiting any edge.
+machine visit_live_parents(
+    dependencies: @[DepPair],
     live: @mutable [bool],
     count: u64,
-    rounds: u64
+    slots: @mutable [LiveSlot],
+    previous_parent: @[u64],
+    head: u64,
+    remaining: u64
 )
-    requires count <= live.length
-    terminates by rounds
+    requires count <= live.length && count <= slots.length
+    requires dependencies.length <= previous_parent.length
+    terminates by remaining
 {
-    match rounds == 0u64 {
+    transition head > 0u64 && head <= count && remaining > 0u64 {
         true -> {
-        },
-        false ->
-            match propagate_live_step(deps, live, count, 0u64, false) {
-                true -> propagate_live_rounds(deps, live, count, rounds - 1u64),
-                false -> {
+            let child: u64 = head - 1u64;
+            let link: u64 = slots[child].first_parent;
+            transition link > 0u64 && link <= dependencies.length {
+                true -> {
+                    let edge_index: u64 = link - 1u64;
+                    let edge: DepPair = dependencies[edge_index];
+                    let parent: u64 = edge.parent_idx;
+                    let previous: u64 = previous_parent[edge_index];
+                    slots[child].first_parent = previous;
+                    let pending: u64 = match previous == 0u64 {
+                        true -> slots[child].next_child,
+                        false -> head
+                    };
+                    let next_head: u64 = match parent < count && !live[parent] {
+                        true -> {
+                            live[parent] = true;
+                            match slots[parent].first_parent != 0u64 {
+                                true -> {
+                                    slots[parent].next_child = pending;
+                                    parent + 1u64
+                                },
+                                false -> pending
+                            }
+                        },
+                        false -> pending
+                    };
+                    visit_live_parents(dependencies, live, count, slots, previous_parent, next_head, remaining - 1u64)
+                },
+                _ -> {
                 }
             }
+        },
+        _ -> {
+        }
+    }
+}
+
+// Mirrors LiveParents::propagate over dense candidate indices.
+public machine propagate_live_deps(
+    dependencies: @[DepPair],
+    live: @mutable [bool],
+    count: u64,
+    slots: @mutable [LiveSlot],
+    previous_parent: @mutable [u64]
+)
+    requires count <= live.length && count <= slots.length
+    requires dependencies.length <= previous_parent.length
+{
+    match count > 0u64 && dependencies.length > 0u64 {
+        true -> {
+            clear_live_slots(slots, count);
+            let head: u64 = index_live_parents(dependencies, @live[..], count, slots, previous_parent, 0u64, 0u64);
+            visit_live_parents(dependencies, live, count, slots, @previous_parent[..], head, dependencies.length)
+        },
+        false -> {
+        }
     }
 }
 
