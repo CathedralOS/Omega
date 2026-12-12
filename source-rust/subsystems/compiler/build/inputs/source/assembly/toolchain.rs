@@ -100,7 +100,7 @@ pub(super) fn append_build_prelude(
     let admitted = storage.admit_source(
         SourceContents {
             path: PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
-            source: Arc::from(prelude.source.declarations),
+            source: Arc::clone(&prelude.source.declarations),
             scope: source_provenance::DependencyScope::Build,
         },
         Some(SourceOrigin::Toolchain),
@@ -119,15 +119,15 @@ pub(super) fn append_build_prelude(
         .into_iter()
         .collect();
     let mut units = vec![admitted];
-    let modules = prelude.source.modules;
+    let modules = &prelude.source.modules;
     let mut namespaces = Vec::with_capacity(modules.len());
-    for (namespace, text) in modules {
+    for &(namespace, ref text) in modules {
         let admitted = storage.admit_source(
             SourceContents {
                 path: Path::new(source_admission::source_identity::BUILD_PRELUDE_ROOT)
                     .join(namespace)
                     .join("mod.omg"),
-                source: Arc::from(text),
+                source: Arc::clone(text),
                 scope: source_provenance::DependencyScope::Build,
             },
             Some(SourceOrigin::Toolchain),
@@ -181,7 +181,11 @@ pub(super) fn seed_core_vocabulary(
 ) {
     // Checked assembly reaches its catalog service even when source omits an
     // authored ceiling and contains no qualified reference to the service.
-    for file in ["hardware/assembly.omg", "hardware/code_layout.omg", "collections/indexing.omg"] {
+    for file in [
+        "hardware/assembly.omg",
+        "hardware/code_layout.omg",
+        "collections/indexing.omg",
+    ] {
         imports.seed(core_root.join(file), scope);
     }
 }

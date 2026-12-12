@@ -10,7 +10,7 @@
 use super::SourceStorage;
 
 pub(crate) struct BuildPrelude {
-    pub source: crate::build_declarations::BuildPrelude,
+    pub source: &'static crate::build_declarations::SharedBuildPrelude,
     pub alias_for: Option<source_text::SourceId>, // Optional `build.omg` `SourceId` requiring a scoped `BuildPlan` alias.
 }
 
@@ -38,7 +38,7 @@ pub(crate) fn prepare_build_prelude(
     }
 
     Some(BuildPrelude {
-        source: crate::build_declarations::build_prelude(),
+        source: crate::build_declarations::shared_build_prelude(),
         alias_for: build_source_id.filter(|_| program_declares_build_data),
     })
 }
