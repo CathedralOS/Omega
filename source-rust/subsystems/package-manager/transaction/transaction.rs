@@ -343,8 +343,10 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
                 self.updates.as_ref().map(|keys| {
                     let mut digests: Vec<[u8; 32]> =
                         keys.iter().map(|key| key.identity().digest()).collect();
-                    if digests.len() > 1 {
-                        digests.sort_unstable();
+                    if digests.len() > 1 && !digests.windows(2).all(|pair| pair[0] < pair[1]) {
+                        if !digests.is_sorted() {
+                            digests.sort_unstable();
+                        }
                         digests.dedup();
                     }
                     digests
@@ -789,7 +791,9 @@ fn targets(
         return Err(failure("too many requested package targets"));
     }
     if requested.len() > 1 {
-        requested.sort_by_key(|target| target.target_name());
+        if !requested.is_sorted_by_key(|target| target.target_name()) {
+            requested.sort_by_key(|target| target.target_name());
+        }
         if requested.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(failure("duplicate requested package target"));
         }
@@ -814,7 +818,7 @@ fn targets(
             }
         }
     }
-    if added && requested.len() > 1 {
+    if added && requested.len() > 1 && !requested.is_sorted_by_key(|target| target.target_name()) {
         requested.sort_by_key(|target| target.target_name());
     }
     Ok(requested)

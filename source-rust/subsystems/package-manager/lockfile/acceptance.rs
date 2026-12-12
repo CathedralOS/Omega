@@ -108,7 +108,7 @@ impl PackagePolicyAcceptance {
             .into_iter()
             .map(PackageAcceptanceRow::from_row)
             .collect();
-        if rows.len() > 1 {
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| (row.kind, row.key)) {
             rows.sort_unstable_by_key(|row| (row.kind, row.key));
         }
         Ok((

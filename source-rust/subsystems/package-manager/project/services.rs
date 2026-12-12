@@ -1224,25 +1224,64 @@ fn validate_unique_supplied_aliases<T>(
     Ok(())
 }
 
+#[inline]
+fn digest_bucket_seed(digest: &[u8; 32]) -> usize {
+    let mut low_bytes = [0u8; 8];
+    low_bytes.copy_from_slice(&digest[..8]);
+    u64::from_ne_bytes(low_bytes) as usize
+}
+
 fn merge_bundled_children_into_frame(
     frame: &mut Vec<super::bundled_store::StoredBundledChild>,
     transitive_children: &[super::bundled_store::StoredBundledChild],
     self_child: super::bundled_store::StoredBundledChild,
 ) {
-    if frame.len() + transitive_children.len() > 8 {
-        let mut seen_keys: Vec<[u8; 32]> =
-            Vec::with_capacity(frame.len() + transitive_children.len());
-        seen_keys.extend(frame.iter().map(|existing| existing.store_key));
-        seen_keys.sort_unstable();
-        seen_keys.dedup();
-        for child in transitive_children {
-            if let Err(slot) = seen_keys.binary_search(&child.store_key) {
-                seen_keys.insert(slot, child.store_key);
-                frame.push(child.clone());
+    let total_entries = frame.len() + transitive_children.len() + 1;
+    if total_entries > 9 {
+        let bucket_count = (total_entries * 2).next_power_of_two().max(16);
+        let mask = bucket_count - 1;
+        let mut buckets = vec![usize::MAX; bucket_count];
+        for existing_index in 0..frame.len() {
+            let key = &frame[existing_index].store_key;
+            let mut slot = digest_bucket_seed(key) & mask;
+            loop {
+                let occupied = buckets[slot];
+                if occupied == usize::MAX {
+                    buckets[slot] = existing_index;
+                    break;
+                }
+                if frame[occupied].store_key == *key {
+                    break;
+                }
+                slot = (slot + 1) & mask;
             }
         }
-        if seen_keys.binary_search(&self_child.store_key).is_err() {
-            frame.push(self_child);
+        for child in transitive_children {
+            let mut slot = digest_bucket_seed(&child.store_key) & mask;
+            loop {
+                let occupied = buckets[slot];
+                if occupied == usize::MAX {
+                    buckets[slot] = frame.len();
+                    frame.push(child.clone());
+                    break;
+                }
+                if frame[occupied].store_key == child.store_key {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        let mut slot = digest_bucket_seed(&self_child.store_key) & mask;
+        loop {
+            let occupied = buckets[slot];
+            if occupied == usize::MAX {
+                frame.push(self_child);
+                break;
+            }
+            if frame[occupied].store_key == self_child.store_key {
+                break;
+            }
+            slot = (slot + 1) & mask;
         }
     } else {
         for child in transitive_children {
