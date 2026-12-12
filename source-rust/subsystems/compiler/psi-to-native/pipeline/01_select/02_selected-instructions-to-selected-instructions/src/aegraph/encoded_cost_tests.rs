@@ -136,7 +136,7 @@ fn a_late_fusion_must_not_force_saves_of_earlier_product_inputs() {
 }
 
 #[test]
-fn available_and_demanded_multipliers_change_the_cheapest_cover() {
+fn immediate_and_register_products_compete_across_literal_lifetimes() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
         for factor in [12, 20, 36, 24, 48, 72] {
             for (left, right) in [(0, 1), (1, 0)] {
@@ -154,18 +154,14 @@ fn available_and_demanded_multipliers_change_the_cheapest_cover() {
                 };
                 let (before, after, _) =
                     optimize(target, &[product], [1; 3], [None, Some(factor), None]);
-                assert_eq!(
-                    (before, after),
-                    (product_bytes, product_bytes),
-                    "{target:?} {factor}"
-                );
+                assert_eq!((before, after), (product_bytes, 4), "{target:?} {factor}");
                 let (before, after, _) =
                     optimize(target, &[literal, product], [1, 2, 1], [None; 3]);
                 assert_eq!(before, literal_bytes + product_bytes);
-                assert_eq!(after, before, "{target:?} {factor}");
+                assert_eq!(after, literal_bytes + 4, "{target:?} {factor}");
                 let (_, after, _) = optimize(target, &[literal, product], [1; 3], [None; 3]);
                 let minimum = if target.architecture == Architecture::X86_64 {
-                    11
+                    4
                 } else {
                     8
                 };
