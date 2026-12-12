@@ -398,13 +398,13 @@ machine make_indexed_name(
 machine push_entries_loop(
     dir: @mutable |goat|::FlatGitDirectoryIndex,
     idx: u64,
-    limit: u64,
-    rem: u64
+    limit: u64
 )
+    requires idx <= limit
     crashes? Trap
-    terminates by rem
+    terminates by limit - idx
 {
-    transition (rem == 0u64 || idx >= limit || idx >= 20u64) {
+    transition (idx >= limit || idx >= 20u64) {
         true -> {
         },
         false -> {
@@ -418,7 +418,7 @@ machine push_entries_loop(
             assert_eq_u64(inserted, 1u64);
             let found: u64 = |goat|::flat_git_dir_lookup(dir, @name, 7u64);
             assert_eq_u64(found, idx);
-            push_entries_loop(dir, idx + 1u64, limit, rem - 1u64)
+            push_entries_loop(dir, idx + 1u64, limit)
         }
     }
 }
@@ -426,13 +426,13 @@ machine push_entries_loop(
 machine verify_entries_loop(
     dir: @mutable |goat|::FlatGitDirectoryIndex,
     idx: u64,
-    limit: u64,
-    rem: u64
+    limit: u64
 )
+    requires idx <= limit
     crashes? Trap
-    terminates by rem
+    terminates by limit - idx
 {
-    transition (rem == 0u64 || idx >= limit || idx >= 20u64) {
+    transition (idx >= limit || idx >= 20u64) {
         true -> {
         },
         false -> {
@@ -446,7 +446,7 @@ machine verify_entries_loop(
                 false -> 0u64
             };
             assert_eq_u64(dup_inserted, 0u64);
-            verify_entries_loop(dir, idx + 1u64, limit, rem - 1u64)
+            verify_entries_loop(dir, idx + 1u64, limit)
         }
     }
 }
@@ -459,7 +459,7 @@ public machine test_flat_git_directory_index_linear_and_open_addressed()
     |goat|::flat_git_dir_reset(@mutable dir);
 
     // Linear scan regime (8 entries): index stays inactive, duplicates rejected.
-    push_entries_loop(@mutable dir, 0u64, 8u64, 8u64);
+    push_entries_loop(@mutable dir, 0u64, 8u64);
     let active_at_8: u64 = match dir.index_active {
         true -> 1u64,
         false -> 0u64
@@ -471,7 +471,7 @@ public machine test_flat_git_directory_index_linear_and_open_addressed()
     assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @missing, 7u64), |goat|::GIT_DIR_NOT_FOUND);
 
     // Cross threshold (> 8) into open-addressed bucket regime up to 16 entries.
-    push_entries_loop(@mutable dir, 8u64, 16u64, 8u64);
+    push_entries_loop(@mutable dir, 8u64, 16u64);
     let active_at_16: u64 = match dir.index_active {
         true -> 1u64,
         false -> 0u64
@@ -480,7 +480,7 @@ public machine test_flat_git_directory_index_linear_and_open_addressed()
     assert_eq_u64(dir.entry_count, 16u64);
 
     // Positive + negative twin across all 16 entries under open-addressed lookup.
-    verify_entries_loop(@mutable dir, 0u64, 16u64, 16u64);
+    verify_entries_loop(@mutable dir, 0u64, 16u64);
     assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @missing, 7u64), |goat|::GIT_DIR_NOT_FOUND);
 
     // Clearing the index drops open-addressed lookup while preserving entries.

@@ -72,12 +72,12 @@ machine cmp_prefix_loop(
     left: @[u8; 16],
     right: @[u8; 16],
     common: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= common
+    terminates by common - idx
 {
-    transition (rem == 0u64 || idx >= common || idx >= 16u64) {
+    transition (idx >= common || idx >= 16u64) {
         true -> ORD_EQUAL,
         false -> {
             let lb: u8 = left[idx];
@@ -87,7 +87,7 @@ machine cmp_prefix_loop(
                 false -> {
                     transition (lb > rb) {
                         true -> ORD_GREATER,
-                        false -> cmp_prefix_loop(left, right, common, idx + 1u64, rem - 1u64)
+                        false -> cmp_prefix_loop(left, right, common, idx + 1u64)
                     }
                 }
             }
@@ -123,7 +123,7 @@ public machine git_tree_entry_order(
     let left_len: u64 = cap_u64(raw_left_len, 16u64);
     let right_len: u64 = cap_u64(raw_right_len, 16u64);
     let common: u64 = min_u64(left_len, right_len);
-    let prefix: u64 = cmp_prefix_loop(left_name, right_name, common, 0u64, 16u64);
+    let prefix: u64 = cmp_prefix_loop(left_name, right_name, common, 0u64);
     transition (prefix != ORD_EQUAL) {
         true -> prefix,
         false -> {
@@ -192,17 +192,17 @@ machine is_forbidden_windows_byte(
 machine has_forbidden_byte_loop(
     bytes: @[u8; 16],
     len: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> bool
-    terminates by rem
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem == 0u64 || idx >= len || idx >= 16u64) {
+    transition (idx >= len || idx >= 16u64) {
         true -> false,
         false -> {
             transition (is_forbidden_windows_byte(bytes[idx])) {
                 true -> true,
-                false -> has_forbidden_byte_loop(bytes, len, idx + 1u64, rem - 1u64)
+                false -> has_forbidden_byte_loop(bytes, len, idx + 1u64)
             }
         }
     }
@@ -211,17 +211,17 @@ machine has_forbidden_byte_loop(
 machine stem_len_loop(
     bytes: @[u8; 16],
     len: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem == 0u64 || idx >= len || idx >= 16u64) {
+    transition (idx >= len || idx >= 16u64) {
         true -> idx,
         false -> {
             transition (bytes[idx] == 46u8) {
                 true -> idx,
-                false -> stem_len_loop(bytes, len, idx + 1u64, rem - 1u64)
+                false -> stem_len_loop(bytes, len, idx + 1u64)
             }
         }
     }
@@ -265,7 +265,7 @@ public machine validate_portable_git_component(
     raw_len: u64
 ) -> u64 {
     let len: u64 = cap_u64(raw_len, 16u64);
-    transition (has_forbidden_byte_loop(bytes, len, 0u64, 16u64)) {
+    transition (has_forbidden_byte_loop(bytes, len, 0u64)) {
         true -> COMP_ERR_FORBIDDEN_CHAR,
         false -> {
             transition (len > 0u64) {
@@ -276,7 +276,7 @@ public machine validate_portable_git_component(
                     transition (last == 46u8 || last == 32u8) {
                         true -> COMP_ERR_TRAILING_DOT_OR_SPACE,
                         false -> {
-                            let slen: u64 = stem_len_loop(bytes, len, 0u64, 16u64);
+                            let slen: u64 = stem_len_loop(bytes, len, 0u64);
                             transition (is_reserved_windows_device_stem(bytes, slen)) {
                                 true -> COMP_ERR_RESERVED_DEVICE,
                                 false -> COMP_OK
@@ -293,23 +293,23 @@ machine symlink_depth_loop(
     steps: @[u64; 8],
     count: u64,
     idx: u64,
-    depth: u64,
-    rem: u64
+    depth: u64
 ) -> u64
-    terminates by rem
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> SYMLINK_OK,
         false -> {
             let step: u64 = steps[idx];
             transition (step == STEP_EMPTY_OR_DOT) {
-                true -> symlink_depth_loop(steps, count, idx + 1u64, depth, rem - 1u64),
+                true -> symlink_depth_loop(steps, count, idx + 1u64, depth),
                 false -> {
                     transition (step == STEP_DOTDOT) {
                         true -> {
                             transition (depth == 0u64) {
                                 true -> SYMLINK_ERR_ESCAPES,
-                                false -> symlink_depth_loop(steps, count, idx + 1u64, depth - 1u64, rem - 1u64)
+                                false -> symlink_depth_loop(steps, count, idx + 1u64, depth - 1u64)
                             }
                         },
                         false -> {
@@ -318,7 +318,7 @@ machine symlink_depth_loop(
                                 false -> {
                                     transition (step == STEP_BAD_COMP) {
                                         true -> SYMLINK_ERR_BAD_COMPONENT,
-                                        false -> symlink_depth_loop(steps, count, idx + 1u64, (depth & 255u64) + 1u64, rem - 1u64)
+                                        false -> symlink_depth_loop(steps, count, idx + 1u64, (depth & 255u64) + 1u64)
                                     }
                                 }
                             }
@@ -336,7 +336,7 @@ public machine validate_git_symlink_depth(
     raw_count: u64
 ) -> u64 {
     let count: u64 = cap_u64(raw_count, 8u64);
-    symlink_depth_loop(steps, count, 0u64, link_depth & 255u64, 8u64)
+    symlink_depth_loop(steps, count, 0u64, link_depth & 255u64)
 }
 
 public data GitDirectoryEntrySummary [copy] {
@@ -407,12 +407,12 @@ machine hash_entry_name_loop(
     name: @[u8; 16],
     len: u64,
     idx: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem == 0u64 || idx >= len || idx >= 16u64) {
+    transition (idx >= len || idx >= 16u64) {
         true -> {
             let folded: u64 = acc ^ (acc >> 32u64);
             folded
@@ -423,7 +423,7 @@ machine hash_entry_name_loop(
             let shifted_l: u64 = low59 << 5u64;
             let shifted_r: u64 = acc >> 2u64;
             let mixed: u64 = shifted_l ^ shifted_r ^ b ^ 2654435769u64;
-            hash_entry_name_loop(name, len, idx + 1u64, mixed, rem - 1u64)
+            hash_entry_name_loop(name, len, idx + 1u64, mixed)
         }
     }
 }
@@ -433,7 +433,7 @@ public machine hash_git_entry_name(
     raw_len: u64
 ) -> u64 {
     let len: u64 = cap_u64(raw_len, 16u64);
-    hash_entry_name_loop(name, len, 0u64, 14695981039346656037u64, 16u64)
+    hash_entry_name_loop(name, len, 0u64, 14695981039346656037u64)
 }
 
 machine entry_names_equal(
@@ -447,7 +447,7 @@ machine entry_names_equal(
     transition l == r {
         false -> false,
         true -> {
-            let eq: bool = cmp_prefix_loop(left, right, l, 0u64, 16u64) == ORD_EQUAL;
+            let eq: bool = cmp_prefix_loop(left, right, l, 0u64) == ORD_EQUAL;
             eq
         }
     }
@@ -455,17 +455,17 @@ machine entry_names_equal(
 
 machine flat_git_dir_clear_buckets_loop(
     dir: @mutable FlatGitDirectoryIndex,
-    slot: u64,
-    rem: u64
+    slot: u64
 )
-    terminates by rem
+    requires slot <= GIT_DIR_BUCKET_COUNT
+    terminates by GIT_DIR_BUCKET_COUNT - slot
 {
-    transition (rem == 0u64 || slot >= GIT_DIR_BUCKET_COUNT) {
+    transition (slot >= GIT_DIR_BUCKET_COUNT) {
         true -> {
         },
         false -> {
             dir.buckets[slot] = GIT_DIR_EMPTY_BUCKET;
-            flat_git_dir_clear_buckets_loop(dir, slot + 1u64, rem - 1u64)
+            flat_git_dir_clear_buckets_loop(dir, slot + 1u64)
         }
     }
 }
@@ -475,36 +475,35 @@ public machine flat_git_dir_reset(
 ) {
     dir.entry_count = 0u64;
     dir.index_active = false;
-    flat_git_dir_clear_buckets_loop(dir, 0u64, GIT_DIR_BUCKET_COUNT);
+    flat_git_dir_clear_buckets_loop(dir, 0u64);
 }
 
 public machine flat_git_dir_clear_index(
     dir: @mutable FlatGitDirectoryIndex
 ) {
     dir.index_active = false;
-    flat_git_dir_clear_buckets_loop(dir, 0u64, GIT_DIR_BUCKET_COUNT);
+    flat_git_dir_clear_buckets_loop(dir, 0u64);
 }
 
 machine flat_git_dir_insert_bucket_loop(
     dir: @mutable FlatGitDirectoryIndex,
     entry_index: u64,
-    slot: u64,
-    rem: u64
+    start_slot: u64,
+    probe: u64
 )
-    terminates by rem
+    requires start_slot < GIT_DIR_BUCKET_COUNT && probe <= GIT_DIR_BUCKET_COUNT
+    terminates by GIT_DIR_BUCKET_COUNT - probe
 {
-    transition (rem == 0u64 || slot >= GIT_DIR_BUCKET_COUNT) {
+    transition (probe >= GIT_DIR_BUCKET_COUNT) {
         true -> {
         },
         false -> {
+            let slot: u64 = (start_slot + probe) & GIT_DIR_BUCKET_MASK;
             transition dir.buckets[slot] == GIT_DIR_EMPTY_BUCKET {
                 true -> {
                     dir.buckets[slot] = entry_index;
                 },
-                false -> {
-                    let next_slot: u64 = (slot + 1u64) & GIT_DIR_BUCKET_MASK;
-                    flat_git_dir_insert_bucket_loop(dir, entry_index, next_slot, rem - 1u64)
-                }
+                false -> flat_git_dir_insert_bucket_loop(dir, entry_index, start_slot, probe + 1u64)
             }
         }
     }
@@ -513,12 +512,12 @@ machine flat_git_dir_insert_bucket_loop(
 machine flat_git_dir_activate_loop(
     dir: @mutable FlatGitDirectoryIndex,
     count: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 )
-    terminates by rem
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= GIT_DIR_MAX_ENTRIES) {
+    transition (idx >= count || idx >= GIT_DIR_MAX_ENTRIES) {
         true -> {
         },
         false -> {
@@ -527,8 +526,8 @@ machine flat_git_dir_activate_loop(
             let h: u64 = hash_git_entry_name(@existing_name, existing.name_length);
             dir.entry_hashes[idx] = h;
             let start_slot: u64 = h & GIT_DIR_BUCKET_MASK;
-            flat_git_dir_insert_bucket_loop(dir, idx, start_slot, GIT_DIR_BUCKET_COUNT);
-            flat_git_dir_activate_loop(dir, count, idx + 1u64, rem - 1u64)
+            flat_git_dir_insert_bucket_loop(dir, idx, start_slot, 0u64);
+            flat_git_dir_activate_loop(dir, count, idx + 1u64)
         }
     }
 }
@@ -538,19 +537,19 @@ machine flat_git_dir_lookup_linear_loop(
     name: @[u8; 16],
     len: u64,
     count: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= GIT_DIR_MAX_ENTRIES) {
+    transition (idx >= count || idx >= GIT_DIR_MAX_ENTRIES) {
         true -> GIT_DIR_NOT_FOUND,
         false -> {
             let existing: GitDirectoryEntrySummary = dir.entries[idx];
             let existing_name: [u8; 16] = existing.name;
             transition entry_names_equal(@existing_name, existing.name_length, name, len) {
                 true -> idx,
-                false -> flat_git_dir_lookup_linear_loop(dir, name, len, count, idx + 1u64, rem - 1u64)
+                false -> flat_git_dir_lookup_linear_loop(dir, name, len, count, idx + 1u64)
             }
         }
     }
@@ -561,14 +560,16 @@ machine flat_git_dir_lookup_bucket_loop(
     name: @[u8; 16],
     len: u64,
     target_hash: u64,
-    slot: u64,
-    rem: u64
+    start_slot: u64,
+    probe: u64
 ) -> u64
-    terminates by rem
+    requires start_slot < GIT_DIR_BUCKET_COUNT && probe <= GIT_DIR_BUCKET_COUNT
+    terminates by GIT_DIR_BUCKET_COUNT - probe
 {
-    transition (rem == 0u64 || slot >= GIT_DIR_BUCKET_COUNT) {
+    transition (probe >= GIT_DIR_BUCKET_COUNT) {
         true -> GIT_DIR_NOT_FOUND,
         false -> {
+            let slot: u64 = (start_slot + probe) & GIT_DIR_BUCKET_MASK;
             let entry_index: u64 = dir.buckets[slot];
             transition entry_index == GIT_DIR_EMPTY_BUCKET {
                 true -> GIT_DIR_NOT_FOUND,
@@ -582,16 +583,10 @@ machine flat_git_dir_lookup_bucket_loop(
                                     let existing_name: [u8; 16] = existing.name;
                                     transition entry_names_equal(@existing_name, existing.name_length, name, len) {
                                         true -> entry_index,
-                                        false -> {
-                                            let next_slot: u64 = (slot + 1u64) & GIT_DIR_BUCKET_MASK;
-                                            flat_git_dir_lookup_bucket_loop(dir, name, len, target_hash, next_slot, rem - 1u64)
-                                        }
+                                        false -> flat_git_dir_lookup_bucket_loop(dir, name, len, target_hash, start_slot, probe + 1u64)
                                     }
                                 },
-                                false -> {
-                                    let next_slot: u64 = (slot + 1u64) & GIT_DIR_BUCKET_MASK;
-                                    flat_git_dir_lookup_bucket_loop(dir, name, len, target_hash, next_slot, rem - 1u64)
-                                }
+                                false -> flat_git_dir_lookup_bucket_loop(dir, name, len, target_hash, start_slot, probe + 1u64)
                             }
                         }
                     }
@@ -621,9 +616,9 @@ public machine flat_git_dir_lookup(
                         true -> {
                             let h: u64 = hash_git_entry_name(name, len);
                             let start_slot: u64 = h & GIT_DIR_BUCKET_MASK;
-                            flat_git_dir_lookup_bucket_loop(dir, name, len, h, start_slot, GIT_DIR_BUCKET_COUNT)
+                            flat_git_dir_lookup_bucket_loop(dir, name, len, h, start_slot, 0u64)
                         },
-                        false -> flat_git_dir_lookup_linear_loop(dir, name, len, count, 0u64, GIT_DIR_MAX_ENTRIES)
+                        false -> flat_git_dir_lookup_linear_loop(dir, name, len, count, 0u64)
                     }
                 }
             }
@@ -653,13 +648,13 @@ public machine flat_git_dir_push_unique(
                     match dir.index_active {
                         true -> {
                             let start_slot: u64 = h & GIT_DIR_BUCKET_MASK;
-                            flat_git_dir_insert_bucket_loop(dir, count, start_slot, GIT_DIR_BUCKET_COUNT);
+                            flat_git_dir_insert_bucket_loop(dir, count, start_slot, 0u64);
                         },
                         false -> {
                             match next_count > GIT_DIR_INDEX_THRESHOLD {
                                 true -> {
-                                    flat_git_dir_clear_buckets_loop(dir, 0u64, GIT_DIR_BUCKET_COUNT);
-                                    flat_git_dir_activate_loop(dir, next_count, 0u64, GIT_DIR_MAX_ENTRIES);
+                                    flat_git_dir_clear_buckets_loop(dir, 0u64);
+                                    flat_git_dir_activate_loop(dir, next_count, 0u64);
                                     dir.index_active = true;
                                 },
                                 false -> {
