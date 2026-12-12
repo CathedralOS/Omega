@@ -197,25 +197,6 @@ pub enum DescriptorStoredOrigin {
     },
 }
 impl DescriptorStoredOrigin {
-    pub(crate) fn element_at(
-        origins: &[&Self],
-        expected: StructuralTypeId,
-        ordinal: u64,
-    ) -> Option<()> {
-        if origins.is_empty() {
-            return None;
-        }
-        for origin in origins {
-            let Self::Carried { element, elements } = origin else {
-                return None;
-            };
-            if *element != expected || usize::try_from(ordinal).ok()? >= elements.len() {
-                return None;
-            }
-        }
-        Some(())
-    }
-
     pub fn captured_entry_slot(
         &self,
     ) -> Option<(usize, std::borrow::Cow<'_, [DescriptorPathSegment]>)> {

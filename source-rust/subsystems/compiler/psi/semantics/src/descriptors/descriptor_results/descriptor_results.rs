@@ -1488,11 +1488,10 @@ impl DescriptorResultSlot {
                 else {
                     return None;
                 };
-                let origins = Self::matching(account.1, prefix)?.origins_at(prefix)?;
-                crate::descriptors::dataflow::DescriptorStoredOrigin::element_at(
-                    &origins, element, ordinal,
-                )?;
-                Some(element)
+                let index = usize::try_from(ordinal).ok()?;
+                Self::matching(account.1, prefix)?
+                    .has_roster_element_at(prefix, element, index)
+                    .then_some(element)
             },
         )
     }
@@ -1559,18 +1558,38 @@ impl DescriptorResultSlot {
         Some(origins)
     }
 
-    pub(crate) fn has_roster_origins_at(&self, path: &[DescriptorPathSegment]) -> bool {
+    /// Require at least one origin across the selected leaves.
+    fn all_selected_origins(
+        &self,
+        path: &[DescriptorPathSegment],
+        accepts: impl Fn(&DescriptorStoredOrigin) -> bool,
+    ) -> bool {
         self.visit_origin_slices(path, &mut |selected| {
-            selected
-                .iter()
-                .all(|origin| {
-                    matches!(
-                        origin,
-                        DescriptorStoredOrigin::Carried { .. } | DescriptorStoredOrigin::Empty
-                    )
-                })
-                .then_some(())
+            selected.iter().all(&accepts).then_some(())
         }) == Some(true)
+    }
+
+    pub(crate) fn has_roster_origins_at(&self, path: &[DescriptorPathSegment]) -> bool {
+        self.all_selected_origins(path, |origin| {
+            matches!(
+                origin,
+                DescriptorStoredOrigin::Carried { .. } | DescriptorStoredOrigin::Empty
+            )
+        })
+    }
+
+    /// Alternatives can carry different extents. Every one must contain
+    /// the requested element, even if its descriptor inventory is empty.
+    pub(crate) fn has_roster_element_at(
+        &self,
+        path: &[DescriptorPathSegment],
+        expected: StructuralTypeId,
+        index: usize,
+    ) -> bool {
+        self.all_selected_origins(path, |origin| {
+            matches!(origin, DescriptorStoredOrigin::Carried { element, elements }
+                if *element == expected && index < elements.len())
+        })
     }
 
     /// Visit matching leaves in declaration order. An exact slot may be

@@ -115,7 +115,9 @@ impl DescriptorDataflow<'_> {
                 else {
                     return None;
                 };
-                let captured = self.target_state(machine, state, depth.captured.get(), depth)?;
+                let index = usize::try_from(ordinal).ok()?;
+                let completed = depth.captured.get();
+                let captured = self.target_state(machine, state, completed, depth)?;
                 let origins: std::borrow::Cow<'_, OriginSet> =
                     match captured.slots.get_by_parts(location.root, prefix) {
                         Some(Some(origins)) => std::borrow::Cow::Borrowed(origins),
@@ -143,11 +145,10 @@ impl DescriptorDataflow<'_> {
                         && let Some((_, actual, step)) = machine.sequence_construction_indexed(
                             &self.type_index,
                             backing.root,
-                            depth.captured.get(),
+                            completed,
                         )
                     {
-                        let (_, destination) =
-                            step.derivations.get(usize::try_from(ordinal).ok()?)?;
+                        let (_, destination) = step.derivations.get(index)?;
                         if actual != element
                             || destination.root != backing.root
                             || destination.path != [DescriptorPathSegment::FixedIndex(ordinal)]
@@ -155,24 +156,14 @@ impl DescriptorDataflow<'_> {
                             return None;
                         }
                     } else {
-                        let (_, origins) =
-                            self.returned_roster_origins(machine, backing, depth.captured.get())?;
-                        if origins.is_empty() {
+                        let (_, slot, suffix) = self.returned_roster_slot(
+                            machine,
+                            backing.root,
+                            &backing.path,
+                            completed,
+                        )?;
+                        if !slot.has_roster_element_at(suffix, element, index) {
                             return None;
-                        }
-                        for origin in origins {
-                            let DescriptorStoredOrigin::Carried {
-                                element: actual,
-                                elements,
-                            } = origin
-                            else {
-                                return None;
-                            };
-                            if *actual != element
-                                || usize::try_from(ordinal).ok()? >= elements.len()
-                            {
-                                return None;
-                            }
                         }
                     }
                 }
@@ -2147,6 +2138,81 @@ mod tests {
             element: StructuralTypeId::new(1).unwrap(),
             elements: vec![slots],
         }
+    }
+
+    #[test]
+    fn roster_element_path_checks_the_extent_and_type_of_every_alternative() {
+        let element = StructuralTypeId::new(1).unwrap();
+        let view = StructuralTypeId::new(2).unwrap();
+        let types = [StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: view,
+            identity: terminal_psi::TerminalIdentityIndex(2),
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::ElementView {
+                element,
+                access: None,
+            },
+            scalar_restriction: None,
+        }];
+        let select = |slot: &DescriptorResultSlot, ordinal| {
+            DescriptorResultSlot::element_path(
+                &types,
+                (view, std::slice::from_ref(slot)),
+                &[DescriptorPathSegment::FixedIndex(ordinal)],
+            )
+            .and_then(|(_, tip)| tip)
+        };
+        let mut roster = result_slot(Vec::new());
+        assert_eq!(select(&roster, 0), None);
+        roster.origins.push(DescriptorStoredOrigin::Carried {
+            element,
+            elements: vec![Vec::new(), Vec::new()],
+        });
+        assert_eq!(select(&roster, 1), Some(element));
+        assert_eq!(select(&roster, 2), None);
+        assert_eq!(select(&roster, u64::MAX), None);
+        roster.origins.push(carried(Vec::new()));
+        assert_eq!(select(&roster, 0), Some(element));
+        assert_eq!(select(&roster, 1), None);
+        for invalid in [
+            DescriptorStoredOrigin::Empty,
+            DescriptorStoredOrigin::Carried {
+                element,
+                elements: Vec::new(),
+            },
+            DescriptorStoredOrigin::Carried {
+                element: view,
+                elements: vec![Vec::new()],
+            },
+        ] {
+            roster.origins.push(invalid);
+            assert_eq!(select(&roster, 0), None);
+            roster.origins.pop();
+        }
+    }
+
+    #[test]
+    fn nested_element_selection_distinguishes_no_origins_from_an_empty_origin() {
+        let element = StructuralTypeId::new(1).unwrap();
+        let path = [DescriptorPathSegment::FixedIndex(0)];
+        let selected = carried(vec![result_slot(vec![carried(Vec::new())])]);
+        let mut roster = result_slot(vec![selected; 9]);
+        roster.origins.push(carried(vec![result_slot(Vec::new())]));
+        assert!(roster.has_roster_element_at(&path, element, 0));
+        assert!(!roster.has_roster_element_at(&path, element, 1));
+        roster.origins.push(carried(vec![result_slot(vec![
+            DescriptorStoredOrigin::Empty,
+        ])]));
+        assert!(roster.has_roster_origins_at(&path));
+        assert!(!roster.has_roster_element_at(&path, element, 0));
     }
 
     #[test]
