@@ -174,3 +174,95 @@ machine boundary_slot_surface_membership_test()
     // Absent owning service or service identity defaults to true.
     assert_true(|pc|::boundary_slot_belongs_to_surface(@apps[..], false, false, 999u64));
 }
+
+machine provider_candidate_multi_row_dedup_fast_paths_test()
+    satisfies PsiSemanticsProviderCandidatesTests::run
+    crashes? Trap
+{
+    let row: |pc|::QueryRow = |pc|::QueryRow {
+        requirement_id: 100u64,
+        machine_id: 200u64,
+        has_package: false,
+        package_id: 0u64,
+        in_surface_methods: true,
+        has_method_owner_package: false,
+        method_owner_package: 0u64
+    };
+    let no_ob: [|pc|::RequiredInstanceRow; 0] = [];
+    mutable out_pos: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // 3 strictly ascending requirement identities (sorted unique fast path).
+    let sorted_unique: [|pc|::CandidateRow; 3] = [
+        |pc|::CandidateRow {
+            source_requirement_id: 100u64,
+            source_candidate_id: 200u64,
+            provider_decl_id: 10u64,
+            provider_id: 20u64,
+            has_package: false,
+            package_id: 0u64,
+            requirement_identity: 10u64,
+            candidate_identity: 1u64,
+            decl_application: 1u64,
+            receiving_application: 1u64,
+            receiving_region_tag: 0u64,
+            receiving_app_matches: true,
+            boundary_belongs_to_surface: true
+        },
+        |pc|::CandidateRow {
+            source_requirement_id: 100u64,
+            source_candidate_id: 200u64,
+            provider_decl_id: 10u64,
+            provider_id: 20u64,
+            has_package: false,
+            package_id: 0u64,
+            requirement_identity: 20u64,
+            candidate_identity: 2u64,
+            decl_application: 1u64,
+            receiving_application: 2u64,
+            receiving_region_tag: 0u64,
+            receiving_app_matches: true,
+            boundary_belongs_to_surface: true
+        },
+        |pc|::CandidateRow {
+            source_requirement_id: 100u64,
+            source_candidate_id: 200u64,
+            provider_decl_id: 10u64,
+            provider_id: 20u64,
+            has_package: false,
+            package_id: 0u64,
+            requirement_identity: 30u64,
+            candidate_identity: 3u64,
+            decl_application: 1u64,
+            receiving_application: 3u64,
+            receiving_region_tag: 0u64,
+            receiving_app_matches: true,
+            boundary_belongs_to_surface: true
+        }
+    ];
+    let r_ok: |pc|::SelectionOutcome = |pc|::select_candidate_positions_for_row(
+        true,
+        10u64,
+        20u64,
+        row,
+        @sorted_unique[..],
+        @no_ob[..],
+        @mutable out_pos[..],
+        @mutable scratch[..]
+    );
+    assert_true(r_ok.status == |pc|::SELECT_OK && r_ok.matched_count == 3u64);
+
+    // 3 unsorted with non-adjacent duplicate (30, 10, 30) caught by sort fallback.
+    let unsorted_dup: [|pc|::CandidateRow; 3] = [sorted_unique[2u64], sorted_unique[0u64], sorted_unique[2u64]];
+    let r_dup: |pc|::SelectionOutcome = |pc|::select_candidate_positions_for_row(
+        true,
+        10u64,
+        20u64,
+        row,
+        @unsorted_dup[..],
+        @no_ob[..],
+        @mutable out_pos[..],
+        @mutable scratch[..]
+    );
+    assert_true(r_dup.status == |pc|::SELECT_ERR_DUPLICATE_REALIZATION);
+}

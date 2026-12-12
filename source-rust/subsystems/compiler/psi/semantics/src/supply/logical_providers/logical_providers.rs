@@ -54,7 +54,16 @@ fn candidates(module: &TerminalModule) -> Result<Vec<Candidate<'_>>, String> {
             row,
         });
     }
-    if rows.len() > 1 {
+    if rows.len() > 1
+        && !rows.is_sorted_by_key(|row| {
+            (
+                row.provider,
+                row.owner,
+                row.requirement,
+                row.source_callable,
+            )
+        })
+    {
         rows.sort_by_key(|row| {
             (
                 row.provider,
@@ -100,10 +109,7 @@ fn boundary_belongs_to_schema(
         return true;
     };
     let Some(service_identity) = module
-        .interfaces
-        .services
-        .iter()
-        .find(|service| service.id == service_id)
+        .service(service_id)
         .and_then(|service| module.identities.text(service.identity))
     else {
         return true;
@@ -247,7 +253,9 @@ fn selected_logical_providers(
         .map(|schema| text(module, schema.public_requirement_identity))
         .collect::<Result<Vec<_>, _>>()?;
     if lifetime_families.len() > 1 {
-        lifetime_families.sort_unstable();
+        if !lifetime_families.is_sorted() {
+            lifetime_families.sort_unstable();
+        }
         lifetime_families.dedup();
     }
     let mut selections = Vec::new();
@@ -270,13 +278,25 @@ fn selected_logical_providers(
             schema.surface.identity_text(schema.surface.trait_name),
             provider,
         );
+        let has_sealed_external = module.interfaces.external_providers.iter().any(|supply| {
+            supply.sealed_intrinsic.is_some()
+                && supply.provider.as_ref().is_some_and(|owner| {
+                    owner.declaration.identity() == choice.provider_declaration
+                        && owner.identity == choice.provider_identity
+                        && owner.package == choice.provider_package
+                })
+        });
         let mut rows = Vec::with_capacity(schema.surface.methods.len());
         for method in &schema.surface.methods {
             let requirement = schema.surface.identity_text(method.requirement_identity);
             let begin = chosen.partition_point(|row| row.requirement < requirement);
             let end = begin + chosen[begin..].partition_point(|row| row.requirement == requirement);
             let selected = &chosen[begin..end];
-            let external = fixed_image::selected(module, choice, requirement)?;
+            let external = if has_sealed_external {
+                fixed_image::selected(module, choice, requirement)?
+            } else {
+                None
+            };
             if let Some((position, declaration)) = external {
                 if !selected.is_empty() {
                     return Err(format!("chosen provider `{provider}` has both a checked body and a sealed external supply for `{requirement}`").into());
@@ -296,10 +316,10 @@ fn selected_logical_providers(
                 });
                 continue;
             }
-            let first = match selected.iter().find(|candidate| {
+            let (first_idx, first) = match selected.iter().enumerate().find(|(_, candidate)| {
                 boundary_belongs_to_schema(module, schema, candidate.row.boundary)
             }) {
-                Some(first) => first,
+                Some(found) => found,
                 None => {
                     if requirement.contains("$T") {
                         let method_reached = reached.iter().any(|&boundary| {
@@ -333,8 +353,8 @@ fn selected_logical_providers(
                     });
                 }
             };
-            if selected.len() > 1
-                && selected.iter().any(|row| {
+            if first_idx + 1 < selected.len()
+                && selected[first_idx + 1..].iter().any(|row| {
                     (row.source_callable != first.source_callable
                         || row.row.source_candidate_package_identity
                             != first.row.source_candidate_package_identity)

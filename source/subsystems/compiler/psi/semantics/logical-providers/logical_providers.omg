@@ -33,6 +33,14 @@ public data MethodSelectionResult [copy] {
     chosen_package: u32;
 }
 
+public data ExternalSupplyEntry [copy] {
+    has_sealed_intrinsic: bool;
+    has_owner: bool;
+    owner_declaration: u32;
+    owner_identity: u32;
+    owner_package: u32;
+}
+
 machine key_lt(
     p1: u32,
     o1: u32,
@@ -336,6 +344,39 @@ public machine schema_is_demanded(
     }
 }
 
+machine has_sealed_external_step(
+    supplies: @[ExternalSupplyEntry],
+    idx: u64,
+    provider_declaration: u32,
+    provider_identity: u32,
+    provider_package: u32
+) -> bool
+    requires idx <= supplies.length
+    terminates by supplies.length - idx
+{
+    transition idx == supplies.length {
+        true -> false,
+        false -> {
+            let s: ExternalSupplyEntry = supplies[idx];
+            transition s.has_sealed_intrinsic && s.has_owner && s.owner_declaration == provider_declaration && s.owner_identity == provider_identity
+                    && s.owner_package == provider_package {
+                true -> true,
+                false -> has_sealed_external_step(supplies, idx + 1u64, provider_declaration, provider_identity, provider_package)
+            }
+        }
+    }
+}
+
+// Per-choice pre-filter matching `has_sealed_external` in `selected_logical_providers`.
+public machine has_sealed_external_for_choice(
+    supplies: @[ExternalSupplyEntry],
+    provider_declaration: u32,
+    provider_identity: u32,
+    provider_package: u32
+) -> bool {
+    has_sealed_external_step(supplies, 0u64, provider_declaration, provider_identity, provider_package)
+}
+
 machine find_first_matching_candidate_step(
     rows: @[CandidateRow],
     idx: u64,
@@ -343,10 +384,11 @@ machine find_first_matching_candidate_step(
 ) -> u64
     requires idx <= end
     requires end <= rows.length
+    ensures result <= end
     terminates by end - idx
 {
     transition idx == end {
-        true -> rows.length,
+        true -> end,
         false -> {
             transition rows[idx].belongs_to_schema {
                 true -> idx,
@@ -422,7 +464,7 @@ public machine select_method_realization(
         },
         false -> {
             let first_pos: u64 = find_first_matching_candidate_step(rows, selected.begin, selected.end);
-            transition first_pos < rows.length {
+            transition first_pos < selected.end {
                 false -> {
                     transition is_generic_template && !method_reached && !has_required_instance {
                         true -> MethodSelectionResult {
@@ -439,7 +481,7 @@ public machine select_method_realization(
                 },
                 true -> {
                     let first: CandidateRow = rows[first_pos];
-                    transition has_competing_candidate_step(rows, selected.begin, selected.end, first.source_callable, first.source_package) {
+                    transition has_competing_candidate_step(rows, first_pos + 1u64, selected.end, first.source_callable, first.source_package) {
                         true -> MethodSelectionResult {
                                 status: SEL_ERR_COMPETING_REALIZATIONS,
                                 chosen_callable: 0u32,

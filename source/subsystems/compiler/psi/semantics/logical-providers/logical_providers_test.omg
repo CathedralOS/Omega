@@ -314,3 +314,74 @@ machine conservation_formal_places_and_guarantees_test()
     );
     expect(dup.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE);
 }
+
+machine sealed_external_prefilter_and_competing_tail_scan_test()
+    satisfies PsiSemanticsLogicalProvidersTests::run
+    crashes? Trap
+{
+    let supplies: [|lp|::ExternalSupplyEntry; 2] = [
+        |lp|::ExternalSupplyEntry {
+            has_sealed_intrinsic: false,
+            has_owner: true,
+            owner_declaration: 10u32,
+            owner_identity: 1u32,
+            owner_package: |lp|::NO_PACKAGE
+        },
+        |lp|::ExternalSupplyEntry {
+            has_sealed_intrinsic: true,
+            has_owner: true,
+            owner_declaration: 20u32,
+            owner_identity: 2u32,
+            owner_package: 7u32
+        }
+    ];
+    expect(!|lp|::has_sealed_external_for_choice(@supplies[..], 10u32, 1u32, |lp|::NO_PACKAGE));
+    expect(|lp|::has_sealed_external_for_choice(@supplies[..], 20u32, 2u32, 7u32));
+    expect(!|lp|::has_sealed_external_for_choice(@supplies[..], 20u32, 2u32, 8u32));
+
+    // Leading non-schema row is ignored; single matching tail row succeeds without false competition.
+    let rows: [|lp|::CandidateRow; 3] = [
+        |lp|::CandidateRow {
+            provider: 1u32,
+            owner: 10u32,
+            requirement: 100u32,
+            source_callable: 400u32,
+            source_package: 7u32,
+            boundary_id: 1u32,
+            belongs_to_schema: false
+        },
+        |lp|::CandidateRow {
+            provider: 1u32,
+            owner: 10u32,
+            requirement: 100u32,
+            source_callable: 500u32,
+            source_package: 7u32,
+            boundary_id: 2u32,
+            belongs_to_schema: true
+        },
+        |lp|::CandidateRow {
+            provider: 1u32,
+            owner: 10u32,
+            requirement: 100u32,
+            source_callable: 500u32,
+            source_package: 7u32,
+            boundary_id: 3u32,
+            belongs_to_schema: true
+        }
+    ];
+    let all: |lp|::SliceRange = |lp|::SliceRange { begin: 0u64, end: 3u64 };
+    let res: |lp|::MethodSelectionResult = |lp|::select_method_realization(
+        @rows[..],
+        all,
+        false,
+        0u32,
+        |lp|::NO_PACKAGE,
+        false,
+        |lp|::NO_PACKAGE,
+        false,
+        true,
+        false,
+        false
+    );
+    expect(res.status == |lp|::SEL_OK_CHECKED && res.chosen_callable == 500u32);
+}
