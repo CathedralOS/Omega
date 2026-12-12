@@ -116,6 +116,46 @@ machine search_sorted_sig(
     }
 }
 
+machine lookup_sorted_sig_fast(
+    sigs: @[ServiceSignatureRow],
+    key: u64
+) -> u64 {
+    match sigs.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let first_key: u64 = sigs[0u64].callable_id_key;
+            match first_key == key {
+                true -> 0u64,
+                false ->
+                    match first_key > key {
+                        true -> sigs.length,
+                        false -> {
+                            let last_index: u64 = sigs.length - 1u64;
+                            match last_index == 0u64 {
+                                true -> sigs.length,
+                                false -> {
+                                    let last_key: u64 = sigs[last_index].callable_id_key;
+                                    match last_key == key {
+                                        true -> last_index,
+                                        false ->
+                                            match last_key < key {
+                                                true -> sigs.length,
+                                                false ->
+                                                    match last_index == 1u64 {
+                                                        true -> sigs.length,
+                                                        false -> search_sorted_sig(sigs, key, 1u64, last_index - 1u64)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine has_duplicate_sig_key(
     sigs: @[ServiceSignatureRow],
     idx: u64
@@ -187,7 +227,7 @@ public machine validate_service_method_inventory(
         transition idx < methods.length {
             true -> {
                 let m: SchemaMethodRow = methods[idx];
-                let slot: u64 = search_sorted_sig(sigs, m.requirement_id_key, 0u64, sigs.length);
+                let slot: u64 = lookup_sorted_sig_fast(sigs, m.requirement_id_key);
                 match slot < sigs.length {
                     true ->
                         match used[slot] {

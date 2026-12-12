@@ -85,18 +85,10 @@ impl PolicySource<'_> {
                 let Some(identity) = module.identities.text(row.identity) else {
                     continue;
                 };
-                if !load_identities.is_empty()
-                    && load_identities
-                        .binary_search_by(|entry| entry.as_str().cmp(identity))
-                        .is_ok()
-                {
+                if contains_sorted_str(&load_identities, identity) {
                     load_services.push(row.id);
                 }
-                if !foreign_identities.is_empty()
-                    && foreign_identities
-                        .binary_search_by(|entry| entry.as_str().cmp(identity))
-                        .is_ok()
-                {
+                if contains_sorted_str(&foreign_identities, identity) {
                     foreign_services.push(row.id);
                 }
             }
@@ -127,12 +119,11 @@ impl PolicySource<'_> {
             let mut loads = false;
             let mut foreign = false;
             for &service in &declaration.published_service_ceiling {
-                if !load_services.is_empty() && load_services.binary_search(&service).is_ok() {
+                if contains_sorted(&load_services, &service) {
                     loads = true;
                     cited_services.push(service);
                 }
-                if !foreign_services.is_empty() && foreign_services.binary_search(&service).is_ok()
-                {
+                if contains_sorted(&foreign_services, &service) {
                     foreign = true;
                     cited_services.push(service);
                 }
@@ -175,6 +166,56 @@ impl PolicySource<'_> {
             services: cited_services,
         })
     }
+}
+
+fn contains_sorted_str(sorted: &[String], target: &str) -> bool {
+    let Some(first) = sorted.first() else {
+        return false;
+    };
+    match first.as_str().cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match sorted[last_index].as_str().cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return false;
+    }
+    sorted[1..last_index]
+        .binary_search_by(|entry| entry.as_str().cmp(target))
+        .is_ok()
+}
+
+fn contains_sorted<T: Ord>(sorted: &[T], target: &T) -> bool {
+    let Some(first) = sorted.first() else {
+        return false;
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match sorted[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return false;
+    }
+    sorted[1..last_index].binary_search(target).is_ok()
 }
 
 fn collect_boundary_call_paths(
@@ -221,7 +262,7 @@ fn collect_boundary_call_paths(
     if !public_machine_symbols.is_empty() {
         for (machine, symbol) in elaboration.machines.iter() {
             let key = (symbol.arena_index(), symbol.generation());
-            if public_machine_symbols.binary_search(&key).is_ok() && input.owns(*symbol, package)? {
+            if contains_sorted(&public_machine_symbols, &key) && input.owns(*symbol, package)? {
                 roots.push(machine);
             }
         }
