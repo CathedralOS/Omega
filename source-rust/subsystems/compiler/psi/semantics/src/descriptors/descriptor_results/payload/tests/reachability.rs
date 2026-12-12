@@ -38,10 +38,10 @@ fn step(targets: &[u64]) -> DescriptorFlowStep {
 #[derive(Default)]
 struct Graph {
     flow: BTreeMap<DescriptorPosition, DescriptorFlowStep>,
-    predicates: BTreeMap<DescriptorPosition, Vec<Option<Proposition>>>,
-    bindings: BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
+    predicates: FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
+    bindings: FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
     parameters: FlatIdMap<BlockId, Vec<ValueId>>,
-    definitions: BTreeMap<DescriptorPosition, Vec<ValueId>>,
+    definitions: FlatIdMap<DescriptorPosition, Vec<ValueId>>,
 }
 impl Graph {
     fn query(&self) -> QueryFlow<'_> {
@@ -64,8 +64,8 @@ fn differently_bound_edges_to_one_target_remain_distinct() {
             (position(3), step(&[])),
             (position(4), step(&[])),
         ]),
-        predicates: BTreeMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
-        bindings: BTreeMap::from([(
+        predicates: FlatIdMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
+        bindings: FlatIdMap::from([(
             position(1),
             vec![
                 vec![(value(1), ScalarTerm::Boolean(true))],
@@ -122,8 +122,8 @@ fn pre_definition_and_post_definition_queries_observe_different_instances() {
             (position(2), step(&[])),
             (position(3), step(&[])),
         ]),
-        predicates: BTreeMap::from([(after, vec![selected(1, true), selected(1, false)])]),
-        definitions: BTreeMap::from([(before, vec![value(1)])]),
+        predicates: FlatIdMap::from([(after, vec![selected(1, true), selected(1, false)])]),
+        definitions: FlatIdMap::from([(before, vec![value(1)])]),
         ..Default::default()
     };
     assert!(!graph.query().predecessors(before).unwrap().contains(after));
@@ -139,7 +139,7 @@ fn pre_definition_and_post_definition_queries_observe_different_instances() {
 fn parameter_rebinding_is_simultaneous_and_missing_bindings_forget_demands() {
     let mut graph = Graph {
         parameters: FlatIdMap::from([(position(2).0, vec![value(1), value(2)])]),
-        bindings: BTreeMap::from([(
+        bindings: FlatIdMap::from([(
             position(1),
             vec![vec![(value(1), boolean(2)), (value(2), boolean(1))]],
         )]),
@@ -171,16 +171,16 @@ fn query_keeps_backedges_and_retires_new_scalar_instances() {
             (position(4), step(&[2])),
             (position(5), step(&[])),
         ]),
-        predicates: BTreeMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
+        predicates: FlatIdMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
         parameters: FlatIdMap::from([(position(2).0, vec![value(1)])]),
-        bindings: BTreeMap::from([
+        bindings: FlatIdMap::from([
             (
                 position(1),
                 vec![vec![(value(1), ScalarTerm::Boolean(true))]],
             ),
             (position(4), vec![vec![(value(1), boolean(7))]]),
         ]),
-        definitions: BTreeMap::from([(position(4), vec![value(7)])]),
+        definitions: FlatIdMap::from([(position(4), vec![value(7)])]),
     };
     let reachable = graph.query().predecessors(position(3)).unwrap();
     assert!(reachable.includes_edge(position(3), 0));
@@ -213,9 +213,9 @@ fn conflicting_unknown_successors_weaken_demands_and_reopen_predecessors() {
             (position(6), step(&[5])),
             (position(5), step(&[])),
         ]),
-        predicates: BTreeMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
+        predicates: FlatIdMap::from([(position(2), vec![selected(1, true), selected(1, false)])]),
         parameters: FlatIdMap::from([(position(2).0, vec![value(1)])]),
-        bindings: BTreeMap::from([(
+        bindings: FlatIdMap::from([(
             position(1),
             vec![vec![(value(1), ScalarTerm::Boolean(false))]],
         )]),

@@ -528,8 +528,7 @@ where
         if let Some(value) = self.scalar_expressions.expression(source) {
             self.graph
                 .scalar_payload_writes
-                .entry(position)
-                .or_default()
+                .entry_or_default(position)
                 .push((destination, value));
         }
     }
@@ -566,8 +565,7 @@ where
         {
             self.graph
                 .scalar_payload_reads
-                .entry(position)
-                .or_default()
+                .entry_or_default(position)
                 .push((
                     location,
                     semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),
@@ -593,8 +591,7 @@ where
             ) {
                 self.graph
                     .scalar_payload_reads
-                    .entry(position)
-                    .or_default()
+                    .entry_or_default(position)
                     .push((
                         location,
                         semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),

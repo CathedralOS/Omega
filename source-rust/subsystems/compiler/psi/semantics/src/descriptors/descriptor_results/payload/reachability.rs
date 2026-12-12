@@ -260,10 +260,10 @@ pub(crate) fn predecessors_with_incoming(
 struct QueryFlow<'flow> {
     #[cfg(test)]
     flow: &'flow BTreeMap<DescriptorPosition, DescriptorFlowStep>,
-    predicates: &'flow BTreeMap<DescriptorPosition, Vec<Option<Proposition>>>,
-    bindings: &'flow BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
+    predicates: &'flow FlatIdMap<DescriptorPosition, Vec<Option<Proposition>>>,
+    bindings: &'flow FlatIdMap<DescriptorPosition, Vec<Vec<(ValueId, ScalarTerm)>>>,
     parameters: &'flow FlatIdMap<semantic_vocabulary::BlockId, Vec<ValueId>>,
-    definitions: &'flow BTreeMap<DescriptorPosition, Vec<ValueId>>,
+    definitions: &'flow FlatIdMap<DescriptorPosition, Vec<ValueId>>,
 }
 
 impl QueryFlow<'_> {

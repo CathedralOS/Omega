@@ -289,8 +289,7 @@ impl FlowAdapter<'_> {
             };
             self.graph
                 .payload_scalar_bindings
-                .entry(position)
-                .or_default()
+                .entry_or_default(position)
                 .push(scalar_bindings);
             let parameters = block
                 .structural_parameters
