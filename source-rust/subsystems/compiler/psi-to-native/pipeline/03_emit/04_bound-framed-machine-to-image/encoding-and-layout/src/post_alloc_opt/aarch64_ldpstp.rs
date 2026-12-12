@@ -113,6 +113,12 @@ fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
         };
 
         let limit = (i + 1 + PAIR_WINDOW).min(len);
+        // Summarize intervening instructions `(i+1)..j` incrementally so candidate
+        // legality checks never re-decode the window.
+        let mut between_reads: RegMask = 0;
+        let mut between_writes: RegMask = 0;
+        let mut between_mems = [MemAccess::None; PAIR_WINDOW];
+        let mut mem_count = 0usize;
         for j in (i + 1)..limit {
             let Some(w2) = words[j] else {
                 continue;
@@ -163,10 +169,12 @@ fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
                         } else {
                             simd_reg(op2.rt)
                         };
+                        let mems = &between_mems[..mem_count];
                         if can_move_earlier(
-                            &words[i + 1..j],
+                            between_reads,
+                            between_writes,
+                            mems,
                             op2.is_load,
-                            base_mask,
                             rt2_mask,
                             loc2,
                         ) {
@@ -176,7 +184,7 @@ fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
                             break;
                         }
                         if !op1.is_load
-                            && can_move_store_later(&words[i + 1..j], base_mask, rt1_mask, loc1)
+                            && can_move_store_later(between_writes, mems, rt1_mask, loc1)
                         {
                             words[i] = None;
                             words[j] = Some(encoded);
@@ -189,52 +197,51 @@ fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
             if (decoded_j.writes & base_mask) != 0 {
                 break;
             }
+            between_reads |= decoded_j.reads;
+            between_writes |= decoded_j.writes;
+            if !matches!(decoded_j.mem, MemAccess::None) && mem_count < PAIR_WINDOW {
+                between_mems[mem_count] = decoded_j.mem;
+                mem_count += 1;
+            }
         }
     }
     changed
 }
 
-/// Check whether moving a load or store at `j` earlier across `between` to `i`
+/// Check whether moving a load or store at `j` earlier across a barrier-free,
+/// base-preserving window summarized by `(between_reads, between_writes, between_mems)`
 /// preserves all register and memory dependencies.
 fn can_move_earlier(
-    between: &[Option<u32>],
+    between_reads: RegMask,
+    between_writes: RegMask,
+    between_mems: &[MemAccess],
     is_load: bool,
-    base_mask: RegMask,
     rt_mask: RegMask,
     loc: MemLoc,
 ) -> bool {
-    for &maybe_word in between {
-        let Some(word) = maybe_word else {
-            continue;
-        };
-        let d = decode_aarch64(word);
-        if d.is_barrier {
+    if is_load {
+        // Moving a load earlier writes `rt` before `between`:
+        // neither reads nor writes of `rt` are allowed in `between`.
+        if ((between_reads | between_writes) & rt_mask) != 0 {
             return false;
         }
-        // Base register cannot be modified between `i` and `j`.
-        if (d.writes & base_mask) != 0 {
-            return false;
-        }
-        if is_load {
-            // Moving a load earlier writes `rt` before `between`:
-            // neither reads nor writes of `rt` are allowed in `between`.
-            if ((d.reads | d.writes) & rt_mask) != 0 {
-                return false;
-            }
-            // Cannot hoist a load across a potentially aliasing store.
-            if let MemAccess::Store(store_loc) = d.mem
+        // Cannot hoist a load across a potentially aliasing store.
+        for &mem in between_mems {
+            if let MemAccess::Store(store_loc) = mem
                 && may_alias_loc(store_loc, loc)
             {
                 return false;
             }
-        } else {
-            // Moving a store earlier reads `rt` before `between`:
-            // `between` cannot overwrite `rt`.
-            if (d.writes & rt_mask) != 0 {
-                return false;
-            }
-            // Cannot hoist a store across any potentially aliasing load or store.
-            match d.mem {
+        }
+    } else {
+        // Moving a store earlier reads `rt` before `between`:
+        // `between` cannot overwrite `rt`.
+        if (between_writes & rt_mask) != 0 {
+            return false;
+        }
+        // Cannot hoist a store across any potentially aliasing load or store.
+        for &mem in between_mems {
+            match mem {
                 MemAccess::Load(other) | MemAccess::Store(other) if may_alias_loc(other, loc) => {
                     return false;
                 }
@@ -245,26 +252,20 @@ fn can_move_earlier(
     true
 }
 
-/// Check whether moving a store at `i` later across `between` to `j` preserves
-/// all register and memory dependencies.
+/// Check whether moving a store at `i` later across a barrier-free,
+/// base-preserving window summarized by `(between_writes, between_mems)`
+/// preserves all register and memory dependencies.
 fn can_move_store_later(
-    between: &[Option<u32>],
-    base_mask: RegMask,
+    between_writes: RegMask,
+    between_mems: &[MemAccess],
     rt_mask: RegMask,
     loc: MemLoc,
 ) -> bool {
-    for &maybe_word in between {
-        let Some(word) = maybe_word else {
-            continue;
-        };
-        let d = decode_aarch64(word);
-        if d.is_barrier {
-            return false;
-        }
-        if (d.writes & (base_mask | rt_mask)) != 0 {
-            return false;
-        }
-        match d.mem {
+    if (between_writes & rt_mask) != 0 {
+        return false;
+    }
+    for &mem in between_mems {
+        match mem {
             MemAccess::Load(other) | MemAccess::Store(other) if may_alias_loc(other, loc) => {
                 return false;
             }
