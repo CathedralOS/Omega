@@ -1350,3 +1350,123 @@ pub(super) fn transport_authority<'locations>(
     }
     after
 }
+
+pub(super) fn transport_authority_slice<'locations>(
+    before: &[DescriptorLocation],
+    definitions: &[DescriptorLocation],
+    derivations: impl Clone
+    + Iterator<
+        Item = (
+            &'locations DescriptorLocation,
+            &'locations DescriptorLocation,
+        ),
+    >,
+    invalidate_containers: bool,
+    may: bool,
+) -> Vec<DescriptorLocation> {
+    let mut after: Vec<DescriptorLocation> = before
+        .iter()
+        .filter(|location| {
+            !definitions.iter().any(|definition| {
+                definition.contains(location)
+                    || (invalidate_containers && location.contains(definition))
+            })
+        })
+        .cloned()
+        .collect();
+    let initial_len = after.len();
+    if may {
+        for location in before {
+            for (source, destination) in derivations.clone() {
+                if let Some(candidate) = location.transported(source, destination) {
+                    after.push(candidate);
+                }
+            }
+        }
+        if after.len() > initial_len && after.len() > 1 {
+            after.sort_unstable();
+            after.dedup();
+        }
+        return after;
+    }
+    let mut candidates = before
+        .iter()
+        .flat_map(|location| {
+            derivations
+                .clone()
+                .filter_map(move |(source, destination)| location.transported(source, destination))
+        })
+        .collect::<Vec<_>>();
+    if candidates.len() > 1 {
+        candidates.sort_unstable();
+        candidates.dedup();
+    }
+    for candidate in candidates {
+        let mut any_source = false;
+        let mut all_present = true;
+        for (source, destination) in derivations.clone() {
+            if let Some(src) = candidate.transported(destination, source) {
+                any_source = true;
+                if before.binary_search(&src).is_err() {
+                    all_present = false;
+                    break;
+                }
+            }
+        }
+        if any_source && all_present {
+            after.push(candidate);
+        }
+    }
+    if after.len() > initial_len && after.len() > 1 {
+        after.sort_unstable();
+        after.dedup();
+    }
+    after
+}
+
+#[cfg(test)]
+mod slice_transport_tests {
+    use super::{DescriptorLocation, transport_authority, transport_authority_slice};
+    use semantic_vocabulary::PlaceId;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn transport_authority_slice_matches_btree_transport() {
+        let p1 = DescriptorLocation::whole(PlaceId::new(1).expect("place 1"));
+        let p2 = DescriptorLocation::whole(PlaceId::new(2).expect("place 2"));
+        let p3 = DescriptorLocation::whole(PlaceId::new(3).expect("place 3"));
+        let p4 = DescriptorLocation::whole(PlaceId::new(4).expect("place 4"));
+
+        let before_vec = vec![p1.clone(), p2.clone()];
+        let before_set: BTreeSet<_> = before_vec.iter().cloned().collect();
+        let definitions = vec![p1.clone()];
+        let derivations = vec![
+            (p1.clone(), p3.clone()),
+            (p2.clone(), p3.clone()),
+            (p2.clone(), p4.clone()),
+            (p4.clone(), p4.clone()),
+        ];
+
+        for invalidate_containers in [false, true] {
+            for may in [false, true] {
+                let expected: Vec<_> = transport_authority(
+                    &before_set,
+                    &definitions,
+                    derivations.iter().map(|(s, d)| (s, d)),
+                    invalidate_containers,
+                    may,
+                )
+                .into_iter()
+                .collect();
+                let actual = transport_authority_slice(
+                    &before_vec,
+                    &definitions,
+                    derivations.iter().map(|(s, d)| (s, d)),
+                    invalidate_containers,
+                    may,
+                );
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+}

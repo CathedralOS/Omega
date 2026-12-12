@@ -110,7 +110,7 @@ pub struct ValueIdentityAnalysis<'a> {
     flows: HashIndexMap<DescriptorPosition, QueryResult<IdentityFlow>>,
     actuals:
         HashIndexMap<(DescriptorPosition, StructuralArgument), QueryResult<DescriptorLocation>>,
-    values: HashIndexMap<(ValueIdentitySeed, DescriptorPosition), BTreeSet<DescriptorLocation>>,
+    values: HashIndexMap<(ValueIdentitySeed, DescriptorPosition), Vec<DescriptorLocation>>,
     results: HashIndexMap<(ValueIdentitySeed, InvocationSite, StructuralArgument), QueryResult<()>>,
 }
 
@@ -347,11 +347,12 @@ impl<'a> ValueIdentityAnalysis<'a> {
         if !self.values.contains_key(&value_key) {
             let locs = value_locations(flow, establishment, &value, at_entry)
                 .remove(&observation)
+                .map(|locations| locations.into_iter().collect())
                 .unwrap_or_default();
             self.values.insert(value_key, locs);
         }
         let known = self.values.get(&value_key).expect("cached value locations");
-        if !known.contains(observed) {
+        if known.binary_search(observed).is_err() {
             return Err(
                 "actual value is not the specified unchanged value; transformations and ordinary call returns supply no identity",
             );

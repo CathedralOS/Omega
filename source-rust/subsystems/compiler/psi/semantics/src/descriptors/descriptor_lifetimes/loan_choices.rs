@@ -6,7 +6,7 @@ use super::{
     DescriptorPosition,
 };
 use semantic_vocabulary::{EdgeId, ObligationId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(crate) type LoanChoiceLocation = (DescriptorPosition, DescriptorLocation);
 
@@ -234,7 +234,6 @@ pub(crate) fn joined_loan_authority(
     let mut pending = vec![location.clone()];
     let mut nodes: Vec<(LoanChoiceLocation, LoanChoice)> = Vec::new();
     let mut names = Vec::new();
-    let mut single_before = BTreeSet::new();
     while let Some(requested) = pending.pop() {
         let Err(insert_index) = nodes.binary_search_by(|(key, _)| key.cmp(&requested)) else {
             continue;
@@ -293,18 +292,19 @@ pub(crate) fn joined_loan_authority(
             } else {
                 let mut found = None;
                 for &source in &names {
-                    single_before.clear();
-                    single_before.insert(source.clone());
+                    let single_before = std::slice::from_ref(source);
                     let reaches_descriptor = if step_is_identity {
-                        edge.transport_locations(&single_before, false, false)
-                            .contains(descriptor)
+                        edge.transport_locations_slice(single_before, false, false)
+                            .binary_search(descriptor)
+                            .is_ok()
                     } else {
-                        let after = from_step.transport_authority(&single_before, false);
+                        let after = from_step.transport_authority_slice(single_before, false);
                         if edge_is_plain {
-                            after.contains(descriptor)
+                            after.binary_search(descriptor).is_ok()
                         } else {
-                            edge.transport_locations(&after, false, false)
-                                .contains(descriptor)
+                            edge.transport_locations_slice(&after, false, false)
+                                .binary_search(descriptor)
+                                .is_ok()
                         }
                     };
                     if reaches_descriptor {

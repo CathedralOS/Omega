@@ -1,6 +1,50 @@
 use super::engine::{EffectObservations, Replay, ResultObservations, StorageFrame, Summary};
 use super::*;
 
+struct VisitedMachines {
+    inline: [u64; 4],
+    overflow: Vec<u64>,
+    sparse: Vec<MachineId>,
+}
+
+impl VisitedMachines {
+    fn new() -> Self {
+        Self {
+            inline: [0; 4],
+            overflow: Vec::new(),
+            sparse: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, id: MachineId) -> bool {
+        let raw = id.get();
+        if raw < 256 {
+            let word = (raw >> 6) as usize;
+            let bit = 1u64 << (raw & 63);
+            let prev = self.inline[word];
+            self.inline[word] = prev | bit;
+            (prev & bit) == 0
+        } else if raw < 4096 {
+            let word = ((raw - 256) >> 6) as usize;
+            let bit = 1u64 << (raw & 63);
+            if word >= self.overflow.len() {
+                self.overflow.resize(word + 1, 0);
+            }
+            let prev = self.overflow[word];
+            self.overflow[word] = prev | bit;
+            (prev & bit) == 0
+        } else {
+            match self.sparse.binary_search(&id) {
+                Ok(_) => false,
+                Err(pos) => {
+                    self.sparse.insert(pos, id);
+                    true
+                }
+            }
+        }
+    }
+}
+
 impl Replay<'_> {
     pub(crate) fn empty_interface_summary(&self, machine: &DescriptorMachine) -> Option<Summary> {
         if machine.returns.is_some() {
@@ -77,7 +121,7 @@ impl Replay<'_> {
             }
         }
         if !pending.is_empty() {
-            let mut visited = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
+            let mut visited = VisitedMachines::new();
             visited.insert(machine.id);
             while let Some(identity) = pending.pop() {
                 if !visited.insert(identity) {
@@ -146,5 +190,24 @@ impl Replay<'_> {
             invalidates_contents: false,
             storage_frame: StorageFrame::default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VisitedMachines;
+    use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn visited_machines_tracks_inline_overflow_and_sparse_ids() {
+        let mut visited = VisitedMachines::new();
+        for raw in [1u64, 63, 64, 255, 256, 512, 4095, 4096, 1_000_000] {
+            let id = MachineId::new(raw).expect("nonzero machine id");
+            assert!(visited.insert(id), "first insert of {raw} must succeed");
+            assert!(
+                !visited.insert(id),
+                "duplicate insert of {raw} must be false"
+            );
+        }
     }
 }
