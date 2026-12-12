@@ -152,7 +152,7 @@ pub(crate) fn hash_boundary_settlement_record(
                     | CompilerBuiltinExecution::AccessLifecycle { .. }
                     | CompilerBuiltinExecution::StaticInterrupt { .. }
             ) {
-                let mut bytes = Vec::new();
+                let mut bytes = Vec::with_capacity(32);
                 target_vocabulary::identity::encode_boundary_execution_identity(
                     &mut bytes,
                     target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(execution),
@@ -1044,7 +1044,26 @@ pub(crate) fn hash_invocation_site(
     digest: &mut crate::digest_encoder::DomainDigestEncoder,
     site: semantic_vocabulary::InvocationSite,
 ) {
-    let mut canonical = Vec::with_capacity(9);
-    crate::physical::identity_bytes::append_invocation_site(&mut canonical, site);
-    digest.raw(&canonical);
+    match site {
+        semantic_vocabulary::InvocationSite::Operation(operation) => {
+            digest.byte(0);
+            digest.raw(&operation.get().to_le_bytes());
+        }
+        semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => {
+            digest.byte(1);
+            digest.raw(&edge.get().to_le_bytes());
+        }
+        semantic_vocabulary::InvocationSite::InvokeNoNormal(edge) => {
+            digest.byte(2);
+            digest.raw(&edge.get().to_le_bytes());
+        }
+        semantic_vocabulary::InvocationSite::Cleanup {
+            edge,
+            action_ordinal,
+        } => {
+            digest.byte(3);
+            digest.raw(&edge.get().to_le_bytes());
+            digest.raw(&action_ordinal.to_le_bytes());
+        }
+    }
 }
