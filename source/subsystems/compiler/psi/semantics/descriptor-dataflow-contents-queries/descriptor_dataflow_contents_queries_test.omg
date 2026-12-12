@@ -194,63 +194,140 @@ public machine test_replacement_strength_and_read_dispatch()
     assert_true(!|trp|::is_valid_roster_origins(roster_bad, 2u64));
 }
 
-public machine test_flat_payload_target_set_and_replacement_map()
+machine wrote_targets(
+    result: |fptr|::TargetSetWrite,
+    expected: u64
+) -> bool {
+    match result {
+        |fptr|::TargetSetWrite::Written { count as actual } -> actual == expected,
+        _ -> false
+    }
+}
+
+machine short_buffer(
+    result: |fptr|::TargetSetWrite
+) -> bool {
+    match result {
+        |fptr|::TargetSetWrite::InsufficientSpace -> true,
+        _ -> false
+    }
+}
+
+public machine test_sorted_target_union()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap
 {
-    let s10: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(10u64);
-    let s20: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(20u64);
-    let s10_frozen: |fptr|::PayloadTargetKey = |fptr|::frozen_storage_key(10u64, 3u64);
-    let inc5: |fptr|::PayloadTargetKey = |fptr|::incoming_key(5u64);
+    let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(10u64);
+    let incoming: |fptr|::PayloadTargetKey = |fptr|::incoming_key(5u64);
+    let additions: [|fptr|::PayloadTargetKey; 5] = [
+        live,
+        |fptr|::frozen_storage_key(10u64, 1u64),
+        |fptr|::frozen_storage_key(10u64, 3u64),
+        |fptr|::live_storage_key(20u64),
+        incoming
+    ];
+    mutable targets: [|fptr|::PayloadTargetKey; 5];
+    assert_true(wrote_targets(|fptr|::target_set_extend(@mutable targets[..0u64], 0u64, @additions[..0u64]), 0u64));
+    assert_true(wrote_targets(|fptr|::target_set_insert(@mutable targets[..], 0u64, incoming), 1u64));
+    assert_true(wrote_targets(|fptr|::target_set_insert(@mutable targets[..], 1u64, live), 2u64));
+    assert_true(wrote_targets(|fptr|::target_set_insert(@mutable targets[..2u64], 2u64, live), 2u64));
+    assert_true(!|fptr|::target_set_has_frozen(@targets[..2u64]));
 
-    mutable dst: |fptr|::FlatPayloadTargetSet;
-    mutable src: |fptr|::FlatPayloadTargetSet;
-    assert_true(|fptr|::target_set_insert(@mutable dst, inc5));
-    assert_true(|fptr|::target_set_insert(@mutable dst, s10));
-    assert_true(|fptr|::target_set_insert(@mutable dst, s10));
-    assert_true(dst.len == 2u64);
-    assert_true(dst.items[0u64].kind == 0u64 && dst.items[0u64].location_id == 10u64);
-    assert_true(dst.items[1u64].kind == 1u64 && dst.items[1u64].location_id == 5u64);
-    assert_true(!|fptr|::target_set_has_frozen(dst));
+    assert_true(short_buffer(|fptr|::target_set_extend(@mutable targets[..4u64], 2u64, @additions[..])));
+    assert_true(targets[0u64].location_id == 10u64 && targets[1u64].kind == 1u64);
+    assert_true(targets[2u64].location_id == 0u64 && targets[3u64].location_id == 0u64);
+    assert_true(wrote_targets(|fptr|::target_set_extend(@mutable targets[..], 2u64, @additions[..]), 5u64));
+    assert_true(wrote_targets(|fptr|::target_set_extend(@mutable targets[..], 5u64, @additions[..]), 5u64));
+    assert_true(targets[0u64].location_id == 10u64 && targets[0u64].completed_cut == 0u64);
+    assert_true(targets[1u64].location_id == 10u64 && targets[1u64].completed_cut == 1u64);
+    assert_true(targets[2u64].location_id == 10u64 && targets[2u64].completed_cut == 3u64);
+    assert_true(targets[3u64].kind == 0u64 && targets[3u64].location_id == 20u64);
+    assert_true(targets[4u64].kind == 1u64 && targets[4u64].location_id == 5u64);
+    assert_true(|fptr|::target_set_has_frozen(@targets[..]));
+}
 
-    assert_true(|fptr|::target_set_insert(@mutable src, s20));
-    assert_true(|fptr|::target_set_insert(@mutable src, s10));
-    assert_true(|fptr|::target_set_extend(@mutable dst, src));
-    assert_true(dst.len == 3u64);
-    assert_true(dst.items[0u64].location_id == 10u64 && dst.items[1u64].location_id == 20u64);
-    assert_true(dst.items[2u64].kind == 1u64 && dst.items[2u64].location_id == 5u64);
-    assert_true(!|fptr|::target_set_has_frozen(dst));
+public machine test_interleaved_target_sets_beyond_sixteen()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    mutable targets: [|fptr|::PayloadTargetKey; 17];
+    let odd: [|fptr|::PayloadTargetKey; 9] = [
+        |fptr|::live_storage_key(1u64),
+        |fptr|::live_storage_key(3u64),
+        |fptr|::live_storage_key(5u64),
+        |fptr|::live_storage_key(7u64),
+        |fptr|::live_storage_key(9u64),
+        |fptr|::live_storage_key(11u64),
+        |fptr|::live_storage_key(13u64),
+        |fptr|::live_storage_key(15u64),
+        |fptr|::live_storage_key(17u64)
+    ];
+    let even: [|fptr|::PayloadTargetKey; 8] = [
+        |fptr|::live_storage_key(2u64),
+        |fptr|::live_storage_key(4u64),
+        |fptr|::live_storage_key(6u64),
+        |fptr|::live_storage_key(8u64),
+        |fptr|::live_storage_key(10u64),
+        |fptr|::live_storage_key(12u64),
+        |fptr|::live_storage_key(14u64),
+        |fptr|::live_storage_key(16u64)
+    ];
+    assert_true(wrote_targets(|fptr|::target_set_extend(@mutable targets[..], 0u64, @odd[..]), 9u64));
+    assert_true(wrote_targets(|fptr|::target_set_extend(@mutable targets[..], 9u64, @even[..]), 17u64));
+    assert_true(short_buffer(|fptr|::target_set_insert(@mutable targets[..], 17u64, |fptr|::incoming_key(1u64))));
+    assert_true(wrote_targets(|fptr|::target_set_extend(@mutable targets[..], 17u64, @odd[..]), 17u64));
+    check_sequence(@targets[..], 0u64);
 
-    // Negative twin: adding a frozen storage target trips target_set_has_frozen.
-    assert_true(|fptr|::target_set_insert(@mutable dst, s10_frozen));
-    assert_true(dst.len == 4u64);
-    assert_true(|fptr|::target_set_has_frozen(dst));
+    machine check_sequence(
+        targets: @[|fptr|::PayloadTargetKey],
+        index: u64
+    )
+        requires index <= targets.length
+        crashes? Trap
+        terminates by targets.length - index
+    {
+        transition index < targets.length {
+            true -> {
+                assert_true(targets[index].location_id == index + 1u64);
+                check_sequence(targets, index + 1u64)
+            },
+            false -> {
+            }
+        }
+    }
+}
 
-    // FlatPayloadReplacementMap: merge unions known masks, None absorbs, insert overwrites, remove deletes.
+public machine test_flat_payload_replacement_map()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let live: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(10u64);
+    let incoming: |fptr|::PayloadTargetKey = |fptr|::incoming_key(5u64);
+
     mutable map: |fptr|::FlatPayloadReplacementMap;
-    assert_true(|fptr|::replacement_map_merge(@mutable map, inc5, true, 4u64));
-    assert_true(|fptr|::replacement_map_merge(@mutable map, s10, true, 1u64));
-    assert_true(|fptr|::replacement_map_merge(@mutable map, s10, true, 2u64));
+    assert_true(|fptr|::replacement_map_merge(@mutable map, incoming, true, 4u64));
+    assert_true(|fptr|::replacement_map_merge(@mutable map, live, true, 1u64));
+    assert_true(|fptr|::replacement_map_merge(@mutable map, live, true, 2u64));
     assert_true(map.len == 2u64);
-    let r_s10: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, s10);
-    assert_true(r_s10.found && r_s10.known && r_s10.origins_mask == 3u64);
+    let combined: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, live);
+    assert_true(combined.found && combined.known && combined.origins_mask == 3u64);
 
     // Merging None (unknown) into a known entry absorbs to unknown.
-    assert_true(|fptr|::replacement_map_merge(@mutable map, s10, false, 0u64));
-    let r_s10_unk: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, s10);
-    assert_true(r_s10_unk.found && (!r_s10_unk.known) && r_s10_unk.origins_mask == 0u64);
+    assert_true(|fptr|::replacement_map_merge(@mutable map, live, false, 0u64));
+    let unknown: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, live);
+    assert_true(unknown.found && (!unknown.known) && unknown.origins_mask == 0u64);
 
     // Overwrite insert replaces unknown entry back to known mask.
-    assert_true(|fptr|::replacement_map_insert(@mutable map, s10, true, 8u64));
-    let r_s10_ov: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, s10);
-    assert_true(r_s10_ov.found && r_s10_ov.known && r_s10_ov.origins_mask == 8u64);
+    assert_true(|fptr|::replacement_map_insert(@mutable map, live, true, 8u64));
+    let overwritten: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, live);
+    assert_true(overwritten.found && overwritten.known && overwritten.origins_mask == 8u64);
 
     // Removing redundant entry leaves remaining entry intact; removing missing entry returns false.
-    assert_true(|fptr|::replacement_map_remove(@mutable map, s10));
-    assert_true(!|fptr|::replacement_map_remove(@mutable map, s10));
+    assert_true(|fptr|::replacement_map_remove(@mutable map, live));
+    assert_true(!|fptr|::replacement_map_remove(@mutable map, live));
     assert_true(map.len == 1u64);
-    let r_s10_gone: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, s10);
-    assert_true(!r_s10_gone.found);
-    let r_inc5: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, inc5);
-    assert_true(r_inc5.found && r_inc5.known && r_inc5.origins_mask == 4u64);
+    let removed: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, live);
+    assert_true(!removed.found);
+    let retained: |fptr|::ReplacementLookup = |fptr|::replacement_map_get(map, incoming);
+    assert_true(retained.found && retained.known && retained.origins_mask == 4u64);
 }

@@ -31,169 +31,128 @@ public machine incoming_key(
 }
 
 machine target_key_eq(
-    a: PayloadTargetKey,
-    b: PayloadTargetKey
+    left: PayloadTargetKey,
+    right: PayloadTargetKey
 ) -> bool {
-    a.kind == b.kind && a.location_id == b.location_id && a.completed_cut == b.completed_cut
+    left.kind == right.kind && left.location_id == right.location_id && left.completed_cut == right.completed_cut
 }
 
 machine target_key_lt(
-    a: PayloadTargetKey,
-    b: PayloadTargetKey
+    left: PayloadTargetKey,
+    right: PayloadTargetKey
 ) -> bool {
-    (a.kind < b.kind) || (a.kind == b.kind && a.location_id < b.location_id) || (a.kind == b.kind && a.location_id == b.location_id && a.completed_cut < b.completed_cut)
+    transition {
+        left.kind != right.kind -> (left.kind < right.kind),
+        left.location_id != right.location_id -> (left.location_id < right.location_id),
+        _ -> (left.completed_cut < right.completed_cut)
+    }
 }
 
-public data FlatPayloadTargetSet [copy] {
-    items: [PayloadTargetKey; 16];
-    len: u64;
+public data TargetSetWrite [copy] {
+    case InsufficientSpace;
+    case Written(count: u64);
 }
 
-machine target_lower_bound(
-    xs: @[PayloadTargetKey],
-    lo: u64,
-    span: u64,
-    key: PayloadTargetKey
-) -> u64
-    requires lo <= xs.length && span <= xs.length - lo
-    reaches none
-    terminates by span
-{
-    match (span == 0u64) {
-        true -> lo,
-        false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match (half <= span_m1 && half < xs.length - lo) {
-                true -> {
-                    let mid: u64 = lo + half;
-                    match (target_key_lt(xs[mid], key)) {
-                        true -> target_lower_bound(xs, mid + 1u64, span_m1 - half, key),
-                        false -> target_lower_bound(xs, lo, half, key)
-                    }
-                },
-                false -> lo
+// Both the occupied prefix and the incoming slice are strictly ordered sets.
+// Count missing keys before writing so a short buffer stays unchanged.
+public machine target_set_extend(
+    targets: @mutable [PayloadTargetKey],
+    count: u64,
+    incoming: @[PayloadTargetKey]
+) -> TargetSetWrite {
+    transition {
+        count > targets.length -> TargetSetWrite::InsufficientSpace,
+        _ -> {
+            let added: u64 = count_missing(targets[..count], incoming, count, incoming.length, incoming.length);
+            transition {
+                added > targets.length - count -> TargetSetWrite::InsufficientSpace,
+                _ -> {
+                    let total: u64 = count + added;
+                    merge(targets, incoming, count, incoming.length, total);
+                    TargetSetWrite::Written { count: total }
+                }
             }
         }
     }
-}
 
-machine target_shift_right(
-    set: @mutable FlatPayloadTargetSet,
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur && cur < 16u64
-    reaches none
-    terminates by cur - pos
-{
-    transition (cur > pos) {
-        false -> {
-        },
-        true -> {
-            let prev: u64 = cur - 1u64;
-            set.items[cur] = set.items[prev];
-            target_shift_right(set, pos, prev)
+    machine count_missing(
+        existing: @[PayloadTargetKey],
+        incoming: @[PayloadTargetKey],
+        prior: u64,
+        remaining: u64,
+        needed: u64
+    ) -> u64
+        requires prior <= existing.length && remaining <= incoming.length
+        requires remaining <= needed
+        terminates by 0u128 + (prior as u128) + (remaining as u128)
+    {
+        transition {
+            remaining == 0u64 || prior == 0u64 -> needed,
+            target_key_lt(incoming[remaining - 1u64], existing[prior - 1u64]) -> count_missing(existing, incoming, prior - 1u64, remaining, needed),
+            target_key_eq(incoming[remaining - 1u64], existing[prior - 1u64]) ->
+                count_missing(existing, incoming, prior - 1u64, remaining - 1u64, needed - 1u64),
+            _ -> count_missing(existing, incoming, prior, remaining - 1u64, needed)
         }
     }
-}
 
-machine target_insert_at(
-    set: @mutable FlatPayloadTargetSet,
-    pos: u64,
-    key: PayloadTargetKey
-) -> bool {
-    let len: u64 = set.len;
-    transition (len < 16u64 && pos <= len) {
-        false -> false,
-        true -> {
-            target_shift_right(set, pos, len);
-            set.items[pos] = key;
-            set.len = len + 1u64;
-            true
+    // Fill from the back. When the gap closes, all remaining keys
+    // already occupy their final positions.
+    machine merge(
+        targets: @mutable [PayloadTargetKey],
+        incoming: @[PayloadTargetKey],
+        prior: u64,
+        remaining: u64,
+        end: u64
+    )
+        requires prior <= end && end <= targets.length && remaining <= incoming.length
+        terminates by end
+    {
+        transition {
+            end == prior || remaining == 0u64 -> {
+            },
+            prior > 0u64 && target_key_lt(incoming[remaining - 1u64], targets[prior - 1u64]) -> {
+                targets[end - 1u64] = targets[prior - 1u64];
+                merge(targets, incoming, prior - 1u64, remaining, end - 1u64)
+            },
+            _ -> {
+                let next: PayloadTargetKey = incoming[remaining - 1u64];
+                let previous: u64 = match prior > 0u64 && target_key_eq(next, targets[prior - 1u64]) {
+                    true -> (prior - 1u64),
+                    false -> prior
+                };
+                targets[end - 1u64] = next;
+                merge(targets, incoming, previous, remaining - 1u64, end - 1u64)
+            }
         }
     }
 }
 
 public machine target_set_insert(
-    set: @mutable FlatPayloadTargetSet,
+    targets: @mutable [PayloadTargetKey],
+    count: u64,
     key: PayloadTargetKey
-) -> bool {
-    let len: u64 = set.len;
-    transition (len <= 16u64) {
-        false -> false,
-        true -> {
-            let pos: u64 = target_lower_bound(set.items[0u64..len], 0u64, len, key);
-            transition (pos < len) {
-                true -> {
-                    transition (target_key_eq(set.items[pos], key)) {
-                        true -> true,
-                        false -> target_insert_at(set, pos, key)
-                    }
-                },
-                false -> target_insert_at(set, pos, key)
-            }
-        }
-    }
-}
-
-machine target_extend_loop(
-    dst: @mutable FlatPayloadTargetSet,
-    src: FlatPayloadTargetSet,
-    idx: u64
-) -> bool
-    requires src.len <= 16u64 && idx <= src.len
-    reaches none
-    terminates by src.len - idx
-{
-    transition (idx < src.len) {
-        false -> true,
-        true -> {
-            transition (target_set_insert(dst, src.items[idx])) {
-                false -> false,
-                true -> target_extend_loop(dst, src, idx + 1u64)
-            }
-        }
-    }
-}
-
-public machine target_set_extend(
-    dst: @mutable FlatPayloadTargetSet,
-    src: FlatPayloadTargetSet
-) -> bool {
-    transition (src.len <= 16u64) {
-        false -> false,
-        true -> target_extend_loop(dst, src, 0u64)
-    }
-}
-
-machine target_has_frozen_loop(
-    items: [PayloadTargetKey; 16],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= 16u64 && idx <= len
-    reaches none
-    terminates by len - idx
-{
-    transition (idx < len) {
-        false -> false,
-        true -> {
-            let t: PayloadTargetKey = items[idx];
-            transition (t.kind == 0u64 && t.completed_cut > 0u64) {
-                true -> true,
-                false -> target_has_frozen_loop(items, len, idx + 1u64)
-            }
-        }
-    }
+) -> TargetSetWrite {
+    let incoming: [PayloadTargetKey; 1] = [key];
+    target_set_extend(targets, count, @incoming[..])
 }
 
 public machine target_set_has_frozen(
-    set: FlatPayloadTargetSet
+    targets: @[PayloadTargetKey]
 ) -> bool {
-    transition (set.len <= 16u64) {
-        false -> true,
-        true -> target_has_frozen_loop(set.items, set.len, 0u64)
+    scan(targets, 0u64)
+
+    machine scan(
+        targets: @[PayloadTargetKey],
+        index: u64
+    ) -> bool
+        requires index <= targets.length
+        terminates by targets.length - index
+    {
+        transition {
+            index == targets.length -> false,
+            targets[index].kind == 0u64 && targets[index].completed_cut > 0u64 -> true,
+            _ -> scan(targets, index + 1u64)
+        }
     }
 }
 
