@@ -122,8 +122,7 @@ pub(in crate::planning::package_review) fn prepare(
     let mut rows = Vec::with_capacity(reviewed.rows.len());
     let mut declared = Vec::with_capacity(reviewed.rows.len());
     for reviewed_row in &reviewed.rows {
-        let index = requirements
-            .binary_search_by_key(&reviewed_row.boundary, |row| row.boundary)
+        let index = lookup_sorted_by_key(&requirements, &reviewed_row.boundary, |row| row.boundary)
             .map_err(|_| unavailable("the reviewed native binding's checked declaration"))?;
         let declaration = &requirements[index];
         let origin = &reviewed_row.materialization;
@@ -232,8 +231,8 @@ pub(in crate::planning::package_review) fn prepare(
                 "the native binding's exact original schema method",
             ));
         }
-        let schema_index = schemas
-            .binary_search_by_key(&symbol_key(declaration.slot), |(slot, _, _)| {
+        let schema_index =
+            lookup_sorted_by_key(&schemas, &symbol_key(declaration.slot), |(slot, _, _)| {
                 symbol_key(*slot)
             })
             .map_err(|_| unavailable("the exact native binding service schema"))?;
@@ -296,9 +295,10 @@ pub(in crate::planning::package_review) fn prepare(
         }
         *represented = true;
         let slot = supply.selection.subject;
-        let schema_index = schemas
-            .binary_search_by_key(&symbol_key(slot), |(slot, _, _)| symbol_key(*slot))
-            .map_err(|_| unavailable("the unused import's service declaration"))?;
+        let schema_index = lookup_sorted_by_key(&schemas, &symbol_key(slot), |(slot, _, _)| {
+            symbol_key(*slot)
+        })
+        .map_err(|_| unavailable("the unused import's service declaration"))?;
         let (_, schema, methods) = &schemas[schema_index];
         if schema.declaration.declaration_commitment() != materialization.service_declaration {
             return Err(unavailable("the unused import's exact service contract"));
@@ -363,19 +363,83 @@ pub(in crate::planning::package_review) fn prepare(
     })
 }
 
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by(compare) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    lookup_sorted_by(slice, |entry| key(entry).cmp(target))
+}
+
+fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
+    lookup_sorted_by(slice, |entry| entry.cmp(target)).is_ok()
+}
+
 fn sorted_key_range<T, K: Ord>(
     sorted: &[T],
     target: &K,
     key: impl Fn(&T) -> &K,
 ) -> std::ops::Range<usize> {
-    let start = sorted.partition_point(|row| key(row) < target);
+    let start = first_sorted_index_by(sorted, |row| key(row) < target);
     if start == sorted.len() || key(&sorted[start]) != target {
         return start..start;
     }
     if start + 1 == sorted.len() || key(&sorted[start + 1]) != target {
         return start..start + 1;
     }
-    let end = start + 2 + sorted[start + 2..].partition_point(|row| key(row) == target);
+    let end = start + 2 + first_sorted_index_by(&sorted[start + 2..], |row| key(row) == target);
     start..end
 }
 
@@ -384,7 +448,7 @@ fn unique_sorted_entry_by_key<T, K: Ord>(
     target: K,
     key: impl Fn(&T) -> K,
 ) -> Option<&T> {
-    let first = sorted.partition_point(|row| key(row) < target);
+    let first = first_sorted_index_by(sorted, |row| key(row) < target);
     let candidate = sorted.get(first)?;
     if key(candidate) != target {
         return None;
@@ -414,7 +478,7 @@ fn binding_producer(
     supplier: PackageKeyIdentity,
     producer: &NativeBindingProducer,
 ) -> Result<PackagePolicyEvaluatedBindingProducer, Vec<Diagnostic>> {
-    if producer.package != supplier || product.packages().binary_search(&supplier).is_err() {
+    if producer.package != supplier || !contains_sorted(product.packages(), &supplier) {
         return Err(unavailable(
             "the native binding's supplying Build in the Product dependency closure",
         ));
@@ -586,11 +650,10 @@ fn receipt_matches_sorted_custody(
     receipt_digest: [u8; 32],
     requirement: &str,
 ) -> bool {
-    receipts
-        .binary_search_by(|(_, receipt, callable)| {
-            (*receipt, *callable).cmp(&(receipt_digest, requirement))
-        })
-        .is_ok()
+    lookup_sorted_by(receipts, |(_, receipt, callable)| {
+        (*receipt, *callable).cmp(&(receipt_digest, requirement))
+    })
+    .is_ok()
 }
 
 fn binding_policy(

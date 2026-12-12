@@ -75,7 +75,7 @@ impl ReviewedProviders {
             ServiceId,
         )> = Vec::new();
         for ReviewedService { id, identity, .. } in declarations.services {
-            if referenced.binary_search(&identity).is_ok() {
+            if contains_sorted(&referenced, &identity) {
                 applications.push((identity, *id));
             }
         }
@@ -126,13 +126,11 @@ impl ReviewedProviders {
         } in declarations.services
         {
             let declared_slot = identity.application.is_none()
-                && self
-                    .slots
-                    .binary_search_by_key(&symbol_key(*owner), |slot| symbol_key(*slot))
+                && lookup_sorted_by_key(&self.slots, &symbol_key(*owner), |slot| symbol_key(*slot))
                     .is_ok();
-            if self.services.binary_search(service).is_err()
+            if !contains_sorted(&self.services, service)
                 && !declared_slot
-                && cited.binary_search(service).is_err()
+                && !contains_sorted(&cited, service)
             {
                 return Err(unavailable(format!(
                     "the checked service inventory for {}",
@@ -402,14 +400,14 @@ impl<'module> AcceptedDeclarations<'module> {
     }
 
     fn has_authored_reach(&self, owner: SymbolHandle) -> bool {
-        self.authored_reach_owners
-            .binary_search_by_key(&symbol_key(owner), |symbol| symbol_key(*symbol))
-            .is_ok()
+        lookup_sorted_by_key(&self.authored_reach_owners, &symbol_key(owner), |symbol| {
+            symbol_key(*symbol)
+        })
+        .is_ok()
     }
 
     fn service(&self, id: ServiceId) -> Result<&ReviewedService, Vec<Diagnostic>> {
-        self.services
-            .binary_search_by_key(&id, |row| row.id)
+        lookup_sorted_by_key(self.services, &id, |row| row.id)
             .map(|index| &self.services[index])
             .map_err(|_| unavailable("the checked source and application of an exported service"))
     }
@@ -424,5 +422,60 @@ impl<'module> AcceptedDeclarations<'module> {
             .trait_definition_by_symbol(service.owner)
             .ok_or_else(|| unavailable("the service's declared definition"))?;
         Ok(source.trait_declaration_path(declaration))
+    }
+}
+
+fn lookup_sorted_by_key<T, K: Ord>(
+    slice: &[T],
+    target: &K,
+    mut key: impl FnMut(&T) -> K,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match key(first).cmp(target) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match key(&slice[last_index]).cmp(target) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search_by_key(target, key) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
+}
+
+fn contains_sorted<T: Ord>(slice: &[T], target: &T) -> bool {
+    let Some(first) = slice.first() else {
+        return false;
+    };
+    match first.cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match slice[last_index].cmp(target) {
+        std::cmp::Ordering::Equal => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Greater => {
+            last_index > 1 && slice[1..last_index].binary_search(target).is_ok()
+        }
     }
 }
