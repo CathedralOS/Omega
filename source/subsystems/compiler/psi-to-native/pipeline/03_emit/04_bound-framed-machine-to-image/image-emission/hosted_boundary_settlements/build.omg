@@ -1,0 +1,8 @@
+use hosted_boundary_settlements_test.omg as hbstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_hosted_boundary_settlements" };
+    _ = builder.tests.group::<|hbstest|::HostedBoundarySettlementsTests::run>();
+}

@@ -1,0 +1,244 @@
+use hosted_boundary_settlements.omg as hbs;
+
+public trait HostedBoundarySettlementsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_hosted_read_byte_settlement_positive_and_negative_twins()
+    satisfies HostedBoundarySettlementsTests::run
+    crashes? Trap
+{
+    let valid: |hbs|::HostedReadByteCheck = |hbs|::HostedReadByteCheck {
+        expected_machine_id: 1u32,
+        proposed_machine_id: 1u32,
+        expected_operation_id: 10u32,
+        proposed_invocation_op_id: 10u32,
+        expected_boundary_id: 2u32,
+        proposed_boundary_id: 2u32,
+        expected_ordinal: 3u32,
+        proposed_ordinal: 3u32,
+        declaration_matches: true,
+        section_offset: 64u64,
+        span_code_offset: 12u64,
+        span_byte_count: 8u64,
+        proposed_text_offset: 76u64,
+        proposed_code_offset: 12u64,
+        proposed_byte_count: 8u64,
+        red_zone_resident_bytes: 0u64,
+        frame_size_bytes: 32u64,
+        decoded_home_offset: 16u64,
+        home_frame_offset_bytes: 16u64,
+        home_size_bytes: 8u64,
+        home_alignment_bytes: 4u64,
+        layout_byte_size: 8u64,
+        layout_alignment: 4u64,
+        proposed_home_byte_offset: 16u64,
+        execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_READ_BYTE,
+        realization_kind: |hbs|::REAL_HOSTED_READ_BYTE,
+        args_and_receipts_empty: true
+    };
+    let with_red_zone: |hbs|::HostedReadByteCheck = |hbs|::HostedReadByteCheck {
+        expected_machine_id: 1u32,
+        proposed_machine_id: 1u32,
+        expected_operation_id: 10u32,
+        proposed_invocation_op_id: 10u32,
+        expected_boundary_id: 2u32,
+        proposed_boundary_id: 2u32,
+        expected_ordinal: 3u32,
+        proposed_ordinal: 3u32,
+        declaration_matches: true,
+        section_offset: 64u64,
+        span_code_offset: 12u64,
+        span_byte_count: 8u64,
+        proposed_text_offset: 76u64,
+        proposed_code_offset: 12u64,
+        proposed_byte_count: 8u64,
+        red_zone_resident_bytes: 16u64,
+        frame_size_bytes: 32u64,
+        decoded_home_offset: 16u64,
+        home_frame_offset_bytes: 16u64,
+        home_size_bytes: 8u64,
+        home_alignment_bytes: 4u64,
+        layout_byte_size: 8u64,
+        layout_alignment: 4u64,
+        proposed_home_byte_offset: 16u64,
+        execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_READ_BYTE,
+        realization_kind: |hbs|::REAL_HOSTED_READ_BYTE,
+        args_and_receipts_empty: true
+    };
+    let overflow_home: |hbs|::HostedReadByteCheck = |hbs|::HostedReadByteCheck {
+        expected_machine_id: 1u32,
+        proposed_machine_id: 1u32,
+        expected_operation_id: 10u32,
+        proposed_invocation_op_id: 10u32,
+        expected_boundary_id: 2u32,
+        proposed_boundary_id: 2u32,
+        expected_ordinal: 3u32,
+        proposed_ordinal: 3u32,
+        declaration_matches: true,
+        section_offset: 64u64,
+        span_code_offset: 12u64,
+        span_byte_count: 8u64,
+        proposed_text_offset: 76u64,
+        proposed_code_offset: 12u64,
+        proposed_byte_count: 8u64,
+        red_zone_resident_bytes: 0u64,
+        frame_size_bytes: 32u64,
+        decoded_home_offset: 18446744073709551610u64,
+        home_frame_offset_bytes: 18446744073709551610u64,
+        home_size_bytes: 8u64,
+        home_alignment_bytes: 4u64,
+        layout_byte_size: 8u64,
+        layout_alignment: 4u64,
+        proposed_home_byte_offset: 18446744073709551610u64,
+        execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_READ_BYTE,
+        realization_kind: |hbs|::REAL_HOSTED_READ_BYTE,
+        args_and_receipts_empty: true
+    };
+    assert_true(|hbs|::validate_hosted_read_byte_settlement(valid) == |hbs|::STATUS_OK);
+    assert_true(|hbs|::validate_hosted_read_byte_settlement(with_red_zone) == |hbs|::STATUS_READ_BYTE_CUSTODY_MISMATCH);
+    assert_true(|hbs|::validate_hosted_read_byte_settlement(overflow_home) == |hbs|::STATUS_OVERFLOW);
+}
+
+public machine test_hosted_write_byte_and_exit_process_settlements()
+    satisfies HostedBoundarySettlementsTests::run
+    crashes? Trap
+{
+    let write_ok: |hbs|::HostedWriteByteCheck = |hbs|::HostedWriteByteCheck {
+        expected_machine_id: 2u32,
+        proposed_machine_id: 2u32,
+        expected_operation_id: 20u32,
+        proposed_invocation_op_id: 20u32,
+        expected_boundary_id: 4u32,
+        proposed_boundary_id: 4u32,
+        expected_ordinal: 5u32,
+        proposed_ordinal: 5u32,
+        expected_execution_kind: |hbs|::EXEC_ADMITTED_PROVIDER,
+        proposed_execution_kind: |hbs|::EXEC_ADMITTED_PROVIDER,
+        proposed_realization_kind: |hbs|::REAL_HOSTED_WRITE_BYTE_I32,
+        expected_source_value: 7u32,
+        proposed_source_value: 7u32,
+        expected_anchor_instruction: 99u32,
+        proposed_anchor_instruction: 99u32,
+        scalar_is_signed_32: true,
+        section_offset: 128u64,
+        span_code_offset: 16u64,
+        span_byte_count: 12u64,
+        proposed_text_offset: 144u64,
+        proposed_code_offset: 16u64,
+        proposed_byte_count: 12u64,
+        red_zone_resident_bytes: 0u64,
+        frame_size_bytes: 16u64,
+        decoded_scratch_offset: 15u64,
+        scratch_frame_offset_bytes: 15u64,
+        scratch_size_bytes: 1u64,
+        scratch_alignment_bytes: 1u64,
+        proposed_scratch_byte_offset: 15u64,
+        runtime_arg_count: 1u32
+    };
+    let write_oob_scratch: |hbs|::HostedWriteByteCheck = |hbs|::HostedWriteByteCheck {
+        expected_machine_id: 2u32,
+        proposed_machine_id: 2u32,
+        expected_operation_id: 20u32,
+        proposed_invocation_op_id: 20u32,
+        expected_boundary_id: 4u32,
+        proposed_boundary_id: 4u32,
+        expected_ordinal: 5u32,
+        proposed_ordinal: 5u32,
+        expected_execution_kind: |hbs|::EXEC_ADMITTED_PROVIDER,
+        proposed_execution_kind: |hbs|::EXEC_ADMITTED_PROVIDER,
+        proposed_realization_kind: |hbs|::REAL_HOSTED_WRITE_BYTE_I32,
+        expected_source_value: 7u32,
+        proposed_source_value: 7u32,
+        expected_anchor_instruction: 99u32,
+        proposed_anchor_instruction: 99u32,
+        scalar_is_signed_32: true,
+        section_offset: 128u64,
+        span_code_offset: 16u64,
+        span_byte_count: 12u64,
+        proposed_text_offset: 144u64,
+        proposed_code_offset: 16u64,
+        proposed_byte_count: 12u64,
+        red_zone_resident_bytes: 0u64,
+        frame_size_bytes: 16u64,
+        decoded_scratch_offset: 16u64,
+        scratch_frame_offset_bytes: 16u64,
+        scratch_size_bytes: 1u64,
+        scratch_alignment_bytes: 1u64,
+        proposed_scratch_byte_offset: 16u64,
+        runtime_arg_count: 1u32
+    };
+    let exit_ok: |hbs|::HostedExitProcessCheck = |hbs|::HostedExitProcessCheck {
+        expected_machine_id: 3u32,
+        proposed_machine_id: 3u32,
+        expected_edge_id: 14u32,
+        span_control_is_hosted_exit: true,
+        span_completion_edge_id: 14u32,
+        proposed_invocation_edge_id: 14u32,
+        expected_execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
+        proposed_execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
+        proposed_realization_kind: |hbs|::REAL_HOSTED_EXIT_PROCESS_I32,
+        expected_boundary_id: 9u32,
+        proposed_boundary_id: 9u32,
+        expected_ordinal: 6u32,
+        proposed_ordinal: 6u32,
+        expected_source_value: 11u32,
+        proposed_source_value: 11u32,
+        expected_anchor_instruction: 120u32,
+        proposed_anchor_instruction: 120u32,
+        section_offset: 256u64,
+        span_code_offset: 20u64,
+        span_byte_count: 10u64,
+        proposed_text_offset: 276u64,
+        proposed_code_offset: 20u64,
+        proposed_byte_count: 10u64,
+        runtime_arg_count: 1u32,
+        bytes_are_exact: true
+    };
+    let exit_bad_bytes: |hbs|::HostedExitProcessCheck = |hbs|::HostedExitProcessCheck {
+        expected_machine_id: 3u32,
+        proposed_machine_id: 3u32,
+        expected_edge_id: 14u32,
+        span_control_is_hosted_exit: true,
+        span_completion_edge_id: 14u32,
+        proposed_invocation_edge_id: 14u32,
+        expected_execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
+        proposed_execution_kind: |hbs|::EXEC_COMPILER_BUILTIN_EXIT_PROCESS,
+        proposed_realization_kind: |hbs|::REAL_HOSTED_EXIT_PROCESS_I32,
+        expected_boundary_id: 9u32,
+        proposed_boundary_id: 9u32,
+        expected_ordinal: 6u32,
+        proposed_ordinal: 6u32,
+        expected_source_value: 11u32,
+        proposed_source_value: 11u32,
+        expected_anchor_instruction: 120u32,
+        proposed_anchor_instruction: 120u32,
+        section_offset: 256u64,
+        span_code_offset: 20u64,
+        span_byte_count: 10u64,
+        proposed_text_offset: 276u64,
+        proposed_code_offset: 20u64,
+        proposed_byte_count: 10u64,
+        runtime_arg_count: 1u32,
+        bytes_are_exact: false
+    };
+    assert_true(|hbs|::validate_hosted_write_byte_settlement(write_ok) == |hbs|::STATUS_OK);
+    assert_true(|hbs|::validate_hosted_write_byte_settlement(write_oob_scratch) == |hbs|::STATUS_WRITE_BYTE_CUSTODY_MISMATCH);
+    assert_true(|hbs|::validate_hosted_exit_process_settlement(exit_ok) == |hbs|::STATUS_OK);
+    assert_true(|hbs|::validate_hosted_exit_process_settlement(exit_bad_bytes) == |hbs|::STATUS_EXIT_PROCESS_CUSTODY_MISMATCH);
+}

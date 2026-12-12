@@ -1,0 +1,184 @@
+// 1:1 port of image-emission/src/function_fragments/structural/:
+// - byte_input.rs (`validate_hosted_read_byte_settlement`)
+// - byte_output.rs (`validate_hosted_write_byte_settlement`)
+// - process_exit.rs (`validate_hosted_exit_process_settlement`)
+//
+// Validates hosted byte-input, byte-output, and process-exit structural
+// boundary settlements against frame geometry, decoded target home/scratch
+// offsets, and placed text coordinates.
+
+public const EXEC_COMPILER_BUILTIN_READ_BYTE: u32 = 1u32;
+public const EXEC_COMPILER_BUILTIN_WRITE_BYTE: u32 = 2u32;
+public const EXEC_ADMITTED_PROVIDER: u32 = 3u32;
+public const EXEC_COMPILER_BUILTIN_EXIT_PROCESS: u32 = 4u32;
+
+public const REAL_HOSTED_READ_BYTE: u32 = 1u32;
+public const REAL_HOSTED_WRITE_BYTE_I32: u32 = 2u32;
+public const REAL_HOSTED_EXIT_PROCESS_I32: u32 = 3u32;
+
+public const STATUS_OK: u32 = 0u32;
+public const STATUS_READ_BYTE_CUSTODY_MISMATCH: u32 = 1u32;
+public const STATUS_WRITE_BYTE_CUSTODY_MISMATCH: u32 = 2u32;
+public const STATUS_EXIT_PROCESS_CUSTODY_MISMATCH: u32 = 3u32;
+public const STATUS_OVERFLOW: u32 = 4u32;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+public data HostedReadByteCheck [copy] {
+    expected_machine_id: u32;
+    proposed_machine_id: u32;
+    expected_operation_id: u32;
+    proposed_invocation_op_id: u32;
+    expected_boundary_id: u32;
+    proposed_boundary_id: u32;
+    expected_ordinal: u32;
+    proposed_ordinal: u32;
+    declaration_matches: bool;
+    section_offset: u64;
+    span_code_offset: u64;
+    span_byte_count: u64;
+    proposed_text_offset: u64;
+    proposed_code_offset: u64;
+    proposed_byte_count: u64;
+    red_zone_resident_bytes: u64;
+    frame_size_bytes: u64;
+    decoded_home_offset: u64;
+    home_frame_offset_bytes: u64;
+    home_size_bytes: u64;
+    home_alignment_bytes: u64;
+    layout_byte_size: u64;
+    layout_alignment: u64;
+    proposed_home_byte_offset: u64;
+    execution_kind: u32;
+    realization_kind: u32;
+    args_and_receipts_empty: bool;
+}
+
+public data HostedWriteByteCheck [copy] {
+    expected_machine_id: u32;
+    proposed_machine_id: u32;
+    expected_operation_id: u32;
+    proposed_invocation_op_id: u32;
+    expected_boundary_id: u32;
+    proposed_boundary_id: u32;
+    expected_ordinal: u32;
+    proposed_ordinal: u32;
+    expected_execution_kind: u32;
+    proposed_execution_kind: u32;
+    proposed_realization_kind: u32;
+    expected_source_value: u32;
+    proposed_source_value: u32;
+    expected_anchor_instruction: u32;
+    proposed_anchor_instruction: u32;
+    scalar_is_signed_32: bool;
+    section_offset: u64;
+    span_code_offset: u64;
+    span_byte_count: u64;
+    proposed_text_offset: u64;
+    proposed_code_offset: u64;
+    proposed_byte_count: u64;
+    red_zone_resident_bytes: u64;
+    frame_size_bytes: u64;
+    decoded_scratch_offset: u64;
+    scratch_frame_offset_bytes: u64;
+    scratch_size_bytes: u64;
+    scratch_alignment_bytes: u64;
+    proposed_scratch_byte_offset: u64;
+    runtime_arg_count: u32;
+}
+
+public data HostedExitProcessCheck [copy] {
+    expected_machine_id: u32;
+    proposed_machine_id: u32;
+    expected_edge_id: u32;
+    span_control_is_hosted_exit: bool;
+    span_completion_edge_id: u32;
+    proposed_invocation_edge_id: u32;
+    expected_execution_kind: u32;
+    proposed_execution_kind: u32;
+    proposed_realization_kind: u32;
+    expected_boundary_id: u32;
+    proposed_boundary_id: u32;
+    expected_ordinal: u32;
+    proposed_ordinal: u32;
+    expected_source_value: u32;
+    proposed_source_value: u32;
+    expected_anchor_instruction: u32;
+    proposed_anchor_instruction: u32;
+    section_offset: u64;
+    span_code_offset: u64;
+    span_byte_count: u64;
+    proposed_text_offset: u64;
+    proposed_code_offset: u64;
+    proposed_byte_count: u64;
+    runtime_arg_count: u32;
+    bytes_are_exact: bool;
+}
+
+public machine validate_hosted_read_byte_settlement(
+    check: HostedReadByteCheck
+) -> u32 {
+    let text_add_ok: bool = check.section_offset <= MAX_U64 - check.span_code_offset;
+    let home_add_ok: bool = check.home_frame_offset_bytes <= MAX_U64 - check.home_size_bytes;
+    match text_add_ok && home_add_ok {
+        false -> STATUS_OVERFLOW,
+        _ -> {
+            let expected_text_offset: u64 = check.section_offset + check.span_code_offset;
+            let home_end: u64 = check.home_frame_offset_bytes + check.home_size_bytes;
+            let geometry_ok: bool = check.red_zone_resident_bytes == 0u64 && check.home_frame_offset_bytes == check.decoded_home_offset && check.proposed_home_byte_offset == check.decoded_home_offset
+                && check.home_size_bytes == check.layout_byte_size && check.home_alignment_bytes == check.layout_alignment && home_end <= check.frame_size_bytes;
+            let record_ok: bool = check.proposed_machine_id == check.expected_machine_id && check.declaration_matches && check.proposed_text_offset == expected_text_offset
+                && check.proposed_invocation_op_id == check.expected_operation_id && check.proposed_boundary_id == check.expected_boundary_id
+                && check.proposed_ordinal == check.expected_ordinal && check.proposed_code_offset == check.span_code_offset && check.proposed_byte_count == check.span_byte_count
+                && check.execution_kind == EXEC_COMPILER_BUILTIN_READ_BYTE && check.realization_kind == REAL_HOSTED_READ_BYTE && check.args_and_receipts_empty;
+            match geometry_ok && record_ok {
+                true -> STATUS_OK,
+                _ -> STATUS_READ_BYTE_CUSTODY_MISMATCH
+            }
+        }
+    }
+}
+
+public machine validate_hosted_write_byte_settlement(
+    check: HostedWriteByteCheck
+) -> u32 {
+    match check.section_offset <= MAX_U64 - check.span_code_offset {
+        false -> STATUS_OVERFLOW,
+        _ -> {
+            let expected_text_offset: u64 = check.section_offset + check.span_code_offset;
+            let exec_allowed: bool = check.expected_execution_kind == EXEC_COMPILER_BUILTIN_WRITE_BYTE || check.expected_execution_kind == EXEC_ADMITTED_PROVIDER;
+            let scratch_ok: bool = check.red_zone_resident_bytes == 0u64 && check.scratch_frame_offset_bytes == check.decoded_scratch_offset && check.proposed_scratch_byte_offset == check.scratch_frame_offset_bytes
+                && check.scratch_size_bytes == 1u64 && check.scratch_alignment_bytes == 1u64 && check.proposed_scratch_byte_offset < check.frame_size_bytes;
+            let record_ok: bool = check.runtime_arg_count == 1u32 && exec_allowed && check.proposed_execution_kind == check.expected_execution_kind
+                && check.proposed_realization_kind == REAL_HOSTED_WRITE_BYTE_I32 && check.proposed_machine_id == check.expected_machine_id && check.proposed_text_offset == expected_text_offset
+                && check.proposed_invocation_op_id == check.expected_operation_id && check.proposed_boundary_id == check.expected_boundary_id
+                && check.proposed_ordinal == check.expected_ordinal && check.proposed_source_value == check.expected_source_value && check.proposed_anchor_instruction == check.expected_anchor_instruction
+                && check.scalar_is_signed_32 && check.proposed_code_offset == check.span_code_offset && check.proposed_byte_count == check.span_byte_count;
+            match scratch_ok && record_ok {
+                true -> STATUS_OK,
+                _ -> STATUS_WRITE_BYTE_CUSTODY_MISMATCH
+            }
+        }
+    }
+}
+
+public machine validate_hosted_exit_process_settlement(
+    check: HostedExitProcessCheck
+) -> u32 {
+    match check.section_offset <= MAX_U64 - check.span_code_offset {
+        false -> STATUS_OVERFLOW,
+        _ -> {
+            let expected_text_offset: u64 = check.section_offset + check.span_code_offset;
+            let ok: bool = check.runtime_arg_count == 1u32 && check.span_control_is_hosted_exit && check.span_completion_edge_id == check.expected_edge_id
+                && check.proposed_machine_id == check.expected_machine_id && check.proposed_text_offset == expected_text_offset && check.proposed_invocation_edge_id == check.expected_edge_id
+                && check.proposed_execution_kind == check.expected_execution_kind && check.expected_execution_kind == EXEC_COMPILER_BUILTIN_EXIT_PROCESS
+                && check.proposed_realization_kind == REAL_HOSTED_EXIT_PROCESS_I32 && check.proposed_boundary_id == check.expected_boundary_id
+                && check.proposed_ordinal == check.expected_ordinal && check.proposed_source_value == check.expected_source_value && check.proposed_anchor_instruction == check.expected_anchor_instruction
+                && check.proposed_code_offset == check.span_code_offset && check.proposed_byte_count == check.span_byte_count && check.bytes_are_exact;
+            match ok {
+                true -> STATUS_OK,
+                _ -> STATUS_EXIT_PROCESS_CUSTODY_MISMATCH
+            }
+        }
+    }
+}
