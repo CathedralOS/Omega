@@ -3,8 +3,7 @@ use provider_method_dispatch.omg;
 
 public trait Stage04SpecializationApplicationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -56,7 +55,6 @@ machine assert_equal_bool(
 public machine test_single_pass_width_substitution()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable operands: [|width_and_value_substitution|::IntegerWidthOperand; 2];
     operands[0u64] = |width_and_value_substitution|::IntegerWidthOperand {
@@ -121,7 +119,6 @@ public machine test_single_pass_width_substitution()
 public machine test_zero_width_refusal_and_requirement_binder_gating()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable operands: [|width_and_value_substitution|::IntegerWidthOperand; 1];
     operands[0u64] = |width_and_value_substitution|::IntegerWidthOperand {
@@ -170,7 +167,6 @@ public machine test_zero_width_refusal_and_requirement_binder_gating()
 public machine test_provider_dedup_and_requirement_partition()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|provider_method_dispatch|::ProviderMethodRow; 4];
     rows[0u64] = |provider_method_dispatch|::ProviderMethodRow {
@@ -204,7 +200,6 @@ public machine test_provider_dedup_and_requirement_partition()
 public machine test_prepared_member_requirement_fast_skip()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
-    terminates?
 {
     mutable prepared: [|provider_method_dispatch|::PreparedMemberPair; 3];
     prepared[0u64] = |provider_method_dispatch|::PreparedMemberPair { member_symbol: 50u32, closed_requirement_symbol: 10u32 };

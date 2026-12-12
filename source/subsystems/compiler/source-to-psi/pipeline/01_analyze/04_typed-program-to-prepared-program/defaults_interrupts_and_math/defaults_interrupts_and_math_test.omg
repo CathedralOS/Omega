@@ -3,8 +3,7 @@ use interrupts_and_math_definitions.omg;
 
 public trait Stage04DefaultsInterruptsAndMathTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_enclosing_default_member_lookup()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
     crashes? Trap
-    terminates?
 {
     mutable rows: [|default_arguments|::SymbolOwnershipRow; 3];
     // Symbol 0: TraitDefault realization for trait 50, requirement 90.
@@ -82,7 +80,6 @@ public machine test_enclosing_default_member_lookup()
 public machine test_default_read_deduplication_and_conflict()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
     crashes? Trap
-    terminates?
 {
     mutable reads: [|default_arguments|::DefaultBinderRead; 3];
     reads[0u64] = |default_arguments|::DefaultBinderRead {
@@ -127,7 +124,6 @@ public machine test_default_read_deduplication_and_conflict()
 public machine test_interrupt_registrar_selection()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
     crashes? Trap
-    terminates?
 {
     let open_caller: |interrupts_and_math_definitions|::InterruptRegistrarSelectionInput = |interrupts_and_math_definitions|::InterruptRegistrarSelectionInput {
         requirement_target: 100u32,
@@ -160,7 +156,6 @@ public machine test_interrupt_registrar_selection()
 public machine test_mathematical_definition_validation_and_cache()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
     crashes? Trap
-    terminates?
 {
     mutable checks: [|interrupts_and_math_definitions|::PropositionBinderCheckRow; 1];
     checks[0u64] = |interrupts_and_math_definitions|::PropositionBinderCheckRow {

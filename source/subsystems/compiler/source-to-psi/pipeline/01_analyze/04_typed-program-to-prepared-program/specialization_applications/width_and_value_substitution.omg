@@ -61,9 +61,7 @@ public machine collect_width_substitutions_single_pass(
     type_rows: @[IntegerFamilyTypeRow],
     width_operands: @[IntegerWidthOperand],
     output_matches: @mutable [WidthSubstitutionMatch]
-) -> WidthSubstitutionSummary
-    terminates?
-{
+) -> WidthSubstitutionSummary {
     transition width_operands.length == 0u64 {
         true -> WidthSubstitutionSummary { status: WIDTH_STATUS_OK, matched_count: 0u32 },
         false -> scan_type_rows(type_rows, width_operands, 0u64, output_matches, 0u64)
@@ -74,7 +72,8 @@ public machine collect_width_substitutions_single_pass(
         row: IntegerFamilyTypeRow,
         operand_index: u64
     ) -> u32
-        terminates?
+        requires operand_index <= width_operands.length
+        terminates by width_operands.length - operand_index
     {
         transition operand_index >= width_operands.length {
             true -> SUBSTITUTION_ABSENT,
@@ -84,7 +83,7 @@ public machine collect_width_substitutions_single_pass(
                 let matches_named: bool = row.argument_named_symbol != SUBSTITUTION_ABSENT && row.argument_named_symbol == operand.parameter_symbol;
                 match matches_const || matches_named {
                     true -> clamp_u64_to_u32(operand_index),
-                    false -> find_matching_operand(width_operands, row, operand_index +% 1u64)
+                    false -> find_matching_operand(width_operands, row, operand_index + 1u64)
                 }
             }
         }
@@ -97,7 +96,9 @@ public machine collect_width_substitutions_single_pass(
         output_matches: @mutable [WidthSubstitutionMatch],
         output_count: u64
     ) -> WidthSubstitutionSummary
-        terminates?
+        requires row_index <= type_rows.length
+        requires output_count <= output_matches.length
+        terminates by type_rows.length - row_index
     {
         transition row_index >= type_rows.length {
             true -> WidthSubstitutionSummary {
@@ -107,19 +108,19 @@ public machine collect_width_substitutions_single_pass(
             false -> {
                 let row: IntegerFamilyTypeRow = type_rows[row_index];
                 match row.is_integer_family_generic {
-                    false -> scan_type_rows(type_rows, width_operands, row_index +% 1u64, output_matches, output_count),
+                    false -> scan_type_rows(type_rows, width_operands, row_index + 1u64, output_matches, output_count),
                     true -> {
                         let matched_u32: u32 = find_matching_operand(width_operands, row, 0u64);
                         let matched_slot: u64 = matched_u32 as u64;
                         transition matched_u32 == SUBSTITUTION_ABSENT || matched_slot >= width_operands.length {
-                            true -> scan_type_rows(type_rows, width_operands, row_index +% 1u64, output_matches, output_count),
+                            true -> scan_type_rows(type_rows, width_operands, row_index + 1u64, output_matches, output_count),
                             false -> {
                                 let operand: IntegerWidthOperand = width_operands[matched_slot];
                                 match (operand.has_valid_positive_width == false) || operand.bit_width == 0u64 {
                                     true -> WidthSubstitutionSummary { status: WIDTH_STATUS_INVALID_WIDTH, matched_count: 0u32 },
                                     false -> {
                                         transition output_count >= output_matches.length {
-                                            true -> scan_type_rows(type_rows, width_operands, row_index +% 1u64, output_matches, output_count),
+                                            true -> scan_type_rows(type_rows, width_operands, row_index + 1u64, output_matches, output_count),
                                             false -> {
                                                 output_matches[output_count] = WidthSubstitutionMatch {
                                                     type_reference_handle: row.type_reference_handle,
@@ -127,7 +128,7 @@ public machine collect_width_substitutions_single_pass(
                                                     is_signed_family: row.is_signed_family,
                                                     bit_width: operand.bit_width
                                                 };
-                                                scan_type_rows(type_rows, width_operands, row_index +% 1u64, output_matches, output_count +% 1u64)
+                                                scan_type_rows(type_rows, width_operands, row_index + 1u64, output_matches, output_count + 1u64)
                                             }
                                         }
                                     }
@@ -146,9 +147,7 @@ public machine collect_width_substitutions_single_pass(
 public machine classify_requirement_binder_eligibility(
     binder_kinds: @[u32],
     supplied_argument_count: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     match all_const_or_value(binder_kinds, 0u64) {
         false -> REQUIREMENT_BIND_SKIP,
         true ->
@@ -162,14 +161,15 @@ public machine classify_requirement_binder_eligibility(
         binder_kinds: @[u32],
         binder_index: u64
     ) -> bool
-        terminates?
+        requires binder_index <= binder_kinds.length
+        terminates by binder_kinds.length - binder_index
     {
         transition binder_index >= binder_kinds.length {
             true -> true,
             false -> {
                 let kind: u32 = binder_kinds[binder_index];
                 match kind == BINDER_KIND_CONST || kind == BINDER_KIND_VALUE {
-                    true -> all_const_or_value(binder_kinds, binder_index +% 1u64),
+                    true -> all_const_or_value(binder_kinds, binder_index + 1u64),
                     false -> false
                 }
             }

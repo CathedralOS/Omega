@@ -33,9 +33,7 @@ machine provider_row_equals(
 public machine deduplicate_sorted_provider_rows(
     sorted_rows: @[ProviderMethodRow],
     output_rows: @mutable [ProviderMethodRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition sorted_rows.length == 0u64 {
         true -> 0u32,
         false -> compact_rows(sorted_rows, 0u64, output_rows, 0u64, false, sorted_rows[0u64])
@@ -49,20 +47,22 @@ public machine deduplicate_sorted_provider_rows(
         has_previous: bool,
         previous_row: ProviderMethodRow
     ) -> u32
-        terminates?
+        requires row_index <= sorted_rows.length
+        requires output_count <= output_rows.length
+        terminates by sorted_rows.length - row_index
     {
         transition row_index >= sorted_rows.length {
             true -> clamp_u64_to_u32(output_count),
             false -> {
                 let current_row: ProviderMethodRow = sorted_rows[row_index];
                 match has_previous && provider_row_equals(current_row, previous_row) {
-                    true -> compact_rows(sorted_rows, row_index +% 1u64, output_rows, output_count, true, previous_row),
+                    true -> compact_rows(sorted_rows, row_index + 1u64, output_rows, output_count, true, previous_row),
                     false -> {
                         transition output_count >= output_rows.length {
-                            true -> compact_rows(sorted_rows, row_index +% 1u64, output_rows, output_count, true, current_row),
+                            true -> compact_rows(sorted_rows, row_index + 1u64, output_rows, output_count, true, current_row),
                             false -> {
                                 output_rows[output_count] = current_row;
-                                compact_rows(sorted_rows, row_index +% 1u64, output_rows, output_count +% 1u64, true, current_row)
+                                compact_rows(sorted_rows, row_index + 1u64, output_rows, output_count + 1u64, true, current_row)
                             }
                         }
                     }
@@ -76,9 +76,7 @@ public machine deduplicate_sorted_provider_rows(
 public machine find_provider_requirement_partition(
     sorted_rows: @[ProviderMethodRow],
     target_requirement: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let position: u64 = search_partition(sorted_rows, target_requirement, 0u64, sorted_rows.length);
     clamp_u64_to_u32(position)
 
@@ -88,18 +86,26 @@ public machine find_provider_requirement_partition(
         low: u64,
         high: u64
     ) -> u64
-        terminates?
+        requires low <= high
+        requires high <= sorted_rows.length
+        terminates by high - low
     {
-        transition low >= high {
+        match low == high {
             true -> low,
             false -> {
-                let middle: u64 = low +% ((high - low) >> 1u64);
-                transition middle >= sorted_rows.length {
-                    true -> low,
+                let middle: u64 = low + (high - low) / 2u64;
+                match sorted_rows[middle].requirement_symbol < target_requirement {
+                    true -> {
+                        let next_low: u64 = middle + 1u64;
+                        match high - next_low < high - low {
+                            true -> search_partition(sorted_rows, target_requirement, next_low, high),
+                            false -> low
+                        }
+                    },
                     false ->
-                        match sorted_rows[middle].requirement_symbol < target_requirement {
-                            true -> search_partition(sorted_rows, target_requirement, middle +% 1u64, high),
-                            false -> search_partition(sorted_rows, target_requirement, low, middle)
+                        match middle - low < high - low {
+                            true -> search_partition(sorted_rows, target_requirement, low, middle),
+                            false -> low
                         }
                 }
             }
@@ -113,9 +119,7 @@ public machine is_member_requirement_prepared(
     sorted_prepared: @[PreparedMemberPair],
     member_symbol: u32,
     closed_requirement_symbol: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     search_pair(sorted_prepared, member_symbol, closed_requirement_symbol, 0u64, sorted_prepared.length)
 
     machine search_pair(
@@ -125,27 +129,34 @@ public machine is_member_requirement_prepared(
         low: u64,
         high: u64
     ) -> bool
-        terminates?
+        requires low <= high
+        requires high <= sorted_prepared.length
+        terminates by high - low
     {
-        transition low >= high {
+        match low == high {
             true -> false,
             false -> {
-                let middle: u64 = low +% ((high - low) >> 1u64);
-                transition middle >= sorted_prepared.length {
-                    true -> false,
-                    false -> {
-                        let entry: PreparedMemberPair = sorted_prepared[middle];
-                        let is_less: bool = entry.member_symbol < member_symbol || (entry.member_symbol == member_symbol && entry.closed_requirement_symbol < closed_requirement_symbol);
-                        let is_equal: bool = entry.member_symbol == member_symbol && entry.closed_requirement_symbol == closed_requirement_symbol;
-                        match is_equal {
-                            true -> true,
+                let middle: u64 = low + (high - low) / 2u64;
+                let entry: PreparedMemberPair = sorted_prepared[middle];
+                let is_less: bool = entry.member_symbol < member_symbol || (entry.member_symbol == member_symbol && entry.closed_requirement_symbol < closed_requirement_symbol);
+                let is_equal: bool = entry.member_symbol == member_symbol && entry.closed_requirement_symbol == closed_requirement_symbol;
+                match is_equal {
+                    true -> true,
+                    false ->
+                        match is_less {
+                            true -> {
+                                let next_low: u64 = middle + 1u64;
+                                match high - next_low < high - low {
+                                    true -> search_pair(sorted_prepared, member_symbol, closed_requirement_symbol, next_low, high),
+                                    false -> false
+                                }
+                            },
                             false ->
-                                match is_less {
-                                    true -> search_pair(sorted_prepared, member_symbol, closed_requirement_symbol, middle +% 1u64, high),
-                                    false -> search_pair(sorted_prepared, member_symbol, closed_requirement_symbol, low, middle)
+                                match middle - low < high - low {
+                                    true -> search_pair(sorted_prepared, member_symbol, closed_requirement_symbol, low, middle),
+                                    false -> false
                                 }
                         }
-                    }
                 }
             }
         }

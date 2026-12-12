@@ -98,9 +98,7 @@ public machine select_interrupt_registrar_target(
 public machine validate_proposition_binder_arguments(
     expected_binder_count: u32,
     rows: @[PropositionBinderCheckRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     match (expected_binder_count as u64) != rows.length {
         true -> MATH_VALIDATION_ARITY_MISMATCH,
         false -> scan_rows(rows, 0u64)
@@ -110,7 +108,8 @@ public machine validate_proposition_binder_arguments(
         rows: @[PropositionBinderCheckRow],
         row_index: u64
     ) -> u32
-        terminates?
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
     {
         transition row_index >= rows.length {
             true -> MATH_VALIDATION_OK,
@@ -121,7 +120,7 @@ public machine validate_proposition_binder_arguments(
                     false ->
                         match row.has_closed_named_type {
                             false -> MATH_VALIDATION_UNCLOSED_TYPE,
-                            true -> scan_rows(rows, row_index +% 1u64)
+                            true -> scan_rows(rows, row_index + 1u64)
                         }
                 }
             }
@@ -136,9 +135,7 @@ public machine lookup_cached_generated_definition(
     cached_argument_symbols: @[u32],
     template_symbol: u32,
     actual_type_symbols: @[u32]
-) -> GeneratedDefinitionLookupOutcome
-    terminates?
-{
+) -> GeneratedDefinitionLookupOutcome {
     scan_entries(cache_entries, cached_argument_symbols, template_symbol, actual_type_symbols, 0u64)
 
     machine arguments_match(
@@ -147,7 +144,8 @@ public machine lookup_cached_generated_definition(
         actual_type_symbols: @[u32],
         argument_index: u64
     ) -> bool
-        terminates?
+        requires argument_index <= actual_type_symbols.length
+        terminates by actual_type_symbols.length - argument_index
     {
         transition argument_index >= actual_type_symbols.length {
             true -> true,
@@ -157,7 +155,7 @@ public machine lookup_cached_generated_definition(
                     true -> false,
                     false ->
                         match cached_argument_symbols[cached_slot] == actual_type_symbols[argument_index] {
-                            true -> arguments_match(cached_argument_symbols, cached_offset, actual_type_symbols, argument_index +% 1u64),
+                            true -> arguments_match(cached_argument_symbols, cached_offset, actual_type_symbols, argument_index + 1u64),
                             false -> false
                         }
                 }
@@ -172,7 +170,8 @@ public machine lookup_cached_generated_definition(
         actual_type_symbols: @[u32],
         entry_index: u64
     ) -> GeneratedDefinitionLookupOutcome
-        terminates?
+        requires entry_index <= cache_entries.length
+        terminates by cache_entries.length - entry_index
     {
         transition entry_index >= cache_entries.length {
             true ->
@@ -186,7 +185,7 @@ public machine lookup_cached_generated_definition(
                 let entry: GeneratedDefinitionCacheEntry = cache_entries[entry_index];
                 let same_template: bool = entry.template_symbol == template_symbol && (entry.argument_count as u64) == actual_type_symbols.length;
                 match same_template && arguments_match(cached_argument_symbols, entry.argument_start as u64, actual_type_symbols, 0u64) {
-                    false -> scan_entries(cache_entries, cached_argument_symbols, template_symbol, actual_type_symbols, entry_index +% 1u64),
+                    false -> scan_entries(cache_entries, cached_argument_symbols, template_symbol, actual_type_symbols, entry_index + 1u64),
                     true -> {
                         let took_formula: bool = entry.has_deferred_formula;
                         let formula_handle: u32 = entry.deferred_formula_handle;
