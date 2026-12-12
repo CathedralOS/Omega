@@ -762,7 +762,9 @@ where
                 layout.case_field_offsets.get(ordinal)?,
                 &mut regions,
             )?;
-            regions.sort_unstable();
+            if !regions.is_sorted() {
+                regions.sort_unstable();
+            }
             let mut end = 0;
             for &(offset, next) in &regions {
                 if end != offset {
@@ -864,7 +866,9 @@ where
                 occupied.push((start, start + u128::from(extent) * 8));
             }
         }
-        occupied.sort_unstable();
+        if !occupied.is_sorted() {
+            occupied.sort_unstable();
+        }
         let mut end = 0;
         for (start, next) in occupied {
             if start != end {
