@@ -305,12 +305,13 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     .runtime_callable_contract_identity(contract, &[])
                     .ok()
             };
-            let existing_entry = identity_key.as_deref().and_then(|key| {
-                by_identity
-                    .binary_search_by(|(existing_key, _)| existing_key.as_str().cmp(key))
-                    .ok()
-                    .map(|slot| by_identity[slot].1.clone())
+            let identity_lookup = identity_key.as_deref().map(|key| {
+                by_identity.binary_search_by(|(existing_key, _)| existing_key.as_str().cmp(key))
             });
+            let existing_entry = match identity_lookup {
+                Some(Ok(slot)) => Some(by_identity[slot].1.clone()),
+                _ => None,
+            };
             let (record_symbol, record_name, field_symbols, field_names, row_contracts) =
                 if let Some(existing) = existing_entry {
                     existing
@@ -408,13 +409,8 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                         field_names,
                         row_contracts,
                     );
-                    if let Some(key) = identity_key {
-                        match by_identity.binary_search_by(|(existing_key, _)| {
-                            existing_key.as_str().cmp(key.as_str())
-                        }) {
-                            Ok(slot) => by_identity[slot].1 = entry.clone(),
-                            Err(slot) => by_identity.insert(slot, (key, entry.clone())),
-                        }
+                    if let (Some(key), Some(Err(slot))) = (identity_key, identity_lookup) {
+                        by_identity.insert(slot, (key, entry.clone()));
                     }
                     entry
                 };
