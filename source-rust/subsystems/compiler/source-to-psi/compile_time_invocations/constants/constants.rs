@@ -156,10 +156,8 @@ fn reached_declarations_unchanged(
             continue;
         }
         let earlier = source
-            .domain_definitions
-            .iter()
-            .find(|(_, earlier)| earlier.symbol == domain.symbol)
-            .map(|(_, earlier)| &earlier.access_policy);
+            .domain_definition(domain.symbol)
+            .map(|earlier| &earlier.access_policy);
         if earlier != Some(&domain.access_policy) {
             return Err(
                 "constant receipt read an access plan that changed after the constant was \
@@ -207,19 +205,24 @@ pub fn validate_constant_evaluations(
         program.symbols.symbols().nodes().is_valid(machine)
             && family_position(&wanted, program.symbols.get(machine).generated_from).is_some()
     };
+    let mut original_source = None;
     for record in accounting.receipts() {
         let PureEvaluationRecord::Invocation(receipt) = record else {
             continue;
         };
+        let requester_index = family_position(&wanted, receipt.requester());
         if let Some(source) = accounting.constant_input(receipt)? {
             if program.identity.get() != source.identity.get() {
                 return Err("internal compiler error: constant evaluation record belongs to a different source owner".into());
             }
-            if family_position(&wanted, receipt.requester()).is_none() {
+            if requester_index.is_none() {
                 return Err("constant receipt lost its requesting declaration".into());
             }
+            if original_source.is_none() {
+                original_source = Some(source);
+            }
         }
-        if let Some(index) = family_position(&wanted, receipt.requester())
+        if let Some(index) = requester_index
             && (initializer(receipt.machine())
                 || program
                     .const_declaration_by_symbol(receipt.requester())
@@ -261,16 +264,6 @@ pub fn validate_constant_evaluations(
     }
     // Constant evaluation may append expressions to materialize results, but
     // earlier expressions must stay unchanged.
-    let mut original_source = None;
-    for record in accounting.receipts() {
-        if let PureEvaluationRecord::Invocation(receipt) = record
-            && family_position(&wanted, receipt.requester()).is_some()
-            && let Some(source) = accounting.constant_input(receipt)?
-        {
-            original_source = Some(source);
-            break;
-        }
-    }
     if let Some(source) = original_source
         && !program
             .expression_table
@@ -497,6 +490,10 @@ impl References {
         Vec<provider_choice_inputs::ProviderSelection>,
     ) {
         use provider_choice_inputs::ProviderSelectionSubject;
+
+        if overrides.is_empty() && defaults.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
 
         let mut override_used = vec![false; overrides.len()];
         let mut default_used = vec![false; defaults.len()];

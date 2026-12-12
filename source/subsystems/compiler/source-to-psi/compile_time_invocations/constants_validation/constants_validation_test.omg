@@ -1,0 +1,184 @@
+use constants_validation.omg as cv;
+
+public trait CompileTimeConstantsValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_constant_receipt_custody_and_target_uniqueness()
+    satisfies CompileTimeConstantsValidationTests::run
+    crashes? Trap
+{
+    let c1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
+    let c2: |cv|::SymbolKey = |cv|::sym_key(20u32, 1u64);
+    let e1: |cv|::SymbolKey = |cv|::sym_key(100u32, 1u64);
+    let e2: |cv|::SymbolKey = |cv|::sym_key(200u32, 1u64);
+
+    let decls: [|cv|::ConstantDeclRow; 2] = [
+        |cv|::ConstantDeclRow {
+            symbol: c1,
+            is_valid_symbol: true,
+            has_eval_entry: true,
+            eval_entry_valid: true,
+            eval_entry_symbol: e1,
+            has_eval_expr: true,
+            has_evaluated_value: true,
+            evaluated_encoding_hash: 777u64,
+            materialization_matches: true
+        },
+        |cv|::ConstantDeclRow {
+            symbol: c2,
+            is_valid_symbol: true,
+            has_eval_entry: true,
+            eval_entry_valid: true,
+            eval_entry_symbol: e2,
+            has_eval_expr: true,
+            has_evaluated_value: true,
+            evaluated_encoding_hash: 888u64,
+            materialization_matches: true
+        }
+    ];
+
+    // Valid: c1 has target-independent receipt, c2 has two distinct target-specific receipts.
+    let valid_receipts: [|cv|::EvaluationReceiptRow; 3] = [
+        |cv|::EvaluationReceiptRow {
+            requester: c1,
+            machine: e1,
+            machine_generated_from_wanted: true,
+            has_constant_input: true,
+            source_owner_id: 42u64,
+            has_target: false,
+            target_id: 0u64,
+            decoded_encoding_hash: 777u64
+        },
+        |cv|::EvaluationReceiptRow {
+            requester: c2,
+            machine: e2,
+            machine_generated_from_wanted: true,
+            has_constant_input: true,
+            source_owner_id: 42u64,
+            has_target: true,
+            target_id: 1u64,
+            decoded_encoding_hash: 888u64
+        },
+        |cv|::EvaluationReceiptRow {
+            requester: c2,
+            machine: e2,
+            machine_generated_from_wanted: true,
+            has_constant_input: true,
+            source_owner_id: 42u64,
+            has_target: true,
+            target_id: 2u64,
+            decoded_encoding_hash: 888u64
+        }
+    ];
+    mutable wanted: [|cv|::SymbolKey; 4];
+    mutable slots: [|cv|::ReceiptSlot; 8];
+    require_true(|cv|::validate_constant_receipts(42u64, @decls[..], @valid_receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_OK);
+
+    // Ambiguous custody: mixing a target-independent receipt with a target-specific receipt for c1.
+    let ambig_receipts: [|cv|::EvaluationReceiptRow; 2] = [
+        valid_receipts[0u64],
+        |cv|::EvaluationReceiptRow {
+            requester: c1,
+            machine: e1,
+            machine_generated_from_wanted: true,
+            has_constant_input: true,
+            source_owner_id: 42u64,
+            has_target: true,
+            target_id: 1u64,
+            decoded_encoding_hash: 777u64
+        }
+    ];
+    require_true(|cv|::validate_constant_receipts(42u64, @decls[..], @ambig_receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_AMBIGUOUS_CUSTODY);
+
+    // Foreign source owner refused.
+    let foreign_receipts: [|cv|::EvaluationReceiptRow; 1] = [|cv|::EvaluationReceiptRow { requester: c1, machine: e1, machine_generated_from_wanted: true, has_constant_input: true, source_owner_id: 99u64, has_target: false, target_id: 0u64, decoded_encoding_hash: 777u64 }];
+    require_true(|cv|::validate_constant_receipts(42u64, @decls[..], @foreign_receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_FOREIGN_OWNER);
+}
+
+public machine test_reached_providers_transitive_closure()
+    satisfies CompileTimeConstantsValidationTests::run
+    crashes? Trap
+{
+    // Initial constant references req1 (whose parent is trait1).
+    // Override 0 provides trait1 via provider1 -> conformance realization m1 -> references trait2.
+    // Default 0 provides trait2 via provider2.
+    // Default 1 provides unrelated trait3 -> must NOT be selected!
+    let req1: |cv|::SymbolKey = |cv|::sym_key(1u32, 1u64);
+    let trait1: |cv|::SymbolKey = |cv|::sym_key(2u32, 1u64);
+    let trait2: |cv|::SymbolKey = |cv|::sym_key(3u32, 1u64);
+    let trait3: |cv|::SymbolKey = |cv|::sym_key(4u32, 1u64);
+    let prov1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
+    let prov2: |cv|::SymbolKey = |cv|::sym_key(11u32, 1u64);
+    let prov3: |cv|::SymbolKey = |cv|::sym_key(12u32, 1u64);
+    let m1: |cv|::SymbolKey = |cv|::sym_key(20u32, 1u64);
+
+    let owners: [|cv|::SymbolOwnerRow; 1] = [|cv|::SymbolOwnerRow { symbol: req1, has_parent: true, parent: trait1, has_closed_req: false, req_template: |cv|::zero_sym(), req_declaring_trait: |cv|::zero_sym() }];
+    let conformances: [|cv|::ConformanceRealizationRow; 1] = [|cv|::ConformanceRealizationRow { conformance_symbol: prov1, realization_machine: m1 }];
+    let edges: [|cv|::MachineRefEdge; 1] = [|cv|::MachineRefEdge { machine_symbol: m1, referenced_symbol: trait2, is_call: false }];
+    let coords: [|cv|::SymbolKey; 3] = [trait1, trait2, trait3];
+    let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: prov1, head_symbol: prov1, has_provider: true }];
+    let defaults: [|cv|::ProviderSelectionRow; 2] = [
+        |cv|::ProviderSelectionRow {
+            subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT,
+            coord_start: 1u64,
+            coord_len: 1u64,
+            provider_symbol: prov2,
+            head_symbol: prov2,
+            has_provider: true
+        },
+        |cv|::ProviderSelectionRow {
+            subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT,
+            coord_start: 2u64,
+            coord_len: 1u64,
+            provider_symbol: prov3,
+            head_symbol: prov3,
+            has_provider: true
+        }
+    ];
+    mutable ov_used: [bool; 1];
+    mutable def_used: [bool; 2];
+    mutable symbols: [|cv|::SymbolKey; 16];
+    symbols[0u64] = req1;
+    mutable reached: [|cv|::SymbolKey; 16];
+    mutable visited: [|cv|::SymbolKey; 16];
+    mutable calls: [|cv|::SymbolKey; 16];
+
+    let out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+        @owners[..],
+        @conformances[..],
+        @edges[..],
+        @coords[..],
+        @overrides[..],
+        @defaults[..],
+        @mutable ov_used[..],
+        @mutable def_used[..],
+        @mutable symbols[..],
+        1u64,
+        @mutable reached[..],
+        @mutable visited[..],
+        @mutable calls[..]
+    );
+    require_true(out.ok);
+    require_true(out.override_count == 1u64);
+    require_true(out.default_count == 1u64);
+    require_true(ov_used[0u64]);
+    require_true(def_used[0u64]);
+    require_true(!def_used[1u64]);
+}
