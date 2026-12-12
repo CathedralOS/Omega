@@ -164,8 +164,9 @@ pub(crate) fn reference_call_argument(
     })
 }
 
+#[inline]
 pub(crate) fn contains_reference(types: &StructuralTypeLookup<'_>, root: StructuralTypeId) -> bool {
-    terminal_psi::structural_type_contains_reference_by(|id| types.get(id).copied(), root)
+    types.contains_reference(root)
 }
 
 pub(crate) fn leaf_paths(
@@ -173,12 +174,17 @@ pub(crate) fn leaf_paths(
     root: StructuralTypeId,
     maximum_leaves: usize,
 ) -> Option<Vec<Vec<StructuralPathSegment>>> {
+    if !types.contains_reference(root) {
+        return Some(Vec::new());
+    }
+    if let Some(declaration) = types.get(root)
+        && matches!(declaration.shape, StructuralTypeShape::Reference { .. })
+    {
+        return (maximum_leaves > 0).then(|| vec![Vec::new()]);
+    }
     let mut output = Vec::new();
     let mut pending = vec![(root, Vec::new())];
     while let Some((current, path)) = pending.pop() {
-        if !contains_reference(types, current) {
-            continue;
-        }
         let Some(declaration) = types.get(current) else {
             continue;
         };

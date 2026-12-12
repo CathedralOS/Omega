@@ -13,9 +13,12 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape, TargetLayoutRealization,
 };
 
+use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
+
 pub(crate) struct StructuralTypeLookup<'a> {
     layouts: StructuralLayouts<'a>,
     leaf_types: Vec<&'a StructuralTypeDeclaration>,
+    reference_bearing_types: DenseIdSet<StructuralTypeId>,
     pub(crate) projections: legalized_operations::native_geometry::NativeGeometry<'a>,
     borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
     borrowed_layouts_sorted: bool,
@@ -166,9 +169,11 @@ impl<'a> StructuralTypeLookup<'a> {
             .collect();
         let borrowed_layouts_sorted =
             borrowed_layouts.is_sorted_by_key(|layout| layout.structural_type);
+        let reference_bearing_types = compute_reference_bearing_types(&layouts);
         Ok(Self {
             layouts,
             leaf_types,
+            reference_bearing_types,
             projections:
                 legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
                     source,
@@ -181,6 +186,11 @@ impl<'a> StructuralTypeLookup<'a> {
             carriers: runtime_abi::target_carrier_layout(target),
             verified,
         })
+    }
+
+    #[inline]
+    pub(crate) fn contains_reference(&self, root: StructuralTypeId) -> bool {
+        self.reference_bearing_types.contains(&root)
     }
 
     pub(crate) fn declarations(&self) -> LayoutsDeclarations<'a, '_> {
@@ -347,5 +357,318 @@ impl<'a> Deref for StructuralTypeLookup<'a> {
 
     fn deref(&self) -> &Self::Target {
         &self.layouts
+    }
+}
+
+/// Precomputes the exact set of structural types that satisfy
+/// `terminal_psi::structural_type_contains_reference_by` in a single O(T + F)
+/// reverse-edge CSR propagation pass, avoiding repeated graph walks during
+/// target lowering.
+fn compute_reference_bearing_types(
+    layouts: &StructuralLayouts<'_>,
+) -> DenseIdSet<StructuralTypeId> {
+    let has_direct_seed = layouts.values().any(|declaration| {
+        matches!(
+            declaration.shape,
+            StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::TypeParameter
+                | StructuralTypeShape::BorrowingOpaque { .. }
+        )
+    });
+    if !has_direct_seed {
+        return DenseIdSet::new();
+    }
+
+    let mut declarations: Vec<&StructuralTypeDeclaration> = Vec::new();
+    let mut slot_by_id: DenseIdMap<StructuralTypeId, u32> = DenseIdMap::new();
+    let mut worklist: Vec<usize> = Vec::new();
+    for &declaration in layouts.values() {
+        let decl_slot = declarations.len();
+        declarations.push(declaration);
+        slot_by_id.insert(declaration.id, decl_slot as u32);
+        if matches!(
+            declaration.shape,
+            StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::TypeParameter
+                | StructuralTypeShape::BorrowingOpaque { .. }
+        ) {
+            worklist.push(decl_slot);
+        }
+    }
+    let decl_count = declarations.len();
+
+    fn for_each_child(
+        declaration: &StructuralTypeDeclaration,
+        slot_by_id: &DenseIdMap<StructuralTypeId, u32>,
+        mut visit: impl FnMut(usize),
+    ) {
+        let mut visit_fields = |fields: &[StructuralFieldDeclaration]| {
+            for field in fields {
+                if let StructuralFieldType::Structural(child_id) = field.field_type
+                    && let Some(&child_slot) = slot_by_id.get(&child_id)
+                {
+                    visit(child_slot as usize);
+                }
+            }
+        };
+        match &declaration.shape {
+            StructuralTypeShape::Record { fields, .. } => visit_fields(fields),
+            StructuralTypeShape::Sum { cases } => {
+                for case in cases {
+                    visit_fields(&case.fields);
+                }
+            }
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                visit_fields(fields);
+                for case in cases {
+                    visit_fields(&case.fields);
+                }
+            }
+            StructuralTypeShape::FixedArray { element, length } => {
+                if *length != terminal_psi::ArrayExtent::Literal(0)
+                    && let Some(&child_slot) = slot_by_id.get(element)
+                {
+                    visit(child_slot as usize);
+                }
+            }
+            StructuralTypeShape::ElementView { element, .. } => {
+                if let Some(&child_slot) = slot_by_id.get(element) {
+                    visit(child_slot as usize);
+                }
+            }
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::TypeParameter
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::ByteSequence(_) => {}
+        }
+    }
+
+    // Pass 1: count incoming parent references per child slot.
+    let mut reverse_offsets = vec![0usize; decl_count + 1];
+    for declaration in &declarations {
+        for_each_child(declaration, &slot_by_id, |child_slot| {
+            reverse_offsets[child_slot + 1] += 1;
+        });
+    }
+    for decl_slot in 0..decl_count {
+        reverse_offsets[decl_slot + 1] += reverse_offsets[decl_slot];
+    }
+
+    // Pass 2: scatter parent slots into flat CSR reverse adjacency slab.
+    let mut write_cursors = reverse_offsets[..decl_count].to_vec();
+    let mut reverse_parents = vec![0u32; reverse_offsets[decl_count]];
+    for (parent_slot, declaration) in declarations.iter().enumerate() {
+        for_each_child(declaration, &slot_by_id, |child_slot| {
+            reverse_parents[write_cursors[child_slot]] = parent_slot as u32;
+            write_cursors[child_slot] += 1;
+        });
+    }
+
+    // BFS propagation along reverse edges from direct seeds.
+    let mut marked = vec![false; decl_count];
+    for &seed_slot in &worklist {
+        marked[seed_slot] = true;
+    }
+    let mut head_index = 0usize;
+    while head_index < worklist.len() {
+        let child_slot = worklist[head_index];
+        head_index += 1;
+        for &parent_slot_u32 in
+            &reverse_parents[reverse_offsets[child_slot]..reverse_offsets[child_slot + 1]]
+        {
+            let parent_slot = parent_slot_u32 as usize;
+            if !marked[parent_slot] {
+                marked[parent_slot] = true;
+                worklist.push(parent_slot);
+            }
+        }
+    }
+
+    let mut reference_bearing = DenseIdSet::new();
+    for (decl_slot, &is_bearing) in marked.iter().enumerate() {
+        if is_bearing {
+            reference_bearing.insert(declarations[decl_slot].id);
+        }
+    }
+    reference_bearing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use language_core::BindingRelevance;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralFieldId};
+    use terminal_psi::{
+        ArrayExtent, StructuralAccess, StructuralMultiplicity, StructuralRecordStorage,
+        TerminalIdentityTableBuilder,
+    };
+
+    fn make_decl(
+        id: u64,
+        identity: terminal_psi::TerminalIdentityIndex,
+        shape: StructuralTypeShape,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: StructuralTypeId::new(id).unwrap(),
+            identity,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    fn make_field(
+        id: u64,
+        identity: terminal_psi::TerminalIdentityIndex,
+        field_type: StructuralFieldType,
+        erased: bool,
+    ) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity,
+            relevance: if erased {
+                BindingRelevance::Erased
+            } else {
+                BindingRelevance::Relevant
+            },
+            field_type,
+            storage: None,
+        }
+    }
+
+    #[test]
+    fn reference_bearing_csr_matches_recursive_psi_query_across_shapes() {
+        let mut names = TerminalIdentityTableBuilder::default();
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let t_scalar = StructuralTypeId::new(1).unwrap();
+        let t_ref = StructuralTypeId::new(2).unwrap();
+        let t_rec_holding_ref = StructuralTypeId::new(3).unwrap();
+        let t_zero_arr_of_ref = StructuralTypeId::new(4).unwrap();
+        let t_nonzero_arr_of_rec = StructuralTypeId::new(5).unwrap();
+        let t_erased_ref_field = StructuralTypeId::new(6).unwrap();
+        let t_type_param = StructuralTypeId::new(7).unwrap();
+        let t_plain_rec = StructuralTypeId::new(8).unwrap();
+        let t_elem_view_of_param = StructuralTypeId::new(9).unwrap();
+
+        let decls = vec![
+            make_decl(
+                1,
+                names.intern("scalar"),
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u64_ty)),
+            ),
+            make_decl(
+                2,
+                names.intern("ref_t"),
+                StructuralTypeShape::Reference {
+                    referent: t_scalar,
+                    access: StructuralAccess::SharedBorrow,
+                },
+            ),
+            make_decl(
+                3,
+                names.intern("rec_ref"),
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(
+                        1,
+                        names.intern("f1"),
+                        StructuralFieldType::Structural(t_ref),
+                        false,
+                    )],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_decl(
+                4,
+                names.intern("zero_arr"),
+                StructuralTypeShape::FixedArray {
+                    element: t_ref,
+                    length: ArrayExtent::Literal(0),
+                },
+            ),
+            make_decl(
+                5,
+                names.intern("nonzero_arr"),
+                StructuralTypeShape::FixedArray {
+                    element: t_rec_holding_ref,
+                    length: ArrayExtent::Literal(2),
+                },
+            ),
+            make_decl(
+                6,
+                names.intern("erased_ref"),
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(
+                        2,
+                        names.intern("f2"),
+                        StructuralFieldType::Structural(t_ref),
+                        true,
+                    )],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_decl(
+                7,
+                names.intern("type_param"),
+                StructuralTypeShape::TypeParameter,
+            ),
+            make_decl(
+                8,
+                names.intern("plain_rec"),
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(
+                        3,
+                        names.intern("f3"),
+                        StructuralFieldType::Structural(t_scalar),
+                        false,
+                    )],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_decl(
+                9,
+                names.intern("elem_view"),
+                StructuralTypeShape::ElementView {
+                    element: t_type_param,
+                    access: Some(StructuralAccess::SharedBorrow),
+                },
+            ),
+        ];
+        let layouts = StructuralLayouts::new(decls.iter()).unwrap();
+        let precomputed = compute_reference_bearing_types(&layouts);
+        for decl in &decls {
+            let expected = terminal_psi::structural_type_contains_reference_by(
+                |id| layouts.get(id).copied(),
+                decl.id,
+            );
+            assert_eq!(
+                precomputed.contains(&decl.id),
+                expected,
+                "mismatch for structural type {:?}",
+                decl.id
+            );
+        }
+        assert!(!precomputed.contains(&t_scalar));
+        assert!(precomputed.contains(&t_ref));
+        assert!(precomputed.contains(&t_rec_holding_ref));
+        assert!(!precomputed.contains(&t_zero_arr_of_ref));
+        assert!(precomputed.contains(&t_nonzero_arr_of_rec));
+        assert!(precomputed.contains(&t_erased_ref_field));
+        assert!(precomputed.contains(&t_type_param));
+        assert!(!precomputed.contains(&t_plain_rec));
+        assert!(precomputed.contains(&t_elem_view_of_param));
     }
 }
