@@ -1,0 +1,195 @@
+use ordinary_fixups_and_fallthrough.omg as ol;
+
+public trait OrdinaryLayoutAndFallthroughTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ordinary_fixup_and_callback_validation()
+    satisfies OrdinaryLayoutAndFallthroughTests::run
+    crashes? Trap
+{
+    // 1. Image address fixup bounds checks (x86-64 + AArch64 + mismatch).
+    assert_true(|ol|::validate_image_address_fixup(
+        7u64,
+        |ol|::ImageFixupCheck {
+            kind: |ol|::IMG_X86_REL32,
+            reference_id: 5u64,
+            expected_reference_id: 5u64,
+            patch_offset: 3u64,
+            page_offset_patch: 0u64
+        }
+    ) == |ol|::OL_OK);
+    assert_true(|ol|::validate_image_address_fixup(
+        8u64,
+        |ol|::ImageFixupCheck {
+            kind: |ol|::IMG_AARCH64_PAGE_ADDR,
+            reference_id: 5u64,
+            expected_reference_id: 5u64,
+            patch_offset: 0u64,
+            page_offset_patch: 4u64
+        }
+    ) == |ol|::OL_OK);
+    assert_true(|ol|::validate_image_address_fixup(
+        8u64,
+        |ol|::ImageFixupCheck {
+            kind: |ol|::IMG_AARCH64_PAGE_ADDR,
+            reference_id: 5u64,
+            expected_reference_id: 6u64,
+            patch_offset: 0u64,
+            page_offset_patch: 4u64
+        }
+    ) == |ol|::OL_ERR_UNEXPECTED);
+
+    // 2. Internal call fixup validation (x86-64 rel32 and AArch64 bl).
+    let x86_call: [u8; 5] = [0xe8u8, 0u8, 0u8, 0u8, 0u8];
+    assert_true(|ol|::validate_internal_fixup(
+        |ol|::ARCH_X86_64,
+        16u64,
+        @x86_call[..],
+        |ol|::InternalFixupCheck {
+            kind: |ol|::INT_KIND_X86_CALL_REL32,
+            state_is_unresolved_zero_v1: true,
+            callee: 3u64,
+            expected_callee: 3u64,
+            has_expected_callee: true,
+            addend: 0i64,
+            opcode_row_offset: 0u16,
+            patch_row_offset: 1u16,
+            reference_row_offset: 5u16,
+            patch_byte_width: 4u8
+        }
+    ) == |ol|::OL_OK);
+
+    let arm_bl: [u8; 4] = [0x00u8, 0x00u8, 0x00u8, 0x94u8];
+    assert_true(|ol|::validate_internal_fixup(
+        |ol|::ARCH_AARCH64,
+        16u64,
+        @arm_bl[..],
+        |ol|::InternalFixupCheck {
+            kind: |ol|::INT_KIND_AARCH64_BL26,
+            state_is_unresolved_zero_v1: true,
+            callee: 4u64,
+            expected_callee: 4u64,
+            has_expected_callee: true,
+            addend: 0i64,
+            opcode_row_offset: 0u16,
+            patch_row_offset: 0u16,
+            reference_row_offset: 0u16,
+            patch_byte_width: 4u8
+        }
+    ) == |ol|::OL_OK);
+
+    // 3. Foreign call with AArch64 callback materialization (adrp x0, #0; add x0, x0, #0; bl #0).
+    let arm_for_bytes: [u8; 12] = [
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x90u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x91u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x94u8
+    ];
+    let arm_cbs: [|ol|::CallbackMaterializationRow; 1] = [|ol|::CallbackMaterializationRow { destination_kind: |ol|::CB_DEST_REGISTER, code_row_offset: 0u16, code_byte_count: 8u16, encoding_kind: |ol|::CB_ENC_AARCH64_PAGE_ADDR, patch_row_offset: 0u16, page_offset_patch_row_offset: 4u16 }];
+    let for_fix: |ol|::ForeignFixupCheck = |ol|::ForeignFixupCheck {
+        kind: |ol|::FOR_KIND_AARCH64_BL26,
+        state: |ol|::FOR_STATE_IMPORT,
+        boundary: 12u64,
+        ordinal: 1u32,
+        expected_boundary: 12u64,
+        expected_ordinal: 1u32,
+        is_foreign_op: true,
+        addend: 0i64,
+        opcode_row_offset: 8u16,
+        patch_row_offset: 8u16,
+        reference_row_offset: 8u16,
+        patch_byte_width: 4u8
+    };
+    assert_true(|ol|::validate_foreign_fixup(|ol|::ARCH_AARCH64, 0u64, @arm_for_bytes[..], for_fix, @arm_cbs[..]) == |ol|::OL_OK);
+
+    // Fixed activation with non-empty callbacks is rejected.
+    let bad_fa: |ol|::ForeignFixupCheck = |ol|::ForeignFixupCheck {
+        kind: |ol|::FOR_KIND_AARCH64_BL26,
+        state: |ol|::FOR_STATE_FIXED_ACTIVATION,
+        boundary: 12u64,
+        ordinal: 1u32,
+        expected_boundary: 12u64,
+        expected_ordinal: 1u32,
+        is_foreign_op: true,
+        addend: 0i64,
+        opcode_row_offset: 8u16,
+        patch_row_offset: 8u16,
+        reference_row_offset: 8u16,
+        patch_byte_width: 4u8
+    };
+    assert_true(|ol|::validate_foreign_fixup(|ol|::ARCH_AARCH64, 0u64, @arm_for_bytes[..], bad_fa, @arm_cbs[..]) == |ol|::OL_ERR_UNEXPECTED);
+}
+
+public machine test_x86_fallthrough_elision_and_budget()
+    satisfies OrdinaryLayoutAndFallthroughTests::run
+    crashes? Trap
+{
+    mutable blocks: [|ol|::FallthroughBlock; 3] = [
+        |ol|::FallthroughBlock {
+            block_id: 0u32,
+            has_last_jump: true,
+            jump_bytes_len: 5u64,
+            jump_target_block: 1u32,
+            jump_displacement: 0i64,
+            form_matches: true,
+            effects_match: true,
+            read_target_matches: true
+        },
+        |ol|::FallthroughBlock {
+            block_id: 1u32,
+            has_last_jump: true,
+            jump_bytes_len: 5u64,
+            jump_target_block: 0u32,
+            jump_displacement: -10i64,
+            form_matches: true,
+            effects_match: true,
+            read_target_matches: true
+        },
+        |ol|::FallthroughBlock {
+            block_id: 2u32,
+            has_last_jump: false,
+            jump_bytes_len: 0u64,
+            jump_target_block: 0u32,
+            jump_displacement: 0i64,
+            form_matches: true,
+            effects_match: true,
+            read_target_matches: true
+        }
+    ];
+    let budget: |ol|::WorkBudget = |ol|::WorkBudget { rule_evaluations: 10u64, candidates: 10u64, commits: 10u64 };
+    let res: |ol|::ElideResult = |ol|::elide_fallthrough_jumps(@mutable blocks[..], budget);
+    assert_true(res.error == |ol|::OL_OK && res.needs_reflow);
+    assert_true(res.usage.iterations == 1u64 && res.usage.rule_evaluations == 2u64);
+    assert_true(res.usage.candidates == 1u64 && res.usage.commits == 1u64);
+    assert_true(blocks[0u64].jump_bytes_len == 0u64 && blocks[1u64].jump_bytes_len == 5u64);
+
+    // Budget exceeded on commits fails cleanly.
+    blocks[0u64].jump_bytes_len = 5u64;
+    let tight: |ol|::WorkBudget = |ol|::WorkBudget { rule_evaluations: 10u64, candidates: 10u64, commits: 0u64 };
+    let res_bad: |ol|::ElideResult = |ol|::elide_fallthrough_jumps(@mutable blocks[..], tight);
+    assert_true(res_bad.error == |ol|::OL_ERR_BUDGET_COMMITS);
+}
