@@ -7,6 +7,7 @@ use crate::driver::resolve_and_type;
 use artifacts::compile_timings::source as stages;
 use checked_program_to_psi::{SourceProviderDemand, SourceProviderFacts};
 use diagnostics::{Diagnostic, DriverRefusalKind};
+use std::borrow::Cow;
 use std::sync::Arc;
 
 mod bindings;
@@ -138,7 +139,7 @@ impl CompletedProductSource {
         let declared = accepted
             .boundary_requirements_declared()
             .map_err(|error| vec![error])?;
-        let mut retained = Vec::new();
+        let mut retained = Vec::with_capacity(self.native_supplies.len());
         for supply in std::mem::take(&mut self.native_supplies) {
             if supply.selection.supplier_package == package {
                 retained.push(supply);
@@ -168,20 +169,7 @@ impl CompletedProductSource {
 
     /// Validates dependency reach policies across every selected deployment.
     pub(crate) fn admit_dependency_uses(&self) -> Result<(), Vec<Diagnostic>> {
-        if self.reach_policy.edges.is_empty()
-            && !self
-                .program
-                .service_reaches
-                .all_definitions()
-                .any(|(_, row)| {
-                    matches!(
-                        self.program.core_vocabulary(row.symbol),
-                        Some(language_core::core_vocabulary::CoreVocabulary::UnsafeAtom(
-                            _
-                        ))
-                    )
-                })
-        {
+        if self.reach_policy.edges.is_empty() && !has_unsafe_atom_service_reach(&self.program) {
             return Ok(());
         }
         if self.deployments.is_empty() {
@@ -304,24 +292,31 @@ fn admit_product_source(
                 choice.target
                     != Some(semantic_vocabulary::source_selections::ProductTarget::Interpreter)
             });
-            let mut selected_providers: Vec<_> = admitted
-                .providers
-                .iter()
-                .chain(admitted.exports.iter())
-                .map(|choice| choice.provider_type.symbol)
-                .chain(
-                    admitted
-                        .native_export_machines
-                        .iter()
-                        .map(|export| export.symbol),
-                )
-                .chain(
-                    admitted
-                        .native_export_constants
-                        .iter()
-                        .map(|export| export.symbol),
-                )
-                .collect();
+            let mut selected_providers = Vec::with_capacity(
+                admitted.providers.len()
+                    + admitted.exports.len()
+                    + admitted.native_export_machines.len()
+                    + admitted.native_export_constants.len(),
+            );
+            selected_providers.extend(
+                admitted
+                    .providers
+                    .iter()
+                    .chain(admitted.exports.iter())
+                    .map(|choice| choice.provider_type.symbol)
+                    .chain(
+                        admitted
+                            .native_export_machines
+                            .iter()
+                            .map(|export| export.symbol),
+                    )
+                    .chain(
+                        admitted
+                            .native_export_constants
+                            .iter()
+                            .map(|export| export.symbol),
+                    ),
+            );
             if !matches!(
                 entry,
                 ProductEntry::RegisteredTest { .. } | ProductEntry::RegisteredTestCohort { .. }
@@ -626,29 +621,16 @@ fn prepare_lower_and_check_with_mode(
             cohort_applied_checks,
             ..
         } = current;
-        let has_unsafe_atom = lowered
-            .source()
-            .owner
-            .trees()
-            .service_reaches
-            .all_definitions()
-            .any(|(_, row)| {
-                matches!(
-                    lowered.source().owner.trees().core_vocabulary(row.symbol),
-                    Some(language_core::core_vocabulary::CoreVocabulary::UnsafeAtom(
-                        _
-                    ))
-                )
-            });
-        let module_has_no_entry_contracts = matches!(
-            lowered.program(),
-            terminal_check_tables::TerminalCompilation::Prepared(prepared)
-                if prepared
-                    .closure
-                    .as_ref()
-                    .is_ok_and(|elaboration| elaboration.module.interfaces.program_entry_contracts.is_empty())
-        );
-        let no_dependency_demand = !has_unsafe_atom
+        let can_drop_frontend_before_check = check_only
+            && pass.inputs.optimizations.is_empty()
+            && !lowered.source().correspondence.used_mutable_stubs
+            && pass.native_export_machines.is_empty()
+            && pass.callback_bindings.is_empty()
+            && lowered
+                .source()
+                .roster
+                .as_ref()
+                .is_some_and(|roster| roster.exported_data.is_empty())
             && (pass.inputs.reach_policy.edges.is_empty()
                 || (lowered.source().roster.as_ref().is_some_and(|roster| {
                     roster.entries.is_empty() && roster.exported_machines.is_empty()
@@ -661,18 +643,14 @@ fn prepare_lower_and_check_with_mode(
                         .edges
                         .iter()
                         .any(|edge| edge.max_reach.deferred_service_paths().next().is_some())
-                    && module_has_no_entry_contracts));
-        let can_drop_frontend_before_check = check_only
-            && pass.inputs.optimizations.is_empty()
-            && !lowered.source().correspondence.used_mutable_stubs
-            && pass.native_export_machines.is_empty()
-            && pass.callback_bindings.is_empty()
-            && lowered
-                .source()
-                .roster
-                .as_ref()
-                .is_some_and(|roster| roster.exported_data.is_empty())
-            && no_dependency_demand;
+                    && matches!(
+                        lowered.program(),
+                        terminal_check_tables::TerminalCompilation::Prepared(prepared)
+                            if prepared.closure.as_ref().is_ok_and(|elaboration| {
+                                elaboration.module.interfaces.program_entry_contracts.is_empty()
+                            })
+                    )))
+            && !has_unsafe_atom_service_reach(lowered.source().owner.trees());
         if can_drop_frontend_before_check {
             pass.accounting.validate_charges().map_err(|reason| {
                 vec![
@@ -942,7 +920,18 @@ fn observe_product_declaration_usage(
     timings: &mut crate::CompileTimings,
 ) -> Result<crate::DeclarationUsageAdvisories, Vec<Diagnostic>> {
     let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
-    let mut usage_roots = Vec::new();
+    let roster_root_estimate = roster.map_or(0, |roster| {
+        roster.entries.len() + roster.selected.len() + roster.bindings.len() * 3
+    });
+    let estimated_roots = roster_root_estimate
+        + usize::from(activation.is_some())
+        + test_groups.len() * 2
+        + explicit_providers.len()
+        + native_supplies.len() * 2
+        + native_export_constants.len()
+        + callback_bindings.len() * 2
+        + exclusions.len();
+    let mut usage_roots = Vec::with_capacity(estimated_roots);
     if let Some(roster) = roster {
         usage_roots.extend(roster.entries.iter().chain(&roster.selected).copied());
         for binding in &roster.bindings {
@@ -1026,6 +1015,7 @@ fn predicted_default_layouts(
     typed: &crate::source_state::TypedTrees,
 ) -> Result<Vec<provider_settlement::ChosenDefaultLayout>, Vec<Diagnostic>> {
     let mut roots = program_roots(pass.roots.direct());
+    roots.reserve(pass.native_export_machines.len() + pass.callback_bindings.len());
     for export in &pass.native_export_machines {
         if !roots.contains(&export.symbol) {
             roots.push(export.symbol);
@@ -1122,25 +1112,48 @@ fn demanded_for_roster(
     explicit_providers: &[provider_choice_inputs::ProviderSelection],
     provider_defaults: &[provider_choice_inputs::TargetProviderDefaults],
 ) -> Result<crate::source_state::references::DeclarationSelection, Vec<Diagnostic>> {
-    let mut selected = roster.selected.clone();
-    for &symbol in &roster.exported_machines {
-        if !selected.contains(&symbol) {
-            selected.push(symbol);
+    let needs_extra_selected = !roster.exported_machines.is_empty()
+        || roster
+            .inspection_root
+            .is_some_and(|inspection| !roster.selected.contains(&inspection));
+    let selected: Cow<'_, [symbols::SymbolHandle]> = if needs_extra_selected {
+        let mut owned = Vec::with_capacity(
+            roster.selected.len()
+                + roster.exported_machines.len()
+                + usize::from(roster.inspection_root.is_some()),
+        );
+        owned.extend_from_slice(&roster.selected);
+        for &symbol in &roster.exported_machines {
+            if !owned.contains(&symbol) {
+                owned.push(symbol);
+            }
         }
-    }
-    if let Some(inspection) = roster.inspection_root
-        && !selected.contains(&inspection)
-    {
-        selected.push(inspection);
-    }
-    let mut supplies = roster.supplies.clone();
-    for selection in explicit_providers.iter().chain(
-        provider_defaults
+        if let Some(inspection) = roster.inspection_root
+            && !owned.contains(&inspection)
+        {
+            owned.push(inspection);
+        }
+        Cow::Owned(owned)
+    } else {
+        Cow::Borrowed(&roster.selected)
+    };
+    let has_provider_supplies = !explicit_providers.is_empty()
+        || provider_defaults
             .iter()
-            .flat_map(|row| row.selections.iter()),
-    ) {
-        supplies.extend(provider_settlement::selected_supplies(selection));
-    }
+            .any(|row| !row.selections.is_empty());
+    let supplies: Cow<'_, [_]> = if has_provider_supplies {
+        let mut owned = roster.supplies.clone();
+        for selection in explicit_providers.iter().chain(
+            provider_defaults
+                .iter()
+                .flat_map(|row| row.selections.iter()),
+        ) {
+            owned.extend(provider_settlement::selected_supplies(selection));
+        }
+        Cow::Owned(owned)
+    } else {
+        Cow::Borrowed(&roster.supplies)
+    };
     let calling = roster.normalization.calling.borrow(program);
     let compilation = lowered_source_publication::Compilation {
         declaration_metadata: &roster.declaration_metadata,
@@ -1225,6 +1238,17 @@ struct JudgedSource {
     )>,
 }
 
+fn has_unsafe_atom_service_reach(trees: &crate::source_state::FrozenTypedTrees) -> bool {
+    trees.service_reaches.all_definitions().any(|(_, row)| {
+        matches!(
+            trees.core_vocabulary(row.symbol),
+            Some(language_core::core_vocabulary::CoreVocabulary::UnsafeAtom(
+                _
+            ))
+        )
+    })
+}
+
 /// Replace deferred dependency-service references on the root's edges with the
 /// identities resolved by the Product, and refuse any non-root edge whose
 /// requester handoff left a deferred service unresolved.
@@ -1242,39 +1266,38 @@ fn resolve_deferred_services(
     let mut policy = Arc::unwrap_or_clone(policy);
     let root = policy.root;
     for edge in &mut policy.edges {
-        if edge.max_reach.deferred_service_paths().next().is_none() {
+        let Some(first_deferred) = edge.max_reach.deferred_service_paths().next() else {
             continue;
-        }
-        if edge.requester == root {
-            edge.max_reach = edge
-                .max_reach
-                .resolve_deferred(|path| {
-                    resolved
-                        .iter()
-                        .find(|(authored, _)| authored == path)
-                        .map(|(_, identities)| identities.clone())
-                        .ok_or_else(|| {
-                            format!(
-                                "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
-                                edge.alias
-                            )
-                        })
-                })
-                .map_err(|reason| {
-                    vec![
-                        Diagnostic::error(reason)
-                            .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
-                    ]
-                })?;
-        } else if let Some(path) = edge.max_reach.deferred_service_paths().next() {
+        };
+        if edge.requester != root {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
+                    "dependency `{}` ceiling names Build service `{first_deferred}`, which the Product did not resolve",
                     edge.alias
                 ))
                 .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
             ]);
         }
+        edge.max_reach = edge
+            .max_reach
+            .resolve_deferred(|path| {
+                resolved
+                    .iter()
+                    .find(|(authored, _)| authored == path)
+                    .map(|(_, identities)| identities.clone())
+                    .ok_or_else(|| {
+                        format!(
+                            "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
+                            edge.alias
+                        )
+                    })
+            })
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+                ]
+            })?;
     }
     Ok(Arc::new(policy))
 }
@@ -1297,5 +1320,89 @@ pub fn interpreted_provider_selections_from_parts(
     crate::InterpretedProviderSelections {
         overrides,
         defaults,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::PackageKeyIdentity;
+    use semantic_vocabulary::dependency_reach::{
+        DependencyReach, DependencyServiceEdge, ExecutionReachPolicy,
+    };
+
+    #[test]
+    fn resolve_deferred_services_fast_paths_resolves_root_and_refuses_unresolved() {
+        let root_key = PackageKeyIdentity::from_digest([1u8; 32]).unwrap();
+        let child_key = PackageKeyIdentity::from_digest([2u8; 32]).unwrap();
+
+        let unchanged_policy = Arc::new(ExecutionReachPolicy {
+            root: Some(root_key),
+            edges: vec![DependencyServiceEdge {
+                requester: Some(root_key),
+                package: child_key,
+                alias: "child".to_owned(),
+                max_reach: DependencyReach::from_checked_services(["svc::clock".to_owned()]),
+            }],
+            ..Default::default()
+        });
+        let unchanged = resolve_deferred_services(Arc::clone(&unchanged_policy), &[])
+            .expect("policy without deferred services should succeed");
+        assert!(Arc::ptr_eq(&unchanged_policy, &unchanged));
+
+        let root_deferred = Arc::new(ExecutionReachPolicy {
+            root: Some(root_key),
+            edges: vec![DependencyServiceEdge {
+                requester: Some(root_key),
+                package: child_key,
+                alias: "child".to_owned(),
+                max_reach: DependencyReach::from_checked_services([
+                    DependencyReach::deferred_service("dep::Log"),
+                ]),
+            }],
+            ..Default::default()
+        });
+        let resolved = resolve_deferred_services(
+            Arc::clone(&root_deferred),
+            &[("dep::Log".to_owned(), vec!["app::log".to_owned()])],
+        )
+        .expect("root deferred service should resolve");
+        assert!(resolved.edges[0].max_reach.admits("app::log"));
+        assert!(
+            resolved.edges[0]
+                .max_reach
+                .deferred_service_paths()
+                .next()
+                .is_none()
+        );
+
+        let missing_err = resolve_deferred_services(root_deferred, &[])
+            .expect_err("missing root deferred service must fail");
+        assert_eq!(
+            missing_err[0].refusal_kind,
+            Some(DriverRefusalKind::BuildRequestOperandInvalid.into())
+        );
+
+        let non_root_deferred = Arc::new(ExecutionReachPolicy {
+            root: Some(root_key),
+            edges: vec![DependencyServiceEdge {
+                requester: Some(child_key),
+                package: child_key,
+                alias: "nested".to_owned(),
+                max_reach: DependencyReach::from_checked_services([
+                    DependencyReach::deferred_service("dep::Log"),
+                ]),
+            }],
+            ..Default::default()
+        });
+        let non_root_err = resolve_deferred_services(
+            non_root_deferred,
+            &[("dep::Log".to_owned(), vec!["app::log".to_owned()])],
+        )
+        .expect_err("non-root unresolved deferred service must fail");
+        assert_eq!(
+            non_root_err[0].refusal_kind,
+            Some(DriverRefusalKind::BuildRequestOperandInvalid.into())
+        );
     }
 }
