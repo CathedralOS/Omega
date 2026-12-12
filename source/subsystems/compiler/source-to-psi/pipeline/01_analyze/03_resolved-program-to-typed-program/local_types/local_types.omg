@@ -56,25 +56,33 @@ machine bsearch_binder(
     rows: @[LocalTypeRow],
     lo: u64,
     hi: u64,
-    target: SymbolKey,
-    rem: u64
+    span: u64,
+    target: SymbolKey
 ) -> u64
-    requires lo <= hi, hi <= rows.length
-    terminates by rem
+    requires lo <= hi, hi <= rows.length, span == hi - lo
+    terminates by span
 {
-    transition rem == 0u64 || lo == hi {
-        true -> lo,
-        _ -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition mid >= lo && mid < hi {
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
                 true -> {
+                    let mid: u64 = lo + half;
+                    let next_lo: u64 = mid + 1u64;
+                    let right_span: u64 = hi - next_lo;
                     let cur: SymbolKey = rows[mid].symbol;
                     transition sym_lt(cur, target) {
-                        true -> bsearch_binder(rows, mid + 1u64, hi, target, rem - 1u64),
-                        _ -> bsearch_binder(rows, lo, mid, target, rem - 1u64)
+                        true -> {
+                            transition right_span < span {
+                                true -> bsearch_binder(rows, next_lo, hi, right_span, target),
+                                false -> lo
+                            }
+                        },
+                        false -> bsearch_binder(rows, lo, mid, half, target)
                     }
-                },
-                _ -> lo
+                }
             }
         }
     }
@@ -136,7 +144,7 @@ public machine declare_block_local(
                                 },
                                 sym_eq(last_sym, symbol) -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
                                 _ -> {
-                                    let slot: u64 = bsearch_binder(@rows[..], 0u64, count, symbol, 64u64);
+                                    let slot: u64 = bsearch_binder(@rows[..], 0u64, count, count, symbol);
                                     let dup: bool = match slot < count {
                                         true -> sym_eq(rows[slot].symbol, symbol),
                                         _ -> false
@@ -177,7 +185,7 @@ public machine publish_local_type(
         _ -> {
             transition count <= rows.length {
                 true -> {
-                    let slot: u64 = bsearch_binder(@rows[..], 0u64, count, symbol, 64u64);
+                    let slot: u64 = bsearch_binder(@rows[..], 0u64, count, count, symbol);
                     transition slot < count {
                         true -> {
                             let row: LocalTypeRow = rows[slot];
@@ -211,7 +219,7 @@ public machine lookup_local_type(
 ) -> LookupTypeResult {
     transition symbol.valid && count <= rows.length {
         true -> {
-            let slot: u64 = bsearch_binder(rows, 0u64, count, symbol, 64u64);
+            let slot: u64 = bsearch_binder(rows, 0u64, count, count, symbol);
             transition slot < count {
                 true -> {
                     let row: LocalTypeRow = rows[slot];
@@ -272,5 +280,128 @@ public machine sites_already_sorted(
     transition lim <= 1u64 {
         true -> true,
         _ -> check_sites_sorted_loop(sites, lim, 0u64)
+    }
+}
+
+// Expression node kinds matching Stage 03 `expression_meanings.rs` and `result_types.rs`.
+public const EXPR_NODE_OTHER: u32 = 0u32;
+public const EXPR_NODE_BINARY: u32 = 1u32;
+public const EXPR_NODE_UNARY: u32 = 2u32;
+public const EXPR_NODE_INDEXED: u32 = 3u32;
+public const EXPR_NODE_CAST: u32 = 4u32;
+public const EXPR_NODE_MEMBER: u32 = 5u32;
+public const EXPR_NODE_SAVED_SUBJECT: u32 = 6u32;
+public const EXPR_NODE_BORROW: u32 = 7u32;
+public const EXPR_NODE_STRUCT_LITERAL: u32 = 8u32;
+public const EXPR_NODE_CALL: u32 = 9u32;
+public const EXPR_NODE_NAME: u32 = 10u32;
+public const EXPR_NODE_BOOLEAN: u32 = 11u32;
+public const EXPR_NODE_MEMBERSHIP: u32 = 12u32;
+
+// Bitmask flags for `expression_meanings.rs` single-pass site classification.
+public const SITE_FLAG_NONE: u32 = 0u32;
+public const SITE_FLAG_OPERATOR: u32 = 1u32;
+public const SITE_FLAG_RANGE: u32 = 2u32;
+public const SITE_FLAG_CAST: u32 = 4u32;
+public const SITE_FLAG_MEMBER: u32 = 8u32;
+
+// Result inference outcomes matching `result_types.rs::ExpressionTypes::infer`.
+public const INFER_NONE: u32 = 0u32;
+public const INFER_SAVED_SUBJECT: u32 = 1u32;
+public const INFER_BORROW: u32 = 2u32;
+public const INFER_BUILTIN_U64: u32 = 3u32;
+public const INFER_BUILTIN_BOOL: u32 = 4u32;
+public const INFER_STRUCT_LITERAL: u32 = 5u32;
+public const INFER_CALL_RETURN: u32 = 6u32;
+public const INFER_BINDING_NAME: u32 = 7u32;
+public const INFER_PROJECTION: u32 = 8u32;
+
+// Mirrors `expression_meanings.rs` single-match site collection without
+// invoking `operator_calls::forms` on non-operator expressions.
+public machine classify_expression_meaning_site(
+    node_kind: u32,
+    binary_needs_operator: bool,
+    unary_is_not: bool,
+    indexed_has_range: bool,
+    range_is_bounded_exclusive: bool,
+    cast_has_entry: bool,
+    member_is_unresolved: bool
+) -> u32 {
+    match node_kind {
+        1u32 ->
+            match binary_needs_operator {
+                true -> SITE_FLAG_OPERATOR,
+                false -> SITE_FLAG_NONE
+            },
+        2u32 ->
+            match unary_is_not {
+                true -> SITE_FLAG_OPERATOR,
+                false -> SITE_FLAG_NONE
+            },
+        3u32 ->
+            match indexed_has_range {
+                false -> SITE_FLAG_OPERATOR,
+                true ->
+                    match range_is_bounded_exclusive {
+                        true -> (SITE_FLAG_OPERATOR | SITE_FLAG_RANGE),
+                        false -> SITE_FLAG_RANGE
+                    }
+            },
+        4u32 ->
+            match cast_has_entry {
+                true -> SITE_FLAG_CAST,
+                false -> SITE_FLAG_NONE
+            },
+        5u32 ->
+            match member_is_unresolved {
+                true -> SITE_FLAG_MEMBER,
+                false -> SITE_FLAG_NONE
+            },
+        _ -> SITE_FLAG_NONE
+    }
+}
+
+// Mirrors `result_types.rs::ExpressionTypes::infer` single-match dispatch.
+public machine classify_inferred_result_kind(
+    node_kind: u32,
+    saved_is_plain_fields: bool,
+    member_is_collection_length: bool,
+    call_is_layout_query: bool,
+    unary_is_logical_not: bool,
+    binary_result_is_bool: bool
+) -> u32 {
+    match node_kind {
+        6u32 ->
+            match saved_is_plain_fields {
+                true -> INFER_SAVED_SUBJECT,
+                false -> INFER_NONE
+            },
+        7u32 -> INFER_BORROW,
+        5u32 ->
+            match member_is_collection_length {
+                true -> INFER_BUILTIN_U64,
+                false -> INFER_PROJECTION
+            },
+        8u32 -> INFER_STRUCT_LITERAL,
+        9u32 ->
+            match call_is_layout_query {
+                true -> INFER_BUILTIN_U64,
+                false -> INFER_CALL_RETURN
+            },
+        10u32 -> INFER_BINDING_NAME,
+        3u32 -> INFER_PROJECTION,
+        11u32 -> INFER_BUILTIN_BOOL,
+        12u32 -> INFER_BUILTIN_BOOL,
+        2u32 ->
+            match unary_is_logical_not {
+                true -> INFER_BUILTIN_BOOL,
+                false -> INFER_NONE
+            },
+        1u32 ->
+            match binary_result_is_bool {
+                true -> INFER_BUILTIN_BOOL,
+                false -> INFER_NONE
+            },
+        _ -> INFER_NONE
     }
 }

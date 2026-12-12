@@ -39,29 +39,42 @@ pub(crate) fn prepare_in_cohort(
     let mut cast_sites = Vec::new();
     let mut sites = Vec::new();
     for (handle, node) in program.expression_table.iter_expressions_from(frontier + 1) {
-        if matches!(node, crate::source_state::expression::ExpressionNode::Binary(binary)
-            if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact)
-            || matches!(node, crate::source_state::expression::ExpressionNode::Unary(unary)
-                if unary.operator == crate::source_state::expression::UnaryOperator::LogicalNot)
-            || crate::expressions::operator_calls::forms(program, handle)[0].is_some()
-        {
-            sites.push((handle, Meaning::Operator));
-        }
+        use crate::source_state::expression::{ExpressionNode, MemberSelection, UnaryOperator};
         match node {
-            crate::source_state::expression::ExpressionNode::Cast(cast)
-                if cast.form.entry().is_some() =>
-            {
+            ExpressionNode::Binary(binary) => {
+                if binary.policy != numerics::arithmetic::ArithmeticDomain::Exact
+                    || crate::source_state::operator::binary_operator_spelling(binary.operator)
+                        .is_some()
+                {
+                    sites.push((handle, Meaning::Operator));
+                }
+            }
+            ExpressionNode::Unary(unary) => {
+                if matches!(
+                    unary.operator,
+                    UnaryOperator::LogicalNot | UnaryOperator::BitwiseNot
+                ) {
+                    sites.push((handle, Meaning::Operator));
+                }
+            }
+            ExpressionNode::Indexed(indexed) => {
+                match program.expression_table.range_node(indexed.index) {
+                    None => sites.push((handle, Meaning::Operator)),
+                    Some(range) => {
+                        if !range.end_inclusive
+                            && program.expression_table.expression_is_valid(range.start)
+                            && program.expression_table.expression_is_valid(range.end)
+                        {
+                            sites.push((handle, Meaning::Operator));
+                        }
+                        sites.push((handle, Meaning::Range));
+                    }
+                }
+            }
+            ExpressionNode::Cast(cast) if cast.form.entry().is_some() => {
                 cast_sites.push((handle, *cast));
             }
-            crate::source_state::expression::ExpressionNode::Indexed(indexed)
-                if program.expression_table.range_node(indexed.index).is_some() =>
-            {
-                sites.push((handle, Meaning::Range));
-            }
-            crate::source_state::expression::ExpressionNode::Member(member)
-                if member.selection
-                    == crate::source_state::expression::MemberSelection::Unresolved =>
-            {
+            ExpressionNode::Member(member) if member.selection == MemberSelection::Unresolved => {
                 sites.push((handle, Meaning::Member(member.clone())));
             }
             _ => {}
@@ -294,18 +307,26 @@ pub(crate) fn prepare_in_cohort(
         }
     }
     if has_memberships {
+        let is_non_subject = |fact: arena::Handle<crate::source_state::domain::ProofFact>| {
+            subjects.is_empty()
+                || subjects
+                    .binary_search_by_key(&(fact.arena_index(), fact.generation()), |h| {
+                        (h.arena_index(), h.generation())
+                    })
+                    .is_err()
+        };
         crate::contracts::proof_facts::normalize_membership_selections(
             source,
             program,
             owners,
             proof_fact_frontier,
-            |fact| !subjects.contains(&fact),
+            is_non_subject,
         )?;
         crate::contracts::proof_facts::intern_proof_membership_instances(
             program,
             owners,
             proof_fact_frontier,
-            |fact| !subjects.contains(&fact),
+            is_non_subject,
         )?;
     }
     Ok(())
