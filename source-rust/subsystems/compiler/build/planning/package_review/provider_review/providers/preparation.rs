@@ -24,26 +24,28 @@ impl PolicySource<'_> {
         let mut supplies = self
             .declarations
             .supplied_declarations(target.target_name())?;
-        supplies.sort_unstable_by(|left, right| {
-            (
-                symbol_key(left.slot),
-                symbol_key(left.provider),
-                left.slot_application.as_deref(),
-                left.provider_application.as_deref(),
-            )
-                .cmp(&(
-                    symbol_key(right.slot),
-                    symbol_key(right.provider),
-                    right.slot_application.as_deref(),
-                    right.provider_application.as_deref(),
-                ))
-        });
-        supplies.dedup_by(|left, right| {
-            symbol_key(left.slot) == symbol_key(right.slot)
-                && symbol_key(left.provider) == symbol_key(right.provider)
-                && left.slot_application == right.slot_application
-                && left.provider_application == right.provider_application
-        });
+        if supplies.len() > 1 {
+            supplies.sort_unstable_by(|left, right| {
+                (
+                    symbol_key(left.slot),
+                    symbol_key(left.provider),
+                    left.slot_application.as_deref(),
+                    left.provider_application.as_deref(),
+                )
+                    .cmp(&(
+                        symbol_key(right.slot),
+                        symbol_key(right.provider),
+                        right.slot_application.as_deref(),
+                        right.provider_application.as_deref(),
+                    ))
+            });
+            supplies.dedup_by(|left, right| {
+                symbol_key(left.slot) == symbol_key(right.slot)
+                    && symbol_key(left.provider) == symbol_key(right.provider)
+                    && left.slot_application == right.slot_application
+                    && left.provider_application == right.provider_application
+            });
+        }
         let mut explicit = Vec::new();
         for selection in self
             .declarations
@@ -136,7 +138,9 @@ impl PolicySource<'_> {
                 provider_application_handle: supply.provider_application_handle,
             });
         }
-        authored.sort_unstable_by(|left, right| left.key().cmp(&right.key()));
+        if authored.len() > 1 {
+            authored.sort_unstable_by(|left, right| left.key().cmp(&right.key()));
+        }
         Ok((authored, explicit))
     }
 
@@ -189,9 +193,11 @@ impl PolicySource<'_> {
                 signatures.push((symbol_key(signature.symbol), declaring, signature, true));
             }
         }
-        signatures.sort_unstable_by_key(|&(key, _, _, _)| key);
-        if signatures.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(unavailable("the unique declared provider requirement"));
+        if signatures.len() > 1 {
+            signatures.sort_unstable_by_key(|&(key, _, _, _)| key);
+            if signatures.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(unavailable("the unique declared provider requirement"));
+            }
         }
         let mut remaining_signatures = signatures.len();
         if receiver_identity
@@ -338,7 +344,7 @@ impl PolicySource<'_> {
             };
             let selected = &provider_rows[index];
             let mut selected_method = None;
-            let mut retired = None;
+            let mut retired: Option<(SymbolHandle, usize)> = None;
             for &(boundary_id, candidate) in &selected.candidates {
                 let index = declarations
                     .boundaries
@@ -353,16 +359,19 @@ impl PolicySource<'_> {
                     .ok_or_else(|| unavailable("the accepted requirement's source declaration"))?;
                 let application = source.closed_requirement_application(*original);
                 let template = application.map_or(*original, |closed| closed.template);
-                let sig_idx = signatures
-                    .binary_search_by_key(&symbol_key(template), |&(k, _, _, _)| k)
-                    .ok()
-                    .filter(|&slot| signatures[slot].3)
-                    .ok_or_else(|| unavailable("a single declared service requirement"))?;
+                let sig_idx = match retired {
+                    Some((known, known_idx)) if known == template => known_idx,
+                    Some(_) => {
+                        return Err(unavailable("a single declared service requirement"));
+                    }
+                    None => signatures
+                        .binary_search_by_key(&symbol_key(template), |&(k, _, _, _)| k)
+                        .ok()
+                        .filter(|&slot| signatures[slot].3)
+                        .ok_or_else(|| unavailable("a single declared service requirement"))?,
+                };
                 let (declaring, signature) = (signatures[sig_idx].1, signatures[sig_idx].2);
-                if retired.is_some_and(|known| known != template) {
-                    return Err(unavailable("a single declared service requirement"));
-                }
-                retired = Some(template);
+                retired = Some((template, sig_idx));
                 let owner = declaring.declaration;
                 let expected_service = if owner.is_boundary {
                     self.effect_identity(declaring)?
@@ -448,15 +457,12 @@ impl PolicySource<'_> {
                     .services
                     .extend(&boundary.published_synchronous_entries);
             }
-            let (Some((projected, row)), Some(template)) = (selected_method, retired) else {
+            let (Some((projected, row)), Some((_, sig_idx))) = (selected_method, retired) else {
                 return Err(unavailable(
                     "one complete checked installation for the selected provider",
                 ));
             };
-            if let Ok(sig_idx) =
-                signatures.binary_search_by_key(&symbol_key(template), |&(k, _, _, _)| k)
-                && signatures[sig_idx].3
-            {
+            if signatures[sig_idx].3 {
                 signatures[sig_idx].3 = false;
                 remaining_signatures -= 1;
             }

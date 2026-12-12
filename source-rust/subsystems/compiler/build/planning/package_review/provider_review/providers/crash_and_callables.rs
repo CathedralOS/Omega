@@ -92,29 +92,54 @@ fn routes_within(supplied: CrashNamespace<'_>, required: CrashNamespace<'_>) -> 
             .any(|guard| matches!(guard, CrashRouteGuard::Predicate(_)))
     });
     if !has_predicate_guard {
-        let mut scalar_ids: Vec<_> = Vec::with_capacity(supplied.scalars.len());
-        for (source, target) in supplied.scalars.iter().zip(required.scalars) {
-            if source.scalar_type != target.scalar_type {
-                return false;
-            }
-            scalar_ids.push(source.id);
-        }
-        scalar_ids.sort_unstable();
-        if scalar_ids.windows(2).any(|pair| pair[0] == pair[1]) {
-            return false;
-        }
-        let mut place_ids: Vec<_> = Vec::with_capacity(supplied.structural.len());
-        for (source, target) in supplied.structural.iter().zip(required.structural) {
-            if source.position != target.position
-                || source.structural_type != target.structural_type
+        if supplied.scalars.len() <= 1 {
+            if supplied
+                .scalars
+                .iter()
+                .zip(required.scalars)
+                .any(|(source, target)| source.scalar_type != target.scalar_type)
             {
                 return false;
             }
-            place_ids.push(source.place);
+        } else {
+            let mut scalar_ids: Vec<_> = Vec::with_capacity(supplied.scalars.len());
+            for (source, target) in supplied.scalars.iter().zip(required.scalars) {
+                if source.scalar_type != target.scalar_type {
+                    return false;
+                }
+                scalar_ids.push(source.id);
+            }
+            scalar_ids.sort_unstable();
+            if scalar_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                return false;
+            }
         }
-        place_ids.sort_unstable();
-        if place_ids.windows(2).any(|pair| pair[0] == pair[1]) {
-            return false;
+        if supplied.structural.len() <= 1 {
+            if supplied
+                .structural
+                .iter()
+                .zip(required.structural)
+                .any(|(source, target)| {
+                    source.position != target.position
+                        || source.structural_type != target.structural_type
+                })
+            {
+                return false;
+            }
+        } else {
+            let mut place_ids: Vec<_> = Vec::with_capacity(supplied.structural.len());
+            for (source, target) in supplied.structural.iter().zip(required.structural) {
+                if source.position != target.position
+                    || source.structural_type != target.structural_type
+                {
+                    return false;
+                }
+                place_ids.push(source.place);
+            }
+            place_ids.sort_unstable();
+            if place_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                return false;
+            }
         }
         return supplied
             .routes
@@ -134,7 +159,12 @@ fn routes_within(supplied: CrashNamespace<'_>, required: CrashNamespace<'_>) -> 
             },
         ));
     }
-    values.sort_unstable_by_key(|(id, _)| *id);
+    if values.len() > 1 {
+        values.sort_unstable_by_key(|(id, _)| *id);
+        if values.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return false;
+        }
+    }
     let mut places = Vec::with_capacity(supplied.structural.len());
     for (source, target) in supplied.structural.iter().zip(required.structural) {
         if source.position != target.position || source.structural_type != target.structural_type {
@@ -142,11 +172,11 @@ fn routes_within(supplied: CrashNamespace<'_>, required: CrashNamespace<'_>) -> 
         }
         places.push((source.place, (target.place, Vec::new())));
     }
-    places.sort_unstable_by_key(|(place, _)| *place);
-    if values.windows(2).any(|pair| pair[0].0 == pair[1].0)
-        || places.windows(2).any(|pair| pair[0].0 == pair[1].0)
-    {
-        return false;
+    if places.len() > 1 {
+        places.sort_unstable_by_key(|(place, _)| *place);
+        if places.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return false;
+        }
     }
     let Ok(context) = semantic_vocabulary::PropositionContext::from_value_types_and_places(
         supplied

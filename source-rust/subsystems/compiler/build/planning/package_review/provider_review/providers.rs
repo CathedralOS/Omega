@@ -66,8 +66,10 @@ impl ReviewedProviders {
                     .filter_map(PackageReviewSynchronousInvocation::service),
             );
         }
-        referenced.sort_unstable();
-        referenced.dedup();
+        if referenced.len() > 1 {
+            referenced.sort_unstable();
+            referenced.dedup();
+        }
         let mut applications: Vec<(
             &review_evidence::record::PackageReviewServiceIdentity,
             ServiceId,
@@ -77,7 +79,9 @@ impl ReviewedProviders {
                 applications.push((identity, *id));
             }
         }
-        applications.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        if applications.len() > 1 {
+            applications.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        }
         let module = declarations.accepted.module();
         let mut cited: Vec<ServiceId> =
             Vec::with_capacity(applications.len() + unsafe_services.len());
@@ -111,8 +115,10 @@ impl ReviewedProviders {
                     .map(|service| service.id),
             );
         }
-        cited.sort_unstable();
-        cited.dedup();
+        if cited.len() > 1 {
+            cited.sort_unstable();
+            cited.dedup();
+        }
         for ReviewedService {
             id: service,
             owner,
@@ -199,18 +205,24 @@ impl<'module> AcceptedDeclarations<'module> {
             .boundary_machines
             .iter()
             .collect::<Vec<_>>();
-        boundaries.sort_unstable_by_key(|boundary| boundary.id);
+        if boundaries.len() > 1 {
+            boundaries.sort_unstable_by_key(|boundary| boundary.id);
+        }
         let (bodies, behaviors) = if !has_providers {
             (Vec::new(), Vec::new())
         } else {
             let mut bodies = module.machines.iter().collect::<Vec<_>>();
-            bodies.sort_unstable_by_key(|body| body.id);
+            if bodies.len() > 1 {
+                bodies.sort_unstable_by_key(|body| body.id);
+            }
             let mut behaviors = module
                 .execution
                 .unoptimized_behavior
                 .iter()
                 .collect::<Vec<_>>();
-            behaviors.sort_unstable_by_key(|body| body.machine);
+            if behaviors.len() > 1 {
+                behaviors.sort_unstable_by_key(|body| body.machine);
+            }
             (bodies, behaviors)
         };
         let mut authored_reach_owners = Vec::new();
@@ -222,8 +234,10 @@ impl<'module> AcceptedDeclarations<'module> {
                     .iter()
                     .map(|row| row.owner),
             );
-            authored_reach_owners.sort_unstable_by_key(|symbol| symbol_key(*symbol));
-            authored_reach_owners.dedup();
+            if authored_reach_owners.len() > 1 {
+                authored_reach_owners.sort_unstable_by_key(|symbol| symbol_key(*symbol));
+                authored_reach_owners.dedup();
+            }
         }
         Self {
             accepted,
@@ -342,8 +356,12 @@ impl<'module> AcceptedDeclarations<'module> {
             }
             Err(reason) => return Err(unavailable(reason)),
         };
-        actual.sort_unstable_by_key(|(position, domain)| (*position, domain.coordinates()));
-        policies.sort_unstable_by_key(|(position, _)| *position);
+        if actual.len() > 1 {
+            actual.sort_unstable_by_key(|(position, domain)| (*position, domain.coordinates()));
+        }
+        if policies.len() > 1 {
+            policies.sort_unstable_by_key(|(position, _)| *position);
+        }
         if boundary.parameter_order.len() != source.parameter_types.len()
             || policies.len() != source.parameter_policies.len()
             || !policies.iter().zip(&source.parameter_policies).all(

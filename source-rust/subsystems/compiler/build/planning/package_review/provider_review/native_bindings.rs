@@ -81,10 +81,16 @@ pub(in crate::planning::package_review) fn prepare(
     let mut requirements = accepted
         .boundary_requirements_declared()
         .map_err(|reason| vec![reason])?;
-    requirements.sort_unstable_by_key(|row| row.boundary);
-    origins.sort_by_key(|row| row.0);
-    slots.sort_unstable_by_key(|slot| symbol_key(*slot));
-    slots.dedup();
+    if requirements.len() > 1 {
+        requirements.sort_unstable_by_key(|row| row.boundary);
+    }
+    if origins.len() > 1 {
+        origins.sort_by_key(|row| row.0);
+    }
+    if slots.len() > 1 {
+        slots.sort_unstable_by_key(|slot| symbol_key(*slot));
+        slots.dedup();
+    }
     let schemas = slots
         .into_iter()
         .map(|slot| {
@@ -93,9 +99,11 @@ pub(in crate::planning::package_review) fn prepare(
                 .map(ServiceSchema::from_declaration)
                 .ok_or_else(|| unavailable("the native binding's complete requirement schema"))?;
             let mut methods = (0..schema.declaration.methods.len()).collect::<Vec<_>>();
-            methods.sort_unstable_by_key(|index| {
-                schema.identity_text(schema.declaration.methods[*index].requirement_identity)
-            });
+            if methods.len() > 1 {
+                methods.sort_unstable_by_key(|index| {
+                    schema.identity_text(schema.declaration.methods[*index].requirement_identity)
+                });
+            }
             Ok::<_, Vec<Diagnostic>>((slot, schema, methods))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -120,10 +128,9 @@ pub(in crate::planning::package_review) fn prepare(
         let declaration = &requirements[index];
         let origin = &reviewed_row.materialization;
         let origin_key = (origin.supplier_package, origin.source_occurrence_digest);
-        let start = origins.partition_point(|row| row.0 < origin_key);
-        let end = origins.partition_point(|row| row.0 <= origin_key);
+        let range = sorted_key_range(&origins, &origin_key, |row| &row.0);
         let mut matched = None;
-        for (_, supply, represented) in &mut origins[start..end] {
+        for (_, supply, represented) in &mut origins[range] {
             if supply.selection.subject == declaration.slot
                 && supply
                     .materialization_for(source, declaration.requirement)
@@ -231,15 +238,9 @@ pub(in crate::planning::package_review) fn prepare(
             })
             .map_err(|_| unavailable("the exact native binding service schema"))?;
         let (_, schema, methods) = &schemas[schema_index];
-        let matches = |index: usize| {
-            schema.identity_text(schema.declaration.methods[index].requirement_identity)
-        };
-        let first = methods.partition_point(|&index| matches(index) < declared_identity);
-        let last = methods.partition_point(|&index| matches(index) <= declared_identity);
-        let [index] = &methods[first..last] else {
-            return Err(unavailable("one native binding method in the exact schema"));
-        };
-        let method = &schema.declaration.methods[*index];
+        let index = unique_schema_method_index(schema, methods, declared_identity)
+            .ok_or_else(|| unavailable("one native binding method in the exact schema"))?;
+        let method = &schema.declaration.methods[index];
         let (method, _) = input.checked_method(
             signature,
             boundary,
@@ -280,12 +281,11 @@ pub(in crate::planning::package_review) fn prepare(
             materialization.supplier_package,
             materialization.source_occurrence_digest,
         );
-        let start = origins.partition_point(|row| row.0 < origin_key);
-        let end = origins.partition_point(|row| row.0 <= origin_key);
-        if start == end {
+        let range = sorted_key_range(&origins, &origin_key, |row| &row.0);
+        if range.is_empty() {
             return Err(unavailable("the unused import's Build occurrence"));
         }
-        let mut matching = origins[start..end]
+        let mut matching = origins[range]
             .iter_mut()
             .filter(|(_, supply, _)| supply.materialization() == *materialization);
         let Some((_, supply, represented)) = matching.next() else {
@@ -330,20 +330,22 @@ pub(in crate::planning::package_review) fn prepare(
     }
     // Source coverage searches declarations by requirement identity. The
     // retained rows follow the order of the target's checked bindings.
-    declared.sort_by(|(left, left_method), (right, right_method)| {
-        let left = &rows[*left];
-        let right = &rows[*right];
-        (
-            &left_method.requirement,
-            &left.application,
-            &left.producer.callable_identity,
-        )
-            .cmp(&(
-                &right_method.requirement,
-                &right.application,
-                &right.producer.callable_identity,
-            ))
-    });
+    if declared.len() > 1 {
+        declared.sort_by(|(left, left_method), (right, right_method)| {
+            let left = &rows[*left];
+            let right = &rows[*right];
+            (
+                &left_method.requirement,
+                &left.application,
+                &left.producer.callable_identity,
+            )
+                .cmp(&(
+                    &right_method.requirement,
+                    &right.application,
+                    &right.producer.callable_identity,
+                ))
+        });
+    }
     let declared = declared
         .into_iter()
         .enumerate()
@@ -359,6 +361,52 @@ pub(in crate::planning::package_review) fn prepare(
         declared,
         unused,
     })
+}
+
+fn sorted_key_range<T, K: Ord>(
+    sorted: &[T],
+    target: &K,
+    key: impl Fn(&T) -> &K,
+) -> std::ops::Range<usize> {
+    let start = sorted.partition_point(|row| key(row) < target);
+    if start == sorted.len() || key(&sorted[start]) != target {
+        return start..start;
+    }
+    if start + 1 == sorted.len() || key(&sorted[start + 1]) != target {
+        return start..start + 1;
+    }
+    let end = start + 2 + sorted[start + 2..].partition_point(|row| key(row) == target);
+    start..end
+}
+
+fn unique_sorted_entry_by_key<T, K: Ord>(
+    sorted: &[T],
+    target: K,
+    key: impl Fn(&T) -> K,
+) -> Option<&T> {
+    let first = sorted.partition_point(|row| key(row) < target);
+    let candidate = sorted.get(first)?;
+    if key(candidate) != target {
+        return None;
+    }
+    if sorted
+        .get(first + 1)
+        .is_some_and(|next| key(next) == target)
+    {
+        return None;
+    }
+    Some(candidate)
+}
+
+pub(super) fn unique_schema_method_index(
+    schema: &ServiceSchema,
+    sorted_methods: &[usize],
+    identity: &str,
+) -> Option<usize> {
+    unique_sorted_entry_by_key(sorted_methods, identity, |&index| {
+        schema.identity_text(schema.declaration.methods[index].requirement_identity)
+    })
+    .copied()
 }
 
 fn binding_producer(
@@ -410,7 +458,9 @@ impl PreparedNativeBindings {
 
         if self.rows.is_empty() && selected.is_empty() {
             let mut policies = self.unused;
-            policies.sort_by(|left, right| left.key().cmp(&right.key()));
+            if policies.len() > 1 {
+                policies.sort_by(|left, right| left.key().cmp(&right.key()));
+            }
             return Ok(policies);
         }
         let mut receipts = Vec::with_capacity(reviewed.rows.len());
@@ -504,7 +554,9 @@ impl PreparedNativeBindings {
                 binding: binding_policy(&row.binding, source.producer),
             });
         }
-        policies.sort_by(|left, right| left.key().cmp(&right.key()));
+        if policies.len() > 1 {
+            policies.sort_by(|left, right| left.key().cmp(&right.key()));
+        }
         Ok(policies)
     }
 }
@@ -512,9 +564,11 @@ impl PreparedNativeBindings {
 fn verify_reviewed_receipt_boundaries_unique(
     receipts: &mut [(semantic_vocabulary::BoundaryMachineId, [u8; 32], &str)],
 ) -> Result<(), Vec<Diagnostic>> {
-    receipts.sort_unstable();
-    if receipts.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(unavailable("the complete selected native supply custody"));
+    if receipts.len() > 1 {
+        receipts.sort_unstable();
+        if receipts.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(unavailable("the complete selected native supply custody"));
+        }
     }
     Ok(())
 }
@@ -522,7 +576,9 @@ fn verify_reviewed_receipt_boundaries_unique(
 fn sort_receipts_for_lookup(
     receipts: &mut [(semantic_vocabulary::BoundaryMachineId, [u8; 32], &str)],
 ) {
-    receipts.sort_unstable_by(|left, right| (left.1, left.2).cmp(&(right.1, right.2)));
+    if receipts.len() > 1 {
+        receipts.sort_unstable_by(|left, right| (left.1, left.2).cmp(&(right.1, right.2)));
+    }
 }
 
 fn receipt_matches_sorted_custody(
@@ -679,5 +735,36 @@ mod tests {
             [7; 32],
             "Service::first"
         ));
+    }
+
+    #[test]
+    fn sorted_key_range_and_unique_entry_match_absent_unique_and_duplicate_runs() {
+        let rows = [
+            ("alpha", 10usize),
+            ("beta", 20),
+            ("beta", 21),
+            ("beta", 22),
+            ("delta", 30),
+        ];
+        assert!(sorted_key_range(&rows, &"aardvark", |row| &row.0).is_empty());
+        assert_eq!(sorted_key_range(&rows, &"alpha", |row| &row.0), 0..1);
+        assert_eq!(sorted_key_range(&rows, &"beta", |row| &row.0), 1..4);
+        assert!(sorted_key_range(&rows, &"charlie", |row| &row.0).is_empty());
+        assert_eq!(sorted_key_range(&rows, &"delta", |row| &row.0), 4..5);
+        assert!(sorted_key_range(&rows, &"omega", |row| &row.0).is_empty());
+
+        assert_eq!(
+            unique_sorted_entry_by_key(&rows, "alpha", |row| row.0),
+            Some(&("alpha", 10))
+        );
+        assert_eq!(unique_sorted_entry_by_key(&rows, "beta", |row| row.0), None);
+        assert_eq!(
+            unique_sorted_entry_by_key(&rows, "delta", |row| row.0),
+            Some(&("delta", 30))
+        );
+        assert_eq!(
+            unique_sorted_entry_by_key(&rows, "missing", |row| row.0),
+            None
+        );
     }
 }
