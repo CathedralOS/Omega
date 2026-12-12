@@ -486,6 +486,11 @@ impl Inhabitation {
                     error = Some(Error::MissingType(child));
                     return;
                 };
+                // A whole-owner proof already covers its declared cases.
+                // Validate every field even when no reverse link is needed.
+                if self.types[index].empty {
+                    return;
+                }
                 if self.types[child].empty {
                     self.notify(dependent);
                 } else if child >= start {
@@ -934,6 +939,44 @@ mod tests {
             ),
             Ok(false)
         );
+    }
+
+    #[test]
+    fn excluded_owner_validates_children_without_storing_reverse_links() {
+        let mut excluded = declaration(2, sum(&[&[3], &[1]]));
+        excluded.requires.push(Proposition::Falsehood);
+        let mut declarations = [declaration(1, sum(&[&[]])), excluded, empty(3)];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::new(&declarations))
+            .unwrap();
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 0), Status::Unknown);
+        assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(2), 1), Status::ProvedEmpty);
+        assert_eq!(query.propagation.links.capacity(), 0);
+
+        declarations[1].shape = sum(&[&[4]]);
+        assert!(matches!(
+            Inhabitation::prepare(&TerminalContracts::new(&declarations)),
+            Err(Error::MissingType(missing)) if missing == id(4)
+        ));
+    }
+
+    #[test]
+    fn large_case_ranges_do_not_alias_the_next_owner() {
+        let mut cases: [&[u64]; 129] = [&[]; 129];
+        cases[0] = &[3];
+        let declarations = [
+            declaration(1, sum(&cases)),
+            declaration(2, sum(&[&[]])),
+            empty(3),
+        ];
+        let query = prepare(&declarations);
+        assert_eq!(query.case_status(id(1), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 128), Status::Unknown);
+        assert_eq!(query.case_status(id(2), 0), Status::Unknown);
+        assert_eq!(query.status(id(2)), Status::Unknown);
     }
 
     #[test]

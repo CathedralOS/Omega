@@ -14,6 +14,7 @@ public const INHAB_OK: u32 = 0u32;
 public const INHAB_ERR_UNORDERED: u32 = 1u32;
 public const INHAB_ERR_MISSING_TYPE: u32 = 2u32;
 public const INHAB_ERR_INVALID_CASE: u32 = 3u32;
+public const INHAB_ERR_CAPACITY: u32 = 4u32;
 
 public data TypeContractDesc [copy] {
     id: u64;
@@ -108,9 +109,10 @@ public machine find_type_index(
     }
 }
 
-/// 1:1 port of `Inhabitation::prepare` / `Inhabitation::extend`.
-/// Writes per-case emptiness into `out_case_empty[first_case[i] + c]` and
-/// returns the proved-empty type bitmask in `SolveResult.empty_type_mask`.
+/// Check every type and edge before writing the caller's output.
+/// The active cases are packed in declaration order. A whole-type proof
+/// covers every case in its range. An error leaves the output unchanged.
+
 public machine solve_inhabitation(
     types: @[TypeContractDesc],
     num_types: u64,
@@ -120,40 +122,55 @@ public machine solve_inhabitation(
 ) -> SolveResult
     requires num_types <= MAX_TYPES && num_types <= types.length && num_edges <= MAX_EDGES && num_edges <= edges.length && out_case_empty.length == MAX_CASES
 {
-    let id_check: SolveResult = match num_types <= 1u64 {
-        true -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 },
-        _ -> check_ids(types, num_types, 1u64)
-    };
+    mutable first_case: [u64; 65];
+    let id_check: SolveResult = index_cases(types, num_types, @mutable first_case[..], 0u64, 0u64, 0u64);
     match id_check.status != INHAB_OK {
         true -> id_check,
         _ -> {
             let edge_check: SolveResult = check_edges(types, num_types, edges, num_edges, 0u64);
             match edge_check.status != INHAB_OK {
                 true -> edge_check,
-                _ -> run_solver(types, num_types, edges, num_edges, out_case_empty)
+                _ -> run_solver(types, num_types, edges, num_edges, @first_case[..], out_case_empty)
             }
         }
     }
 
-    machine check_ids(
+    machine index_cases(
         types: @[TypeContractDesc],
         num_types: u64,
-        i: u64
+        first_case: @mutable [u64],
+        index: u64,
+        previous_id: u64,
+        cursor: u64
     ) -> SolveResult
-        requires num_types <= MAX_TYPES && num_types <= types.length && i >= 1u64 && i <= num_types
-        terminates by num_types - i
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        requires first_case.length == MAX_TYPES + 1u64
+        requires index <= num_types && cursor <= MAX_CASES
+        terminates by num_types - index
     {
-        transition i < num_types {
-            true ->
-                match types[i - 1u64].id >= types[i].id {
-                    true -> SolveResult {
+        first_case[index] = cursor;
+        transition index == num_types {
+            true -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 },
+            false -> {
+                let row: TypeContractDesc = types[index];
+                let count: u64 = match row.is_sum {
+                    true -> row.case_count,
+                    false -> 0u64
+                };
+                transition {
+                    row.id <= previous_id -> SolveResult {
                             status: INHAB_ERR_UNORDERED,
-                            offending_id: types[i].id,
+                            offending_id: row.id,
                             empty_type_mask: 0u64
                         },
-                    _ -> check_ids(types, num_types, i + 1u64)
-                },
-            _ -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 }
+                    count > MAX_CASES - cursor -> SolveResult {
+                            status: INHAB_ERR_CAPACITY,
+                            offending_id: row.id,
+                            empty_type_mask: 0u64
+                        },
+                    _ -> index_cases(types, num_types, first_case, index + 1u64, row.id, cursor + count)
+                }
+            }
         }
     }
 
@@ -162,42 +179,42 @@ public machine solve_inhabitation(
         num_types: u64,
         edges: @[OwnedFieldEdge],
         num_edges: u64,
-        e: u64
+        edge_index: u64
     ) -> SolveResult
-        requires num_types <= MAX_TYPES && num_types <= types.length && num_edges <= MAX_EDGES && num_edges <= edges.length && e <= num_edges
-        terminates by num_edges - e
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        requires num_edges <= MAX_EDGES && num_edges <= edges.length && edge_index <= num_edges
+        terminates by num_edges - edge_index
     {
-        transition e < num_edges {
-            true -> {
-                let ed: OwnedFieldEdge = edges[e];
-                match ed.owner_idx < num_types {
-                    false -> SolveResult {
+        transition edge_index == num_edges {
+            true -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 },
+            false -> {
+                let edge: OwnedFieldEdge = edges[edge_index];
+                transition {
+                    edge.owner_idx >= num_types -> SolveResult {
                             status: INHAB_ERR_MISSING_TYPE,
-                            offending_id: ed.owner_idx,
+                            offending_id: edge.owner_idx,
                             empty_type_mask: 0u64
                         },
                     _ -> {
-                        let own: TypeContractDesc = types[ed.owner_idx];
-                        match ed.is_case && (!own.is_sum || ed.case_idx >= own.case_count) {
-                            true -> SolveResult {
+                        let owner: TypeContractDesc = types[edge.owner_idx];
+                        transition {
+                            edge.is_case && (!owner.is_sum || edge.case_idx >= owner.case_count) ->
+                                SolveResult {
                                     status: INHAB_ERR_INVALID_CASE,
-                                    offending_id: own.id,
+                                    offending_id: owner.id,
                                     empty_type_mask: 0u64
                                 },
-                            _ ->
-                                match find_type_index(types, num_types, ed.child_id) < num_types {
-                                    false -> SolveResult {
-                                            status: INHAB_ERR_MISSING_TYPE,
-                                            offending_id: ed.child_id,
-                                            empty_type_mask: 0u64
-                                        },
-                                    _ -> check_edges(types, num_types, edges, num_edges, e + 1u64)
-                                }
+                            find_type_index(types, num_types, edge.child_id) >= num_types ->
+                                SolveResult {
+                                    status: INHAB_ERR_MISSING_TYPE,
+                                    offending_id: edge.child_id,
+                                    empty_type_mask: 0u64
+                                },
+                            _ -> check_edges(types, num_types, edges, num_edges, edge_index + 1u64)
                         }
                     }
                 }
-            },
-            _ -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 }
+            }
         }
     }
 
@@ -206,208 +223,14 @@ public machine solve_inhabitation(
         num_types: u64,
         edges: @[OwnedFieldEdge],
         num_edges: u64,
+        first_case: @[u64],
         case_empty: @mutable [bool]
     ) -> SolveResult
         requires num_types <= MAX_TYPES && num_types <= types.length && num_edges <= MAX_EDGES && num_edges <= edges.length && case_empty.length == MAX_CASES
+        requires first_case.length == MAX_TYPES + 1u64
     {
-        mutable type_empty: [bool; 64] = [
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false
-        ];
-        mutable cases_left: [u64; 64] = [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ];
-        mutable first_case: [u64; 64] = [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ];
+        mutable type_empty: [bool; 64];
+        mutable cases_left: [u64; 64];
         mutable first_link: [u64; 64] = [
             256u64,
             256u64,
@@ -474,652 +297,9 @@ public machine solve_inhabitation(
             256u64,
             256u64
         ];
-        mutable case_owner: [u64; 128] = [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ];
-        mutable link_is_case: [bool; 256] = [
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false
-        ];
-        mutable link_dep: [u64; 256] = [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ];
+        mutable case_owner: [u64; 128];
+        mutable link_is_case: [bool; 256];
+        mutable link_dep: [u64; 256];
         mutable link_next: [u64; 256] = [
             256u64,
             256u64,
@@ -1378,93 +558,27 @@ public machine solve_inhabitation(
             0u64,
             0u64
         ];
-        mutable queue: [u64; 64] = [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ];
-        let q1: u64 = init_types(
+        mutable queue: [u64; 64];
+        let seeded_length: u64 = init_types(
             types,
             num_types,
             @mutable type_empty[..],
             @mutable cases_left[..],
-            @mutable first_case[..],
+            first_case,
             @mutable case_owner[..],
             case_empty,
             @mutable queue[..],
             0u64,
-            0u64,
             0u64
         );
-        let q2: u64 = wire_edges(
+        let wired_length: u64 = wire_edges(
             types,
             num_types,
             edges,
             num_edges,
             @mutable type_empty[..],
             @mutable cases_left[..],
-            @first_case[..],
+            first_case,
             @case_owner[..],
             case_empty,
             @mutable first_link[..],
@@ -1474,9 +588,9 @@ public machine solve_inhabitation(
             @mutable queue[..],
             0u64,
             0u64,
-            q1
+            seeded_length
         );
-        let _q3: u64 = drain_queue(
+        let _: u64 = drain_queue(
             @mutable type_empty[..],
             @mutable cases_left[..],
             @case_owner[..],
@@ -1487,9 +601,9 @@ public machine solve_inhabitation(
             @link_next[..],
             @mutable queue[..],
             0u64,
-            q2
+            wired_length
         );
-        let mask: u64 = pack_empty_mask(@type_empty[..], num_types, 0u64, 0u64);
+        let mask: u64 = publish_exclusions(@type_empty[..], first_case, case_empty, num_types, 0u64, 0u64);
         SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: mask }
     }
 
@@ -1616,61 +730,52 @@ public machine solve_inhabitation(
         num_types: u64,
         type_empty: @mutable [bool],
         cases_left: @mutable [u64],
-        first_case: @mutable [u64],
+        first_case: @[u64],
         case_owner: @mutable [u64],
         case_empty: @mutable [bool],
         queue: @mutable [u64],
-        i: u64,
-        case_cursor: u64,
-        qlen: u64
+        index: u64,
+        queue_length: u64
     ) -> u64
-        requires num_types <= MAX_TYPES
-            && num_types <= types.length
-            && type_empty.length == MAX_TYPES
-            && cases_left.length == MAX_TYPES
-            && first_case.length == MAX_TYPES
-            && case_owner.length == MAX_CASES
-            && case_empty.length == MAX_CASES
-            && queue.length == MAX_TYPES
-            && i <= num_types
-            && case_cursor <= MAX_CASES
-            && qlen <= MAX_TYPES
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        requires type_empty.length == MAX_TYPES && cases_left.length == MAX_TYPES
+        requires first_case.length == MAX_TYPES + 1u64
+        requires case_owner.length == MAX_CASES && case_empty.length == MAX_CASES
+        requires queue.length == MAX_TYPES && queue_length <= MAX_TYPES
+        requires index <= num_types
         ensures result <= MAX_TYPES
-        terminates by num_types - i
+        terminates by num_types - index
     {
-        transition i < num_types {
-            true -> {
-                let t: TypeContractDesc = types[i];
-                first_case[i] = case_cursor;
-                let clamped_cases: u64 = match t.is_sum && t.case_count <= MAX_CASES - case_cursor {
-                    true -> t.case_count,
-                    _ -> 0u64
+        transition index == num_types {
+            true -> queue_length,
+            false -> {
+                let row: TypeContractDesc = types[index];
+                let first: u64 = first_case[index];
+                let end: u64 = first_case[index + 1u64];
+                let count: u64 = match first <= end && end <= MAX_CASES {
+                    true -> end - first,
+                    false -> 0u64
                 };
-                cases_left[i] = clamped_cases;
-                let next_q: u64 = match t.requires_false {
-                    true -> exclude_type(i, type_empty, queue, qlen),
-                    _ ->
-                        match t.is_sum && clamped_cases > 0u64 {
-                            true ->
-                                init_cases_for_type(
-                                    i,
-                                    case_cursor,
-                                    clamped_cases,
-                                    t.excluded_case_mask,
-                                    type_empty,
-                                    cases_left,
-                                    case_owner,
-                                    case_empty,
-                                    queue,
-                                    0u64,
-                                    qlen
-                                ),
-                            _ -> qlen
-                        }
+                cases_left[index] = count;
+                let next_length: u64 = match row.requires_false {
+                    true -> exclude_type(index, type_empty, queue, queue_length),
+                    false ->
+                        init_cases_for_type(
+                            index,
+                            first,
+                            count,
+                            row.excluded_case_mask,
+                            type_empty,
+                            cases_left,
+                            case_owner,
+                            case_empty,
+                            queue,
+                            0u64,
+                            queue_length
+                        )
                 };
-                init_types(types, num_types, type_empty, cases_left, first_case, case_owner, case_empty, queue, i + 1u64, case_cursor + clamped_cases, next_q)
-            },
-            _ -> qlen
+                init_types(types, num_types, type_empty, cases_left, first_case, case_owner, case_empty, queue, index + 1u64, next_length)
+            }
         }
     }
 
@@ -1689,9 +794,9 @@ public machine solve_inhabitation(
         link_dep: @mutable [u64],
         link_next: @mutable [u64],
         queue: @mutable [u64],
-        e: u64,
-        link_len: u64,
-        qlen: u64
+        edge_index: u64,
+        link_count: u64,
+        queue_length: u64
     ) -> u64
         requires num_types <= MAX_TYPES
             && num_types <= types.length
@@ -1699,7 +804,7 @@ public machine solve_inhabitation(
             && num_edges <= edges.length
             && type_empty.length == MAX_TYPES
             && cases_left.length == MAX_TYPES
-            && first_case.length == MAX_TYPES
+            && first_case.length == MAX_TYPES + 1u64
             && case_owner.length == MAX_CASES
             && case_empty.length == MAX_CASES
             && first_link.length == MAX_TYPES
@@ -1707,17 +812,17 @@ public machine solve_inhabitation(
             && link_dep.length == MAX_EDGES
             && link_next.length == MAX_EDGES
             && queue.length == MAX_TYPES
-            && e <= num_edges
-            && link_len <= e
-            && qlen <= MAX_TYPES
+            && edge_index <= num_edges
+            && link_count <= edge_index
+            && queue_length <= MAX_TYPES
         ensures result <= MAX_TYPES
-        terminates by num_edges - e
+        terminates by num_edges - edge_index
     {
-        transition e < num_edges {
+        transition edge_index < num_edges {
             true -> {
-                let ed: OwnedFieldEdge = edges[e];
-                let child_idx: u64 = find_type_index(types, num_types, ed.child_id);
-                match child_idx < MAX_TYPES && ed.owner_idx < MAX_TYPES {
+                let edge: OwnedFieldEdge = edges[edge_index];
+                let child: u64 = find_type_index(types, num_types, edge.child_id);
+                match child < MAX_TYPES && edge.owner_idx < MAX_TYPES && !type_empty[edge.owner_idx] {
                     false ->
                         wire_edges(
                             types,
@@ -1734,24 +839,24 @@ public machine solve_inhabitation(
                             link_dep,
                             link_next,
                             queue,
-                            e + 1u64,
-                            link_len,
-                            qlen
+                            edge_index + 1u64,
+                            link_count,
+                            queue_length
                         ),
                     _ -> {
-                        let dep: u64 = match ed.is_case {
+                        let dependent: u64 = match edge.is_case {
                             true -> {
-                                let fc: u64 = first_case[ed.owner_idx];
-                                match fc <= MAX_CASES && ed.case_idx <= MAX_CASES && fc + ed.case_idx < MAX_CASES {
-                                    true -> fc + ed.case_idx,
+                                let first: u64 = first_case[edge.owner_idx];
+                                match first <= MAX_CASES && edge.case_idx <= MAX_CASES && first + edge.case_idx < MAX_CASES {
+                                    true -> first + edge.case_idx,
                                     _ -> MAX_CASES
                                 }
                             },
-                            _ -> ed.owner_idx
+                            _ -> edge.owner_idx
                         };
-                        match type_empty[child_idx] {
+                        match type_empty[child] {
                             true -> {
-                                let next_q: u64 = notify_dep(ed.is_case, dep, type_empty, cases_left, case_owner, case_empty, queue, qlen);
+                                let next_length: u64 = notify_dep(edge.is_case, dependent, type_empty, cases_left, case_owner, case_empty, queue, queue_length);
                                 wire_edges(
                                     types,
                                     num_types,
@@ -1767,17 +872,17 @@ public machine solve_inhabitation(
                                     link_dep,
                                     link_next,
                                     queue,
-                                    e + 1u64,
-                                    link_len,
-                                    next_q
+                                    edge_index + 1u64,
+                                    link_count,
+                                    next_length
                                 )
                             },
                             _ -> {
-                                let prev: u64 = first_link[child_idx];
-                                first_link[child_idx] = link_len;
-                                link_is_case[link_len] = ed.is_case;
-                                link_dep[link_len] = dep;
-                                link_next[link_len] = prev;
+                                let previous: u64 = first_link[child];
+                                first_link[child] = link_count;
+                                link_is_case[link_count] = edge.is_case;
+                                link_dep[link_count] = dependent;
+                                link_next[link_count] = previous;
                                 wire_edges(
                                     types,
                                     num_types,
@@ -1793,16 +898,16 @@ public machine solve_inhabitation(
                                     link_dep,
                                     link_next,
                                     queue,
-                                    e + 1u64,
-                                    link_len + 1u64,
-                                    qlen
+                                    edge_index + 1u64,
+                                    link_count + 1u64,
+                                    queue_length
                                 )
                             }
                         }
                     }
                 }
             },
-            _ -> qlen
+            _ -> queue_length
         }
     }
 
@@ -1884,24 +989,56 @@ public machine solve_inhabitation(
         }
     }
 
-    machine pack_empty_mask(
-        type_empty: @[bool],
-        num_types: u64,
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires num_types <= MAX_TYPES && type_empty.length == MAX_TYPES && i <= num_types
-        terminates by num_types - i
+    // A proof about the whole owner covers every declared case, including
+    // owners excluded before their payload dependencies were visited.
+    machine mark_empty_cases(
+        case_empty: @mutable [bool],
+        first: u64,
+        end: u64
+    )
+        requires first <= end && end <= case_empty.length
+        terminates by end - first
     {
-        transition i < num_types {
+        transition first < end {
             true -> {
-                let next_acc: u64 = match type_empty[i] {
-                    true -> acc | bit_u64(i),
-                    _ -> acc
-                };
-                pack_empty_mask(type_empty, num_types, i + 1u64, next_acc)
+                case_empty[first] = true;
+                mark_empty_cases(case_empty, first + 1u64, end)
             },
-            _ -> acc
+            false -> {
+            }
+        }
+    }
+
+    machine publish_exclusions(
+        type_empty: @[bool],
+        first_case: @[u64],
+        case_empty: @mutable [bool],
+        num_types: u64,
+        index: u64,
+        mask: u64
+    ) -> u64
+        requires num_types <= MAX_TYPES && type_empty.length == MAX_TYPES && index <= num_types
+        requires first_case.length == MAX_TYPES + 1u64
+        terminates by num_types - index
+    {
+        transition index == num_types {
+            true -> mask,
+            false -> {
+                let next_mask: u64 = match type_empty[index] {
+                    true -> {
+                        let first: u64 = first_case[index];
+                        let end: u64 = first_case[index + 1u64];
+                        match first < end && end <= case_empty.length {
+                            true -> mark_empty_cases(case_empty, first, end),
+                            false -> {
+                            }
+                        };
+                        mask | bit_u64(index)
+                    },
+                    false -> mask
+                };
+                publish_exclusions(type_empty, first_case, case_empty, num_types, index + 1u64, next_mask)
+            }
         }
     }
 }
