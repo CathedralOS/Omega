@@ -1387,3 +1387,76 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
     )
     .unwrap();
 }
+
+#[test]
+fn retained_schema_table_deduplicates_small_and_indexed_rosters() {
+    for count in [4usize, 24usize] {
+        let mut schemas = Vec::with_capacity(count);
+        for index in 0..count {
+            let mut declaration = build_providers::plans::ServiceSurface::default();
+            let name = declaration.identities.intern(&format!("pkg::Svc{index}"));
+            declaration.trait_name = name;
+            schemas.push(ServiceSchema::from_declaration(Arc::new(declaration)));
+        }
+        let mut table = RetainedSchemaTable::with_capacity(count * 2);
+        let mut first_pass = Vec::with_capacity(count);
+        for schema in &schemas {
+            first_pass.push(table.intern(schema));
+        }
+        for (index, schema) in schemas.iter().enumerate() {
+            let second = table.intern(schema);
+            assert!(
+                Arc::ptr_eq(&first_pass[index], &second),
+                "schema {index} should reuse the same Arc in count={count}"
+            );
+            if index > 0 {
+                assert!(!Arc::ptr_eq(&first_pass[0], &second));
+            }
+        }
+    }
+}
+
+#[test]
+fn opaque_application_set_check_preserves_error_precedence_across_thresholds() {
+    let make_row = |root: u16| calling_conventions::BoundaryOpaqueApplication {
+        shape_root: root,
+        application_report_fingerprint: u64::from(root) + 100,
+        selected_application_commitment: [root as u8; 32],
+        conformance_application_commitment: [(root as u8).wrapping_add(1); 32],
+        representation_schema_version: 1,
+        checked_semantic_copy: root % 2 == 0,
+    };
+    for count in [4u16, 16u16] {
+        let expected: Vec<_> = (0..count).map(make_row).collect();
+        let mut scrambled = expected.clone();
+        scrambled.reverse();
+        check_opaque_application_sets(&expected, &scrambled).unwrap();
+
+        // Missing expected row (even when actual also repeats another row) must report missing custody first.
+        let mut missing_and_dup = expected.clone();
+        missing_and_dup[(count - 1) as usize] = expected[0].clone();
+        let err = check_opaque_application_sets(&expected, &missing_and_dup).unwrap_err();
+        assert_eq!(
+            err,
+            "native owned aggregate needs admitted opaque representation custody"
+        );
+
+        // Both expected and actual repeat row 0: every expected row is present in actual, so duplicate check fires.
+        let mut both_dup = expected.clone();
+        both_dup[(count - 1) as usize] = expected[0].clone();
+        let err = check_opaque_application_sets(&both_dup, &both_dup).unwrap_err();
+        assert_eq!(
+            err,
+            "native calling application has duplicate or unmatched opaque representation custody"
+        );
+
+        // Expected repeats row 0 while actual has all distinct rows including an unmatched row.
+        let mut unmatched_actual = expected.clone();
+        unmatched_actual[(count - 1) as usize] = make_row(count + 50);
+        let err = check_opaque_application_sets(&both_dup, &unmatched_actual).unwrap_err();
+        assert_eq!(
+            err,
+            "native calling application has duplicate or unmatched opaque representation custody"
+        );
+    }
+}

@@ -121,22 +121,11 @@ impl RetainedNativeBindings {
             }
         }
         let mut identities = TerminalIdentityTableBuilder::default();
-        let mut schemas: Vec<(
-            build_providers::plans::ServiceSchemaDigest,
-            Arc<ServiceSchema>,
-        )> = Vec::with_capacity(inputs.len());
+        let mut schemas = RetainedSchemaTable::with_capacity(inputs.len());
         let mut rows = Vec::with_capacity(inputs.len());
         for input in inputs {
             validate_receipt(input.binding, input.identities)?;
-            let digest = input.schema.identity_digest();
-            let schema = match schemas.binary_search_by_key(&digest, |(key, _)| *key) {
-                Ok(pos) => Arc::clone(&schemas[pos].1),
-                Err(insert_pos) => {
-                    let arc = Arc::new(input.schema.clone());
-                    schemas.insert(insert_pos, (digest, Arc::clone(&arc)));
-                    arc
-                }
-            };
+            let schema = schemas.intern(input.schema);
             rows.push(RetainedNativeBinding {
                 boundary: input.boundary,
                 binding: input
@@ -150,6 +139,62 @@ impl RetainedNativeBindings {
             rows,
             entry_table_suppliers: Vec::new(),
         })
+    }
+}
+
+struct RetainedSchemaTable {
+    entries: Vec<(
+        build_providers::plans::ServiceSchemaDigest,
+        Arc<ServiceSchema>,
+    )>,
+    buckets: Vec<u32>,
+}
+
+impl RetainedSchemaTable {
+    fn with_capacity(capacity: usize) -> Self {
+        let use_buckets = capacity > 8 && capacity <= (u32::MAX as usize / 2);
+        let buckets = if use_buckets {
+            vec![0u32; capacity.saturating_mul(2).next_power_of_two().max(16)]
+        } else {
+            Vec::new()
+        };
+        Self {
+            entries: Vec::with_capacity(capacity),
+            buckets,
+        }
+    }
+
+    fn intern(&mut self, schema: &ServiceSchema) -> Arc<ServiceSchema> {
+        let digest = schema.identity_digest();
+        if self.buckets.is_empty() {
+            if let Some((_, existing)) = self.entries.iter().find(|(key, _)| *key == digest) {
+                return Arc::clone(existing);
+            }
+            let arc = Arc::new(schema.clone());
+            self.entries.push((digest, Arc::clone(&arc)));
+            return arc;
+        }
+        let mask = self.buckets.len() - 1;
+        let bytes = digest.as_bytes();
+        let mut slot = (u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]) as usize)
+            & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                let index = self.entries.len();
+                let arc = Arc::new(schema.clone());
+                self.entries.push((digest, Arc::clone(&arc)));
+                self.buckets[slot] = (index + 1) as u32;
+                return arc;
+            }
+            let (existing_digest, existing_schema) = &self.entries[(entry - 1) as usize];
+            if *existing_digest == digest {
+                return Arc::clone(existing_schema);
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 }
 
@@ -718,17 +763,35 @@ fn validate_native_geometry(
     let mut matched_opaques = Vec::<crate::layout::BoundaryOpaqueOccurrence>::new();
     let mut cached_geometry: Option<calling_conventions::terminal_layout::NativeGeometry<'_>> =
         None;
+    let mut opaque_selection_types: Option<Vec<semantic_vocabulary::StructuralTypeId>> = None;
     let mut owned = |kind: semantic_vocabulary::StructuralTypeId,
                      root: u16|
      -> Result<(), String> {
         let shape = module
             .structural_type(kind)
             .ok_or("native owned value has no canonical type")?;
-        let has_opaque_selection = module
-            .types
-            .opaque_representations
-            .iter()
-            .any(|row| row.opaque == kind);
+        let has_opaque_selection = if module.types.opaque_representations.len() > 8 {
+            let sorted = opaque_selection_types.get_or_insert_with(|| {
+                let mut types = module
+                    .types
+                    .opaque_representations
+                    .iter()
+                    .map(|row| row.opaque)
+                    .collect::<Vec<_>>();
+                if !types.is_sorted() {
+                    types.sort_unstable();
+                }
+                types.dedup();
+                types
+            });
+            sorted.binary_search(&kind).is_ok()
+        } else {
+            module
+                .types
+                .opaque_representations
+                .iter()
+                .any(|row| row.opaque == kind)
+        };
         if has_opaque_selection
             || matches!(
                 shape.shape,
@@ -930,15 +993,67 @@ fn validate_opaque_applications(
             ),
         });
     }
-    for row in &expected {
-        if !application.opaque_applications.contains(row) {
+    check_opaque_application_sets(&expected, &application.opaque_applications)
+}
+
+fn opaque_application_key(
+    row: &calling_conventions::BoundaryOpaqueApplication,
+) -> (u16, u64, [u8; 32], [u8; 32], u16, bool) {
+    (
+        row.shape_root,
+        row.application_report_fingerprint,
+        row.selected_application_commitment,
+        row.conformance_application_commitment,
+        row.representation_schema_version,
+        row.checked_semantic_copy,
+    )
+}
+
+fn check_opaque_application_sets(
+    expected: &[calling_conventions::BoundaryOpaqueApplication],
+    actual: &[calling_conventions::BoundaryOpaqueApplication],
+) -> Result<(), String> {
+    if expected.len() > 8 {
+        let mut sorted_actual: Vec<&calling_conventions::BoundaryOpaqueApplication> =
+            actual.iter().collect();
+        sorted_actual.sort_unstable_by_key(|row| opaque_application_key(row));
+        for row in expected {
+            let key = opaque_application_key(row);
+            if sorted_actual
+                .binary_search_by_key(&key, |candidate| opaque_application_key(candidate))
+                .is_err()
+            {
+                return Err(
+                    "native owned aggregate needs admitted opaque representation custody".into(),
+                );
+            }
+        }
+        if sorted_actual.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(
+                "native calling application has duplicate or unmatched opaque representation custody"
+                    .into(),
+            );
+        }
+        let mut sorted_expected: Vec<&calling_conventions::BoundaryOpaqueApplication> =
+            expected.iter().collect();
+        sorted_expected.sort_unstable_by_key(|row| opaque_application_key(row));
+        if sorted_expected.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(
+                "native calling application has duplicate or unmatched opaque representation custody"
+                    .into(),
+            );
+        }
+        return Ok(());
+    }
+    for row in expected {
+        if !actual.contains(row) {
             return Err(
                 "native owned aggregate needs admitted opaque representation custody".into(),
             );
         }
     }
-    for (index, row) in application.opaque_applications.iter().enumerate() {
-        if application.opaque_applications[index + 1..].contains(row) || !expected.contains(row) {
+    for (index, row) in actual.iter().enumerate() {
+        if actual[index + 1..].contains(row) || !expected.contains(row) {
             return Err(
                 "native calling application has duplicate or unmatched opaque representation custody"
                     .into(),
