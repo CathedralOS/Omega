@@ -625,6 +625,10 @@ pub mod fs {
             self.0.try_clone().map(Self)
         }
 
+        pub fn sync_all(&self) -> io::Result<()> {
+            self.0.sync_all()
+        }
+
         pub fn open_dir(&self, path: impl AsRef<Path>) -> io::Result<Self> {
             self.0
                 .open_dir(path.as_ref(), FollowSymlinks::Yes)

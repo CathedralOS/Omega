@@ -1,6 +1,6 @@
-// Bounded, symlink-safe record file validation, identity verification,
-// stage filename formatting, and exact replay semantics.
-// Mirrors `source-rust/foundation/filesystem/record_file/{record_file.rs, stage.rs}` 1:1.
+// Bounded, symlink-safe record persistence, exclusive file locks, staged output
+// publication, identity verification, stage filename formatting, and replay.
+// Mirrors `source-rust/foundation/filesystem/record_file/{record_file.rs, stage.rs, lock.rs, output.rs}` 1:1.
 
 public const REC_FILE_OK: u8 = 0u8;
 public const REC_FILE_ERR_INVALID_DEST: u8 = 1u8;
@@ -275,5 +275,151 @@ public machine classify_replay_read_error(
     match is_unexpected_eof {
         true -> REC_FILE_ERR_CONTENTS_CHANGED,
         false -> REC_FILE_ERR_UNCONFIRMED
+    }
+}
+
+public const LOCK_RESULT_ACQUIRED: u8 = 0u8;
+public const LOCK_RESULT_WOULD_BLOCK: u8 = 1u8;
+public const LOCK_RESULT_NOT_REGULAR: u8 = 2u8;
+public const LOCK_RESULT_INVALID_DESTINATION: u8 = 3u8;
+public const LOCK_RESULT_IO_ERROR: u8 = 4u8;
+
+public const LOCK_TRY_OK: u8 = 0u8;
+public const LOCK_TRY_WOULD_BLOCK: u8 = 1u8;
+public const LOCK_TRY_IO_ERROR: u8 = 2u8;
+
+public const PUBLISH_ROUTE_WRITE_NEW: u8 = 0u8;
+public const PUBLISH_ROUTE_REPLACE_STAGED: u8 = 1u8;
+public const PUBLISH_ROUTE_ERR_INVALID_DEST: u8 = 2u8;
+public const PUBLISH_ROUTE_ERR_NOT_REGULAR: u8 = 3u8;
+public const PUBLISH_ROUTE_ERR_CONTENTS_CHANGED: u8 = 4u8;
+
+public const PUBLICATION_PHASE_PRE_MUTATION: u8 = 0u8;
+public const PUBLICATION_PHASE_POST_MUTATION: u8 = 1u8;
+
+public data RecordLockAttempt [copy] {
+    path_exists: bool;
+    pre_open_is_symlink: bool;
+    pre_open_is_file: bool;
+    pre_lock_identity_valid: bool;
+    try_lock_outcome: u8;
+    post_lock_identity_valid: bool;
+}
+
+public data OutputPublicationAttempt [copy] {
+    destination_exists: bool;
+    destination_is_symlink: bool;
+    destination_is_file: bool;
+    pre_stage_digested_bytes: u64;
+    pre_stage_expected_bytes: u64;
+    post_stage_digested_bytes: u64;
+    post_stage_expected_bytes: u64;
+    digests_match: bool;
+    post_stage_identity_valid: bool;
+}
+
+// Mirrors `record_file/lock.rs::RecordFileRoot::try_lock`:
+// validates single filename, rejects symlinks/non-regular targets before open,
+// verifies regular-file identity before and after non-blocking lock acquisition,
+// and surfaces `WouldBlock` as contention rather than error.
+public machine evaluate_record_file_lock_attempt(
+    relative_path: @[u8],
+    attempt: RecordLockAttempt
+) -> u8 {
+    match !is_single_file_name(relative_path) {
+        true -> LOCK_RESULT_INVALID_DESTINATION,
+        false ->
+            match attempt.path_exists && (attempt.pre_open_is_symlink || !attempt.pre_open_is_file) {
+                true -> LOCK_RESULT_NOT_REGULAR,
+                false ->
+                    match !attempt.pre_lock_identity_valid {
+                        true -> LOCK_RESULT_NOT_REGULAR,
+                        false ->
+                            match attempt.try_lock_outcome {
+                                0u8 ->
+                                    match attempt.post_lock_identity_valid {
+                                        true -> LOCK_RESULT_ACQUIRED,
+                                        false -> LOCK_RESULT_NOT_REGULAR
+                                    },
+                                1u8 -> LOCK_RESULT_WOULD_BLOCK,
+                                _ -> LOCK_RESULT_IO_ERROR
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `record_file/output.rs::digest_file_contents` byte-count verification:
+// reading `expected_bytes.saturating_add(1)` detects both truncation and growth.
+public machine verify_digested_byte_count(
+    digested_bytes: u64,
+    expected_bytes: u64
+) -> u8 {
+    match digested_bytes == expected_bytes {
+        true -> REC_FILE_OK,
+        false -> REC_FILE_ERR_CONTENTS_CHANGED
+    }
+}
+
+// Mirrors `record_file/output.rs::RecordFileRoot::publish_output`:
+// routes missing destinations to `write_new`, rejects non-regular targets,
+// verifies pre-stage and post-stage digests & byte counts against concurrent
+// mutation, and requires regular-file identity before atomic rename.
+public machine evaluate_publish_output_route(
+    relative_output_path: @[u8],
+    attempt: OutputPublicationAttempt
+) -> u8 {
+    match !is_single_file_name(relative_output_path) {
+        true -> PUBLISH_ROUTE_ERR_INVALID_DEST,
+        false ->
+            match !attempt.destination_exists {
+                true -> PUBLISH_ROUTE_WRITE_NEW,
+                false ->
+                    match attempt.destination_is_symlink || !attempt.destination_is_file {
+                        true -> PUBLISH_ROUTE_ERR_NOT_REGULAR,
+                        false ->
+                            match attempt.pre_stage_digested_bytes != attempt.pre_stage_expected_bytes || attempt.post_stage_digested_bytes != attempt.post_stage_expected_bytes
+                                    || !attempt.digests_match {
+                                true -> PUBLISH_ROUTE_ERR_CONTENTS_CHANGED,
+                                false ->
+                                    match attempt.post_stage_identity_valid {
+                                        true -> PUBLISH_ROUTE_REPLACE_STAGED,
+                                        false -> PUBLISH_ROUTE_ERR_NOT_REGULAR
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `record_file.rs::unconfirmed_at`: any verification or directory-sync
+// failure after hard-link/rename/unlink mutation maps to `REC_FILE_ERR_UNCONFIRMED`.
+public machine map_publication_stage_error(
+    publication_phase: u8,
+    underlying_status: u8
+) -> u8 {
+    match underlying_status == REC_FILE_OK {
+        true -> REC_FILE_OK,
+        false ->
+            match publication_phase == PUBLICATION_PHASE_POST_MUTATION {
+                true -> REC_FILE_ERR_UNCONFIRMED,
+                false -> underlying_status
+            }
+    }
+}
+
+// Mirrors `record_file.rs::write_new_in` hard-link error mapping (`AlreadyExists`
+// becomes `REC_FILE_ERR_DEST_EXISTS`).
+public machine classify_hard_link_outcome(
+    linked_ok: bool,
+    already_exists: bool
+) -> u8 {
+    match linked_ok {
+        true -> REC_FILE_OK,
+        false ->
+            match already_exists {
+                true -> REC_FILE_ERR_DEST_EXISTS,
+                false -> REC_FILE_ERR_UNCONFIRMED
+            }
     }
 }

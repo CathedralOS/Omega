@@ -444,3 +444,72 @@ public machine test_windows_capability_open_filetime_and_reparse_decoding()
     reparse_buf[10u64] = 11u8;
     require_true(|wcap|::decode_windows_reparse_target(@reparse_buf[..]).status == |wcap|::REPARSE_ERR_INVALID_BOUNDS);
 }
+
+public machine test_record_file_lock_and_output_publication()
+    satisfies FilesystemTests::run
+    crashes? Trap
+{
+    // 1. Exclusive RecordFileLock pre/post-lock verification and WouldBlock contention.
+    let good_lock: |rf|::RecordLockAttempt = |rf|::RecordLockAttempt {
+        path_exists: true,
+        pre_open_is_symlink: false,
+        pre_open_is_file: true,
+        pre_lock_identity_valid: true,
+        try_lock_outcome: |rf|::LOCK_TRY_OK,
+        post_lock_identity_valid: true
+    };
+    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", good_lock) == |rf|::LOCK_RESULT_ACQUIRED);
+    require_true(|rf|::evaluate_record_file_lock_attempt("sub/state.lock", good_lock) == |rf|::LOCK_RESULT_INVALID_DESTINATION);
+
+    mutable contended_lock: |rf|::RecordLockAttempt = good_lock;
+    contended_lock.try_lock_outcome = |rf|::LOCK_TRY_WOULD_BLOCK;
+    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", contended_lock) == |rf|::LOCK_RESULT_WOULD_BLOCK);
+
+    mutable replaced_during_lock: |rf|::RecordLockAttempt = good_lock;
+    replaced_during_lock.post_lock_identity_valid = false;
+    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", replaced_during_lock) == |rf|::LOCK_RESULT_NOT_REGULAR);
+
+    mutable symlink_lock: |rf|::RecordLockAttempt = good_lock;
+    symlink_lock.pre_open_is_symlink = true;
+    require_true(|rf|::evaluate_record_file_lock_attempt("state.lock", symlink_lock) == |rf|::LOCK_RESULT_NOT_REGULAR);
+
+    // 2. Output publication routing (`publish_output` & `digest_file_contents`).
+    require_true(|rf|::verify_digested_byte_count(1024u64, 1024u64) == |rf|::REC_FILE_OK);
+    require_true(|rf|::verify_digested_byte_count(1025u64, 1024u64) == |rf|::REC_FILE_ERR_CONTENTS_CHANGED);
+
+    let new_output: |rf|::OutputPublicationAttempt = |rf|::OutputPublicationAttempt {
+        destination_exists: false,
+        destination_is_symlink: false,
+        destination_is_file: false,
+        pre_stage_digested_bytes: 0u64,
+        pre_stage_expected_bytes: 0u64,
+        post_stage_digested_bytes: 0u64,
+        post_stage_expected_bytes: 0u64,
+        digests_match: true,
+        post_stage_identity_valid: true
+    };
+    require_true(|rf|::evaluate_publish_output_route("program.psi", new_output) == |rf|::PUBLISH_ROUTE_WRITE_NEW);
+
+    let replace_output: |rf|::OutputPublicationAttempt = |rf|::OutputPublicationAttempt {
+        destination_exists: true,
+        destination_is_symlink: false,
+        destination_is_file: true,
+        pre_stage_digested_bytes: 67108865u64,
+        pre_stage_expected_bytes: 67108865u64,
+        post_stage_digested_bytes: 67108865u64,
+        post_stage_expected_bytes: 67108865u64,
+        digests_match: true,
+        post_stage_identity_valid: true
+    };
+    require_true(|rf|::evaluate_publish_output_route("program.psi", replace_output) == |rf|::PUBLISH_ROUTE_REPLACE_STAGED);
+
+    mutable mutated_output: |rf|::OutputPublicationAttempt = replace_output;
+    mutated_output.digests_match = false;
+    require_true(|rf|::evaluate_publish_output_route("program.psi", mutated_output) == |rf|::PUBLISH_ROUTE_ERR_CONTENTS_CHANGED);
+
+    // 3. Post-mutation error wrapping (`PublishedButUnconfirmed`) and hard-link outcome mapping.
+    require_true(|rf|::map_publication_stage_error(|rf|::PUBLICATION_PHASE_PRE_MUTATION, |rf|::REC_FILE_ERR_NOT_REGULAR) == |rf|::REC_FILE_ERR_NOT_REGULAR);
+    require_true(|rf|::map_publication_stage_error(|rf|::PUBLICATION_PHASE_POST_MUTATION, |rf|::REC_FILE_ERR_NOT_REGULAR) == |rf|::REC_FILE_ERR_UNCONFIRMED);
+    require_true(|rf|::classify_hard_link_outcome(false, true) == |rf|::REC_FILE_ERR_DEST_EXISTS);
+    require_true(|rf|::classify_hard_link_outcome(true, false) == |rf|::REC_FILE_OK);
+}
