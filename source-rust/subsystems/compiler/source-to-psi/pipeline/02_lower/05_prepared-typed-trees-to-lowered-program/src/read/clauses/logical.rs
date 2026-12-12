@@ -200,12 +200,9 @@ fn validate_arithmetic_policies(
                 current = *base_type;
             }
             TypeReferenceNode::Generic { .. }
-                if typed.layout_storage_arguments(current).is_some() =>
+                if let Some(storage) = typed.layout_storage_arguments(current) =>
             {
-                current = typed
-                    .layout_storage_arguments(current)
-                    .expect("layout storage arguments checked above")
-                    .semantic_type;
+                current = storage.semantic_type;
             }
             TypeReferenceNode::Named { symbol, .. } => {
                 if !typed.symbols.symbols().nodes().is_valid(*symbol) {
@@ -338,6 +335,7 @@ impl MathematicalInputs {
         address: MathematicalAddressContext<'_>,
     ) -> Checked<Self> {
         let mut inputs = Inputs::default();
+        inputs.leaves.reserve(binders.len() + parameters.len());
         let member_arena = Arena::new();
         let mut type_arguments = Vec::new();
         let mut carrier_arguments = Vec::new();
@@ -414,9 +412,10 @@ impl MathematicalInputs {
                     Unserved::Contract("higher-order mathematical premise input"),
                 ));
             };
-            if typed
-                .type_reference_table
-                .contains_type_reference(*reference)
+            if !carrier_arguments.is_empty()
+                && typed
+                    .type_reference_table
+                    .contains_type_reference(*reference)
                 && let TypeReferenceNode::Named { symbol, .. } =
                     typed.type_reference_table.type_reference(*reference)
                 && let Some((_, MathematicalCarrier::Abstract(type_binder))) = carrier_arguments
@@ -440,13 +439,15 @@ impl MathematicalInputs {
             });
         }
         inputs.lookup = (0..inputs.leaves.len()).collect();
-        inputs.lookup.sort_unstable_by(|left, right| {
-            path_order(
-                &member_arena,
-                inputs.leaves[*left].path,
-                inputs.leaves[*right].path,
-            )
-        });
+        if inputs.lookup.len() > 1 {
+            inputs.lookup.sort_unstable_by(|left, right| {
+                path_order(
+                    &member_arena,
+                    inputs.leaves[*left].path,
+                    inputs.leaves[*right].path,
+                )
+            });
+        }
         if type_arguments
             .iter()
             .enumerate()
@@ -861,6 +862,7 @@ impl<'a> LogicalScope<'a> {
                 ))]),
             ));
         }
+        let mut bound_values = Vec::new();
         for theory in &inputs.theory {
             let facts = span(
                 |span| program.typed.proof_facts.span(span),
@@ -868,7 +870,7 @@ impl<'a> LogicalScope<'a> {
                 machine,
                 "logical premise theory span",
             )?;
-            let mut bound_values = Vec::new();
+            bound_values.clear();
             if let Some((data_symbol, reference)) = theory.generic_instance
                 && let Some(template) = program.typed.data_definition_by_symbol(data_symbol)
                 && let TypeReferenceNode::Generic { arguments, .. } =
@@ -946,25 +948,35 @@ impl<'a> LogicalScope<'a> {
                 }
             }
         }
-        requires.extend(crate::canonical::associated_clauses(
-            authored,
-            crate::canonical::Repeated::Refuse,
-            machine,
-        )?);
-        let (requires, requires_text) = crate::canonical::associated_clauses(
-            requires,
-            crate::canonical::Repeated::Merge,
-            machine,
-        )?
-        .into_iter()
-        .unzip();
-        let (ensures, ensures_text) = crate::canonical::associated_clauses(
-            ensures,
-            crate::canonical::Repeated::Refuse,
-            machine,
-        )?
-        .into_iter()
-        .unzip();
+        if !authored.is_empty() {
+            requires.extend(crate::canonical::associated_clauses(
+                authored,
+                crate::canonical::Repeated::Refuse,
+                machine,
+            )?);
+        }
+        let (requires, requires_text) = if requires.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            crate::canonical::associated_clauses(
+                requires,
+                crate::canonical::Repeated::Merge,
+                machine,
+            )?
+            .into_iter()
+            .unzip()
+        };
+        let (ensures, ensures_text) = if ensures.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            crate::canonical::associated_clauses(
+                ensures,
+                crate::canonical::Repeated::Refuse,
+                machine,
+            )?
+            .into_iter()
+            .unzip()
+        };
         let names = MachineNames {
             machine: program.typed.symbols.display_path(owner, "::"),
             formals: inputs
@@ -1042,9 +1054,14 @@ fn scalar_type_inner(
                     "logical constraint span is out of bounds",
                 ));
             }
+            let mut has_non_exact = false;
             for constraint in declared {
                 match constraint {
-                    TypeConstraintNode::ArithmeticDomain(_) => {}
+                    TypeConstraintNode::ArithmeticDomain(policy) => {
+                        if *policy != numerics::arithmetic::ArithmeticDomain::Exact {
+                            has_non_exact = true;
+                        }
+                    }
                     TypeConstraintNode::Named(_) => {
                         return Err(crate::reject(
                             machine,
@@ -1060,7 +1077,9 @@ fn scalar_type_inner(
                     }
                 }
             }
-            validate_arithmetic_policies(typed, machine, *base_type, *constraints)?;
+            if has_non_exact {
+                validate_arithmetic_policies(typed, machine, *base_type, *constraints)?;
+            }
             scalar_type_inner(typed, machine, *base_type, address, expanding)
         }
         TypeReferenceNode::Named { symbol, .. } => {
