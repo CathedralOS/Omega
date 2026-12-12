@@ -43,7 +43,7 @@ impl ImplicationConclusions {
                 index.positions.push((index.key(conclusion), ordinal));
             }
         }
-        if index.positions.len() > 1 {
+        if index.positions.len() > 1 && !index.positions.is_sorted() {
             index.positions.sort_unstable();
         }
         index
@@ -55,12 +55,13 @@ impl ImplicationConclusions {
                 Proposition::Equal(left, right) => {
                     // Equality matches in either order. Only the matching
                     // rule below can decide whether the terms are equal.
-                    let mut keys = [
-                        self.hash_builder.hash_one(left),
-                        self.hash_builder.hash_one(right),
-                    ];
-                    keys.sort_unstable();
-                    Some(keys)
+                    let left_key = self.hash_builder.hash_one(left);
+                    let right_key = self.hash_builder.hash_one(right);
+                    Some(if left_key <= right_key {
+                        [left_key, right_key]
+                    } else {
+                        [right_key, left_key]
+                    })
                 }
                 _ => Some([self.hash_builder.hash_one(proposition), 0]),
             }
@@ -115,7 +116,7 @@ impl<S: BuildHasher> ExactFacts<S> {
             result.positions.push((key, ordinal));
         }
         // Both keys are primitive integers; never order a recursive proposition.
-        if result.positions.len() > 1 {
+        if result.positions.len() > 1 && !result.positions.is_sorted() {
             result.positions.sort_unstable();
         }
         result

@@ -932,7 +932,7 @@ impl<'a> Prover<'a> {
             Vec<usize>,
             Vec<bool>,
             Vec<usize>,
-            Vec<ScalarTerm>,
+            Vec<usize>,
         )> = None;
         let sorted = |left: &IntegerMathTerm, right: &IntegerMathTerm| {
             if left <= right {
@@ -975,7 +975,7 @@ impl<'a> Prover<'a> {
                                 }
                             }
                             let used = vec![false; values.len()];
-                            (subject_index, values, used, Vec::new(), Vec::new())
+                            (subject_index, values, used, Vec::new(), Vec::<usize>::new())
                         });
                     if values.is_empty() {
                         continue;
@@ -991,33 +991,32 @@ impl<'a> Prover<'a> {
                             if matches!(
                                 term,
                                 ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
-                            ) && subject_index.contains_key(term)
+                            ) && let Some(&pos) = subject_index.get(term)
+                                && !std::mem::replace(&mut used[pos], true)
                             {
-                                pending.push(term.clone());
+                                selected.push(pos);
+                                pending.push(pos);
                             }
                         });
                     }
-                    while let Some(term) = pending.pop() {
-                        let Some(&pos) = subject_index.get(&term) else {
-                            continue;
-                        };
-                        if std::mem::replace(&mut used[pos], true) {
-                            continue;
-                        }
-                        selected.push(pos);
+                    while let Some(pos) = pending.pop() {
                         if let Proposition::Equal(_, rhs) = self.facts[values[pos]].proposition() {
                             rhs.visit_terms(|sub| {
                                 if matches!(
                                     sub,
                                     ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
-                                ) && subject_index.contains_key(sub)
+                                ) && let Some(&sub_pos) = subject_index.get(sub)
+                                    && !std::mem::replace(&mut used[sub_pos], true)
                                 {
-                                    pending.push(sub.clone());
+                                    selected.push(sub_pos);
+                                    pending.push(sub_pos);
                                 }
                             });
                         }
                     }
-                    selected.sort_unstable();
+                    if selected.len() > 1 && !selected.is_sorted() {
+                        selected.sort_unstable();
+                    }
                     if selected.is_empty() {
                         used[0] = true;
                         selected.push(0);

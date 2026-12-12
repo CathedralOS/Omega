@@ -104,14 +104,19 @@ impl<'a> Prover<'a> {
     ) -> Option<(Proposition, Vec<Arc<ProofNode>>)> {
         let mut pending = Vec::new();
         collect_proposition_values(goal, &mut pending);
-        let mut visited: Vec<ValueId> = Vec::new();
+        if pending.is_empty() {
+            return None;
+        }
+        let mut visited = self.definitions.like(false);
         let mut equalities: Vec<Arc<ProofNode>> = Vec::new();
         let mut landed = false;
         while let Some(value) = pending.pop() {
-            if visited.contains(&value) {
+            let Some(seen) = visited.get_mut(value) else {
+                continue;
+            };
+            if std::mem::replace(seen, true) {
                 continue;
             }
-            visited.push(value);
             let definition = self
                 .definitions
                 .get(value)

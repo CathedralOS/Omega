@@ -77,11 +77,19 @@ impl Prover<'_> {
         // Read their defining equalities too, without treating an alternative
         // inside a disjunction as an unconditional definition.
         let mut conj_stack: Vec<(&Proposition, Option<usize>)> = Vec::new();
-        let mut definitions = Vec::new();
+        let mut definitions_by_value = self
+            .definitions
+            .like(Vec::<(ScalarTerm, Option<usize>)>::new());
         let mut record_equality = |left: &ScalarTerm, right: &ScalarTerm, axiom: Option<usize>| {
-            if matches!(left, ScalarTerm::Value { .. }) || matches!(right, ScalarTerm::Value { .. })
+            if let ScalarTerm::Value { id, .. } = left
+                && let Some(bucket) = definitions_by_value.get_mut(*id)
             {
-                definitions.push((left.clone(), right.clone(), axiom));
+                bucket.push((right.clone(), axiom));
+            }
+            if let ScalarTerm::Value { id, .. } = right
+                && let Some(bucket) = definitions_by_value.get_mut(*id)
+            {
+                bucket.push((left.clone(), axiom));
             }
         };
         for fact in &self.facts {
@@ -116,44 +124,42 @@ impl Prover<'_> {
                 }
                 return true;
             }
-            for (left, right, axiom) in &definitions {
-                for (subject, definition) in [(left, right), (right, left)] {
-                    if !matches!(subject, ScalarTerm::Value { id, .. } if *id == value) {
-                        continue;
-                    }
-                    if self.exact_low_bit_mask(definition, *axiom, exposed, unreached) {
-                        continue;
-                    }
-                    if self.exact_unconstrained_remainder(definition, exposed, unreached) {
-                        if let ScalarTerm::ExactIntegerRemainder { right, .. } = definition {
-                            right.visit_value_ids(|operand| {
-                                pending.push(operand);
-                                true
-                            });
-                        }
-                        continue;
-                    }
-                    // A checked arrival can retain an exact operation's
-                    // denotation inside its predicate. Moving that equation
-                    // from an operation axiom to a block assumption does not
-                    // add integer rules for wrapping arithmetic that wraps.
-                    let reached_op = if self.wrapping_within_carrier(definition) {
-                        true
-                    } else {
-                        within_rules(definition)
-                            && axiom.is_none_or(|axiom| self.reaches(axiom, definition))
-                    };
-                    if !reached_op {
-                        if self.is_landed_literal(value) {
-                            continue;
-                        }
-                        return true;
-                    }
-                    definition.visit_value_ids(|operand| {
-                        pending.push(operand);
-                        true
-                    });
+            let Some(value_definitions) = definitions_by_value.get(value) else {
+                continue;
+            };
+            for (definition, axiom) in value_definitions {
+                if self.exact_low_bit_mask(definition, *axiom, exposed, unreached) {
+                    continue;
                 }
+                if self.exact_unconstrained_remainder(definition, exposed, unreached) {
+                    if let ScalarTerm::ExactIntegerRemainder { right, .. } = definition {
+                        right.visit_value_ids(|operand| {
+                            pending.push(operand);
+                            true
+                        });
+                    }
+                    continue;
+                }
+                // A checked arrival can retain an exact operation's
+                // denotation inside its predicate. Moving that equation
+                // from an operation axiom to a block assumption does not
+                // add integer rules for wrapping arithmetic that wraps.
+                let reached_op = if self.wrapping_within_carrier(definition) {
+                    true
+                } else {
+                    within_rules(definition)
+                        && axiom.is_none_or(|axiom| self.reaches(axiom, definition))
+                };
+                if !reached_op {
+                    if self.is_landed_literal(value) {
+                        continue;
+                    }
+                    return true;
+                }
+                definition.visit_value_ids(|operand| {
+                    pending.push(operand);
+                    true
+                });
             }
         }
         false
