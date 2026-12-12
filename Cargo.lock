@@ -1421,6 +1421,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "omega-analysis"
+version = "0.1.0"
+dependencies = [
+ "application-identity",
+ "calling-conventions",
+ "semantic-vocabulary",
+ "target",
+ "terminal-psi",
+ "terminal-semantics",
+ "wire",
+]
+
+[[package]]
 name = "omega-source"
 version = "0.1.0"
 dependencies = [

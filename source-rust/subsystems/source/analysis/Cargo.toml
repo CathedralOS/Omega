@@ -1,0 +1,18 @@
+[package]
+name = "omega-analysis"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+path = "analysis.rs"
+
+[dependencies]
+application-identity = { path = "../../compiler/psi/identities/applications" }
+calling-conventions = { path = "../../compiler/psi-to-native/targets/calling-conventions" }
+semantic-vocabulary = { path = "../../compiler/foundation/semantic-records" }
+target = { path = "../../compiler/psi-to-native/targets/target" }
+terminal-psi = { path = "../../compiler/psi" }
+terminal-semantics = { path = "../../compiler/psi/semantics" }
+wire = { path = "../../../foundation/wire" }

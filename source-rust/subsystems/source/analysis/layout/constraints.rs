@@ -1,0 +1,109 @@
+//! A change to a declaration affects all its specializations. Retain the
+//! declaration itself and follow the full shape of visible external contracts,
+//! including through references, arrays, view descriptors and opaque carriers.
+
+use terminal_psi::{BoundaryMachineResult, Psi, StructuralRecordStorage, StructuralTypeShape};
+
+pub(super) fn declarations(module: &Psi) -> Vec<bool> {
+    let mut pending = Vec::new();
+    for boundary in &module.interfaces.boundary_machines {
+        pending.extend(boundary.attachment);
+        pending.extend(
+            boundary
+                .structural_parameters
+                .iter()
+                .map(|parameter| parameter.structural_type),
+        );
+        if let BoundaryMachineResult::Structural(result) = &boundary.result {
+            pending.push(result.structural_type);
+        }
+    }
+    for signature in &module.interfaces.calling_abi_signatures {
+        if let Ok(storage) = &signature.storage {
+            pending.extend(storage.result);
+            for parameter in &storage.parameters {
+                pending.push(parameter.structural_type);
+                pending.extend(parameter.callback_backing);
+            }
+        }
+    }
+    for application in &module.layouts.target_layout_applications {
+        pending.extend([application.record, application.schema]);
+    }
+    pending.extend(
+        module
+            .layouts
+            .native_layouts
+            .records()
+            .filter(|record| !record.policy_identity.is_absent())
+            .map(|record| record.record),
+    );
+    for plan in &module.access.access_view_plans {
+        pending.extend([plan.carrier, plan.schema]);
+    }
+    pending.extend(
+        module
+            .access
+            .access_lifecycle_plans
+            .iter()
+            .map(|plan| plan.schema),
+    );
+    pending.extend(
+        module
+            .types
+            .opaque_representations
+            .iter()
+            .map(|row| row.carrier),
+    );
+    for declaration in &module.types.structural_types {
+        // A toolchain contract is shared with the native ABI. Its hermetic owner
+        // is retained even when this particular entry makes no foreign call.
+        if module
+            .identities
+            .text(declaration.declaration_identity)
+            .is_some_and(|owner| owner.starts_with("toolchain-contract::"))
+        {
+            pending.push(declaration.id);
+        }
+        match declaration.shape {
+            StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                ..
+            } => {}
+            StructuralTypeShape::Record { .. } | StructuralTypeShape::TargetSum { .. } => {
+                pending.push(declaration.id)
+            }
+            _ => {}
+        }
+    }
+
+    let mut constrained = vec![false; module.identities.entries().len()];
+    let first = module
+        .types
+        .structural_types
+        .first()
+        .map_or(0, |record| record.id.get());
+    let mut visited = vec![false; module.types.structural_types.len()];
+    while let Some(owner) = pending.pop() {
+        let Some(declaration) = module.structural_type(owner) else {
+            continue;
+        };
+        if std::mem::replace(&mut visited[(owner.get() - first) as usize], true) {
+            continue;
+        }
+        if !declaration.declaration_identity.is_absent() {
+            constrained[declaration.declaration_identity.0 as usize] = true;
+        }
+        match &declaration.shape {
+            StructuralTypeShape::Reference { referent, .. } => pending.push(*referent),
+            StructuralTypeShape::FixedArray { element, .. }
+            | StructuralTypeShape::ElementView { element, .. } => pending.push(*element),
+            shape => pending.extend(
+                shape
+                    .fields()
+                    .filter_map(|field| field.field_type.as_structural()),
+            ),
+        }
+    }
+    constrained
+}

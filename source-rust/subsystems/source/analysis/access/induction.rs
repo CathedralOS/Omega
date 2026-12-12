@@ -1,0 +1,178 @@
+//! Identify a possible unit-step recurrence without inferring any trip count.
+use semantic_vocabulary::{BlockId, IntegerValue, ValueId};
+use terminal_psi::{OperationKind, TerminalMachine};
+
+struct Transfer {
+    result: ValueId,
+    source: ValueId,
+    unit_step: bool,
+}
+
+pub(super) struct Transfers(Vec<Transfer>);
+
+impl Transfers {
+    pub(super) fn collect(machine: &TerminalMachine, cycle: &[BlockId]) -> Self {
+        let blocks = cycle.iter().filter_map(|block| machine.block(block));
+        let mut units: Vec<_> = blocks
+            .clone()
+            .flat_map(|block| &block.operations)
+            .filter(|operation| {
+                matches!(
+                    operation.kind,
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(1) | IntegerValue::Signed(1)
+                    }
+                )
+            })
+            .filter_map(|operation| Some(operation.result.as_scalar()?.id))
+            .collect();
+        units.sort_unstable();
+        let mut edges = Vec::new();
+        for block in blocks {
+            for operation in &block.operations {
+                if let OperationKind::ExactIntegerAdd { left, right, .. }
+                | OperationKind::ExactIntegerSubtract { left, right, .. } = operation.kind
+                    && units.binary_search(&right).is_ok()
+                    && let Some(result) = operation.result.as_scalar()
+                {
+                    edges.push(Transfer {
+                        result: result.id,
+                        source: left,
+                        unit_step: true,
+                    });
+                }
+            }
+            for target in block.terminator.successor_target_iter() {
+                if cycle.binary_search(&target).is_err() {
+                    continue;
+                }
+                let Some(destination) = machine.block(&target) else {
+                    continue;
+                };
+                for arguments in block.terminator.scalar_arguments_to(target) {
+                    for (parameter, &source) in destination.parameters.iter().zip(arguments) {
+                        edges.push(Transfer {
+                            result: parameter.id,
+                            source,
+                            unit_step: false,
+                        });
+                    }
+                }
+            }
+        }
+        edges.sort_unstable_by_key(|edge| edge.result);
+        Self(edges)
+    }
+
+    // Walk backwards through forwarded arguments. A path must return to
+    // this index through exactly one +/- 1, excluding unchanged arguments.
+    pub(super) fn steps(&self, index: ValueId) -> bool {
+        let mut pending = vec![(index, false)];
+        let mut seen = vec![[false; 2]; self.0.len()];
+        while let Some((value, stepped)) = pending.pop() {
+            let start = self.0.partition_point(|edge| edge.result < value);
+            let Some(visited) = seen.get_mut(start) else {
+                continue;
+            };
+            if self.0[start].result != value
+                || std::mem::replace(&mut visited[usize::from(stepped)], true)
+            {
+                continue;
+            }
+            for edge in self.0[start..]
+                .iter()
+                .take_while(|edge| edge.result == value)
+            {
+                if stepped && edge.unit_step {
+                    continue;
+                }
+                let advanced = stepped || edge.unit_step;
+                if advanced && edge.source == index {
+                    return true;
+                }
+                pending.push((edge.source, advanced));
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Enumerate all absent, forwarding and step edges on three vertices.
+    // Independently split each witness at its unique step. Simple forwarding
+    // paths on either side need at most one intermediate vertex.
+    #[test]
+    fn every_three_value_graph_agrees_with_enumerated_witnesses() {
+        let values = [1, 2, 3].map(|raw| ValueId::new(raw).unwrap());
+        for graph in 0..3usize.pow(9) {
+            let mut code = graph;
+            let mut edges = Vec::new();
+            for result in values {
+                for source in values {
+                    if !code.is_multiple_of(3) {
+                        edges.push(Transfer {
+                            result,
+                            source,
+                            unit_step: code % 3 == 2,
+                        });
+                    }
+                    code /= 3;
+                }
+            }
+            let transfers = Transfers(edges);
+            let direct = |from, to| {
+                transfers
+                    .0
+                    .iter()
+                    .any(|edge| !edge.unit_step && edge.result == from && edge.source == to)
+            };
+            let forwarded = |from, to| {
+                from == to
+                    || direct(from, to)
+                    || values
+                        .into_iter()
+                        .any(|middle| direct(from, middle) && direct(middle, to))
+            };
+            for index in values {
+                let expected = transfers.0.iter().any(|edge| {
+                    edge.unit_step && forwarded(index, edge.result) && forwarded(edge.source, index)
+                });
+                assert_eq!(transfers.steps(index), expected, "graph {graph}, {index:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_forwarding_cycles_with_one_step_show_an_induction() {
+        let first = ValueId::new(1).unwrap();
+        let second = ValueId::new(2).unwrap();
+        let third = ValueId::new(3).unwrap();
+        let mut transfers = Transfers(vec![
+            Transfer {
+                result: first,
+                source: second,
+                unit_step: false,
+            },
+            Transfer {
+                result: second,
+                source: third,
+                unit_step: false,
+            },
+            Transfer {
+                result: third,
+                source: first,
+                unit_step: false,
+            },
+        ]);
+        assert!(!transfers.steps(second));
+        transfers.0[0].unit_step = true;
+        assert!(transfers.steps(second));
+        transfers.0[2].unit_step = true;
+        assert!(!transfers.steps(second));
+        transfers.0[2].source = third;
+        assert!(!transfers.steps(first));
+    }
+}

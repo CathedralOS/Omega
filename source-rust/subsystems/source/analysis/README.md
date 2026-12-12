@@ -2,6 +2,39 @@
 
 Developers can inspect what a checked program stores and which operations may repeat before deciding what to measure. The analyzer consumes Psi on request. It has no role in deciding whether to accept, optimize or execute the program.
 
+## Usage
+
+```sh
+omega source analyze build.omg
+omega source analyze build.omg --summary --wire findings.omanalysis
+omega source analyze build.omg --finding 1
+omega source analyze build.omg --padding --min-padding 8 --min-padding-percent 10
+omega source analyze build.omg --sparse-access --allocations --details
+omega source analyze --artifact program.psi --target linux_x86_64
+```
+
+The default view prints up to three examples per rule. Use the same inputs and options for a numbered finding. Numbers are one-based positions in this report. They can change when the program, target, thresholds or selected rules change. No global score compares byte savings with repeated execution. Identical evidence at the same semantic subject and location is reported once. Distinct specializations retain their concrete identities because their geometry or control flow can differ.
+
+| Rule and selection | Defaults | Order within the group |
+| --- | --- | --- |
+| [layout.padding](layout.md) with `--padding` | `--min-padding 16` bytes saved and `--min-padding-percent 20` | Largest attainable byte reduction first |
+| [access.sparse_fields](access.md) with `--sparse-access` | `--min-element-size 64` bytes and `--max-access-percent 25` | Largest difference between element and projected storage first |
+| [allocation.in_loop](allocation.md) with `--allocations` | `--min-allocation 0` includes unknown requests | Location, then semantic subject |
+
+Individual selections combine. Omit them or pass `--all` for all three. Thresholds alone do not change selection. Percentages are whole numbers from 0 through 100 and compared without rounding. These are screening thresholds, not performance guarantees. Project build files need no new settings. Keep project-specific flags in the command invoking the tool.
+
+An established observation describes the checked representation. An opportunity describes an attainable local change whose value depends on use. A heuristic requires investigation even to establish its relevance. Each detailed finding labels its observation and advice separately.
+
+Source input follows [ordinary planning and publication](origins.md). A saved artifact uses its existing semantic identities, skips planning and has no source locations. `--max-psi-input-bytes` bounds the artifact read. Select the intended hosted layout with `--target` (default host). Changing this option for a saved module cannot select different source branches. Use source input to recheck target-dependent declarations.
+
+The [binary report](wire.md) is created at a new path. Narrowing the text view leaves the full selected result in that file. Findings alone never produce a failure status. A failed source check, invalid report selection or unsuccessful output write does. See [validation](validation.md) for measurements and gaps.
+
+## Isolation and extension
+
+The application owns argument parsing, product selection, text and file output. The separate `omega-analysis` crate has no dependency on the source driver, optimizer, interpreter or build planner. It accepts a borrowed checked module, an optional origin provider (`&()` for a saved module), a target and a configuration. Only this command constructs the analysis context. Geometry is shared between the two storage rules. The two loop rules share the existing Psi control graph analysis once per machine. Allocation-only runs skip layout, and padding-only runs skip cycle analysis. There is no runtime registration or plugin discovery.
+
+To add a rule, extend `Rule`, `Evidence` and the configuration in [model.rs](model.rs). Add a query over declared inputs to [analysis.rs](analysis.rs), its own ordering, presentation and positive and negative fixtures. Change the wire version when changing the byte contract. Cover both source and saved modules where the evidence exists in Psi.
+
 ## Capability matrix
 
 | Question | Evidence in published Psi | Limits and additional context | Interface needed |

@@ -171,6 +171,7 @@ members = [
     "source-rust/subsystems/interpreter/host/native-worker",
     "source-rust/subsystems/interpreter/numeric-imports",
     "source-rust/subsystems/source",
+    "source-rust/subsystems/source/analysis",
     "source-rust/subsystems/package-manager",
     "source-rust/subsystems/package-manager/review/evidence",
     "tools/xtask",
