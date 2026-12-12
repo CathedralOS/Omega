@@ -172,7 +172,6 @@ machine expand_subject_eqs(
 machine bfs_meaning_loop(
     q_head: u64,
     q_tail: u64,
-    budget: u64,
     subject_count: u64,
     eq_count: u64,
     subj_eq_offsets: @[u64],
@@ -191,9 +190,9 @@ machine bfs_meaning_loop(
     requires subject_count < subj_eq_offsets.length
     requires eq_count <= selected_eqs.length
     requires eq_count < eq_subj_offsets.length
-    terminates by budget
+    terminates by queue.length - q_head
 {
-    match q_head >= q_tail || budget == 0u64 {
+    match q_head >= q_tail {
         true -> {
         },
         false -> {
@@ -228,7 +227,6 @@ machine bfs_meaning_loop(
                     bfs_meaning_loop(
                         q_head + 1u64,
                         next_tail,
-                        budget - 1u64,
                         subject_count,
                         eq_count,
                         subj_eq_offsets,
@@ -297,14 +295,14 @@ public machine collect_connected_meaning_equations(
     requires eq_count < eq_subj_offsets.length
 {
     clear_bool_slice(0u64, subject_count, visited_subjects);
-    clear_bool_slice(0u64, eq_count, selected_eqs);
     let q_tail: u64 = seed_roots_loop(0u64, root_count, subject_count, 0u64, roots, is_literal_subject, visited_subjects, queue);
-    match q_tail <= queue.length {
-        true -> {
+    match q_tail == 0u64 || q_tail > queue.length {
+        true -> 0u64,
+        false -> {
+            clear_bool_slice(0u64, eq_count, selected_eqs);
             bfs_meaning_loop(
                 0u64,
                 q_tail,
-                queue.length,
                 subject_count,
                 eq_count,
                 subj_eq_offsets,
@@ -317,7 +315,6 @@ public machine collect_connected_meaning_equations(
                 queue
             );
             emit_selected_eqs_sorted(0u64, eq_count, 0u64, selected_eqs, out_eqs)
-        },
-        false -> 0u64
+        }
     }
 }
