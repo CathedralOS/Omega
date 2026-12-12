@@ -300,13 +300,13 @@ machine check_ids_step(
                     };
                     let first_field: u64 = row.field_start as u64;
                     let field_end: u64 = row.field_end as u64;
-                    let added_links: u64 = match (row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM) && first_field <= field_end {
-                        true -> field_end - first_field,
-                        false ->
-                            match row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 {
-                                true -> 1u64,
-                                false -> 0u64
-                            }
+                    // Validating an excluded owner still checks every field.
+                    // Its proof covers all cases without any reverse links.
+                    let added_links: u64 = match {
+                        row.requires_false -> 0u64,
+                        (row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM) && first_field <= field_end -> field_end - first_field,
+                        row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 -> 1u64,
+                        _ -> 0u64
                     };
                     match added_cases <= MAX_TABLE_COUNT - case_count && added_links <= MAX_TABLE_COUNT - link_count {
                         true ->
@@ -713,7 +713,7 @@ machine wire_fields(
     ensures result.queue_length <= queue.length
     terminates by end - index
 {
-    transition index == end {
+    transition index == end || type_empty[owner] {
         true -> progress,
         false -> {
             let field: OwnedFieldEdge = fields[index];
@@ -802,8 +802,9 @@ machine wire_row(
     let row: TypeContractRow = contracts[index];
     let first: u64 = row.field_start as u64;
     let end: u64 = row.field_end as u64;
-    match row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 {
-        true -> {
+    match {
+        type_empty[index] -> progress,
+        row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 -> {
             let child: u64 = find_type_index(sparse_ids, total_len, dense_count, row.element_type_id);
             wire_dependency(
                 child,
@@ -823,32 +824,29 @@ machine wire_row(
                 queue
             )
         },
-        false ->
-            match (row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM) && first <= end && end <= fields.length {
-                true ->
-                    wire_fields(
-                        fields,
-                        first,
-                        end,
-                        index,
-                        start,
-                        total_len,
-                        dense_count,
-                        progress,
-                        sparse_ids,
-                        type_empty,
-                        type_cases_left,
-                        type_first_case,
-                        type_first_link,
-                        case_owner,
-                        case_empty,
-                        link_is_case,
-                        link_dependent,
-                        link_next,
-                        queue
-                    ),
-                false -> progress
-            }
+        (row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM) && first <= end && end <= fields.length ->
+            wire_fields(
+                fields,
+                first,
+                end,
+                index,
+                start,
+                total_len,
+                dense_count,
+                progress,
+                sparse_ids,
+                type_empty,
+                type_cases_left,
+                type_first_case,
+                type_first_link,
+                case_owner,
+                case_empty,
+                link_is_case,
+                link_dependent,
+                link_next,
+                queue
+            ),
+        _ -> progress
     }
 }
 

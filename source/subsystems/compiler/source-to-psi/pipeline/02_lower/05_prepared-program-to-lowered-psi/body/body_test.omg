@@ -435,12 +435,16 @@ public machine test_inhabitation_incremental_cycles_and_errors()
     crashes? Trap
 {
     mutable contracts: [|inh|::TypeContractRow; 8];
-    mutable fields: [|inh|::OwnedFieldEdge; 4];
+    mutable fields: [|inh|::OwnedFieldEdge; 5];
     contracts[0].type_id = 1u64;
     contracts[0].shape_kind = |inh|::SHAPE_OPAQUE_OR_REF;
     contracts[1].type_id = 2u64;
     contracts[1].shape_kind = |inh|::SHAPE_RECORD;
     contracts[1].requires_false = true;
+    // This field is validated but cannot consume a fifth link slot.
+    contracts[1].field_start = 3u32;
+    contracts[1].field_end = 4u32;
+    fields[3].child_type_id = 7u64;
     contracts[2].type_id = 3u64;
     contracts[2].shape_kind = |inh|::SHAPE_SUM;
     contracts[2].case_count = 2u32;
@@ -487,7 +491,7 @@ public machine test_inhabitation_incremental_cycles_and_errors()
         @contracts[..],
         7u64,
         @fields[..],
-        3u64,
+        4u64,
         @mutable sparse_ids[0u64..0u64],
         @mutable type_empty[..],
         @mutable type_cases_left[..],
@@ -517,16 +521,16 @@ public machine test_inhabitation_incremental_cycles_and_errors()
 
     contracts[7].type_id = 10u64;
     contracts[7].shape_kind = |inh|::SHAPE_RECORD;
-    contracts[7].field_start = 3u32;
-    contracts[7].field_end = 4u32;
-    fields[3].child_type_id = 99u64;
+    contracts[7].field_start = 4u32;
+    contracts[7].field_end = 5u32;
+    fields[4].child_type_id = 99u64;
     // Only one new edge is possible. Reuse one slot from the earlier cycle.
     let short_buffer: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
         prefix,
         @contracts[..],
         8u64,
         @fields[..],
-        4u64,
+        5u64,
         @mutable sparse_ids[0u64..0u64],
         @mutable type_empty[..],
         @mutable type_cases_left[..],
@@ -546,7 +550,7 @@ public machine test_inhabitation_incremental_cycles_and_errors()
         @contracts[..],
         8u64,
         @fields[..],
-        4u64,
+        5u64,
         @mutable sparse_ids[..],
         @mutable type_empty[..],
         @mutable type_cases_left[..],
@@ -561,13 +565,13 @@ public machine test_inhabitation_incremental_cycles_and_errors()
     );
     require_true(missing_child.error_code == |inh|::EXTEND_MISSING_TYPE && missing_child.error_id == 99u64 && missing_child.type_count == 7u64);
 
-    fields[3].child_type_id = 4u64;
+    fields[4].child_type_id = 4u64;
     let extended: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
         missing_child,
         @contracts[..],
         8u64,
         @fields[..],
-        4u64,
+        5u64,
         @mutable sparse_ids[..],
         @mutable type_empty[..],
         @mutable type_cases_left[..],
