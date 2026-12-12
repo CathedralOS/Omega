@@ -170,6 +170,32 @@ impl SelectedFormEncodedRowStore {
         (span, handle)
     }
 
+    /// Append `bytes` and intern a footprint described by borrowed slices,
+    /// avoiding any heap allocation when an equal footprint is already interned.
+    pub fn intern_parts(
+        &mut self,
+        bytes: &[u8],
+        register_reads: &[RegisterViewId],
+        register_writes: &[RegisterViewId],
+        encoded: &MachineEncodedEffects,
+    ) -> (
+        SelectedFormEncodedByteSpan,
+        SelectedFormDecodedFootprintHandle,
+    ) {
+        let span = SelectedFormEncodedByteSpan {
+            offset: u32::try_from(self.bytes.len()).expect("encoded byte store exceeds u32"),
+            byte_count: u32::try_from(bytes.len()).expect("encoded row exceeds u32"),
+        };
+        self.bytes.extend_from_slice(bytes);
+        let index = self
+            .footprints
+            .intern_parts(register_reads, register_writes, encoded);
+        let handle = SelectedFormDecodedFootprintHandle(
+            u32::try_from(index + 1).expect("footprint handle exceeds u32"),
+        );
+        (span, handle)
+    }
+
     pub fn bytes(&self, span: SelectedFormEncodedByteSpan) -> &[u8] {
         let offset = span.offset as usize;
         let byte_count = span.byte_count as usize;
@@ -401,6 +427,55 @@ impl SharedFootprints {
     pub(super) fn intern(&mut self, footprint: SelectedFormDecodedFootprint) -> usize {
         let digest = footprint_bucket::footprint_bucket(&footprint);
         self.intern_in_bucket(footprint, digest)
+    }
+
+    pub(super) fn intern_parts(
+        &mut self,
+        register_reads: &[RegisterViewId],
+        register_writes: &[RegisterViewId],
+        encoded: &MachineEncodedEffects,
+    ) -> usize {
+        let digest =
+            footprint_bucket::footprint_bucket_parts(register_reads, register_writes, encoded);
+        self.ensure_intern_capacity();
+        match self.probe_slot(&digest) {
+            Ok(slot) => {
+                let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
+                if let Some(existing) = bucket.find(|footprint_row_index| {
+                    let row = self.rows[footprint_row_index].as_ref();
+                    row.register_reads.as_slice() == register_reads
+                        && row.register_writes.as_slice() == register_writes
+                        && row.implicit_defs == encoded.implicit_unit_defs
+                        && row.implicit_clobbers == encoded.implicit_unit_clobbers
+                        && &row.encoded == encoded
+                }) {
+                    return existing;
+                }
+                let index = self.rows.len();
+                self.rows.push(Arc::new(SelectedFormDecodedFootprint {
+                    register_reads: register_reads.to_vec(),
+                    register_writes: register_writes.to_vec(),
+                    implicit_defs: encoded.implicit_unit_defs.clone(),
+                    implicit_clobbers: encoded.implicit_unit_clobbers.clone(),
+                    encoded: encoded.clone(),
+                }));
+                bucket.push(index);
+                index
+            }
+            Err(slot) => {
+                let index = self.rows.len();
+                self.rows.push(Arc::new(SelectedFormDecodedFootprint {
+                    register_reads: register_reads.to_vec(),
+                    register_writes: register_writes.to_vec(),
+                    implicit_defs: encoded.implicit_unit_defs.clone(),
+                    implicit_clobbers: encoded.implicit_unit_clobbers.clone(),
+                    encoded: encoded.clone(),
+                }));
+                self.interned[slot] = Some((digest, FootprintBucket::Single(index)));
+                self.interned_count += 1;
+                index
+            }
+        }
     }
 
     pub(super) fn intern_shared(&mut self, footprint: Arc<SelectedFormDecodedFootprint>) -> usize {

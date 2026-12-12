@@ -54,15 +54,15 @@ use isa_x86_64::{
 use machine_code::{
     CallbackAddressDestination, DeferredControlEncodingReason, ImageAddressFields,
     ResolvedPhysicalAddress, SelectedFormCallbackMaterialization,
-    SelectedFormCallbackMaterializationEncoding, SelectedFormDecodedFootprint,
-    SelectedFormEncodedRowStore, SelectedFormEncodingRow, SelectedFormEncodingState,
-    SelectedFormImageAddressFixup, SelectedFormInternalMachineFixup,
+    SelectedFormCallbackMaterializationEncoding, SelectedFormDecodedFootprintHandle,
+    SelectedFormEncodedByteSpan, SelectedFormEncodedRowStore, SelectedFormEncodingRow,
+    SelectedFormEncodingState, SelectedFormImageAddressFixup, SelectedFormInternalMachineFixup,
     SelectedFormInternalMachineFixupKind, SelectedFormInternalMachineFixupState,
     SelectedFormMachineDisposition, SelectedFormNormalizedForeignCallFixup,
     SelectedFormNormalizedForeignCallFixupKind, SelectedFormNormalizedForeignCallFixupState,
 };
 use post_allocation_machine::PostAllocationMachineInstruction;
-use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use register_model::{RegisterOperandAccess, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
     MachineAlternativeKey, MachineEncodedEffects, SelectedInstruction, SelectedInstructionId,
     SelectedInstructionKind, SelectedNormalizedForeignCall,
@@ -72,14 +72,19 @@ use target::{Architecture, NativeTarget};
 use encoding_admission::OptimizedSelectedFormEncodingError as Error;
 use encoding_admission::{admits_address_operation, normalized_foreign_call_record, validate_size};
 
-macro_rules! selected_encoded_parts {
-    ($encoded:expr) => {{
-        let footprint = $encoded.footprint();
-        (
-            $encoded.bytes().to_vec(),
-            footprint.register_reads.clone(),
-            footprint.register_writes.clone(),
-            footprint.encoded.clone(),
+macro_rules! intern_encoded_form {
+    ($store:expr, $instruction:expr, $machine:expr, $encoded:expr, $mismatch_err:expr) => {{
+        let encoded = $encoded;
+        let footprint = encoded.footprint();
+        intern_validated_form(
+            $store,
+            $instruction,
+            $machine,
+            encoded.bytes(),
+            &footprint.register_reads,
+            &footprint.register_writes,
+            &footprint.encoded,
+            $mismatch_err,
         )
     }};
 }
@@ -89,29 +94,29 @@ mod instructions;
 
 use calls::{encode_normalized_foreign_call, encode_scalar_call};
 use instructions::{
-    encode_address_routed, encode_scalar, validate_operand_footprint, validated_encoded_draft,
+    encode_address_routed, encode_scalar, intern_validated_call_row, intern_validated_form,
 };
 
-struct SelectedFormEncodedRowDraft {
+pub(super) struct EncodedRowOutcome {
     state: SelectedFormEncodingState,
-    bytes: Vec<u8>,
-    footprint: Option<SelectedFormDecodedFootprint>,
+    code: SelectedFormEncodedByteSpan,
+    footprint: SelectedFormDecodedFootprintHandle,
 }
 
-impl SelectedFormEncodedRowDraft {
+impl EncodedRowOutcome {
     const fn encoded(
         state: SelectedFormEncodingState,
-        bytes: Vec<u8>,
-        footprint: SelectedFormDecodedFootprint,
+        code: SelectedFormEncodedByteSpan,
+        footprint: SelectedFormDecodedFootprintHandle,
     ) -> Self {
         Self {
             state,
-            bytes,
-            footprint: Some(footprint),
+            code,
+            footprint,
         }
     }
 
-    const fn deferred(
+    fn deferred(
         reason: DeferredControlEncodingReason,
         alternatives: std::sync::Arc<machine_code::EncodedControlAlternatives>,
     ) -> Self {
@@ -120,8 +125,8 @@ impl SelectedFormEncodedRowDraft {
                 reason,
                 alternatives,
             },
-            bytes: Vec::new(),
-            footprint: None,
+            code: SelectedFormEncodedByteSpan::default(),
+            footprint: SelectedFormDecodedFootprintHandle::default(),
         }
     }
 
@@ -231,7 +236,7 @@ pub(super) fn encode_row(
 ) -> Result<SelectedFormEncodingRow, Error> {
     let alternative = machine.alternative.key;
     let route = route_of(selected.kind);
-    let draft = match route {
+    let outcome = match route {
         RowRoute::ResolvedAddress { channel } => {
             let address = address.ok_or(Error::ArtifactMismatch)?;
             if !admits_address_operation(selected.kind, address.symbolic) {
@@ -246,11 +251,19 @@ pub(super) fn encode_row(
                 machine,
                 physical,
                 address,
+                encoded,
             )?
         }
         RowRoute::InternalCallTemplate => {
             reject_unrouted_address(address)?;
-            encode_scalar_call(target, selected.id, selected.kind, machine, physical)?
+            encode_scalar_call(
+                target,
+                selected.id,
+                selected.kind,
+                machine,
+                physical,
+                encoded,
+            )?
         }
         RowRoute::NormalizedForeignCallTemplate => {
             reject_unrouted_address(address)?;
@@ -261,15 +274,23 @@ pub(super) fn encode_row(
                 machine,
                 physical,
                 foreign_calls,
+                encoded,
             )?
         }
         RowRoute::ByteLiteralAddress => {
             reject_unrouted_address(address)?;
-            image_address(target, selected.id, selected.kind, machine, physical)?
+            image_address(
+                target,
+                selected.id,
+                selected.kind,
+                machine,
+                physical,
+                encoded,
+            )?
         }
         RowRoute::DeferredControlFlow => {
             reject_unrouted_address(address)?;
-            SelectedFormEncodedRowDraft::deferred(
+            EncodedRowOutcome::deferred(
                 DeferredControlEncodingReason::RequiresResolvedBranchLayout,
                 std::sync::Arc::new(super::control_encoding::encode(
                     target,
@@ -289,21 +310,18 @@ pub(super) fn encode_row(
                 alternative,
                 machine,
                 physical,
+                encoded,
             )?
         }
-    };
-    let (code, footprint) = match draft.footprint {
-        Some(footprint) => encoded.intern(&draft.bytes, footprint),
-        None => Default::default(),
     };
     Ok(SelectedFormEncodingRow {
         instruction: selected.id,
         alternative,
         machine_disposition: SelectedFormMachineDisposition::RetainedV1,
-        state: draft.state,
+        state: outcome.state,
         address: address.map(Box::new),
-        code,
-        footprint,
+        code: outcome.code,
+        footprint: outcome.footprint,
     })
 }
 
@@ -313,7 +331,8 @@ fn image_address(
     kind: SelectedInstructionKind,
     machine: &PostAllocationMachineInstruction,
     physical: &ValidatedPhysicalRegisterModel,
-) -> Result<SelectedFormEncodedRowDraft, Error> {
+    encoded: &mut SelectedFormEncodedRowStore,
+) -> Result<EncodedRowOutcome, Error> {
     let SelectedInstructionKind::ImageAddress { reference } = kind else {
         return Err(Error::ArtifactMismatch);
     };
@@ -325,6 +344,7 @@ fn image_address(
         machine.alternative.key,
         machine,
         physical,
+        encoded,
     )?
     .retagged(SelectedFormEncodingState::UnresolvedImageAddress {
         fixup: Box::new(SelectedFormImageAddressFixup {
@@ -356,12 +376,118 @@ fn reject_unrouted_address(address: Option<ResolvedPhysicalAddress>) -> Result<(
     Ok(())
 }
 
-fn operand_views(machine: &PostAllocationMachineInstruction) -> Vec<RegisterViewId> {
-    machine
-        .operands
-        .iter()
-        .map(|operand| operand.view)
-        .collect()
+pub(super) struct InlineViews {
+    inline: [RegisterViewId; 8],
+    len: usize,
+    overflow: Vec<RegisterViewId>,
+}
+
+impl InlineViews {
+    pub(super) fn from_machine(machine: &PostAllocationMachineInstruction) -> Self {
+        let len = machine.operands.len();
+        if len <= 8 {
+            let mut inline = [RegisterViewId(0); 8];
+            for (slot, operand) in inline.iter_mut().zip(&machine.operands) {
+                *slot = operand.view;
+            }
+            Self {
+                inline,
+                len,
+                overflow: Vec::new(),
+            }
+        } else {
+            Self {
+                inline: [RegisterViewId(0); 8],
+                len: 0,
+                overflow: machine
+                    .operands
+                    .iter()
+                    .map(|operand| operand.view)
+                    .collect(),
+            }
+        }
+    }
+
+    pub(super) fn resolve_operands(
+        machine: &PostAllocationMachineInstruction,
+        operands: &[u16],
+    ) -> Option<Self> {
+        let len = operands.len();
+        if len <= 8 {
+            let mut inline = [RegisterViewId(0); 8];
+            for (slot, &operand) in inline.iter_mut().zip(operands) {
+                *slot = machine.operand_footprint(operand)?.view;
+            }
+            Some(Self {
+                inline,
+                len,
+                overflow: Vec::new(),
+            })
+        } else {
+            let overflow = operands
+                .iter()
+                .map(|&operand| machine.operand_footprint(operand).map(|row| row.view))
+                .collect::<Option<Vec<_>>>()?;
+            Some(Self {
+                inline: [RegisterViewId(0); 8],
+                len: 0,
+                overflow,
+            })
+        }
+    }
+
+    pub(super) fn as_slice(&self) -> &[RegisterViewId] {
+        if !self.overflow.is_empty() {
+            &self.overflow
+        } else {
+            &self.inline[..self.len]
+        }
+    }
+}
+
+pub(super) struct InlineAccesses {
+    inline: [RegisterOperandAccess; 8],
+    len: usize,
+    overflow: Vec<RegisterOperandAccess>,
+}
+
+impl InlineAccesses {
+    pub(super) fn from_machine(machine: &PostAllocationMachineInstruction) -> Self {
+        let len = machine.operands.len();
+        if len <= 8 {
+            let mut inline = [RegisterOperandAccess::Use; 8];
+            for (slot, operand) in inline.iter_mut().zip(&machine.operands) {
+                *slot = operand.access;
+            }
+            Self {
+                inline,
+                len,
+                overflow: Vec::new(),
+            }
+        } else {
+            Self {
+                inline: [RegisterOperandAccess::Use; 8],
+                len: 0,
+                overflow: machine
+                    .operands
+                    .iter()
+                    .map(|operand| operand.access)
+                    .collect(),
+            }
+        }
+    }
+
+    pub(super) fn as_slice(&self) -> &[RegisterOperandAccess] {
+        if !self.overflow.is_empty() {
+            &self.overflow
+        } else {
+            &self.inline[..self.len]
+        }
+    }
+}
+
+fn operand_views(machine: &PostAllocationMachineInstruction) -> InlineViews {
+    InlineViews::from_machine(machine)
 }
 
 #[allow(clippy::too_many_arguments)]

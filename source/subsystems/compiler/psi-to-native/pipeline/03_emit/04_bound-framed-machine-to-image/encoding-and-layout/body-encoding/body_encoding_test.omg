@@ -1,0 +1,209 @@
+use body_encoding.omg as be;
+
+public trait BodyEncodingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_routes_image_fields_and_callback_destinations()
+    satisfies BodyEncodingTests::run
+    crashes? Trap
+{
+    let r_mem: |be|::RowRouteInfo = |be|::route_of_kind(|be|::KIND_FRAME_OR_MEMORY);
+    assert_true(r_mem.route == |be|::ROUTE_RESOLVED_ADDRESS && r_mem.channel == |be|::HOSTED_NONE);
+    let r_wr: |be|::RowRouteInfo = |be|::route_of_kind(|be|::KIND_HOSTED_WRITE_BYTE);
+    assert_true(r_wr.route == |be|::ROUTE_RESOLVED_ADDRESS && r_wr.channel == |be|::HOSTED_WRITE_BYTE_I32);
+    let r_exit: |be|::RowRouteInfo = |be|::route_of_kind(|be|::KIND_HOSTED_EXIT_PROCESS);
+    assert_true(r_exit.route == |be|::ROUTE_ORDINARY && r_exit.channel == |be|::HOSTED_EXIT_PROCESS_I32);
+    let r_br: |be|::RowRouteInfo = |be|::route_of_kind(|be|::KIND_CONTROL_BRANCH);
+    assert_true(r_br.route == |be|::ROUTE_DEFERRED_CONTROL);
+
+    let f_x86: |be|::ImageAddressFieldSpec = |be|::image_address_fields_for_arch(|be|::ARCH_X86_64);
+    assert_true(f_x86.error == |be|::BE_OK && f_x86.kind == |be|::IMG_FIELDS_X86_REL32 && f_x86.patch_offset == 3u64);
+    let f_arm: |be|::ImageAddressFieldSpec = |be|::image_address_fields_for_arch(|be|::ARCH_AARCH64);
+    assert_true(f_arm.error == |be|::BE_OK && f_arm.kind == |be|::IMG_FIELDS_AARCH64_PAGE_ADDR && f_arm.page_offset_patch == 4u64);
+    let f_wasm: |be|::ImageAddressFieldSpec = |be|::image_address_fields_for_arch(|be|::ARCH_WASM32);
+    assert_true(f_wasm.error == |be|::BE_ERR_ARTIFACT_MISMATCH);
+
+    let cb_reg: |be|::CallbackDestSpec = |be|::classify_callback_destination(|be|::PLACE_PARAMETER, 1u64, |be|::LOC_REGISTER, 5u64, false);
+    assert_true(cb_reg.error == |be|::BE_OK && cb_reg.dest_kind == |be|::CB_DEST_REGISTER && cb_reg.reg_or_offset == 5u64);
+    let cb_stk: |be|::CallbackDestSpec = |be|::classify_callback_destination(|be|::PLACE_PARAMETER, 1u64, |be|::LOC_STACK, 16u64, false);
+    assert_true(cb_stk.error == |be|::BE_OK && cb_stk.dest_kind == |be|::CB_DEST_OUTGOING_STACK && cb_stk.reg_or_offset == 16u64);
+    let cb_fld_bad: |be|::CallbackDestSpec = |be|::classify_callback_destination(|be|::PLACE_FIELD, 1u64, |be|::LOC_REGISTER, 2u64, false);
+    assert_true(cb_fld_bad.error == |be|::BE_ERR_ARTIFACT_MISMATCH);
+    let cb_fld_ok: |be|::CallbackDestSpec = |be|::classify_callback_destination(|be|::PLACE_FIELD, 1u64, |be|::LOC_REGISTER, 2u64, true);
+    assert_true(cb_fld_ok.error == |be|::BE_OK && cb_fld_ok.dest_kind == |be|::CB_DEST_RECORD_FIELD);
+}
+
+public machine test_zero_alloc_footprint_intern_and_contract_validation()
+    satisfies BodyEncodingTests::run
+    crashes? Trap
+{
+    let views: [u32; 3] = [10u32, 20u32, 30u32];
+    let ext_reads: [u16; 2] = [1u16, 2u16];
+    let ext_writes: [u16; 1] = [0u16];
+    let act_reads: [u32; 2] = [20u32, 30u32];
+    let act_writes: [u32; 1] = [10u32];
+    let insn_a: [u8; 4] = [0x00u8, 0x01u8, 0x02u8, 0x8bu8];
+    let insn_b: [u8; 4] = [0x01u8, 0x01u8, 0x02u8, 0x8bu8];
+
+    let key1: |be|::EncodedFootprintKey = |be|::EncodedFootprintKey {
+        read_count: 2u8,
+        read0: 20u32,
+        read1: 30u32,
+        read2: 0u32,
+        write_count: 1u8,
+        write0: 10u32,
+        write1: 0u32,
+        implicit_defs_mask: 0u64,
+        implicit_clobbers_mask: 0u64,
+        declared_effects_hash: 0xabcdu64
+    };
+    let key2: |be|::EncodedFootprintKey = |be|::EncodedFootprintKey {
+        read_count: 2u8,
+        read0: 20u32,
+        read1: 30u32,
+        read2: 0u32,
+        write_count: 1u8,
+        write0: 10u32,
+        write1: 0u32,
+        implicit_defs_mask: 1u64,
+        implicit_clobbers_mask: 0u64,
+        declared_effects_hash: 0x1234u64
+    };
+
+    mutable arena: [u8; 16];
+    mutable fp_table: [|be|::EncodedFootprintKey; 4];
+    let st0: |be|::InternStoreState = |be|::InternStoreState { byte_len: 0u64, footprint_count: 0u64 };
+
+    // First row interns footprint handle 1 and appends 4 bytes at offset 0.
+    let r1: |be|::InternRowResult = |be|::intern_validated_row_parts(
+        @views[..],
+        @ext_reads[..],
+        @ext_writes[..],
+        @act_reads[..],
+        @act_writes[..],
+        0xabcdu64,
+        0xabcdu64,
+        4u64,
+        |be|::BE_ERR_IMPLICIT_FOOTPRINT,
+        @insn_a[..],
+        key1,
+        st0,
+        @mutable arena[..],
+        @mutable fp_table[..]
+    );
+    assert_true(r1.error == |be|::BE_OK && r1.footprint_handle == 1u32);
+    assert_true(r1.code_span.offset == 0u32 && r1.code_span.length == 4u32);
+    assert_true(r1.next_state.byte_len == 4u64 && r1.next_state.footprint_count == 1u64);
+
+    // Second row with identical footprint hits handle 1 without adding a second footprint entry.
+    let r2: |be|::InternRowResult = |be|::intern_validated_row_parts(
+        @views[..],
+        @ext_reads[..],
+        @ext_writes[..],
+        @act_reads[..],
+        @act_writes[..],
+        0xabcdu64,
+        0xabcdu64,
+        4u64,
+        |be|::BE_ERR_IMPLICIT_FOOTPRINT,
+        @insn_b[..],
+        key1,
+        r1.next_state,
+        @mutable arena[..],
+        @mutable fp_table[..]
+    );
+    assert_true(r2.error == |be|::BE_OK && r2.footprint_handle == 1u32);
+    assert_true(r2.code_span.offset == 4u32 && r2.code_span.length == 4u32);
+    assert_true(r2.next_state.byte_len == 8u64 && r2.next_state.footprint_count == 1u64);
+
+    // Third row with distinct footprint allocates handle 2.
+    let r3: |be|::InternRowResult = |be|::intern_validated_row_parts(
+        @views[..],
+        @ext_reads[..],
+        @ext_writes[..],
+        @act_reads[..],
+        @act_writes[..],
+        0x1234u64,
+        0x1234u64,
+        4u64,
+        |be|::BE_ERR_IMPLICIT_FOOTPRINT,
+        @insn_b[..],
+        key2,
+        r2.next_state,
+        @mutable arena[..],
+        @mutable fp_table[..]
+    );
+    assert_true(r3.error == |be|::BE_OK && r3.footprint_handle == 2u32 && r3.next_state.footprint_count == 2u64);
+
+    // Negative contract checks: operand mismatch, implicit footprint mismatch, size mismatch.
+    let bad_reads: [u32; 2] = [99u32, 30u32];
+    let e_op: |be|::InternRowResult = |be|::intern_validated_row_parts(
+        @views[..],
+        @ext_reads[..],
+        @ext_writes[..],
+        @bad_reads[..],
+        @act_writes[..],
+        0xabcdu64,
+        0xabcdu64,
+        4u64,
+        |be|::BE_ERR_IMPLICIT_FOOTPRINT,
+        @insn_a[..],
+        key1,
+        r3.next_state,
+        @mutable arena[..],
+        @mutable fp_table[..]
+    );
+    assert_true(e_op.error == |be|::BE_ERR_OPERAND_FOOTPRINT);
+
+    let e_eff: |be|::InternRowResult = |be|::intern_validated_row_parts(
+        @views[..],
+        @ext_reads[..],
+        @ext_writes[..],
+        @act_reads[..],
+        @act_writes[..],
+        0x9999u64,
+        0xabcdu64,
+        4u64,
+        |be|::BE_ERR_IMPLICIT_FOOTPRINT,
+        @insn_a[..],
+        key1,
+        r3.next_state,
+        @mutable arena[..],
+        @mutable fp_table[..]
+    );
+    assert_true(e_eff.error == |be|::BE_ERR_IMPLICIT_FOOTPRINT);
+
+    let e_sz: |be|::InternRowResult = |be|::intern_validated_row_parts(
+        @views[..],
+        @ext_reads[..],
+        @ext_writes[..],
+        @act_reads[..],
+        @act_writes[..],
+        0xabcdu64,
+        0xabcdu64,
+        8u64,
+        |be|::BE_ERR_IMPLICIT_FOOTPRINT,
+        @insn_a[..],
+        key1,
+        r3.next_state,
+        @mutable arena[..],
+        @mutable fp_table[..]
+    );
+    assert_true(e_sz.error == |be|::BE_ERR_SIZE_MISMATCH);
+}

@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_address_routed(
     target: NativeTarget,
     instruction: SelectedInstructionId,
@@ -11,10 +12,12 @@ pub(super) fn encode_address_routed(
     machine: &PostAllocationMachineInstruction,
     physical: &ValidatedPhysicalRegisterModel,
     address: ResolvedPhysicalAddress,
-) -> Result<SelectedFormEncodedRowDraft, Error> {
+    store: &mut SelectedFormEncodedRowStore,
+) -> Result<EncodedRowOutcome, Error> {
     let views = operand_views(machine);
+    let views = views.as_slice();
     let displacement = address.displacement;
-    let (bytes, reads, writes, encoded_effects) = match target.architecture {
+    match target.architecture {
         Architecture::X86_64 => {
             let encoded = match channel {
                 HostedChannel::None
@@ -39,7 +42,7 @@ pub(super) fn encode_address_routed(
                         physical,
                         kind,
                         alternative,
-                        &views,
+                        views,
                         displacement,
                         address.frame_alignment_bytes,
                     )
@@ -48,7 +51,7 @@ pub(super) fn encode_address_routed(
                     physical,
                     kind,
                     alternative,
-                    &views,
+                    views,
                     displacement,
                 ),
                 HostedChannel::WriteByteI32 => encode_x86_64_selected_hosted_write_byte_form(
@@ -56,7 +59,7 @@ pub(super) fn encode_address_routed(
                     physical,
                     kind,
                     alternative,
-                    &views,
+                    views,
                     displacement,
                 ),
                 HostedChannel::ReadByte => encode_x86_64_selected_hosted_read_byte_form(
@@ -64,7 +67,7 @@ pub(super) fn encode_address_routed(
                     physical,
                     kind,
                     alternative,
-                    &views,
+                    views,
                     displacement,
                 ),
                 HostedChannel::ExitProcessI32 => {
@@ -72,7 +75,13 @@ pub(super) fn encode_address_routed(
                 }
             }
             .map_err(Error::X86_64)?;
-            selected_encoded_parts!(encoded)
+            intern_encoded_form!(
+                store,
+                instruction,
+                machine,
+                encoded,
+                Error::ArtifactMismatch
+            )
         }
         Architecture::Aarch64 => {
             let encoded = match channel {
@@ -100,7 +109,7 @@ pub(super) fn encode_address_routed(
                         physical,
                         kind,
                         alternative,
-                        &views,
+                        views,
                         u32::try_from(displacement).map_err(|_| Error::ArtifactMismatch)?,
                         address.frame_alignment_bytes,
                     )
@@ -109,7 +118,7 @@ pub(super) fn encode_address_routed(
                     physical,
                     kind,
                     alternative,
-                    &views,
+                    views,
                     displacement,
                 ),
                 HostedChannel::WriteByteI32 => encode_aarch64_selected_hosted_write_byte_form(
@@ -117,7 +126,7 @@ pub(super) fn encode_address_routed(
                     physical,
                     kind,
                     alternative,
-                    &views,
+                    views,
                     displacement,
                 ),
                 HostedChannel::ReadByte => encode_aarch64_selected_hosted_read_byte_form(
@@ -125,7 +134,7 @@ pub(super) fn encode_address_routed(
                     physical,
                     kind,
                     alternative,
-                    &views,
+                    views,
                     displacement,
                 ),
                 HostedChannel::ExitProcessI32 => {
@@ -133,21 +142,16 @@ pub(super) fn encode_address_routed(
                 }
             }
             .map_err(Error::Aarch64)?;
-            selected_encoded_parts!(encoded)
+            intern_encoded_form!(
+                store,
+                instruction,
+                machine,
+                encoded,
+                Error::ArtifactMismatch
+            )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
-    };
-    let footprint =
-        validate_operand_footprint(instruction, machine, &encoded_effects, &reads, &writes)?;
-    if encoded_effects != machine.alternative.encoded {
-        return Err(Error::ArtifactMismatch);
+        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
     }
-    validate_size(instruction, machine.alternative.size, bytes.len())?;
-    Ok(SelectedFormEncodedRowDraft::encoded(
-        SelectedFormEncodingState::Encoded,
-        bytes,
-        footprint,
-    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -159,9 +163,12 @@ pub(super) fn encode_scalar(
     alternative: MachineAlternativeKey,
     machine: &PostAllocationMachineInstruction,
     physical: &ValidatedPhysicalRegisterModel,
-) -> Result<SelectedFormEncodedRowDraft, Error> {
+    store: &mut SelectedFormEncodedRowStore,
+) -> Result<EncodedRowOutcome, Error> {
     let views = operand_views(machine);
-    let (bytes, reads, writes, encoded_effects) = match target.architecture {
+    let views = views.as_slice();
+    let mismatch_err = Error::ImplicitFootprintMismatch(instruction);
+    match target.architecture {
         Architecture::X86_64 => {
             let encoded = match channel {
                 HostedChannel::ExitProcessI32 => encode_x86_64_selected_hosted_exit_process_form(
@@ -169,17 +176,17 @@ pub(super) fn encode_scalar(
                     physical,
                     kind,
                     alternative,
-                    &views,
+                    views,
                 ),
                 HostedChannel::None => {
-                    encode_x86_64_selected_form(physical, kind, alternative, &views)
+                    encode_x86_64_selected_form(physical, kind, alternative, views)
                 }
                 HostedChannel::WriteByteI32 | HostedChannel::ReadByte => {
                     return Err(Error::ArtifactMismatch);
                 }
             }
             .map_err(Error::X86_64)?;
-            selected_encoded_parts!(encoded)
+            intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
         }
         Architecture::Aarch64 => {
             let encoded = match channel {
@@ -188,7 +195,7 @@ pub(super) fn encode_scalar(
                     physical,
                     kind,
                     alternative,
-                    &views,
+                    views,
                 ),
                 HostedChannel::None
                     if matches!(
@@ -198,90 +205,94 @@ pub(super) fn encode_scalar(
                         }
                     ) =>
                 {
-                    isa_aarch64::encode_cpu_probe(target, physical, kind, alternative, &views)
+                    isa_aarch64::encode_cpu_probe(target, physical, kind, alternative, views)
                 }
                 HostedChannel::None => {
-                    encode_aarch64_selected_form(physical, kind, alternative, &views)
+                    encode_aarch64_selected_form(physical, kind, alternative, views)
                 }
                 HostedChannel::WriteByteI32 | HostedChannel::ReadByte => {
                     return Err(Error::ArtifactMismatch);
                 }
             }
             .map_err(Error::Aarch64)?;
-            selected_encoded_parts!(encoded)
+            intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
-    };
-    let footprint =
-        validate_operand_footprint(instruction, machine, &encoded_effects, &reads, &writes)?;
-    if encoded_effects != machine.alternative.encoded {
-        return Err(Error::ImplicitFootprintMismatch(instruction));
+        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
     }
-    validate_size(instruction, machine.alternative.size, bytes.len())?;
-    Ok(SelectedFormEncodedRowDraft::encoded(
-        SelectedFormEncodingState::Encoded,
-        bytes,
-        footprint,
-    ))
 }
 
-fn decoded_footprint(
+fn validate_operand_slices(
+    instruction: SelectedInstructionId,
     machine: &PostAllocationMachineInstruction,
     effects: &MachineEncodedEffects,
-) -> Result<SelectedFormDecodedFootprint, Error> {
-    let resolve = |operand: u16| machine.operand_footprint(operand).map(|row| row.view);
-    let register_reads = effects
-        .external_operand_reads
-        .iter()
-        .map(|operand| resolve(*operand))
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Error::OperandFootprintMismatch(machine.instruction))?;
-    let register_writes = effects
-        .external_operand_writes
-        .iter()
-        .map(|operand| resolve(*operand))
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Error::OperandFootprintMismatch(machine.instruction))?;
-    Ok(SelectedFormDecodedFootprint {
-        register_reads,
-        register_writes,
-        implicit_defs: effects.implicit_unit_defs.clone(),
-        implicit_clobbers: effects.implicit_unit_clobbers.clone(),
-        encoded: effects.clone(),
-    })
+    reads: &[RegisterViewId],
+    writes: &[RegisterViewId],
+) -> Result<(), Error> {
+    if effects.external_operand_reads.len() != reads.len()
+        || effects.external_operand_writes.len() != writes.len()
+    {
+        return Err(Error::OperandFootprintMismatch(instruction));
+    }
+    for (&operand, &expected) in effects.external_operand_reads.iter().zip(reads) {
+        if machine.operand_footprint(operand).map(|row| row.view) != Some(expected) {
+            return Err(Error::OperandFootprintMismatch(instruction));
+        }
+    }
+    for (&operand, &expected) in effects.external_operand_writes.iter().zip(writes) {
+        if machine.operand_footprint(operand).map(|row| row.view) != Some(expected) {
+            return Err(Error::OperandFootprintMismatch(instruction));
+        }
+    }
+    Ok(())
+}
+
+/// Validate an encoded form's operand views, implicit effects, and declared byte
+/// length directly against borrowed slices and intern into `store` with zero
+/// temporary allocations on footprint cache hits.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn intern_validated_form(
+    store: &mut SelectedFormEncodedRowStore,
+    instruction: SelectedInstructionId,
+    machine: &PostAllocationMachineInstruction,
+    bytes: &[u8],
+    reads: &[RegisterViewId],
+    writes: &[RegisterViewId],
+    effects: &MachineEncodedEffects,
+    mismatch_err: Error,
+) -> Result<EncodedRowOutcome, Error> {
+    validate_operand_slices(instruction, machine, effects, reads, writes)?;
+    if *effects != machine.alternative.encoded {
+        return Err(mismatch_err);
+    }
+    validate_size(instruction, machine.alternative.size, bytes.len())?;
+    let (code, footprint) = store.intern_parts(bytes, reads, writes, effects);
+    Ok(EncodedRowOutcome::encoded(
+        SelectedFormEncodingState::Encoded,
+        code,
+        footprint,
+    ))
 }
 
 /// Admit an encoded call row: every external operand resolves, the encoder's
 /// effects equal the ones the allocator assumed, and the bytes fit the size the
 /// allocator declared. These checks run on every build; the audit replay in
 /// encoding admission repeats them on independently decoded bytes.
-pub(super) fn validated_encoded_draft(
+pub(super) fn intern_validated_call_row(
+    store: &mut SelectedFormEncodedRowStore,
     instruction: SelectedInstructionId,
     machine: &PostAllocationMachineInstruction,
     effects: &MachineEncodedEffects,
-    bytes: Vec<u8>,
+    bytes: &[u8],
     state: SelectedFormEncodingState,
-) -> Result<SelectedFormEncodedRowDraft, Error> {
-    let footprint = decoded_footprint(machine, effects)?;
+) -> Result<EncodedRowOutcome, Error> {
+    let reads = InlineViews::resolve_operands(machine, &effects.external_operand_reads)
+        .ok_or(Error::OperandFootprintMismatch(machine.instruction))?;
+    let writes = InlineViews::resolve_operands(machine, &effects.external_operand_writes)
+        .ok_or(Error::OperandFootprintMismatch(machine.instruction))?;
     if *effects != machine.alternative.encoded {
         return Err(Error::ImplicitFootprintMismatch(instruction));
     }
     validate_size(instruction, machine.alternative.size, bytes.len())?;
-    Ok(SelectedFormEncodedRowDraft::encoded(
-        state, bytes, footprint,
-    ))
-}
-
-pub(super) fn validate_operand_footprint(
-    instruction: SelectedInstructionId,
-    machine: &PostAllocationMachineInstruction,
-    encoded: &MachineEncodedEffects,
-    reads: &[RegisterViewId],
-    writes: &[RegisterViewId],
-) -> Result<SelectedFormDecodedFootprint, Error> {
-    let expected = decoded_footprint(machine, encoded)?;
-    if expected.register_reads != reads || expected.register_writes != writes {
-        return Err(Error::OperandFootprintMismatch(instruction));
-    }
-    Ok(expected)
+    let (code, footprint) = store.intern_parts(bytes, reads.as_slice(), writes.as_slice(), effects);
+    Ok(EncodedRowOutcome::encoded(state, code, footprint))
 }
