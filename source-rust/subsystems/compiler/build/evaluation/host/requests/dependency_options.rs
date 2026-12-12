@@ -102,7 +102,15 @@ impl ReflectedServices {
             ty,
             Vec::new(),
         );
-        if let Err(pos) = issued.binary_search_by_key(&application, |(id, ..)| *id) {
+        let insert_at = match issued.last() {
+            Some((last_id, ..)) if *last_id == application => None,
+            Some((last_id, ..)) if *last_id < application => Some(issued.len()),
+            None => Some(0),
+            Some(_) => issued
+                .binary_search_by_key(&application, |(id, ..)| *id)
+                .err(),
+        };
+        if let Some(pos) = insert_at {
             let lease = account
                 .map(|account| account.reserve_site(0, 1, 0))
                 .transpose()
@@ -114,7 +122,11 @@ impl ReflectedServices {
             issued
                 .try_reserve(1)
                 .map_err(|_| refuse("cannot retain Build service reflection"))?;
-            issued.insert(pos, (application, marker.clone(), lease));
+            if pos == issued.len() {
+                issued.push((application, marker.clone(), lease));
+            } else {
+                issued.insert(pos, (application, marker.clone(), lease));
+            }
         }
         Ok(marker)
     }
@@ -163,18 +175,22 @@ impl IssuedDependencyOptions {
                 .iter()
                 .map(|row| (row.id, row.identity))
                 .collect();
-            applications.sort_by_key(|(id, _)| *id);
-            // Match BTreeMap::from_iter last-wins semantics on duplicate service IDs.
-            let mut write = 0;
-            for read in 0..applications.len() {
-                if write > 0 && applications[write - 1].0 == applications[read].0 {
-                    applications[write - 1] = applications[read];
-                } else {
-                    applications[write] = applications[read];
-                    write += 1;
+            if applications.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+                if !applications.is_sorted_by_key(|(id, _)| *id) {
+                    applications.sort_by_key(|(id, _)| *id);
                 }
+                // Match BTreeMap::from_iter last-wins semantics on duplicate service IDs.
+                let mut write = 0;
+                for read in 0..applications.len() {
+                    if write > 0 && applications[write - 1].0 == applications[read].0 {
+                        applications[write - 1] = applications[read];
+                    } else {
+                        applications[write] = applications[read];
+                        write += 1;
+                    }
+                }
+                applications.truncate(write);
             }
-            applications.truncate(write);
 
             let mut entries: Vec<(TerminalIdentityIndex, String, Vec<TerminalIdentityIndex>)> =
                 Vec::with_capacity(module.interfaces.services.len());
@@ -192,36 +208,43 @@ impl IssuedDependencyOptions {
                 }
                 entries.push((row.identity, name.to_owned(), parent_identities));
             }
-            entries.sort_by_key(|(identity_index, ..)| *identity_index);
-            // Match BTreeMap::insert last-wins semantics on duplicate identity indices.
-            let mut deduped: Vec<(TerminalIdentityIndex, String, Vec<TerminalIdentityIndex>)> =
-                Vec::with_capacity(entries.len());
-            for entry in entries {
-                if let Some(last) = deduped.last_mut()
-                    && last.0 == entry.0
-                {
-                    *last = entry;
-                } else {
-                    deduped.push(entry);
+            if entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+                if !entries.is_sorted_by_key(|(identity_index, ..)| *identity_index) {
+                    entries.sort_by_key(|(identity_index, ..)| *identity_index);
                 }
+                // Match BTreeMap::insert last-wins semantics on duplicate identity indices in place.
+                let mut write = 0;
+                for read in 0..entries.len() {
+                    if write > 0 && entries[write - 1].0 == entries[read].0 {
+                        entries.swap(write - 1, read);
+                    } else {
+                        if write != read {
+                            entries.swap(write, read);
+                        }
+                        write += 1;
+                    }
+                }
+                entries.truncate(write);
             }
 
-            let sorted_ids: Vec<TerminalIdentityIndex> =
-                deduped.iter().map(|(id, ..)| *id).collect();
-            let mut services = Vec::with_capacity(deduped.len());
-            for (identity_index, identity, parent_identities) in deduped {
+            let mut services = Vec::with_capacity(entries.len());
+            for (_, _, parent_identities) in &entries {
                 let mut parents = Vec::with_capacity(parent_identities.len());
                 for parent_identity in parent_identities {
-                    let slot = sorted_ids
-                        .binary_search(&parent_identity)
+                    let slot = entries
+                        .binary_search_by_key(parent_identity, |(id, ..)| *id)
                         .map_err(|_| "reflected service has an unknown parent")?;
                     parents.push(slot);
                 }
                 services.push(Service {
-                    identity_index,
-                    identity,
+                    identity_index: TerminalIdentityIndex(0),
+                    identity: String::new(),
                     parents,
                 });
+            }
+            for (service, (identity_index, identity, _)) in services.iter_mut().zip(entries) {
+                service.identity_index = identity_index;
+                service.identity = identity;
             }
             sets.services = services;
         }
@@ -416,8 +439,12 @@ impl IssuedDependencyOptions {
             }
             node = row.prior;
         }
-        options.programs.reverse();
-        options.directory_remaps.reverse();
+        if options.programs.len() > 1 {
+            options.programs.reverse();
+        }
+        if options.directory_remaps.len() > 1 {
+            options.directory_remaps.reverse();
+        }
         while let Some(slot) = work.pop() {
             let row = &self.services[slot];
             reach_services.push(row.identity.clone());
@@ -451,6 +478,44 @@ mod tests {
                 .get(&inherited)
                 .unwrap()
                 .inherit_network
+        );
+    }
+
+    #[test]
+    fn reflected_services_issue_maintains_sorted_order_across_fast_and_binary_paths() {
+        let ty = StructuralTypeId::new(4).unwrap();
+        let reflected = ReflectedServices::default();
+        let m10 = reflected
+            .issue(TerminalIdentityIndex(10), ty, None)
+            .unwrap();
+        let m20 = reflected
+            .issue(TerminalIdentityIndex(20), ty, None)
+            .unwrap();
+        let m20_dup = reflected
+            .issue(TerminalIdentityIndex(20), ty, None)
+            .unwrap();
+        let m5 = reflected.issue(TerminalIdentityIndex(5), ty, None).unwrap();
+        let m15 = reflected
+            .issue(TerminalIdentityIndex(15), ty, None)
+            .unwrap();
+        let m10_dup = reflected
+            .issue(TerminalIdentityIndex(10), ty, None)
+            .unwrap();
+
+        assert_eq!(m20, m20_dup);
+        assert_eq!(m10, m10_dup);
+        assert_ne!(m5, m15);
+
+        let issued = reflected.issued.lock().unwrap();
+        let ids: Vec<TerminalIdentityIndex> = issued.iter().map(|(id, ..)| *id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                TerminalIdentityIndex(5),
+                TerminalIdentityIndex(10),
+                TerminalIdentityIndex(15),
+                TerminalIdentityIndex(20),
+            ]
         );
     }
 
