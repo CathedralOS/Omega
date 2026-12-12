@@ -73,9 +73,7 @@ impl State {
             {
                 return Err("activation transport requires a finite inline carrier path");
             }
-            let root = roots
-                .binary_search_by_key(&place.root, |(id, _)| *id)
-                .ok()
+            let root = sorted_index_by_u64_id(roots, place.root.get(), |(id, _)| id.get())
                 .map(|index| roots[index].1)
                 .ok_or("activation carrier has no typed root declaration")?;
             crate::runtime_structural_path_tip(types.iter(), root, &place.path)
@@ -85,7 +83,7 @@ impl State {
         for live in &self.live {
             let mut id = tip(&live.place)?;
             let mut seen = Vec::new();
-            while claim_types.binary_search(&id).is_err() {
+            while sorted_index_by_u64_id(claim_types, id.get(), |row| row.get()).is_none() {
                 if seen.contains(&id) {
                     return Err("activation carrier alias contains a cycle");
                 }
@@ -264,7 +262,7 @@ impl State {
             .any(|loan| {
                 loan.parents
                     .iter()
-                    .any(|parent| ended.binary_search(parent).is_ok())
+                    .any(|parent| sorted_contains(&ended, parent))
             })
         {
             return Err("activation parent loan cannot end before its derived child loan");
@@ -292,6 +290,99 @@ fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
     }
 }
 
+fn sorted_contains<T: Ord>(sorted: &[T], target: &T) -> bool {
+    let Some(first) = sorted.first() else {
+        return false;
+    };
+    match target.cmp(first) {
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    match target.cmp(&sorted[last_index]) {
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    sorted[1..last_index].binary_search(target).is_ok()
+}
+
+fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
+    let Some(last) = sorted.last() else {
+        sorted.push(value);
+        return true;
+    };
+    match last.cmp(&value) {
+        std::cmp::Ordering::Less => {
+            sorted.push(value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    match value.cmp(&sorted[0]) {
+        std::cmp::Ordering::Less => {
+            sorted.insert(0, value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index <= 1 {
+        sorted.insert(1, value);
+        return true;
+    }
+    match sorted[1..last_index].binary_search(&value) {
+        Ok(_) => false,
+        Err(pos) => {
+            sorted.insert(1 + pos, value);
+            true
+        }
+    }
+}
+
+fn sorted_index_by_u64_id<T>(sorted: &[T], target: u64, key: impl Fn(&T) -> u64) -> Option<usize> {
+    let first = key(sorted.first()?);
+    if target <= first {
+        return (target == first).then_some(0);
+    }
+    let last_index = sorted.len() - 1;
+    let last = key(&sorted[last_index]);
+    if target >= last {
+        return (target == last).then_some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    if let Some(slot) = target
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(slot)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(slot);
+    }
+    if let Some(offset) = target
+        .checked_sub(first)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted
+            .get(offset)
+            .is_some_and(|candidate| key(candidate) == target)
+    {
+        return Some(offset);
+    }
+    sorted[1..last_index]
+        .binary_search_by_key(&target, key)
+        .ok()
+        .map(|slot| 1 + slot)
+}
+
 fn contains_claim(
     types: &[terminal_psi::StructuralTypeDeclaration],
     ty: StructuralTypeId,
@@ -304,7 +395,7 @@ fn contains_claim(
     let Some(row) = terminal_psi::find_structural_type(types, ty) else {
         return false;
     };
-    if claim_types.binary_search(&ty).is_ok() {
+    if sorted_index_by_u64_id(claim_types, ty.get(), |row| row.get()).is_some() {
         return true;
     }
     visiting.push(ty);
@@ -377,8 +468,10 @@ fn referenced_subject(
         let Some((P::Referent, rest)) = place.path.split_first() else {
             break;
         };
-        let Ok(entry_index) =
-            establish_references.binary_search_by_key(&place.root, |(root, _)| *root)
+        let Some(entry_index) =
+            sorted_index_by_u64_id(establish_references, place.root.get(), |(root, _)| {
+                root.get()
+            })
         else {
             break;
         };
@@ -450,7 +543,8 @@ fn may_suspend(
     operation.suspension_crossing.is_some()
         || matches!(operation.kind, O::BoundaryCall { .. })
         || operation.kind.direct_callee().is_some_and(|callee| {
-            known.binary_search(&callee).is_err() || machines.binary_search(&callee).is_ok()
+            sorted_index_by_u64_id(known, callee.get(), |id| id.get()).is_none()
+                || sorted_index_by_u64_id(machines, callee.get(), |id| id.get()).is_some()
         })
 }
 
@@ -475,8 +569,7 @@ impl<'module> ModuleActivation<'module> {
         let mut worklist: Vec<usize> = Vec::new();
         let mut machine_callees: Vec<usize> = Vec::new();
         for machine in &module.machines {
-            let caller_slot = known
-                .binary_search(&machine.id)
+            let caller_slot = sorted_index_by_u64_id(&known, machine.id.get(), |id| id.get())
                 .expect("module machine id is present in known");
             if is_suspending[caller_slot] {
                 continue;
@@ -492,12 +585,12 @@ impl<'module> ModuleActivation<'module> {
                         break 'scan_machine;
                     }
                     if let Some(callee) = operation.kind.direct_callee() {
-                        match known.binary_search(&callee) {
-                            Err(_) => {
+                        match sorted_index_by_u64_id(&known, callee.get(), |id| id.get()) {
+                            None => {
                                 directly_suspending = true;
                                 break 'scan_machine;
                             }
-                            Ok(callee_slot) => machine_callees.push(callee_slot),
+                            Some(callee_slot) => machine_callees.push(callee_slot),
                         }
                     }
                 }
@@ -506,12 +599,16 @@ impl<'module> ModuleActivation<'module> {
                         if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
                             action
                         {
-                            match known.binary_search(&cleanup.cleanup_machine) {
-                                Err(_) => {
+                            match sorted_index_by_u64_id(
+                                &known,
+                                cleanup.cleanup_machine.get(),
+                                |id| id.get(),
+                            ) {
+                                None => {
                                     directly_suspending = true;
                                     break 'scan_machine;
                                 }
-                                Ok(callee_slot) => machine_callees.push(callee_slot),
+                                Some(callee_slot) => machine_callees.push(callee_slot),
                             }
                         }
                     }
@@ -566,10 +663,13 @@ impl<'module> ModuleActivation<'module> {
             machine.entry,
             &machine.blocks,
             &self.claim_types,
-            &|operation| crossings.binary_search(&operation).is_ok(),
+            &|operation| {
+                sorted_index_by_u64_id(&crossings, operation.get(), |id| id.get()).is_some()
+            },
             &|callee| {
-                self.known.binary_search(&callee).is_err()
-                    || self.suspending.binary_search(&callee).is_ok()
+                sorted_index_by_u64_id(&self.known, callee.get(), |id| id.get()).is_none()
+                    || sorted_index_by_u64_id(&self.suspending, callee.get(), |id| id.get())
+                        .is_some()
             },
         )
     }
@@ -667,18 +767,12 @@ pub(crate) fn validate_flow(
     while let Some((block, mut state)) = work.pop() {
         state.validate_paths(types, &roots, claim_types)?;
         let key = (block, state.clone());
-        if seen.last().is_some_and(|last| *last < key) {
-            seen.push(key);
-        } else {
-            match seen.binary_search(&key) {
-                Ok(_) => continue,
-                Err(position) => seen.insert(position, key),
-            }
+        if !insert_sorted_unique(&mut seen, key) {
+            continue;
         }
-        let block = blocks_by_id
-            .binary_search_by_key(&block, |row| row.id)
+        let block = sorted_index_by_u64_id(&blocks_by_id, block.get(), |row| row.id.get())
             .map(|block_index| blocks_by_id[block_index])
-            .map_err(|_| "activation control target is absent")?;
+            .ok_or("activation control target is absent")?;
         for operation in &block.operations {
             if !state.live.is_empty()
                 && (operation.suspension_crossing.is_some() || may_suspend(operation.id))
@@ -1023,7 +1117,8 @@ pub(crate) fn validate_flow(
                     let has_state = !state.live.is_empty() || !state.loans.is_empty();
                     if has_state
                         && state.has_site(&Place::argument(value))
-                        && (locals.binary_search(destination).is_err()
+                        && (sorted_index_by_u64_id(&locals, destination.get(), |id| id.get())
+                            .is_none()
                             || path.iter().any(|segment| matches!(segment, P::Referent)))
                     {
                         return Err(
@@ -1051,11 +1146,10 @@ pub(crate) fn validate_flow(
                     let path = match &operation.kind {
                         O::StructuralLeafCopy { path, .. } => path.clone(),
                         O::StructuralCaseLeafCopy { path, .. } => {
-                            let root = roots
-                                .binary_search_by_key(source, |(id, _)| *id)
-                                .ok()
-                                .map(|index| roots[index].1)
-                                .ok_or("activation copy has no typed source root")?;
+                            let root =
+                                sorted_index_by_u64_id(&roots, source.get(), |(id, _)| id.get())
+                                    .map(|index| roots[index].1)
+                                    .ok_or("activation copy has no typed source root")?;
                             crate::canonical_structural_storage_path(types.iter(), root, path)
                                 .ok_or("activation copy has an invalid canonical source path")?
                         }
@@ -1283,8 +1377,10 @@ pub(crate) fn validate_flow(
                     ..
                 } => {
                     if !next.live.is_empty()
-                        && let Ok(index) =
-                            observations.binary_search_by_key(condition, |(value, _)| *value)
+                        && let Some(index) =
+                            sorted_index_by_u64_id(&observations, condition.get(), |(value, _)| {
+                                value.get()
+                            })
                     {
                         let (place, case) = &observations[index].1;
                         next.select(place, *case, when_true.edge == edge);
@@ -1292,10 +1388,10 @@ pub(crate) fn validate_flow(
                 }
                 _ => {}
             }
-            let target_block = blocks_by_id
-                .binary_search_by_key(&target, |row| row.id)
-                .map(|block_index| blocks_by_id[block_index])
-                .map_err(|_| "activation target block is absent")?;
+            let target_block =
+                sorted_index_by_u64_id(&blocks_by_id, target.get(), |row| row.id.get())
+                    .map(|block_index| blocks_by_id[block_index])
+                    .ok_or("activation target block is absent")?;
             if !next.live.is_empty() || !next.loans.is_empty() {
                 let before = next.clone();
                 let mut captured = Vec::new();

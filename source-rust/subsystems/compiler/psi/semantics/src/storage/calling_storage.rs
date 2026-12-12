@@ -42,9 +42,7 @@ pub(crate) fn foreign_storage_extent_dependencies(
                 Frame::Finish(subject) => {
                     if let Some(slot) = dense_slot(subject) {
                         dense_state[slot] = Visit::Complete;
-                    } else if let Ok(pos) =
-                        sparse_state.binary_search_by_key(&subject, |(id, _)| *id)
-                    {
+                    } else if let Some(pos) = find_sparse_visit(&sparse_state, subject) {
                         sparse_state[pos].1 = Visit::Complete;
                     }
                 }
@@ -52,8 +50,7 @@ pub(crate) fn foreign_storage_extent_dependencies(
                     let state = if let Some(slot) = dense_slot(subject) {
                         dense_state[slot]
                     } else {
-                        sparse_state
-                            .binary_search_by_key(&subject, |(id, _)| *id)
+                        find_sparse_visit(&sparse_state, subject)
                             .map_or(Visit::Unseen, |pos| sparse_state[pos].1)
                     };
                     match state {
@@ -71,15 +68,8 @@ pub(crate) fn foreign_storage_extent_dependencies(
                         .ok_or("boundary value has no canonical storage declaration")?;
                     if let Some(slot) = dense_slot(subject) {
                         dense_state[slot] = Visit::Active;
-                    } else if sparse_state
-                        .last()
-                        .is_none_or(|(last_id, _)| *last_id < subject)
-                    {
-                        sparse_state.push((subject, Visit::Active));
-                    } else if let Err(pos) =
-                        sparse_state.binary_search_by_key(&subject, |(id, _)| *id)
-                    {
-                        sparse_state.insert(pos, (subject, Visit::Active));
+                    } else {
+                        insert_sparse_visit(&mut sparse_state, subject, Visit::Active);
                     }
                     stack.push(Frame::Finish(subject));
                     let children_start = stack.len();
@@ -248,7 +238,7 @@ fn storage_has_slots(
     if active.len() >= 128 || active.contains(&record) {
         return Err("canonical callback storage has a recursive inline record path".into());
     }
-    if clear_records.binary_search(&record).is_ok() {
+    if contains_structural_type_id(clear_records, record) {
         return Ok(false);
     }
     let native = module
@@ -292,13 +282,131 @@ fn storage_has_slots(
     })();
     active.pop();
     if matches!(result, Ok(false)) {
-        if clear_records.last().is_none_or(|last| *last < record) {
-            clear_records.push(record);
-        } else if let Err(pos) = clear_records.binary_search(&record) {
-            clear_records.insert(pos, record);
-        }
+        insert_unique_structural_type_id(clear_records, record);
     }
     result
+}
+
+fn find_sparse_visit<T>(
+    sorted: &[(StructuralTypeId, T)],
+    target: StructuralTypeId,
+) -> Option<usize> {
+    let &(first_id, _) = sorted.first()?;
+    if target <= first_id {
+        return (target == first_id).then_some(0);
+    }
+    let last_index = sorted.len() - 1;
+    let last_id = sorted[last_index].0;
+    if target >= last_id {
+        return (target == last_id).then_some(last_index);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    sorted[1..last_index]
+        .binary_search_by_key(&target, |(id, _)| *id)
+        .ok()
+        .map(|slot| 1 + slot)
+}
+
+fn insert_sparse_visit<T>(
+    sorted: &mut Vec<(StructuralTypeId, T)>,
+    target: StructuralTypeId,
+    value: T,
+) {
+    let Some(&(last_id, _)) = sorted.last() else {
+        sorted.push((target, value));
+        return;
+    };
+    match last_id.cmp(&target) {
+        std::cmp::Ordering::Less => {
+            sorted.push((target, value));
+            return;
+        }
+        std::cmp::Ordering::Equal => return,
+        std::cmp::Ordering::Greater => {}
+    }
+    match target.cmp(&sorted[0].0) {
+        std::cmp::Ordering::Less => {
+            sorted.insert(0, (target, value));
+            return;
+        }
+        std::cmp::Ordering::Equal => return,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index <= 1 {
+        sorted.insert(1, (target, value));
+        return;
+    }
+    if let Err(pos) = sorted[1..last_index].binary_search_by_key(&target, |(id, _)| *id) {
+        sorted.insert(1 + pos, (target, value));
+    }
+}
+
+fn contains_structural_type_id(sorted: &[StructuralTypeId], target: StructuralTypeId) -> bool {
+    let Some(&first) = sorted.first() else {
+        return false;
+    };
+    if target <= first {
+        return target == first;
+    }
+    let last_index = sorted.len() - 1;
+    let last = sorted[last_index];
+    if target >= last {
+        return target == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    if let Some(slot) = target
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted.get(slot) == Some(&target)
+    {
+        return true;
+    }
+    if let Some(offset) = target
+        .get()
+        .checked_sub(first.get())
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted.get(offset) == Some(&target)
+    {
+        return true;
+    }
+    sorted[1..last_index].binary_search(&target).is_ok()
+}
+
+fn insert_unique_structural_type_id(sorted: &mut Vec<StructuralTypeId>, value: StructuralTypeId) {
+    let Some(&last) = sorted.last() else {
+        sorted.push(value);
+        return;
+    };
+    match last.cmp(&value) {
+        std::cmp::Ordering::Less => {
+            sorted.push(value);
+            return;
+        }
+        std::cmp::Ordering::Equal => return,
+        std::cmp::Ordering::Greater => {}
+    }
+    match value.cmp(&sorted[0]) {
+        std::cmp::Ordering::Less => {
+            sorted.insert(0, value);
+            return;
+        }
+        std::cmp::Ordering::Equal => return,
+        std::cmp::Ordering::Greater => {}
+    }
+    let last_index = sorted.len() - 1;
+    if last_index <= 1 {
+        sorted.insert(1, value);
+        return;
+    }
+    if let Err(pos) = sorted[1..last_index].binary_search(&value) {
+        sorted.insert(1 + pos, value);
+    }
 }
 
 #[cfg(test)]
