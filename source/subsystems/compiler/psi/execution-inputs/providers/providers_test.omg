@@ -228,7 +228,12 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
     let e1: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 1u32);
     let e5: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 5u32);
     let e3: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 3u32);
-    require_true(e1.found && e1.index == 0u64 && e5.found && e5.index == 1u64 && !e3.found);
+    let e0: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 0u32);
+    let e9: |prov|::OptProviderSelection = |prov|::admitted_provider_entry(@bufs.admitted_b, 9u32);
+    require_true(e1.found && e1.index == 0u64 && e5.found && e5.index == 1u64 && !e3.found && e3.index == 1u64 && !e0.found && e0.index == 0u64
+        && !e9.found && e9.index == 2u64);
+    // Equal-length self-subset fast path.
+    require_true(|prov|::admitted_is_subset_of(@bufs.admitted_b, @bufs.admitted_b));
 
     // Unsorted candidate catalog falls back to linear scan with identical results.
     let first_candidate: |prov|::ProviderCandidateConformance = bufs.prov_mod.candidates[0u64];
@@ -372,14 +377,19 @@ public machine test_logical_reach_closure_and_interpreter_admission(
     let prev: [|lr|::BindingPair; 1] = [|lr|::BindingPair { boundary: 1u32, machine_id: 10u32 }];
     require_true(|lr|::advance_binding_closure_step(@prev[..], @prev[..]) == |lr|::CLOSURE_CONVERGED);
     require_true(|lr|::advance_binding_closure_step(@prev[..], @b1[0u64..2u64]) == |lr|::CLOSURE_CONTINUE);
-    // Multi-element sorted subset merge check (interleaved retention & shrunk-set rejection).
+    // Multi-element sorted subset merge check (interleaved retention, endpoint out-of-range, & shrunk-set rejection).
     let widened: [|lr|::BindingPair; 3] = [
         |lr|::BindingPair { boundary: 1u32, machine_id: 10u32 },
         |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 },
         |lr|::BindingPair { boundary: 4u32, machine_id: 40u32 }
     ];
+    let high_only: [|lr|::BindingPair; 2] = [
+        |lr|::BindingPair { boundary: 2u32, machine_id: 20u32 },
+        |lr|::BindingPair { boundary: 4u32, machine_id: 40u32 }
+    ];
     require_true(|lr|::advance_binding_closure_step(@b1[0u64..2u64], @widened[..]) == |lr|::CLOSURE_CONTINUE);
     require_true(|lr|::advance_binding_closure_step(@widened[..], @b1[0u64..2u64]) == |lr|::CLOSURE_ERR_CHANGED_BODY);
+    require_true(|lr|::advance_binding_closure_step(@prev[..], @high_only[..]) == |lr|::CLOSURE_ERR_CHANGED_BODY);
 
     let changed: [|lr|::BindingPair; 1] = [|lr|::BindingPair { boundary: 1u32, machine_id: 99u32 }];
     require_true(|lr|::advance_binding_closure_step(@prev[..], @changed[..]) == |lr|::CLOSURE_ERR_CHANGED_BODY);
@@ -863,16 +873,24 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
     let n1: u64 = |dr|::normalize_accessor_boundaries(@mutable acc[..], 5u64);
     require_true(n1 == 3u64 && acc[0u64] == 1u32 && acc[1u64] == 3u32 && acc[2u64] == 9u32);
     let n2: u64 = |dr|::normalize_accessor_boundaries(@mutable acc[..], n1);
-    require_true(n2 == 3u64 && |dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 3u32));
+    require_true(n2 == 3u64 && |dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 1u32) && |dr|::is_generated_accessor_boundary_sorted(
+        @acc[0u64..n2],
+        3u32
+    ) && |dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 9u32) && !|dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 0u32)
+        && !|dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 5u32) && !|dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 12u32));
 
-    // 2. Adaptive sorted vs unsorted implementation lookup.
+    // 2. Adaptive dense-probe + endpoint-guarded sorted vs unsorted implementation lookup.
     let sorted_impls: [|dr|::ImplementationBinding; 3] = [
         |dr|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 },
         |dr|::ImplementationBinding { boundary_id: 5u32, machine_id: 50u32 },
         |dr|::ImplementationBinding { boundary_id: 9u32, machine_id: 90u32 }
     ];
+    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 2u32) == 0u64);
     require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 5u32) == 1u64);
+    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 9u32) == 2u64);
+    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 1u32) == 3u64);
     require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 7u32) == 3u64);
+    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 12u32) == 3u64);
     let unsorted_impls: [|dr|::ImplementationBinding; 2] = [
         |dr|::ImplementationBinding { boundary_id: 9u32, machine_id: 90u32 },
         |dr|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 }
@@ -888,7 +906,7 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
     require_true(a_hit == 1u64 && atoms[a_hit].service_id == 33u32);
     require_true(|dr|::lookup_atom_service(@atoms[..], 2u8) == 2u64);
 
-    // 4. O(1) dense probe (0-based and 1-based) + binary-search fallback on declaration headers.
+    // 4. O(1) dense probe (0-based and 1-based) + endpoint-guarded binary-search fallback on declaration headers.
     let decls: [|dr|::DeclarationHeaderEntry; 3] = [
         |dr|::DeclarationHeaderEntry { declaration_id: 1u32, header_index: 10u32 },
         |dr|::DeclarationHeaderEntry { declaration_id: 2u32, header_index: 20u32 },
@@ -897,5 +915,7 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
     require_true(|dr|::lookup_declaration_header(@decls[..], 1u32) == 0u64);
     require_true(|dr|::lookup_declaration_header(@decls[..], 2u32) == 1u64);
     require_true(|dr|::lookup_declaration_header(@decls[..], 7u32) == 2u64);
+    require_true(|dr|::lookup_declaration_header(@decls[..], 0u32) == 3u64);
     require_true(|dr|::lookup_declaration_header(@decls[..], 4u32) == 3u64);
+    require_true(|dr|::lookup_declaration_header(@decls[..], 9u32) == 3u64);
 }

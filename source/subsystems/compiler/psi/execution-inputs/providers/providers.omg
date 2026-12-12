@@ -463,7 +463,25 @@ machine bsearch_provider_slot(
     requires count <= providers.length
     ensures result <= count
 {
-    lower_bound(providers, boundary, count, 0u64, count)
+    match count == 0u64 {
+        true -> 0u64,
+        _ ->
+            match boundary <= providers[0u64].boundary {
+                true -> 0u64,
+                _ -> {
+                    let last_index: u64 = count - 1u64;
+                    let last_boundary: u32 = providers[last_index].boundary;
+                    match boundary > last_boundary {
+                        true -> count,
+                        _ ->
+                            match boundary == last_boundary || last_index <= 1u64 {
+                                true -> last_index,
+                                _ -> lower_bound(providers, boundary, count, 1u64, last_index - 1u64)
+                            }
+                    }
+                }
+            }
+    }
 
     machine lower_bound(
         providers: @[AdmittedProviderSelection],
@@ -609,9 +627,65 @@ public machine admitted_is_subset_of(
                 complete.folded_constant_target_len
             )
     };
-    match id_ok && folded_ok && sub.provider_count <= MAX_SELECTIONS && sub.provider_count <= complete.provider_count {
-        true -> check_all(sub, complete, sub.provider_count, 0u64),
+    match id_ok && folded_ok && sub.provider_count <= MAX_SELECTIONS && complete.provider_count <= MAX_SELECTIONS && sub.provider_count <= complete.provider_count {
+        true ->
+            match sub.provider_count == 0u64 {
+                true -> true,
+                _ -> {
+                    let sub_last: u64 = sub.provider_count - 1u64;
+                    let comp_last: u64 = complete.provider_count - 1u64;
+                    match sub.providers[0u64].boundary < complete.providers[0u64].boundary || sub.providers[sub_last].boundary > complete.providers[comp_last].boundary {
+                        true -> false,
+                        _ ->
+                            match sub.provider_count == complete.provider_count {
+                                true -> check_equal(sub, complete, sub.provider_count, 0u64),
+                                _ -> check_all(sub, complete, sub.provider_count, 0u64)
+                            }
+                    }
+                }
+            },
         _ -> false
+    }
+
+    machine selection_matches(
+        sub: @AdmittedProviderSelections,
+        row: AdmittedProviderSelection,
+        complete: @AdmittedProviderSelections,
+        o: AdmittedProviderSelection
+    ) -> bool {
+        let same_core: bool = o.boundary == row.boundary && o.candidate == row.candidate && o.provider_declaration == row.provider_declaration
+            && o.declaration_application == row.declaration_application && o.receiving_application == row.receiving_application;
+        let a_s: u64 = row.region_arg_start as u64;
+        let a_l: u64 = row.region_arg_len as u64;
+        let b_s: u64 = o.region_arg_start as u64;
+        let b_l: u64 = o.region_arg_len as u64;
+        same_core && a_s <= MAX_REGION_ARGS && a_l <= MAX_REGION_ARGS - a_s && b_s <= MAX_REGION_ARGS && b_l <= MAX_REGION_ARGS - b_s && u32_slices_eq(
+            @sub.region_args[..],
+            a_s,
+            a_l,
+            @complete.region_args[..],
+            b_s,
+            b_l
+        )
+    }
+
+    machine check_equal(
+        sub: @AdmittedProviderSelections,
+        complete: @AdmittedProviderSelections,
+        count: u64,
+        i: u64
+    ) -> bool
+        requires count <= MAX_SELECTIONS && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true ->
+                match selection_matches(sub, sub.providers[i], complete, complete.providers[i]) {
+                    true -> check_equal(sub, complete, count, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
     }
 
     machine check_all(
@@ -627,23 +701,9 @@ public machine admitted_is_subset_of(
             true -> {
                 let row: AdmittedProviderSelection = sub.providers[i];
                 let other: OptProviderSelection = admitted_provider_entry(complete, row.boundary);
-                match other.found {
-                    false -> false,
-                    _ -> {
-                        let o: AdmittedProviderSelection = other.selection;
-                        let same_core: bool = o.candidate == row.candidate && o.provider_declaration == row.provider_declaration && o.declaration_application == row.declaration_application
-                            && o.receiving_application == row.receiving_application;
-                        let a_s: u64 = row.region_arg_start as u64;
-                        let a_l: u64 = row.region_arg_len as u64;
-                        let b_s: u64 = o.region_arg_start as u64;
-                        let b_l: u64 = o.region_arg_len as u64;
-                        let same_regions: bool = same_core && a_s <= MAX_REGION_ARGS && a_l <= MAX_REGION_ARGS - a_s && b_s <= MAX_REGION_ARGS
-                            && b_l <= MAX_REGION_ARGS - b_s && u32_slices_eq(@sub.region_args[..], a_s, a_l, @complete.region_args[..], b_s, b_l);
-                        match same_regions {
-                            true -> check_all(sub, complete, count, i + 1u64),
-                            _ -> false
-                        }
-                    }
+                match other.found && selection_matches(sub, row, complete, other.selection) {
+                    true -> check_all(sub, complete, count, i + 1u64),
+                    _ -> false
                 }
             },
             _ -> true
@@ -691,7 +751,24 @@ machine lower_bound_candidate_boundary(
     requires candidate_count <= candidates.length
     ensures result <= candidate_count
 {
-    binary_search(candidates, candidate_count, boundary, 0u64, candidate_count)
+    match candidate_count == 0u64 {
+        true -> 0u64,
+        _ ->
+            match boundary <= candidates[0u64].boundary {
+                true -> 0u64,
+                _ -> {
+                    let last_index: u64 = candidate_count - 1u64;
+                    match boundary > candidates[last_index].boundary {
+                        true -> candidate_count,
+                        _ ->
+                            match last_index == 1u64 {
+                                true -> 1u64,
+                                _ -> binary_search(candidates, candidate_count, boundary, 1u64, last_index)
+                            }
+                    }
+                }
+            }
+    }
 
     machine binary_search(
         candidates: @[ProviderCandidateConformance],

@@ -182,6 +182,9 @@ fn lookup_implementation(
     implementations_sorted: bool,
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Option<&CallableBoundaryImplementation> {
+    if implementations.is_empty() {
+        return None;
+    }
     if let Some(slot) = boundary
         .get()
         .checked_sub(1)
@@ -191,14 +194,55 @@ fn lookup_implementation(
     {
         return Some(row);
     }
-    if implementations_sorted {
-        implementations
-            .binary_search_by_key(&boundary, |row| row.boundary)
-            .ok()
-            .map(|position| &implementations[position])
-    } else {
-        implementations.iter().find(|row| row.boundary == boundary)
+    if !implementations_sorted {
+        return implementations.iter().find(|row| row.boundary == boundary);
     }
+    let first = &implementations[0];
+    if boundary <= first.boundary {
+        return (boundary == first.boundary).then_some(first);
+    }
+    let last_index = implementations.len() - 1;
+    let last = &implementations[last_index];
+    if boundary >= last.boundary {
+        return (boundary == last.boundary).then_some(last);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    implementations[1..last_index]
+        .binary_search_by_key(&boundary, |row| row.boundary)
+        .ok()
+        .map(|position| &implementations[1 + position])
+}
+
+fn contains_sorted_boundary(
+    boundaries: &[semantic_vocabulary::BoundaryMachineId],
+    id: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    if boundaries.is_empty() {
+        return false;
+    }
+    if let Some(slot) = id
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && boundaries.get(slot) == Some(&id)
+    {
+        return true;
+    }
+    let first = boundaries[0];
+    if id <= first {
+        return id == first;
+    }
+    let last_index = boundaries.len() - 1;
+    let last = boundaries[last_index];
+    if id >= last {
+        return id == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    boundaries[1..last_index].binary_search(&id).is_ok()
 }
 
 fn insert_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
@@ -215,10 +259,23 @@ fn insert_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
         values.push(value);
         return true;
     }
-    match values.binary_search(&value) {
+    match values[0].cmp(&value) {
+        std::cmp::Ordering::Greater => {
+            values.insert(0, value);
+            return true;
+        }
+        std::cmp::Ordering::Equal => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = values.len() - 1;
+    if last_index == 1 {
+        values.insert(1, value);
+        return true;
+    }
+    match values[1..last_index].binary_search(&value) {
         Ok(_) => false,
         Err(slot) => {
-            values.insert(slot, value);
+            values.insert(1 + slot, value);
             true
         }
     }
@@ -241,12 +298,23 @@ fn record_call<'source>(
     } else if targets.is_empty() {
         targets.push((target, Vec::new()));
         &mut targets[0].1
+    } else if target <= targets[0].0 {
+        if target < targets[0].0 {
+            targets.insert(0, (target, Vec::new()));
+        }
+        &mut targets[0].1
     } else {
-        match targets.binary_search_by_key(&target, |(key, _)| *key) {
-            Ok(slot) => &mut targets[slot].1,
-            Err(slot) => {
-                targets.insert(slot, (target, Vec::new()));
-                &mut targets[slot].1
+        let last_index = targets.len() - 1;
+        if last_index == 1 {
+            targets.insert(1, (target, Vec::new()));
+            &mut targets[1].1
+        } else {
+            match targets[1..last_index].binary_search_by_key(&target, |(key, _)| *key) {
+                Ok(slot) => &mut targets[1 + slot].1,
+                Err(slot) => {
+                    targets.insert(1 + slot, (target, Vec::new()));
+                    &mut targets[1 + slot].1
+                }
             }
         }
     };
@@ -450,14 +518,7 @@ pub fn check_provider_reach(
             .then(|| imported_calls.get(&(row.caller, row.invocation.site)))
             .flatten();
         let source = if let Some(id) = row.invocation.boundary {
-            if !accessor_boundaries.is_empty()
-                && (id
-                    .get()
-                    .checked_sub(1)
-                    .and_then(|slot| usize::try_from(slot).ok())
-                    .is_some_and(|slot| accessor_boundaries.get(slot) == Some(&id))
-                    || accessor_boundaries.binary_search(&id).is_ok())
-            {
+            if contains_sorted_boundary(&accessor_boundaries, id) {
                 continue;
             }
             let boundary = Callable::Boundary(id);
@@ -501,6 +562,9 @@ pub fn check_provider_reach(
             let header = scope
                 .callable_declaration(callable)
                 .and_then(|symbol| {
+                    if declarations.is_empty() {
+                        return None;
+                    }
                     let raw = symbol.0 as usize;
                     if let Some(&(decl, header)) = declarations.get(raw)
                         && decl == symbol
@@ -513,10 +577,22 @@ pub fn check_provider_reach(
                     {
                         return Some(header);
                     }
-                    declarations
+                    let first = declarations[0];
+                    if symbol <= first.0 {
+                        return (symbol == first.0).then_some(first.1);
+                    }
+                    let last_index = declarations.len() - 1;
+                    let last = declarations[last_index];
+                    if symbol >= last.0 {
+                        return (symbol == last.0).then_some(last.1);
+                    }
+                    if last_index <= 1 {
+                        return None;
+                    }
+                    declarations[1..last_index]
                         .binary_search_by_key(&symbol, |&(declaration, _)| declaration)
                         .ok()
-                        .map(|index| declarations[index].1)
+                        .map(|index| declarations[1 + index].1)
                 })
                 .ok_or_else(|| error("dependency reach lost a callable's checked package"))?;
             headers.insert(callable, header);
@@ -611,14 +687,46 @@ pub fn check_provider_reach(
                     }
                     // A forwarded descriptor can enter here through another requester even
                     // if the current machine happens to import the very same package itself.
-                    if let Ok(slot) =
-                        registered.binary_search_by_key(&(owner, edge.package), |&(k, _)| k)
-                    {
+                    let registered_key = (owner, edge.package);
+                    let registered_slot = if registered.is_empty() {
+                        None
+                    } else if registered_key <= registered[0].0 {
+                        (registered_key == registered[0].0).then_some(0)
+                    } else {
+                        let last_index = registered.len() - 1;
+                        if registered_key >= registered[last_index].0 {
+                            (registered_key == registered[last_index].0).then_some(last_index)
+                        } else if last_index <= 1 {
+                            None
+                        } else {
+                            registered[1..last_index]
+                                .binary_search_by_key(&registered_key, |&(k, _)| k)
+                                .ok()
+                                .map(|index| 1 + index)
+                        }
+                    };
+                    if let Some(slot) = registered_slot {
                         let aliases = &registered[slot].1;
                         let exact = uses.iter().all(|choice| {
                             choice.is_some_and(|choice| {
-                                choice.package == edge.package
-                                    && aliases.binary_search(&choice.alias.as_str()).is_ok()
+                                if choice.package != edge.package || aliases.is_empty() {
+                                    return false;
+                                }
+                                let alias = choice.alias.as_str();
+                                if aliases.len() == 1 {
+                                    return aliases[0] == alias;
+                                }
+                                if alias <= aliases[0] {
+                                    return alias == aliases[0];
+                                }
+                                let last_alias = aliases.len() - 1;
+                                if alias >= aliases[last_alias] {
+                                    return alias == aliases[last_alias];
+                                }
+                                if last_alias <= 1 {
+                                    return false;
+                                }
+                                aliases[1..last_alias].binary_search(&alias).is_ok()
                             })
                         });
                         let selected = uses

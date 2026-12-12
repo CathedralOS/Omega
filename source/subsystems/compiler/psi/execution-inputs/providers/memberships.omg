@@ -590,7 +590,7 @@ public machine admit_memberships(
                     match !mapped_ok {
                         true -> AdmitMembershipsResult { status: MEM_ERR_THEORIES_DIFFER, binding_count: 0u64 },
                         _ -> {
-                            match source_required.length > 1u64 {
+                            match source_required.length > 1u64 && !is_sorted_u32(@mapped[..], source_required.length, 1u64) {
                                 true -> sort_u32(@mutable mapped[..], source_required.length, 1u64),
                                 _ -> {
                                 }
@@ -744,6 +744,24 @@ public machine admit_memberships(
                     }
                 }
             },
+            _ -> true
+        }
+    }
+
+    machine is_sorted_u32(
+        xs: @[u32],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires n <= xs.length && i >= 1u64 && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match xs[i - 1u64] > xs[i] {
+                    true -> false,
+                    _ -> is_sorted_u32(xs, n, i + 1u64)
+                },
             _ -> true
         }
     }

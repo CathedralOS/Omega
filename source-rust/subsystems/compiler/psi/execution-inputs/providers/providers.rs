@@ -46,32 +46,84 @@ struct AdmittedProviderSelection {
 
 impl AdmittedProviderSelections {
     fn provider_entry(&self, boundary: BoundaryMachineId) -> Option<&AdmittedProviderSelection> {
+        let providers = self.providers.as_slice();
+        if providers.is_empty() {
+            return None;
+        }
         if let Some(slot) = boundary
             .get()
             .checked_sub(1)
             .and_then(|slot| usize::try_from(slot).ok())
-            && let Some((id, selected)) = self.providers.get(slot)
+            && let Some((id, selected)) = providers.get(slot)
             && *id == boundary
         {
             return Some(selected);
         }
-        self.providers
+        let first = &providers[0];
+        if boundary <= first.0 {
+            return (boundary == first.0).then_some(&first.1);
+        }
+        let last_index = providers.len() - 1;
+        let last = &providers[last_index];
+        if boundary >= last.0 {
+            return (boundary == last.0).then_some(&last.1);
+        }
+        if last_index <= 1 {
+            return None;
+        }
+        providers[1..last_index]
             .binary_search_by_key(&boundary, |&(id, _)| id)
             .ok()
-            .map(|index| &self.providers[index].1)
+            .map(|index| &providers[1 + index].1)
     }
 
     pub fn is_subset_of(&self, complete: &Self) -> bool {
-        self.code_identity == complete.code_identity
-            && self.providers.len() <= complete.providers.len()
-            && self
-                .providers
-                .iter()
-                .all(|(boundary, selected)| complete.provider_entry(*boundary) == Some(selected))
-            && self
+        if self.code_identity != complete.code_identity
+            || self.providers.len() > complete.providers.len()
+            || !self
                 .folded_constant_target
                 .as_ref()
                 .is_none_or(|target| complete.folded_constant_target.as_ref() == Some(target))
+        {
+            return false;
+        }
+        if self.providers.is_empty() {
+            return true;
+        }
+        if self.providers.len() == complete.providers.len() {
+            return self.providers == complete.providers;
+        }
+        if self.providers[0].0 < complete.providers[0].0
+            || self.providers[self.providers.len() - 1].0
+                > complete.providers[complete.providers.len() - 1].0
+        {
+            return false;
+        }
+        if self.providers.len().saturating_mul(4) >= complete.providers.len() {
+            let mut complete_index = 0usize;
+            for (sub_index, (boundary, selected)) in self.providers.iter().enumerate() {
+                if self.providers.len() - sub_index > complete.providers.len() - complete_index {
+                    return false;
+                }
+                while complete_index < complete.providers.len()
+                    && complete.providers[complete_index].0 < *boundary
+                {
+                    complete_index += 1;
+                }
+                let Some((other_boundary, other_selected)) = complete.providers.get(complete_index)
+                else {
+                    return false;
+                };
+                if other_boundary != boundary || other_selected != selected {
+                    return false;
+                }
+                complete_index += 1;
+            }
+            return true;
+        }
+        self.providers
+            .iter()
+            .all(|(boundary, selected)| complete.provider_entry(*boundary) == Some(selected))
     }
 
     pub fn admit_folded_constant_closure(
@@ -141,7 +193,7 @@ impl AdmittedProviderSelections {
         }
         if historical.len() > 1 {
             if !historical.is_sorted() {
-                historical.sort();
+                historical.sort_unstable();
             }
             historical.dedup();
         }
@@ -271,11 +323,23 @@ impl<'module> CandidateBoundaryIndex<'module> {
         let (borrowed, sorted): (&[terminal_psi::ProviderCandidateConformance], &[&_]) = match self
         {
             Self::Borrowed(slice) => {
-                let start = slice.partition_point(|candidate| candidate.boundary < boundary);
+                let start = if slice.is_empty() || boundary <= slice[0].boundary {
+                    0
+                } else if boundary > slice[slice.len() - 1].boundary {
+                    slice.len()
+                } else {
+                    1 + slice[1..].partition_point(|candidate| candidate.boundary < boundary)
+                };
                 (&slice[start..], &[])
             }
             Self::Sorted(slice) => {
-                let start = slice.partition_point(|candidate| candidate.boundary < boundary);
+                let start = if slice.is_empty() || boundary <= slice[0].boundary {
+                    0
+                } else if boundary > slice[slice.len() - 1].boundary {
+                    slice.len()
+                } else {
+                    1 + slice[1..].partition_point(|candidate| candidate.boundary < boundary)
+                };
                 (&[], &slice[start..])
             }
         };

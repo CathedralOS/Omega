@@ -282,7 +282,19 @@ pub fn invocation_progress_failure<'a, 'receiver, 'start>(
         imports.sort_unstable_by_key(|supplier| supplier.receiving_boundary);
     }
     private_wait_failure(receiver.module(), start, scope, |slot| {
-        let first = imports.partition_point(|supplier| supplier.receiving_boundary < slot);
+        if imports.is_empty()
+            || slot < imports[0].receiving_boundary
+            || slot > imports[imports.len() - 1].receiving_boundary
+        {
+            return local(slot).map(SelectedCall::Local);
+        }
+        let first = if imports[0].receiving_boundary == slot {
+            0
+        } else if imports.len() == 1 {
+            return local(slot).map(SelectedCall::Local);
+        } else {
+            1 + imports[1..].partition_point(|supplier| supplier.receiving_boundary < slot)
+        };
         let Some(supplier) = imports
             .get(first)
             .filter(|supplier| supplier.receiving_boundary == slot)
