@@ -230,8 +230,12 @@ impl ReferenceRoot {
         {
             Self::Ingress(root, path)
         } else {
-            origins.sort();
-            origins.dedup();
+            if origins.len() > 1 && !origins.windows(2).all(|pair| pair[0] < pair[1]) {
+                if !origins.is_sorted() {
+                    origins.sort_unstable();
+                }
+                origins.dedup();
+            }
             Self::Alternatives(origins)
         }
     }

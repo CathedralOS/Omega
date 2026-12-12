@@ -232,6 +232,12 @@ fn source_claims_unique(
         }
         return true;
     }
+    if claim_sources
+        .windows(2)
+        .all(|pair| pair[0].claim < pair[1].claim)
+    {
+        return true;
+    }
     let mut claims = Vec::with_capacity(claim_sources.len());
     claims.extend(claim_sources.iter().map(|source| source.claim));
     claims.sort_unstable();
