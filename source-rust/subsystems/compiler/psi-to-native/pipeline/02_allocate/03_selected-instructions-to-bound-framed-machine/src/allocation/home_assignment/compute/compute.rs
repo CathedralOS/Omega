@@ -20,7 +20,13 @@ use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes};
 use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
 use selected_instructions::{FunctionLiveRanges, SelectedFunction, SelectedInstructionPlan};
 
-pub(crate) use placement::{compute_function, compute_function_with_avoided_views};
+pub(crate) use placement::compute_function;
+#[cfg(not(feature = "allocation-research"))]
+pub(crate) use placement::compute_function_with_avoided_views;
+#[cfg(feature = "allocation-research")]
+pub(crate) mod research;
+#[cfg(feature = "allocation-research")]
+pub(crate) use research::compute_function_with_avoided_views;
 
 #[derive(Default)]
 pub(crate) struct FunctionHomeReuse {

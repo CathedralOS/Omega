@@ -50,6 +50,8 @@ mod assignment;
 mod fixed_view_copy_recovery;
 #[path = "home_assignment/home_assignment.rs"]
 mod home_assignment;
+#[cfg(feature = "allocation-research")]
+pub(crate) use home_assignment::compute::research;
 pub mod invariants;
 pub use invariants::{
     PostAllocationInvariantError, verify_frame_layout_disjointness, verify_function_register_homes,

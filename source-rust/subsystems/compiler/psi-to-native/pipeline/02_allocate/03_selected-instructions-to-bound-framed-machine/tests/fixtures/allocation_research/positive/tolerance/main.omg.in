@@ -1,0 +1,12 @@
+use {omega}/language/core/process/process_exit.omg;
+use floating_point_tolerance.omg as tolerance;
+
+public machine main() terminates? reaches |process_exit|::ProcessExit {
+    let setting: |tolerance|::FloatingPointTolerance = |tolerance|::floating_point_tolerance_default();
+    let single: u64 = |tolerance|::floating_point_tolerance_get_value_bits(@setting, 4u64);
+    let double: u64 = |tolerance|::floating_point_tolerance_get_value_bits(@setting, 8u64);
+    transition single == 981668463u64 && double == 4562254508917369340u64 {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(23)
+    }
+}

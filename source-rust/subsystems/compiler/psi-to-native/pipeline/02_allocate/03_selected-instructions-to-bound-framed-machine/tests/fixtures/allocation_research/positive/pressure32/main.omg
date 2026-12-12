@@ -1,0 +1,51 @@
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// Every result crosses all subsequent calls before the reduction begins.
+machine mix(seed: u64, salt: u64) -> u64 {
+    let word: u64 in |numeric_policy|::Wrapping = (seed ^ salt) as + |numeric_policy|::Wrapping;
+    (word * (131u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+
+machine fold(seed: u64) -> u64 {
+    let value_1: u64 = mix(seed, 1u64);
+    let value_2: u64 = mix(seed, 2u64);
+    let value_3: u64 = mix(seed, 3u64);
+    let value_4: u64 = mix(seed, 4u64);
+    let value_5: u64 = mix(seed, 5u64);
+    let value_6: u64 = mix(seed, 6u64);
+    let value_7: u64 = mix(seed, 7u64);
+    let value_8: u64 = mix(seed, 8u64);
+    let value_9: u64 = mix(seed, 9u64);
+    let value_10: u64 = mix(seed, 10u64);
+    let value_11: u64 = mix(seed, 11u64);
+    let value_12: u64 = mix(seed, 12u64);
+    let value_13: u64 = mix(seed, 13u64);
+    let value_14: u64 = mix(seed, 14u64);
+    let value_15: u64 = mix(seed, 15u64);
+    let value_16: u64 = mix(seed, 16u64);
+    let value_17: u64 = mix(seed, 17u64);
+    let value_18: u64 = mix(seed, 18u64);
+    let value_19: u64 = mix(seed, 19u64);
+    let value_20: u64 = mix(seed, 20u64);
+    let value_21: u64 = mix(seed, 21u64);
+    let value_22: u64 = mix(seed, 22u64);
+    let value_23: u64 = mix(seed, 23u64);
+    let value_24: u64 = mix(seed, 24u64);
+    let value_25: u64 = mix(seed, 25u64);
+    let value_26: u64 = mix(seed, 26u64);
+    let value_27: u64 = mix(seed, 27u64);
+    let value_28: u64 = mix(seed, 28u64);
+    let value_29: u64 = mix(seed, 29u64);
+    let value_30: u64 = mix(seed, 30u64);
+    let value_31: u64 = mix(seed, 31u64);
+    let value_32: u64 = mix(seed, 32u64);
+    value_1 ^ value_2 ^ value_3 ^ value_4 ^ value_5 ^ value_6 ^ value_7 ^ value_8 ^ value_9 ^ value_10 ^ value_11 ^ value_12 ^ value_13 ^ value_14 ^ value_15 ^ value_16 ^ value_17 ^ value_18 ^ value_19 ^ value_20 ^ value_21 ^ value_22 ^ value_23 ^ value_24 ^ value_25 ^ value_26 ^ value_27 ^ value_28 ^ value_29 ^ value_30 ^ value_31 ^ value_32
+}
+
+public machine main() terminates? reaches |process_exit|::ProcessExit {
+    transition fold(37u64) == 9600u64 {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(17)
+    }
+}
