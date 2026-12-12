@@ -138,10 +138,10 @@ pub(crate) fn descriptor_contents_transfers_indexed(
         {
             return None;
         }
-        if source.exact_location().is_none() || destination.exact_location().is_none() {
+        if !source.is_exact_location() || !destination.is_exact_location() {
             if removes_source
-                || !source.can_identify_packet_storage(index.types(), source_type)
-                || !destination.can_identify_packet_storage(index.types(), destination_type)
+                || !source.can_identify_packet_storage(index, source_type)
+                || !destination.can_identify_packet_storage(index, destination_type)
             {
                 return None;
             }
@@ -283,6 +283,84 @@ fn unknown_payload_transfers_require_the_same_exact_carrier() {
     );
     assert!(indexed(second, false, Some(term.clone())).is_none());
     assert!(indexed(first, true, Some(term)).is_none());
+
+    let mut wildcard = DescriptorContentsQuery {
+        root: PlaceId::new(1).unwrap(),
+        steps: vec![
+            DescriptorContentsStep::any_element(array),
+            DescriptorContentsStep::any_element(first),
+        ],
+    };
+    let outer = StructuralTypeId::new(4).unwrap();
+    let nested = |outer_length, inner_length| {
+        let mut inner = declaration(array);
+        inner.shape = StructuralTypeShape::FixedArray {
+            element: first,
+            length: terminal_psi::ArrayExtent::Literal(inner_length),
+        };
+        let mut container = declaration(outer);
+        container.shape = StructuralTypeShape::FixedArray {
+            element: array,
+            length: terminal_psi::ArrayExtent::Literal(outer_length),
+        };
+        [declaration(first), inner, container]
+    };
+    let identifies = |query: &DescriptorContentsQuery, types: &[StructuralTypeDeclaration]| {
+        let index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        query.can_identify_packet_storage(&index, outer)
+    };
+    assert!(identifies(&wildcard, &nested(2, 2)));
+    assert!(!identifies(&wildcard, &nested(0, 2)));
+    assert!(!identifies(&wildcard, &nested(2, 0)));
+    wildcard.steps.push(DescriptorContentsStep::Address(
+        DescriptorPathSegment::Referent,
+    ));
+    assert!(!identifies(&wildcard, &nested(2, 2)));
+}
+
+#[cfg(test)]
+#[test]
+fn inline_slots_require_a_matching_path_with_only_known_selectors() {
+    use DescriptorContentsStep::Address;
+    use DescriptorPathSegment::{FixedIndex, Referent};
+
+    let root = PlaceId::new(1).unwrap();
+    let mut slot = DescriptorLocation::whole(root);
+    let mut query = DescriptorContentsQuery::from_location(&slot);
+    assert!(query.is_exact_location());
+    assert!(!query.selects_inline_slot(&slot));
+    slot.path.push(FixedIndex(2));
+    query.steps.push(Address(FixedIndex(2)));
+    assert!(query.is_exact_location());
+    assert!(!query.selects_inline_slot(&slot));
+
+    let element = StructuralTypeId::new(1).unwrap();
+    let selector = DescriptorContentsStep::Element {
+        element,
+        selector: Some(Box::new(semantic_vocabulary::ScalarTerm::value(
+            ValueId::new(1).unwrap(),
+            ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    64,
+                )
+                .unwrap(),
+            ),
+        ))),
+    };
+    query.steps.extend([selector.clone(), selector]);
+    assert!(!query.is_exact_location());
+    assert!(!query.selects_inline_slot(&slot));
+    slot.path.extend([FixedIndex(0), FixedIndex(1)]);
+    assert!(query.selects_inline_slot(&slot));
+    slot.path[2] = Referent;
+    assert!(!query.selects_inline_slot(&slot));
+    slot.path[2] = FixedIndex(1);
+    query.steps[2] = DescriptorContentsStep::any_element(element);
+    assert!(!query.is_symbolic_location());
+    assert!(!query.selects_inline_slot(&slot));
+    query.steps.swap(1, 2);
+    assert!(!query.selects_inline_slot(&slot));
 }
 
 #[cfg(test)]
@@ -347,6 +425,7 @@ pub(crate) struct InlineLayout {
     pub(crate) tail_start: usize,
     crosses_referent: bool,
     crosses_other_address: bool,
+    wildcard_without_positive_extent: bool,
 }
 
 impl InlineLayout {
@@ -360,15 +439,29 @@ impl InlineLayout {
 }
 
 impl DescriptorContentsQuery {
+    pub(crate) fn is_exact_location(&self) -> bool {
+        self.steps
+            .iter()
+            .all(|step| matches!(step, DescriptorContentsStep::Address(_)))
+    }
+
     pub(crate) fn selects_inline_slot(&self, location: &DescriptorLocation) -> bool {
-        self.root == location.root
-            && self.steps.len() == location.path.len()
-            && self.is_symbolic_location()
-            && self
-                .steps
-                .iter()
-                .zip(&location.path)
-                .all(|(step, segment)| step.may_match(&DescriptorContentsStep::Address(*segment)))
+        if self.root != location.root || self.steps.len() != location.path.len() {
+            return false;
+        }
+        let mut saw_selector = false;
+        for (step, segment) in self.steps.iter().zip(&location.path) {
+            if !step.may_match(&DescriptorContentsStep::Address(*segment)) {
+                return false;
+            }
+            if let DescriptorContentsStep::Element { selector, .. } = step {
+                if selector.is_none() {
+                    return false;
+                }
+                saw_selector = true;
+            }
+        }
+        saw_selector
     }
 
     pub(crate) fn retains_selector(&self) -> bool {
@@ -404,35 +497,20 @@ impl DescriptorContentsQuery {
     // destination. That requires a finite set of inline storage locations.
     fn can_identify_packet_storage(
         &self,
-        types: &[StructuralTypeDeclaration],
+        index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
         root_type: StructuralTypeId,
     ) -> bool {
-        if self.exact_location().is_some() || self.is_symbolic_location() {
+        // The transfer already validated the selected type, including each
+        // element's container. Only a wildcard needs storage enumeration.
+        if !self
+            .steps
+            .iter()
+            .any(|step| matches!(step, DescriptorContentsStep::Element { selector: None, .. }))
+        {
             return true;
         }
-        if !self
-            .inline_layout(types, root_type)
-            .is_some_and(InlineLayout::is_inline)
-        {
-            return false;
-        }
-        let mut prefix = Self {
-            root: self.root,
-            steps: Vec::new(),
-        };
-        for step in &self.steps {
-            if matches!(step, DescriptorContentsStep::Element { selector: None, .. }) {
-                let container = prefix
-                    .selected_type(types, root_type)
-                    .flatten()
-                    .and_then(|id| terminal_psi::find_structural_type(types, id));
-                if !container.is_some_and(|decl| matches!(&decl.shape, StructuralTypeShape::FixedArray { length, .. } if length.literal().is_some_and(|n| n > 0))) {
-                    return false;
-                }
-            }
-            prefix.steps.push(step.clone());
-        }
-        true
+        self.inline_layout_indexed(index, root_type)
+            .is_some_and(|layout| layout.is_inline() && !layout.wildcard_without_positive_extent)
     }
 
     pub(crate) fn is_symbolic_location(&self) -> bool {
@@ -511,8 +589,17 @@ impl DescriptorContentsQuery {
                         })
                 }
                 DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(_))
-                | DescriptorContentsStep::Element { .. } => container()
-                    .is_some_and(|shape| matches!(shape, StructuralTypeShape::FixedArray { .. })),
+                | DescriptorContentsStep::Element { .. } => {
+                    if let Some(StructuralTypeShape::FixedArray { length, .. }) = container() {
+                        if matches!(step, DescriptorContentsStep::Element { selector: None, .. }) {
+                            layout.wildcard_without_positive_extent |=
+                                !matches!(length.literal(), Some(1..));
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
             };
             if !inline {
                 layout.tail_start = index + 1;

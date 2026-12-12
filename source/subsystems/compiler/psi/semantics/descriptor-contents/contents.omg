@@ -1,7 +1,5 @@
-// 1:1 port of `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/contents.rs`.
-// Implements descriptor contents query classification (`retains_selector`, single-pass
-// `is_symbolic_location`, `selects_inline_slot`, `without_selectors`, `can_identify_packet_storage`)
-// and unknown-contents transfer eligibility validation.
+// Descriptor query selection and packet transfers mirror
+// source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/contents/contents.rs.
 
 public const STEP_ADDRESS: u8 = 0u8;
 public const STEP_ELEMENT_ANY: u8 = 1u8;
@@ -49,31 +47,31 @@ public data TransferPlanResult [copy] {
 
 public machine step_may_match_segment(
     step: ContentsStep,
-    seg: PathSegment
+    segment: PathSegment
 ) -> bool {
     transition (step.kind == STEP_ADDRESS) {
         true -> {
-            step.seg_kind == seg.seg_kind && step.id_or_element == seg.id
+            step.seg_kind == segment.seg_kind && step.id_or_element == segment.id
         },
         false -> {
-            seg.seg_kind == SEG_FIXED_INDEX
+            segment.seg_kind == SEG_FIXED_INDEX
         }
     }
 }
 
-machine is_exact_loop(
+machine all_address_steps(
     steps: @[ContentsStep],
-    idx: u64
+    step_index: u64
 ) -> bool
-    requires idx <= steps.length
-    terminates by steps.length - idx
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
 {
-    transition (idx == steps.length) {
+    transition (step_index == steps.length) {
         true -> true,
         false -> {
-            transition (steps[idx].kind != STEP_ADDRESS) {
+            transition (steps[step_index].kind != STEP_ADDRESS) {
                 true -> false,
-                false -> is_exact_loop(steps, idx + 1u64)
+                false -> all_address_steps(steps, step_index + 1u64)
             }
         }
     }
@@ -82,51 +80,52 @@ machine is_exact_loop(
 public machine is_exact_location(
     steps: @[ContentsStep]
 ) -> bool {
-    is_exact_loop(steps, 0u64)
+    all_address_steps(steps, 0u64)
 }
 
-machine symbolic_scan_loop(
+machine scan_symbolic_steps(
     steps: @[ContentsStep],
-    idx: u64,
+    step_index: u64,
     saw_selector: bool
 ) -> bool
-    requires idx <= steps.length
-    terminates by steps.length - idx
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
 {
-    transition (idx == steps.length) {
+    transition (step_index == steps.length) {
         true -> saw_selector,
         false -> {
-            let k: u8 = steps[idx].kind;
-            transition (k == STEP_ELEMENT_ANY) {
+            let kind: u8 = steps[step_index].kind;
+            transition (kind == STEP_ELEMENT_ANY) {
                 true -> false,
-                false -> symbolic_scan_loop(steps, idx + 1u64, saw_selector || k == STEP_ELEMENT_SELECT)
+                false -> scan_symbolic_steps(steps, step_index + 1u64, saw_selector || kind == STEP_ELEMENT_SELECT)
             }
         }
     }
 }
 
-// Single-pass `is_symbolic_location`: has at least one `STEP_ELEMENT_SELECT` and no `STEP_ELEMENT_ANY`.
 public machine is_symbolic_location(
     steps: @[ContentsStep]
 ) -> bool {
-    symbolic_scan_loop(steps, 0u64, false)
+    scan_symbolic_steps(steps, 0u64, false)
 }
 
-machine match_segments_loop(
+machine matches_symbolic_slot(
     steps: @[ContentsStep],
     path: @[PathSegment],
-    idx: u64
+    step_index: u64,
+    saw_selector: bool
 ) -> bool
     requires steps.length == path.length
-    requires idx <= steps.length
-    terminates by steps.length - idx
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
 {
-    transition (idx == steps.length) {
-        true -> true,
+    transition (step_index == steps.length) {
+        true -> saw_selector,
         false -> {
-            transition (!step_may_match_segment(steps[idx], path[idx])) {
+            let step: ContentsStep = steps[step_index];
+            transition (step.kind == STEP_ELEMENT_ANY || !step_may_match_segment(step, path[step_index])) {
                 true -> false,
-                false -> match_segments_loop(steps, path, idx + 1u64)
+                false -> matches_symbolic_slot(steps, path, step_index + 1u64, saw_selector || step.kind == STEP_ELEMENT_SELECT)
             }
         }
     }
@@ -135,50 +134,44 @@ machine match_segments_loop(
 public machine selects_inline_slot(
     query_root: u64,
     steps: @[ContentsStep],
-    loc_root: u64,
-    loc_path: @[PathSegment]
+    location_root: u64,
+    location_path: @[PathSegment]
 ) -> bool {
-    // Cheap root and length checks before scanning `steps`.
-    transition (query_root != loc_root || steps.length != loc_path.length) {
+    transition (query_root != location_root || steps.length != location_path.length) {
         true -> false,
-        false -> {
-            transition (!is_symbolic_location(steps)) {
-                true -> false,
-                false -> match_segments_loop(steps, loc_path, 0u64)
-            }
-        }
+        false -> matches_symbolic_slot(steps, location_path, 0u64, false)
     }
 }
 
 machine strip_selectors_loop(
     steps: @[ContentsStep],
-    idx: u64,
-    out: @mutable [ContentsStep]
+    step_index: u64,
+    output: @mutable [ContentsStep]
 )
-    requires out.length >= steps.length
-    requires idx <= steps.length
-    terminates by steps.length - idx
+    requires output.length >= steps.length
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
 {
-    transition (idx == steps.length) {
+    transition (step_index == steps.length) {
         true -> {
         },
         false -> {
-            let s: ContentsStep = steps[idx];
-            transition (s.kind == STEP_ELEMENT_SELECT) {
+            let step: ContentsStep = steps[step_index];
+            transition (step.kind == STEP_ELEMENT_SELECT) {
                 true -> {
-                    out[idx] = ContentsStep {
+                    output[step_index] = ContentsStep {
                         kind: STEP_ELEMENT_ANY,
-                        seg_kind: s.seg_kind,
-                        id_or_element: s.id_or_element,
+                        seg_kind: step.seg_kind,
+                        id_or_element: step.id_or_element,
                         selector_id: 0u64,
-                        is_inline: s.is_inline,
-                        container_is_nonzero_fixed_array: s.container_is_nonzero_fixed_array
+                        is_inline: step.is_inline,
+                        container_is_nonzero_fixed_array: step.container_is_nonzero_fixed_array
                     };
-                    strip_selectors_loop(steps, idx + 1u64, out)
+                    strip_selectors_loop(steps, step_index + 1u64, output)
                 },
                 false -> {
-                    out[idx] = s;
-                    strip_selectors_loop(steps, idx + 1u64, out)
+                    output[step_index] = step;
+                    strip_selectors_loop(steps, step_index + 1u64, output)
                 }
             }
         }
@@ -187,27 +180,46 @@ machine strip_selectors_loop(
 
 public machine without_selectors(
     steps: @[ContentsStep],
-    out: @mutable [ContentsStep]
+    output: @mutable [ContentsStep]
 )
-    requires out.length >= steps.length
+    requires output.length >= steps.length
 {
-    strip_selectors_loop(steps, 0u64, out)
+    strip_selectors_loop(steps, 0u64, output)
 }
 
-machine packet_storage_loop(
+// A wildcard requires an entirely inline path, including the prefix
+// before the first wildcard. Every wildcard needs a positive extent.
+machine scan_packet_storage(
     steps: @[ContentsStep],
-    idx: u64
+    step_index: u64,
+    saw_wildcard: bool,
+    all_inline: bool,
+    all_addresses: bool,
+    saw_selector: bool
 ) -> bool
-    requires idx <= steps.length
-    terminates by steps.length - idx
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
 {
-    transition (idx == steps.length) {
-        true -> true,
+    transition (step_index == steps.length) {
+        true -> {
+            all_inline || all_addresses || (saw_selector && !saw_wildcard)
+        },
         false -> {
-            let s: ContentsStep = steps[idx];
-            transition (!s.is_inline || (s.kind == STEP_ELEMENT_ANY && !s.container_is_nonzero_fixed_array)) {
+            let step: ContentsStep = steps[step_index];
+            let wildcard: bool = step.kind == STEP_ELEMENT_ANY;
+            let needs_enumeration: bool = saw_wildcard || wildcard;
+            let still_inline: bool = all_inline && step.is_inline;
+            transition ((needs_enumeration && !still_inline) || (wildcard && !step.container_is_nonzero_fixed_array)) {
                 true -> false,
-                false -> packet_storage_loop(steps, idx + 1u64)
+                false ->
+                    scan_packet_storage(
+                        steps,
+                        step_index + 1u64,
+                        needs_enumeration,
+                        still_inline,
+                        all_addresses && step.kind == STEP_ADDRESS,
+                        saw_selector || step.kind == STEP_ELEMENT_SELECT
+                    )
             }
         }
     }
@@ -216,10 +228,7 @@ machine packet_storage_loop(
 public machine can_identify_packet_storage(
     steps: @[ContentsStep]
 ) -> bool {
-    transition (is_exact_location(steps) || is_symbolic_location(steps)) {
-        true -> true,
-        false -> packet_storage_loop(steps, 0u64)
-    }
+    scan_packet_storage(steps, 0u64, false, true, true, false)
 }
 
 public machine plan_descriptor_contents_transfers(
