@@ -449,6 +449,137 @@ public machine test_inhabitation_incremental_cycles_and_errors()
     require_true(|inh|::query_type_status(m2, @ids[..], @type_empty[..], 1u64) == 0u8);
 }
 
+machine check_single_outcome(
+    cyclic: bool,
+    capacity: u64,
+    expected_error: u8
+)
+    requires capacity <= 1u64
+    crashes? Trap
+{
+    mutable specs: [|out|::MachineOutcomeSpec; 1];
+    specs[0].body_suspends = true;
+    let count: u32 = match cyclic {
+        true -> 1u32,
+        false -> 0u32
+    };
+    specs[0].call_end = count;
+    mutable calls: [|out|::CallSiteSpec; 1];
+    let members: [u32; 1] = [0u32];
+    let components: [u32; 1] = [0u32];
+    let offsets: [u32; 2] = [0u32, 1u32];
+    let reverse_offsets: [u32; 2] = [0u32, count];
+    let cycles: [bool; 1] = [cyclic];
+    mutable reached: [|out|::ReachedRow; 1];
+    mutable states: [u8; 1] = [255u8];
+    mutable outcomes: [|out|::OutcomeRow; 1];
+    outcomes[0].blocks = true;
+    let result: |out|::SettleSummary = |out|::settle_outcomes_scc(
+        1u64,
+        @specs[..],
+        @calls[..],
+        count as u64,
+        1u64,
+        @offsets[..],
+        @members[..],
+        @cycles[..],
+        @components[..],
+        @reverse_offsets[..],
+        @members[..],
+        @mutable reached[..],
+        @mutable states[0u64..capacity],
+        @mutable outcomes[..]
+    );
+    require_true(result.error_code == expected_error);
+    match expected_error == |out|::SETTLE_OK {
+        true -> {
+            require_true(outcomes[0].suspends && !outcomes[0].blocks);
+            require_true(result.visit_count == 1u64 + (count as u64));
+        },
+        false -> require_true(result.visit_count == 0u64 && !outcomes[0].suspends && outcomes[0].blocks)
+    }
+}
+
+public machine test_outcome_visit_storage_is_only_needed_for_cycles()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    check_single_outcome(false, 0u64, |out|::SETTLE_OK);
+    check_single_outcome(true, 0u64, |out|::SETTLE_ERR_INCOMPLETE);
+    check_single_outcome(true, 1u64, |out|::SETTLE_OK);
+}
+
+machine initialize_outcome_cycle(
+    specs: @mutable [|out|::MachineOutcomeSpec; 257],
+    calls: @mutable [|out|::CallSiteSpec; 257],
+    members: @mutable [u32; 257],
+    offsets: @mutable [u32; 258],
+    callers: @mutable [u32; 257],
+    index: u64
+)
+    requires index <= 257u64
+    terminates by 257u64 - index
+{
+    transition index < 257u64 {
+        false -> {
+            offsets[257] = 257u32;
+        },
+        true -> {
+            let next: u64 = match index == 256u64 {
+                true -> 0u64,
+                false -> index + 1u64
+            };
+            specs[index].is_local_body = true;
+            specs[index].body_suspends = index == 256u64;
+            specs[index].call_start = index as u32;
+            specs[index].call_end = (index + 1u64) as u32;
+            calls[index].callee_index = next as u32;
+            members[index] = index as u32;
+            offsets[index] = index as u32;
+            callers[next] = index as u32;
+            initialize_outcome_cycle(specs, calls, members, offsets, callers, index + 1u64)
+        }
+    }
+}
+
+public machine test_outcome_propagates_around_long_cycle()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    mutable specs: [|out|::MachineOutcomeSpec; 257];
+    mutable calls: [|out|::CallSiteSpec; 257];
+    mutable members: [u32; 257];
+    mutable offsets: [u32; 258];
+    mutable callers: [u32; 257];
+    initialize_outcome_cycle(@mutable specs, @mutable calls, @mutable members, @mutable offsets, @mutable callers, 0u64);
+    let boundaries: [u32; 2] = [0u32, 257u32];
+    let cyclic: [bool; 1] = [true];
+    mutable components: [u32; 257];
+    mutable reached: [|out|::ReachedRow; 257];
+    mutable states: [u8; 257];
+    states[0] = 2u8;
+    mutable outcomes: [|out|::OutcomeRow; 257];
+    let result: |out|::SettleSummary = |out|::settle_outcomes_scc(
+        257u64,
+        @specs[..],
+        @calls[..],
+        257u64,
+        1u64,
+        @boundaries[..],
+        @members[..],
+        @cyclic[..],
+        @components[..],
+        @offsets[..],
+        @callers[..],
+        @mutable reached[..],
+        @mutable states[..],
+        @mutable outcomes[..]
+    );
+    require_true(result.error_code == 0u8);
+    require_true(outcomes[256].suspends && outcomes[1].suspends);
+    require_true(outcomes[0].suspends);
+}
+
 public machine test_case_progress_and_outcome_scc_vs_rounds()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap
@@ -650,8 +781,7 @@ public machine test_case_progress_and_outcome_scc_vs_rounds()
     let er: |out|::ReachedRow = |out|::empty_reached();
     mutable r_scc: [|out|::ReachedRow; 4] = [er, er, er, er];
     mutable r_rnd: [|out|::ReachedRow; 4] = [er, er, er, er];
-    mutable stale: [bool; 4] = [false, false, false, false];
-    mutable refused: [bool; 4] = [false, false, false, false];
+    mutable states: [u8; 4] = [1u8, 2u8, 1u8, 2u8];
     let eo: |out|::OutcomeRow = |out|::empty_outcome();
     mutable out_scc: [|out|::OutcomeRow; 4] = [eo, eo, eo, eo];
     mutable out_rnd: [|out|::OutcomeRow; 4] = [eo, eo, eo, eo];
@@ -669,8 +799,7 @@ public machine test_case_progress_and_outcome_scc_vs_rounds()
         @rev_offsets[..],
         @rev_callers[..],
         @mutable r_scc[..],
-        @mutable stale[..],
-        @mutable refused[..],
+        @mutable states[..],
         @mutable out_scc[..]
     );
     let s_rnd: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(4u64, @specs[..], @calls[..], 5u64, @mutable r_rnd[..], @mutable out_rnd[..]);
