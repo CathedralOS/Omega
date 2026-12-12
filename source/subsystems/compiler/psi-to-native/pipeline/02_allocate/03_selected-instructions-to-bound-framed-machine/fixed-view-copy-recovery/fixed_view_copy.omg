@@ -420,7 +420,148 @@ public machine plan_copy_emissions(
 ) -> u64
     ensures result <= out.length
 {
-    copy_emissions_loop(boundaries, 0u64, out, 0u64)
+    match boundaries.length == 0u64 {
+        true -> 0u64,
+        false ->
+            match boundaries.length == 1u64 {
+                true ->
+                    match out.length > 0u64 {
+                        true -> {
+                            out[0u64] = CopyEmissionSummary {
+                                member_count: 1u64,
+                                has_shared_exit: false,
+                                exit_source_block: 0u32,
+                                exit_terminator: 0u32
+                            };
+                            1u64
+                        },
+                        false -> 0u64
+                    },
+                false -> copy_emissions_loop(boundaries, 0u64, out, 0u64)
+            }
+    }
+}
+
+// 1:1 Omega mirror of Rust `copy_emissions` flat sorted-run grouping:
+// emits `CopyEmissionSummary` directly from sorted boundary index runs without
+// intermediate nested group vectors.
+machine scan_sorted_group_run_end(
+    boundaries: @[AuthenticatedBoundary],
+    ordered_indices: @[u64],
+    first_boundary: AuthenticatedBoundary,
+    cursor_index: u64
+) -> u64
+    requires cursor_index <= ordered_indices.length
+    ensures result <= ordered_indices.length
+    terminates by ordered_indices.length - cursor_index
+{
+    transition cursor_index >= ordered_indices.length {
+        true -> cursor_index,
+        false -> {
+            let member_index: u64 = ordered_indices[cursor_index];
+            transition member_index < boundaries.length && same_group(boundaries[member_index], first_boundary) {
+                true -> scan_sorted_group_run_end(boundaries, ordered_indices, first_boundary, cursor_index + 1u64),
+                false -> cursor_index
+            }
+        }
+    }
+}
+
+machine sorted_run_shares_exit(
+    boundaries: @[AuthenticatedBoundary],
+    ordered_indices: @[u64],
+    first_boundary: AuthenticatedBoundary,
+    cursor_index: u64,
+    run_end: u64
+) -> bool
+    requires run_end <= ordered_indices.length
+    requires cursor_index <= run_end
+    terminates by run_end - cursor_index
+{
+    transition cursor_index >= run_end {
+        true -> true,
+        false -> {
+            let member_index: u64 = ordered_indices[cursor_index];
+            transition member_index < boundaries.length {
+                false -> false,
+                true -> {
+                    let member: AuthenticatedBoundary = boundaries[member_index];
+                    transition member.has_incoming && member.connector_source == first_boundary.connector_source && member.connector_terminator == first_boundary.connector_terminator {
+                        true -> sorted_run_shares_exit(boundaries, ordered_indices, first_boundary, cursor_index + 1u64, run_end),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine plan_sorted_runs_loop(
+    boundaries: @[AuthenticatedBoundary],
+    ordered_indices: @[u64],
+    run_start: u64,
+    remaining_steps: u64,
+    out: @mutable [CopyEmissionSummary],
+    written_count: u64
+) -> u64
+    requires run_start <= ordered_indices.length
+    requires written_count <= out.length
+    ensures result <= out.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 || run_start >= ordered_indices.length {
+        true -> written_count,
+        false -> {
+            let first_index: u64 = ordered_indices[run_start];
+            transition first_index < boundaries.length {
+                false -> written_count,
+                true -> {
+                    let first_boundary: AuthenticatedBoundary = boundaries[first_index];
+                    let run_end: u64 = scan_sorted_group_run_end(boundaries, ordered_indices, first_boundary, run_start + 1u64);
+                    transition run_end > run_start && run_end <= ordered_indices.length {
+                        false -> written_count,
+                        true -> {
+                            let member_count: u64 = run_end - run_start;
+                            let shares_exit: bool = member_count > 1u64 && first_boundary.has_incoming && sorted_run_shares_exit(
+                                boundaries,
+                                ordered_indices,
+                                first_boundary,
+                                run_start + 1u64,
+                                run_end
+                            );
+                            let next_written: u64 = match shares_exit {
+                                true ->
+                                    match written_count < out.length {
+                                        true -> {
+                                            out[written_count] = CopyEmissionSummary {
+                                                member_count: member_count,
+                                                has_shared_exit: true,
+                                                exit_source_block: first_boundary.connector_source,
+                                                exit_terminator: first_boundary.connector_terminator
+                                            };
+                                            written_count + 1u64
+                                        },
+                                        false -> written_count
+                                    },
+                                false -> emit_individual_copies(member_count, out, written_count)
+                            };
+                            plan_sorted_runs_loop(boundaries, ordered_indices, run_end, remaining_steps - 1u64, out, next_written)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_copy_emissions_from_sorted_indices(
+    boundaries: @[AuthenticatedBoundary],
+    ordered_indices: @[u64],
+    out: @mutable [CopyEmissionSummary]
+) -> u64
+    ensures result <= out.length
+{
+    plan_sorted_runs_loop(boundaries, ordered_indices, 0u64, ordered_indices.length, out, 0u64)
 }
 
 // =========================================================================

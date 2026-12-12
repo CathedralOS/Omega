@@ -12,49 +12,106 @@ pub(crate) struct CopyEmission<'a> {
 pub(crate) fn copy_emissions<'a>(
     boundaries: &[&'a AuthenticatedFixedViewBoundary],
 ) -> Vec<CopyEmission<'a>> {
-    let mut groups: Vec<Vec<&'a AuthenticatedFixedViewBoundary>> = Vec::new();
-    for boundary in boundaries.iter().copied() {
-        if let Some(group) = groups.iter_mut().find(|group| {
-            let first = group[0];
-            first.function == boundary.function
-                && first.virtual_register == boundary.virtual_register
-                && first.source_segment == boundary.source_segment
-                && first.source_domain == boundary.source_domain
-                && first.from_view == boundary.from_view
-                && first.to_view == boundary.to_view
-        }) {
-            group.push(boundary);
-        } else {
-            groups.push(vec![boundary]);
-        }
+    if boundaries.is_empty() {
+        return Vec::new();
     }
-    let mut emissions = Vec::with_capacity(groups.len());
-    for mut members in groups {
-        let exit = if members.len() > 1 {
-            members[0].incoming.filter(|first| {
-                members[1..].iter().all(|member| {
-                    member.incoming.is_some_and(|connector| {
-                        connector.source == first.source && connector.terminator == first.terminator
+    if boundaries.len() == 1 {
+        return vec![CopyEmission {
+            members: vec![boundaries[0]],
+            exit: None,
+        }];
+    }
+    let mut ordered_indices: Vec<(
+        (
+            usize,
+            selected_instructions::VirtualRegisterId,
+            register_homes::FixedPrecoloredSourceSegmentId,
+            register_homes::FixedPrecoloredHomeDomainId,
+            register_model::RegisterViewId,
+            register_model::RegisterViewId,
+        ),
+        usize,
+    )> = Vec::with_capacity(boundaries.len());
+    for (boundary_index, &boundary) in boundaries.iter().enumerate() {
+        ordered_indices.push((group_key(boundary), boundary_index));
+    }
+    ordered_indices.sort_by_key(|&(key, _)| key);
+
+    // Collect contiguous equal-key runs and restore original first-appearance order.
+    let mut group_runs: Vec<(usize, usize, usize)> = Vec::new();
+    let mut run_start = 0usize;
+    while run_start < ordered_indices.len() {
+        let run_key = ordered_indices[run_start].0;
+        let first_boundary_index = ordered_indices[run_start].1;
+        let mut run_end = run_start + 1;
+        while run_end < ordered_indices.len() && ordered_indices[run_end].0 == run_key {
+            run_end += 1;
+        }
+        group_runs.push((first_boundary_index, run_start, run_end));
+        run_start = run_end;
+    }
+    if group_runs.len() > 1 && !group_runs.is_sorted_by_key(|&(first_index, _, _)| first_index) {
+        group_runs.sort_unstable_by_key(|&(first_index, _, _)| first_index);
+    }
+
+    let mut emissions = Vec::with_capacity(group_runs.len());
+    for (_, run_start, run_end) in group_runs {
+        let run_len = run_end - run_start;
+        let exit = if run_len > 1 {
+            let first = boundaries[ordered_indices[run_start].1];
+            first.incoming.filter(|first_connector| {
+                ordered_indices[run_start + 1..run_end]
+                    .iter()
+                    .all(|&(_, member_index)| {
+                        boundaries[member_index].incoming.is_some_and(|connector| {
+                            connector.source == first_connector.source
+                                && connector.terminator == first_connector.terminator
+                        })
                     })
-                })
             })
         } else {
             None
         };
         if let Some(exit) = exit {
+            let mut members = Vec::with_capacity(run_len);
+            for &(_, member_index) in &ordered_indices[run_start..run_end] {
+                members.push(boundaries[member_index]);
+            }
             members.sort_unstable_by_key(|member| site_key(member));
             emissions.push(CopyEmission {
                 members,
                 exit: Some(exit),
             });
         } else {
-            emissions.extend(members.into_iter().map(|member| CopyEmission {
-                members: vec![member],
-                exit: None,
-            }));
+            for &(_, member_index) in &ordered_indices[run_start..run_end] {
+                emissions.push(CopyEmission {
+                    members: vec![boundaries[member_index]],
+                    exit: None,
+                });
+            }
         }
     }
     emissions
+}
+
+fn group_key(
+    boundary: &AuthenticatedFixedViewBoundary,
+) -> (
+    usize,
+    selected_instructions::VirtualRegisterId,
+    register_homes::FixedPrecoloredSourceSegmentId,
+    register_homes::FixedPrecoloredHomeDomainId,
+    register_model::RegisterViewId,
+    register_model::RegisterViewId,
+) {
+    (
+        boundary.function,
+        boundary.virtual_register,
+        boundary.source_segment,
+        boundary.source_domain,
+        boundary.from_view,
+        boundary.to_view,
+    )
 }
 
 fn site_key(boundary: &AuthenticatedFixedViewBoundary) -> (u32, u16) {
