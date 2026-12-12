@@ -66,28 +66,39 @@ machine find_insert_slot(
     requires entry_count <= entries.length
     ensures result <= entry_count
 {
-    walk(entries, 0u64, entry_count, target_key, entry_count)
+    walk(entries, entry_count, 0u64, entry_count, target_key)
 
     machine walk(
         entries: @[AdvisoryEntry],
+        max_bound: u64,
         low_index: u64,
         high_index: u64,
-        target_key: AdvisoryKey,
-        remaining_steps: u64
+        target_key: AdvisoryKey
     ) -> u64
         reaches none
-        requires high_index <= entries.length
+        requires max_bound <= entries.length
+        requires high_index <= max_bound
         requires low_index <= high_index
-        ensures result <= high_index
-        terminates by remaining_steps
+        ensures result <= max_bound
+        terminates by high_index - low_index
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
-            false -> low_index,
-            true -> {
+        match low_index == high_index {
+            true -> low_index,
+            false -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
                 match advisory_key_less(entries[midpoint].key, target_key) {
-                    true -> walk(entries, midpoint + 1u64, high_index, target_key, remaining_steps - 1u64),
-                    _ -> walk(entries, low_index, midpoint, target_key, remaining_steps - 1u64)
+                    true -> {
+                        let next_low: u64 = midpoint + 1u64;
+                        match high_index - next_low < high_index - low_index {
+                            true -> walk(entries, max_bound, next_low, high_index, target_key),
+                            false -> low_index
+                        }
+                    },
+                    false ->
+                        match midpoint - low_index < high_index - low_index {
+                            true -> walk(entries, max_bound, low_index, midpoint, target_key),
+                            false -> low_index
+                        }
                 }
             }
         }
@@ -285,31 +296,40 @@ machine sorted_contains_u64(
 ) -> bool
     reaches none
 {
-    walk(sorted_values, 0u64, sorted_values.length, target_value, sorted_values.length)
+    walk(sorted_values, 0u64, sorted_values.length, target_value)
 
     machine walk(
         sorted_values: @[u64],
         low_index: u64,
         high_index: u64,
-        target_value: u64,
-        remaining_steps: u64
+        target_value: u64
     ) -> bool
         reaches none
         requires high_index <= sorted_values.length
         requires low_index <= high_index
-        terminates by remaining_steps
+        terminates by high_index - low_index
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
-            false -> false,
-            true -> {
+        match low_index == high_index {
+            true -> false,
+            false -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
                 let current: u64 = sorted_values[midpoint];
                 match current == target_value {
                     true -> true,
-                    _ ->
+                    false ->
                         match current < target_value {
-                            true -> walk(sorted_values, midpoint + 1u64, high_index, target_value, remaining_steps - 1u64),
-                            _ -> walk(sorted_values, low_index, midpoint, target_value, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high_index - next_low < high_index - low_index {
+                                    true -> walk(sorted_values, next_low, high_index, target_value),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match midpoint - low_index < high_index - low_index {
+                                    true -> walk(sorted_values, low_index, midpoint, target_value),
+                                    false -> false
+                                }
                         }
                 }
             }

@@ -92,28 +92,37 @@ machine find_occurrence_start(
     reaches none
     ensures result <= occurrences.length
 {
-    walk(occurrences, 0u64, occurrences.length, target_key, occurrences.length)
+    walk(occurrences, 0u64, occurrences.length, target_key)
 
     machine walk(
         occurrences: @[OccurrenceRow],
         low_index: u64,
         high_index: u64,
-        target_key: OccurrenceKey,
-        remaining_steps: u64
+        target_key: OccurrenceKey
     ) -> u64
         reaches none
         requires high_index <= occurrences.length
         requires low_index <= high_index
-        ensures result <= high_index
-        terminates by remaining_steps
+        ensures result <= occurrences.length
+        terminates by high_index - low_index
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
-            false -> low_index,
-            true -> {
+        match low_index == high_index {
+            true -> low_index,
+            false -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
                 match occurrence_key_less(occurrences[midpoint].key, target_key) {
-                    true -> walk(occurrences, midpoint + 1u64, high_index, target_key, remaining_steps - 1u64),
-                    _ -> walk(occurrences, low_index, midpoint, target_key, remaining_steps - 1u64)
+                    true -> {
+                        let next_low: u64 = midpoint + 1u64;
+                        match high_index - next_low < high_index - low_index {
+                            true -> walk(occurrences, next_low, high_index, target_key),
+                            false -> low_index
+                        }
+                    },
+                    false ->
+                        match midpoint - low_index < high_index - low_index {
+                            true -> walk(occurrences, low_index, midpoint, target_key),
+                            false -> low_index
+                        }
                 }
             }
         }
@@ -225,28 +234,37 @@ machine find_declared_start(
     reaches none
     ensures result <= declared_rows.length
 {
-    walk(declared_rows, 0u64, declared_rows.length, target_key, declared_rows.length)
+    walk(declared_rows, 0u64, declared_rows.length, target_key)
 
     machine walk(
         declared_rows: @[DeclaredRequestRow],
         low_index: u64,
         high_index: u64,
-        target_key: OccurrenceKey,
-        remaining_steps: u64
+        target_key: OccurrenceKey
     ) -> u64
         reaches none
         requires high_index <= declared_rows.length
         requires low_index <= high_index
-        ensures result <= high_index
-        terminates by remaining_steps
+        ensures result <= declared_rows.length
+        terminates by high_index - low_index
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
-            false -> low_index,
-            true -> {
+        match low_index == high_index {
+            true -> low_index,
+            false -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
                 match occurrence_key_less(declared_rows[midpoint].key, target_key) {
-                    true -> walk(declared_rows, midpoint + 1u64, high_index, target_key, remaining_steps - 1u64),
-                    _ -> walk(declared_rows, low_index, midpoint, target_key, remaining_steps - 1u64)
+                    true -> {
+                        let next_low: u64 = midpoint + 1u64;
+                        match high_index - next_low < high_index - low_index {
+                            true -> walk(declared_rows, next_low, high_index, target_key),
+                            false -> low_index
+                        }
+                    },
+                    false ->
+                        match midpoint - low_index < high_index - low_index {
+                            true -> walk(declared_rows, low_index, midpoint, target_key),
+                            false -> low_index
+                        }
                 }
             }
         }

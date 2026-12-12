@@ -236,27 +236,30 @@ machine partition_point_less_loop(
     rows: @[AliasApplicationRow],
     target_key: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    high_index: u64
 ) -> u64
     requires low_index <= high_index
     requires high_index <= rows.length
     ensures result <= rows.length
-    terminates by remaining_steps
+    terminates by high_index - low_index
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match low_index == high_index {
         true -> low_index,
         false -> {
-            let half_span: u64 = (high_index - low_index) / 2u64;
-            match half_span < high_index - low_index {
-                false -> low_index,
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match rows[middle_index].instance_key < target_key {
                 true -> {
-                    let middle_index: u64 = low_index + half_span;
-                    match rows[middle_index].instance_key < target_key {
-                        true -> partition_point_less_loop(rows, target_key, middle_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> partition_point_less_loop(rows, target_key, low_index, middle_index, remaining_steps - 1u64)
+                    let next_low_index: u64 = middle_index + 1u64;
+                    match high_index - next_low_index < high_index - low_index {
+                        true -> partition_point_less_loop(rows, target_key, next_low_index, high_index),
+                        false -> low_index
                     }
-                }
+                },
+                false ->
+                    match middle_index - low_index < high_index - low_index {
+                        true -> partition_point_less_loop(rows, target_key, low_index, middle_index),
+                        false -> low_index
+                    }
             }
         }
     }
@@ -266,27 +269,30 @@ machine partition_point_less_or_equal_loop(
     rows: @[AliasApplicationRow],
     target_key: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    high_index: u64
 ) -> u64
     requires low_index <= high_index
     requires high_index <= rows.length
     ensures result <= rows.length
-    terminates by remaining_steps
+    terminates by high_index - low_index
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match low_index == high_index {
         true -> low_index,
         false -> {
-            let half_span: u64 = (high_index - low_index) / 2u64;
-            match half_span < high_index - low_index {
-                false -> low_index,
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            match rows[middle_index].instance_key <= target_key {
                 true -> {
-                    let middle_index: u64 = low_index + half_span;
-                    match rows[middle_index].instance_key <= target_key {
-                        true -> partition_point_less_or_equal_loop(rows, target_key, middle_index + 1u64, high_index, remaining_steps - 1u64),
-                        false -> partition_point_less_or_equal_loop(rows, target_key, low_index, middle_index, remaining_steps - 1u64)
+                    let next_low_index: u64 = middle_index + 1u64;
+                    match high_index - next_low_index < high_index - low_index {
+                        true -> partition_point_less_or_equal_loop(rows, target_key, next_low_index, high_index),
+                        false -> low_index
                     }
-                }
+                },
+                false ->
+                    match middle_index - low_index < high_index - low_index {
+                        true -> partition_point_less_or_equal_loop(rows, target_key, low_index, middle_index),
+                        false -> low_index
+                    }
             }
         }
     }
@@ -297,8 +303,8 @@ public machine alias_application_range_for_instance(
     instance_handle: TypeHandle
 ) -> AliasRangeResult {
     let key: u64 = pack_alias_instance_key(instance_handle);
-    let start_index: u64 = partition_point_less_loop(sorted_rows, key, 0u64, sorted_rows.length, 64u64);
-    let end_index: u64 = partition_point_less_or_equal_loop(sorted_rows, key, start_index, sorted_rows.length, 64u64);
+    let start_index: u64 = partition_point_less_loop(sorted_rows, key, 0u64, sorted_rows.length);
+    let end_index: u64 = partition_point_less_or_equal_loop(sorted_rows, key, start_index, sorted_rows.length);
     AliasRangeResult { start_index: start_index, end_index: end_index }
 }
 
