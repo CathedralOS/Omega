@@ -247,3 +247,187 @@ machine OmegaScalarCompiler::sum_implies_scalar_order(@mutable self, state: i32,
             self.sum_operand(state, right), omega_sum_relation(strict)));
     }
 }
+
+machine OmegaScalarCompiler::guard_field_or_cell(
+    @mutable self, expr: i32, root: i32, offset: i32, field: i32
+) -> i32 {
+    transition field >= 0 {
+        true -> return self.guard_scalar_field(expr, root, offset, field)
+        _ -> return self.guard_place(expr, root, offset)
+    }
+}
+
+machine OmegaScalarCompiler::guard_field_sum_addends(
+    @mutable self,
+    a_root: i32, a_off: i32, a_field: i32,
+    b_root: i32, b_off: i32, b_field: i32,
+    x: i32, y: i32
+) -> i32 {
+    return ((self.guard_field_or_cell(x, a_root, a_off, a_field) == 1) &&
+            (self.guard_field_or_cell(y, b_root, b_off, b_field) == 1)) ||
+           ((self.guard_field_or_cell(x, b_root, b_off, b_field) == 1) &&
+            (self.guard_field_or_cell(y, a_root, a_off, a_field) == 1));
+}
+
+machine OmegaScalarCompiler::guard_field_variable_sum(
+    @mutable self, state: i32,
+    a_root: i32, a_off: i32, a_field: i32,
+    b_root: i32, b_off: i32, b_field: i32,
+    l_root: i32, l_off: i32, l_field: i32,
+    reverse: i32, subject: i32, other: i32
+) -> i32 {
+    transition reverse { 1 -> check(other, subject) _ -> check(subject, other) }
+    machine check(low: i32, high: i32) {
+        let sum: i32 = self.immutable_value_source(low);
+        transition self.value_kinds[sum] {
+            OmegaCheckedValueKind::ExactAddition -> addition(sum, high)
+            OmegaCheckedValueKind::ExactWordArithmetic -> addition(sum, high)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> addition(sum, high)
+            _ -> capacity(low, self.immutable_value_source(high))
+        }
+    }
+    machine addition(sum: i32, high: i32) {
+        let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[sum].payload0];
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> return (self.guard_field_or_cell(high, l_root, l_off, l_field) == 1) &&
+                (self.guard_field_sum_addends(a_root, a_off, a_field, b_root, b_off, b_field, row.left, row.right) == 1)
+            _ -> return 0
+        }
+    }
+    machine capacity(low: i32, high: i32) {
+        transition self.value_kinds[high] {
+            OmegaCheckedValueKind::ExactSubtraction -> difference(low, self.parser.binary_expressions[self.value_payloads[high]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(low, self.parser.binary_expressions[self.parser.expressions[high].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_difference(low, self.parser.binary_expressions[self.parser.expressions[high].payload0])
+            _ -> return 0
+        }
+    }
+    machine word_difference(low: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> difference(low, row)
+            _ -> return 0
+        }
+    }
+    machine difference(low: i32, row: OmegaBinaryExpressionSyntax) {
+        return (self.guard_field_or_cell(row.left, l_root, l_off, l_field) == 1) &&
+            (self.guard_field_sum_addends(a_root, a_off, a_field, b_root, b_off, b_field, low, row.right) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::prove_field_variable_sum(
+    @mutable self, state: i32, before: i32,
+    a_root: i32, a_off: i32, a_field: i32,
+    b_root: i32, b_off: i32, b_field: i32,
+    l_root: i32, l_off: i32, l_field: i32,
+    relation: OmegaSumRelation, guard: i32, truth: i32
+) -> i32 {
+    transition (a_root >= 0) && (a_root < 16384) && (b_root >= 0) && (b_root < 16384) &&
+        (l_root >= 0) && (l_root < 16384) &&
+        (self.preserve_entry_place(state, before, a_root, a_off) == 1) &&
+        (self.preserve_entry_place(state, before, b_root, b_off) == 1) &&
+        (self.preserve_entry_place(state, before, l_root, l_off) == 1) {
+        true -> scan(0)
+        _ -> branch()
+    }
+    machine scan(cursor: i32) {
+        transition cursor < self.bound_count[state] {
+            true -> inspect(cursor, self.entry_bounds[self.bound_first[state] + cursor])
+            _ -> branch()
+        }
+    }
+    machine inspect(cursor: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::FieldVariableSum{order} -> matches(cursor, row, order)
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine matches(cursor: i32, row: OmegaEntryBound, order: OmegaSumRelation) {
+        transition (omega_sum_entails(order, relation) == 1) &&
+            (row.minimum == l_root) && (row.maximum == l_off) && (row.ceiling_high == l_field) &&
+            (((row.root == a_root) && (row.offset == a_off) && (row.field == a_field) &&
+              (row.right == b_root) && (row.right_offset == b_off) && (row.right_field == b_field)) ||
+             ((row.root == b_root) && (row.offset == b_off) && (row.field == b_field) &&
+              (row.right == a_root) && (row.right_offset == a_off) && (row.right_field == a_field))) {
+            true -> return 1
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine branch() {
+        transition relation {
+            OmegaSumRelation::AtMost -> return ((guard >= 0) &&
+                    (self.guard_implies(OmegaGuardGoal::FieldVariableSum(state, a_root, a_off, a_field,
+                        b_root, b_off, b_field, l_root, l_off, l_field, 0, 0), guard, truth) == 1)) ||
+                (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::FieldVariableSum(state,
+                    a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, 0, 0)) == 1)
+            OmegaSumRelation::Strict -> return ((guard >= 0) &&
+                    (self.guard_implies(OmegaGuardGoal::FieldVariableSum(state, a_root, a_off, a_field,
+                        b_root, b_off, b_field, l_root, l_off, l_field, 0, 1), guard, truth) == 1)) ||
+                (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::FieldVariableSum(state,
+                    a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, 0, 1)) == 1)
+            OmegaSumRelation::Equal -> return (((guard >= 0) &&
+                    (self.guard_implies(OmegaGuardGoal::FieldVariableSum(state, a_root, a_off, a_field,
+                        b_root, b_off, b_field, l_root, l_off, l_field, 0, 0), guard, truth) == 1)) ||
+                    (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::FieldVariableSum(state,
+                        a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, 0, 0)) == 1)) &&
+                (((guard >= 0) &&
+                    (self.guard_implies(OmegaGuardGoal::FieldVariableSum(state, a_root, a_off, a_field,
+                        b_root, b_off, b_field, l_root, l_off, l_field, 1, 0), guard, truth) == 1)) ||
+                    (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::FieldVariableSum(state,
+                        a_root, a_off, a_field, b_root, b_off, b_field, l_root, l_off, l_field, 1, 0)) == 1))
+        }
+    }
+}
+
+machine OmegaScalarCompiler::field_variable_sum_fits(
+    @mutable self, state: i32, before: i32, left_expr: i32, right_expr: i32, width: i32
+) -> i32 {
+    let a: i32 = self.unsigned_place_read(left_expr);
+    let b: i32 = self.unsigned_place_read(right_expr);
+    transition (a >= 0) && (b >= 0) && ((self.place_fields[a] >= 0) || (self.place_fields[b] >= 0)) {
+        true -> preserved(self.place_roots[a], self.place_offsets[a], self.place_fields[a],
+            self.place_roots[b], self.place_offsets[b], self.place_fields[b])
+        _ -> return 0
+    }
+    machine preserved(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32) {
+        transition (a_root >= 0) && (a_root < 16384) && (b_root >= 0) && (b_root < 16384) &&
+            (self.preserve_entry_place(state, before, a_root, a_off) == 1) &&
+            (self.preserve_entry_place(state, before, b_root, b_off) == 1) {
+            true -> scan(a_root, a_off, a_fld, b_root, b_off, b_fld, 0)
+            _ -> return 0
+        }
+    }
+    machine scan(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32, cursor: i32) {
+        transition cursor < self.bound_count[state] {
+            true -> inspect(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor,
+                self.entry_bounds[self.bound_first[state] + cursor])
+            _ -> return 0
+        }
+    }
+    machine inspect(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32, cursor: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::FieldVariableSum{order} -> check_row(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor, row)
+            _ -> scan(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor + 1)
+        }
+    }
+    machine check_row(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32, cursor: i32, row: OmegaEntryBound) {
+        transition ((row.root == a_root) && (row.offset == a_off) && (row.field == a_fld) &&
+                    (row.right == b_root) && (row.right_offset == b_off) && (row.right_field == b_fld)) ||
+                   ((row.root == b_root) && (row.offset == b_off) && (row.field == b_fld) &&
+                    (row.right == a_root) && (row.right_offset == a_off) && (row.right_field == a_fld)) {
+            true -> limit_width(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor, row)
+            _ -> scan(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor + 1)
+        }
+    }
+    machine limit_width(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32, cursor: i32, row: OmegaEntryBound) {
+        transition row.ceiling_high >= 0 {
+            true -> check_width(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor, omega_unsigned_width(self.field_types[row.ceiling_high]))
+            _ -> check_width(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor, omega_unsigned_width(self.parameter_types[row.minimum]))
+        }
+    }
+    machine check_width(a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32, cursor: i32, lw: i32) {
+        transition (lw > 0) && (lw <= width) {
+            true -> return 1
+            _ -> scan(a_root, a_off, a_fld, b_root, b_off, b_fld, cursor + 1)
+        }
+    }
+}

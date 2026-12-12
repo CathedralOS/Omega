@@ -101,6 +101,8 @@ data OmegaEntryBoundKind {
     case DifferenceOrder(strength: i32);
     case ScaledOrder(scale: i32);
     case OffsetOrder(shift: i32);
+    case FieldVariableSum(relation: OmegaSumRelation);
+    case ModuloEqual(divisor: i32, remainder: i32);
 }
 
 data OmegaEntryBound {
@@ -2729,7 +2731,9 @@ machine OmegaScalarCompiler::check_value(
     }
     machine relational_ceiling(row: OmegaBinaryExpressionSyntax, width: i32) {
         transition (self.variable_sum_fact(state_index, OmegaSumQuery::Fits(
-            self.sum_operand(state_index, row.left), self.sum_operand(state_index, row.right), width)) == 1) || (self.slice_sum_order(source, state_index, before, -1,
+            self.sum_operand(state_index, row.left), self.sum_operand(state_index, row.right), width)) == 1) ||
+            (self.field_variable_sum_fits(state_index, before, row.left, row.right, width) == 1) ||
+            (self.slice_sum_order(source, state_index, before, -1,
             self.sum_order_slot(state_index, row.left), self.sum_order_offset(state_index, row.left),
             self.sum_order_slot(state_index, row.right), self.sum_order_offset(state_index, row.right), width, 0) == 1) {
             true -> retain(OmegaCheckedValueKind::WidthBoundArithmetic, width)
@@ -10278,7 +10282,7 @@ machine OmegaScalarCompiler::prove_place_bound(
             OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> interval(index, bound)
             OmegaEntryBoundKind::SignedRange{has_min, has_max} -> signed_range_bound(index, bound, has_min, has_max)
             OmegaEntryBoundKind::StrictOrder -> strict_upper_operand(index, bound)
-            OmegaEntryBoundKind::InclusiveOrder -> ordered_ceiling(index, bound, 0)
+            OmegaEntryBoundKind::InclusiveOrder -> inclusive_upper_operand(index, bound)
             OmegaEntryBoundKind::ScaledOrder{scale} -> scaled_ceiling(index, bound, scale)
             OmegaEntryBoundKind::OffsetOrder{shift} -> offset_ceiling(index, bound, shift)
             _ -> contract(index + 1)
@@ -10316,15 +10320,29 @@ machine OmegaScalarCompiler::prove_place_bound(
     // upper operand stays positive while this exact place is preserved.
     machine strict_upper_operand(index: i32, bound: OmegaEntryBound) {
         transition (minimum <= 1) && (maximum < 0) && (omega_unsigned_width(kind) > 0) &&
-            (bound.right == root) && (bound.right_offset == offset) && (bound.right_field == field) &&
+            (bound.field < 0) && (bound.right == root) && (bound.right_offset == offset) && (bound.right_field == field) &&
             ((omega_unsigned_width(self.parameter_types[bound.root]) > 0) || (bound.offset == 8)) {
             true -> return 1
             _ -> ordered_ceiling(index, bound, 1)
         }
     }
+    // An inclusive entry order `a <= b` upgraded by `a != b` proves `b >= 1`
+    // for unsigned `a`, provided both preserved entry cells still hold.
+    machine inclusive_upper_operand(index: i32, bound: OmegaEntryBound) {
+        transition (minimum <= 1) && (maximum < 0) && (omega_unsigned_width(kind) > 0) &&
+            (field < 0) && (bound.field < 0) && (bound.right_field < 0) &&
+            (bound.right == root) && (bound.right_offset == offset) &&
+            ((omega_unsigned_width(self.parameter_types[bound.root]) > 0) || (bound.offset == 8)) &&
+            (self.preserve_entry_place(state_index, before, bound.root, bound.offset) == 1) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(bound.root, bound.offset, root, offset), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(bound.root, bound.offset, root, offset)) == 1)) {
+            true -> return 1
+            _ -> ordered_ceiling(index, bound, 0)
+        }
+    }
     machine ordered_ceiling(index: i32, bound: OmegaEntryBound, strict: i32) {
         transition (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) &&
-            (root == bound.root) && (field < 0) && (offset == bound.offset) &&
+            (bound.field < 0) && (root == bound.root) && (field < 0) && (offset == bound.offset) &&
             (self.entry_order_ceiling(state_index, bound, maximum, strict) == 1) {
             true -> return 1
             _ -> contract(index + 1)
