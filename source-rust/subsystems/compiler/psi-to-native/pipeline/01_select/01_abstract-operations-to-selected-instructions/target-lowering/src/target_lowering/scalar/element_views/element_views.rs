@@ -148,11 +148,11 @@ impl<'a> ElementViewBackings<'a> {
                 .map(|parameter| (entry, parameter))
         })?;
         if entry.block == function.entry
+            || (source.access == StructuralAccess::MutableBorrow
+                && parameter.access != StructuralAccess::MutableBorrow)
             || !is_address_join(parameter, |identity| {
                 structural_types.get(identity).copied()
             })
-            || (source.access == StructuralAccess::MutableBorrow
-                && parameter.access != StructuralAccess::MutableBorrow)
         {
             return None;
         }
@@ -176,16 +176,18 @@ impl<'a> ElementViewBackings<'a> {
                 .structural_parameter(source.place)
                 .map(|parameter| (entry, parameter))
         })?;
+        if entry.block == function.entry {
+            return None;
+        }
         let descriptor_access = terminal_semantics::descriptor_parameter_access(
             parameter,
             structural_types.declarations(),
         )?;
-        if entry.block == function.entry
+        if !source.access.admits_referent(descriptor_access)
             || !structural_storage_queries::address_joins::is_descriptor_join(
                 parameter,
                 |identity| structural_types.get(identity).copied(),
             )
-            || !source.access.admits_referent(descriptor_access)
             || !terminal_semantics::view_descriptor_projected_qualifications(
                 structural_types.declarations(),
                 parameter.structural_type,
@@ -208,13 +210,13 @@ pub(crate) fn is_element_view_parameter(
     parameter: &StructuralParameterDeclaration,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> bool {
-    terminal_semantics::view_descriptor_parameter(parameter, structural_types.declarations())
-        && parameter.qualifications.is_empty()
+    parameter.qualifications.is_empty()
         && structural_types
             .get(parameter.structural_type)
             .is_some_and(|declaration| {
                 matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
             })
+        && terminal_semantics::view_descriptor_parameter(parameter, structural_types.declarations())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -266,9 +268,8 @@ pub(crate) fn lower_element_observation_with_lengths(
             backings,
             source,
         )?;
-        if !structural_types.get(selected).is_some_and(|declaration| {
-            matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
-        }) {
+        let declaration = structural_types.get(selected).ok_or_else(invalid)?;
+        if !matches!(declaration.shape, StructuralTypeShape::ElementView { .. }) {
             return Err(invalid());
         }
         insert_value(
@@ -283,7 +284,7 @@ pub(crate) fn lower_element_observation_with_lengths(
                     indices,
                     length_byte_offset:
                         calling_conventions::terminal_layout::element_view_length_at(
-                            &structural_types.get(selected).ok_or_else(invalid)?.shape,
+                            &declaration.shape,
                             function
                                 .arrival_parameter(source.place)
                                 .filter(|_| source.path.is_empty())
@@ -541,6 +542,24 @@ pub(crate) fn resolve_element_view(
             result_access(structural_types.declarations(), result).ok_or_else(invalid)?,
         ));
     }
+    let mut establish_op = None;
+    let mut subslice_op = None;
+    for operation in function.operations() {
+        match operation {
+            AbstractOperation::EstablishElementView { destination, .. }
+                if establish_op.is_none() && *destination == place =>
+            {
+                establish_op = Some(operation);
+                break;
+            }
+            AbstractOperation::ElementViewSubslice { result, .. }
+                if subslice_op.is_none() && result.place == place =>
+            {
+                subslice_op = Some(operation);
+            }
+            _ => {}
+        }
+    }
     if let Some(AbstractOperation::EstablishElementView {
         psi_operation,
         result,
@@ -548,10 +567,8 @@ pub(crate) fn resolve_element_view(
         element,
         region,
         ..
-    }) = function.operations().find(|operation| {
-        matches!(operation,
-        AbstractOperation::EstablishElementView { destination, .. } if *destination == place)
-    }) {
+    }) = establish_op
+    {
         let expected_multiplicity = match source.access {
             StructuralAccess::MutableBorrow => StructuralMultiplicity::Affine,
             _ => StructuralMultiplicity::Unrestricted,
@@ -722,10 +739,7 @@ pub(crate) fn resolve_element_view(
         end,
         length,
         obligation,
-    }) = function.operations().find(|operation| {
-        matches!(operation, AbstractOperation::ElementViewSubslice { result, .. }
-        if result.place == place)
-    })
+    }) = subslice_op
     else {
         return Err(invalid());
     };

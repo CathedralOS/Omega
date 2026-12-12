@@ -1,0 +1,232 @@
+// 1:1 Omega port of target-lowering byte_views & element_views pure resolution,
+// carrier sizing, subslice access, and backing classification rules.
+//
+// Mirrors:
+//   - target-lowering/src/target_lowering/scalar/byte_views.rs
+//   - target-lowering/src/target_lowering/scalar/element_views/element_views.rs
+
+use observations_and_references.omg as oar;
+
+public const U32_LIMIT: u64 = 4294967295u64;
+
+public data ByteSequenceCarrierKind [copy] {
+    case BorrowedView;
+    case BoundedView;
+    case BoundedOwned;
+    case FixedByteArray;
+    case Other;
+}
+
+public data ByteLengthMode [copy] {
+    case ImmediateCapacity;
+    case RuntimeAtOffsetZero;
+    case RuntimeAtOffsetEight;
+    case Rejected;
+}
+
+public data OptionalU64Value [copy] {
+    valid: bool;
+    value: u64;
+}
+
+// Mirrors `byte_views.rs::byte_view_referent_size`.
+public machine resolve_byte_view_referent_size(
+    carrier_kind: ByteSequenceCarrierKind,
+    capacity: u64
+) -> OptionalU64Value {
+    match carrier_kind {
+        ByteSequenceCarrierKind::BorrowedView -> OptionalU64Value { valid: true, value: 16u64 },
+        ByteSequenceCarrierKind::BoundedView -> OptionalU64Value { valid: true, value: 8u64 },
+        ByteSequenceCarrierKind::BoundedOwned ->
+            match capacity <= U32_LIMIT - 8u64 {
+                true -> OptionalU64Value { valid: true, value: capacity + 8u64 },
+                false -> OptionalU64Value { valid: false, value: 0u64 }
+            },
+        _ -> OptionalU64Value { valid: false, value: 0u64 }
+    }
+}
+
+// Mirrors `byte_views.rs::lower_byte_observation_with_lengths` (`ByteSequenceLength`).
+public machine resolve_byte_sequence_length_mode(
+    result_is_unsigned: bool,
+    result_bit_width: u64,
+    carrier_kind: ByteSequenceCarrierKind
+) -> ByteLengthMode {
+    match result_is_unsigned && result_bit_width == 64u64 {
+        false -> ByteLengthMode::Rejected,
+        true ->
+            match carrier_kind {
+                ByteSequenceCarrierKind::FixedByteArray -> ByteLengthMode::ImmediateCapacity,
+                ByteSequenceCarrierKind::BoundedView -> ByteLengthMode::ImmediateCapacity,
+                ByteSequenceCarrierKind::BoundedOwned -> ByteLengthMode::RuntimeAtOffsetZero,
+                ByteSequenceCarrierKind::BorrowedView -> ByteLengthMode::RuntimeAtOffsetEight,
+                ByteSequenceCarrierKind::Other -> ByteLengthMode::Rejected
+            }
+    }
+}
+
+// Mirrors `byte_views.rs::lower_byte_observation_with_lengths` (`ByteSequenceRead`) fail-fast rules.
+public machine validate_byte_sequence_read_request(
+    result_is_unsigned: bool,
+    result_bit_width: u64,
+    index_is_unsigned: bool,
+    index_bit_width: u64,
+    carrier_is_readable_bytes: bool,
+    observes_measured_length: bool
+) -> bool {
+    let valid_result_width: bool = result_bit_width == 8u64 || result_bit_width == 32u64 || result_bit_width == 64u64;
+    result_is_unsigned && valid_result_width && index_is_unsigned && index_bit_width == 64u64 && carrier_is_readable_bytes && observes_measured_length
+}
+
+public data SubsliceAccessResolution [copy] {
+    valid: bool;
+    access: u8;
+}
+
+// Mirrors `byte_views.rs::resolve_byte_view` subslice access rules.
+public machine resolve_byte_subslice_access(
+    result_multiplicity: u8,
+    source_access: u8
+) -> SubsliceAccessResolution {
+    match result_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED {
+        true ->
+            match source_access == |oar|::ACCESS_SHARED_BORROW || source_access == |oar|::ACCESS_MUTABLE_BORROW || source_access == |oar|::ACCESS_OWNED {
+                true -> SubsliceAccessResolution { valid: true, access: |oar|::ACCESS_SHARED_BORROW },
+                false -> SubsliceAccessResolution { valid: false, access: 0u8 }
+            },
+        false ->
+            match result_multiplicity == |oar|::MULTIPLICITY_AFFINE && source_access == |oar|::ACCESS_MUTABLE_BORROW {
+                true -> SubsliceAccessResolution { valid: true, access: |oar|::ACCESS_MUTABLE_BORROW },
+                false -> SubsliceAccessResolution { valid: false, access: 0u8 }
+            }
+    }
+}
+
+// Mirrors `element_views.rs::resolve_element_view` subslice access and ceiling rules.
+public machine resolve_element_subslice_access(
+    result_multiplicity: u8,
+    source_access: u8,
+    element_types_match: bool,
+    has_access_ceiling: bool,
+    access_ceiling: u8
+) -> SubsliceAccessResolution {
+    let base: SubsliceAccessResolution = match result_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED {
+        true -> SubsliceAccessResolution { valid: true, access: |oar|::ACCESS_SHARED_BORROW },
+        false ->
+            match result_multiplicity == |oar|::MULTIPLICITY_AFFINE && source_access == |oar|::ACCESS_MUTABLE_BORROW {
+                true -> SubsliceAccessResolution { valid: true, access: |oar|::ACCESS_MUTABLE_BORROW },
+                false -> SubsliceAccessResolution { valid: false, access: 0u8 }
+            }
+    };
+    match base.valid && element_types_match && (!has_access_ceiling || access_ceiling == base.access) {
+        true -> base,
+        false -> SubsliceAccessResolution { valid: false, access: 0u8 }
+    }
+}
+
+// Mirrors `element_views.rs::activation_claim_backing`.
+public machine validate_activation_claim_backing(
+    place_matches: bool,
+    home_access: u8,
+    owns_linear_claim: bool,
+    is_mutable_borrowed_byte_view: bool,
+    origin_is_operation_result: bool
+) -> bool {
+    place_matches && home_access == |oar|::ACCESS_OWNED && owns_linear_claim && is_mutable_borrowed_byte_view && origin_is_operation_result
+}
+
+// Mirrors `element_views.rs::live_aggregate_backing`.
+public machine validate_live_aggregate_backing(
+    place_matches: bool,
+    home_access: u8,
+    home_multiplicity: u8,
+    has_claims: bool
+) -> bool {
+    let nonlinear: bool = home_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED || home_multiplicity == |oar|::MULTIPLICITY_AFFINE;
+    place_matches && home_access == |oar|::ACCESS_OWNED && nonlinear && !has_claims
+}
+
+public data ByteViewProducerKind [copy] {
+    case None;
+    case DescriptorResult;
+    case OwnedResult;
+    case Literal;
+    case EstablishedElementView;
+    case ArrivalParameter;
+    case Subslice;
+}
+
+// Mirrors the single-pass producer precedence in `byte_views.rs::resolve_byte_view`,
+// including fail-closed rejection of duplicate owned-byte producers (count != 1).
+public machine select_byte_view_producer(
+    has_descriptor_result: bool,
+    owned_producer_count: u64,
+    has_literal_producer: bool,
+    has_establish_view_producer: bool,
+    has_arrival_parameter: bool,
+    has_subslice_producer: bool
+) -> ByteViewProducerKind {
+    match has_descriptor_result {
+        true -> ByteViewProducerKind::DescriptorResult,
+        false ->
+            match owned_producer_count == 1u64 {
+                true -> ByteViewProducerKind::OwnedResult,
+                false ->
+                    match has_literal_producer {
+                        true -> ByteViewProducerKind::Literal,
+                        false ->
+                            match has_establish_view_producer {
+                                true -> ByteViewProducerKind::EstablishedElementView,
+                                false ->
+                                    match has_arrival_parameter {
+                                        true -> ByteViewProducerKind::ArrivalParameter,
+                                        false ->
+                                            match has_subslice_producer {
+                                                true -> ByteViewProducerKind::Subslice,
+                                                false -> ByteViewProducerKind::None
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public data ElementViewProducerKind [copy] {
+    case None;
+    case DescriptorResult;
+    case EstablishedElementView;
+    case BlockParameter;
+    case StructuralParameter;
+    case Subslice;
+}
+
+// Mirrors the single-pass producer precedence in `element_views.rs::resolve_element_view`.
+public machine select_element_view_producer(
+    has_descriptor_result: bool,
+    has_establish_view_producer: bool,
+    has_block_parameter: bool,
+    has_structural_parameter: bool,
+    has_subslice_producer: bool
+) -> ElementViewProducerKind {
+    match has_descriptor_result {
+        true -> ElementViewProducerKind::DescriptorResult,
+        false ->
+            match has_establish_view_producer {
+                true -> ElementViewProducerKind::EstablishedElementView,
+                false ->
+                    match has_block_parameter {
+                        true -> ElementViewProducerKind::BlockParameter,
+                        false ->
+                            match has_structural_parameter {
+                                true -> ElementViewProducerKind::StructuralParameter,
+                                false ->
+                                    match has_subslice_producer {
+                                        true -> ElementViewProducerKind::Subslice,
+                                        false -> ElementViewProducerKind::None
+                                    }
+                            }
+                    }
+            }
+    }
+}
