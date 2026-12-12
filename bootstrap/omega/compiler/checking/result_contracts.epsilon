@@ -1161,8 +1161,21 @@ machine OmegaScalarCompiler::prove_result_param_upper(
     machine place_origin() {
         let origin: i32 = self.immutable_value_source(value);
         transition (origin >= 0) && (origin != value) {
-            true -> return self.prove_result_param_upper(source, state_index, before, origin,
+            true -> origin_site(origin)
+            _ -> return 0
+        }
+    }
+    machine origin_site(origin: i32) {
+        transition self.operand_current(state_index, before, origin) {
+            1 -> return self.prove_result_param_upper(source, state_index, before, origin,
                 param, is_slice_len, strict, guard, truth, depth - 1)
+            _ -> saved(origin, self.operand_initializer(state_index, before, origin))
+        }
+    }
+    machine saved(origin: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> return self.prove_result_param_upper(source, state_index, self.local_befores[slot], origin,
+                param, is_slice_len, strict, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], depth - 1)
             _ -> return 0
         }
     }
@@ -1333,8 +1346,21 @@ machine OmegaScalarCompiler::prove_result_param_lower(
     machine place_origin() {
         let origin: i32 = self.immutable_value_source(value);
         transition (origin >= 0) && (origin != value) {
-            true -> return self.prove_result_param_lower(source, state_index, before, origin,
+            true -> origin_site(origin)
+            _ -> return 0
+        }
+    }
+    machine origin_site(origin: i32) {
+        transition self.operand_current(state_index, before, origin) {
+            1 -> return self.prove_result_param_lower(source, state_index, before, origin,
                 param, strict, guard, truth, depth - 1)
+            _ -> saved(origin, self.operand_initializer(state_index, before, origin))
+        }
+    }
+    machine saved(origin: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> return self.prove_result_param_lower(source, state_index, self.local_befores[slot], origin,
+                param, strict, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], depth - 1)
             _ -> return 0
         }
     }

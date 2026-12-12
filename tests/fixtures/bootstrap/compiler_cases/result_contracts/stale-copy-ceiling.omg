@@ -1,0 +1,11 @@
+machine run(limit: u64) -> u64 requires limit == 1 ensures result < limit {
+    mutable current: u64 = 2;
+    let saved: u64 = current;
+    current = 0;
+    match current < limit { true -> saved, _ -> 0 }
+}
+
+machine main() -> u8 {
+    let value: u64 = run(1);
+    match value == 0 { true -> 42, _ -> 7 }
+}

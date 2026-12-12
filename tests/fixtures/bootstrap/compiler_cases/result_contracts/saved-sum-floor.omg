@@ -1,0 +1,16 @@
+machine run(base: u64) -> u64 requires base < 4 ensures result > base {
+    mutable step: u64 = 1;
+    transition base < 4 && step == 1 {
+        true -> {
+            let sum: u64 = base + step;
+            step = 0;
+            match step == 0 { true -> sum, _ -> base + 1 }
+        },
+        _ -> base + 1
+    }
+}
+
+machine main() -> u8 {
+    let value: u64 = run(0);
+    match value == 1 { true -> 42, _ -> 7 }
+}

@@ -1,0 +1,13 @@
+machine check(lower: u64, upper: u64) -> u8 requires lower < upper { 42 }
+
+machine main() -> u8 {
+    mutable base: u64 = 0;
+    transition base < 4 {
+        true -> {
+            let sum: u64 = base + 1;
+            base = 2;
+            match base == 2 { true -> check(base, sum), _ -> 7 }
+        },
+        _ -> 7
+    }
+}
