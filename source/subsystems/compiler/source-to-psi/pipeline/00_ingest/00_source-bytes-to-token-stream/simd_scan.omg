@@ -385,17 +385,28 @@ machine lookup_nibbles(
 
 // Concatenate the tail of this chunk with the head of the next.
 // The two zero-filling shifts occupy disjoint lanes.
-machine lookahead<const Offset: u64, const Remaining: u64>(
+machine lookahead(
     current: @|simd|::Lanes<u8, 16>,
-    following: @|simd|::Lanes<u8, 16>
+    following: @|simd|::Lanes<u8, 16>,
+    offset: u64
 ) -> |simd|::Lanes<u8, 16>
-    requires Offset < 16u64, Remaining < 16u64, Remaining == 16u64 - Offset
+    requires offset == 1u64 || offset == 2u64
 {
     match |x86|::cpu_supports(|x86|::Feature::Ssse3) {
-        true -> |u8x16|::ext::<Offset>(current, following),
+        true ->
+            match offset == 1u64 {
+                true -> |u8x16|::ext::<1u64>(current, following),
+                _ -> |u8x16|::ext::<2u64>(current, following)
+            },
         _ -> {
-            let low: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<Offset>(current);
-            let high: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right_const::<Remaining>(following);
+            let low: |simd|::Lanes<u8, 16> = match offset == 1u64 {
+                true -> |u8x16|::shift_elements_left_const::<1u64>(current),
+                _ -> |u8x16|::shift_elements_left_const::<2u64>(current)
+            };
+            let high: |simd|::Lanes<u8, 16> = match offset == 1u64 {
+                true -> |u8x16|::shift_elements_right_const::<15u64>(following),
+                _ -> |u8x16|::shift_elements_right_const::<14u64>(following)
+            };
             |u8x16|::bit_or(@low, @high)
         }
     }
@@ -646,8 +657,8 @@ machine operator_masks16(
     next_digits: u64
 ) -> OperatorMasks {
     let first: |simd|::Lanes<u8, 16> = operator_classes(current, @OP_FIRST_LOW, @OP_FIRST_HIGH, 128u8);
-    let second: |simd|::Lanes<u8, 16> = lookahead::<1u64, 15u64>(current_second, following_second);
-    let third: |simd|::Lanes<u8, 16> = lookahead::<2u64, 14u64>(current_second, following_second);
+    let second: |simd|::Lanes<u8, 16> = lookahead(current_second, following_second, 1u64);
+    let third: |simd|::Lanes<u8, 16> = lookahead(current_second, following_second, 2u64);
     let pair_class: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@first, @second);
     let range_class: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
     let shift_class: |simd|::Lanes<u8, 16> = |u8x16|::splat(8u8);
@@ -658,7 +669,7 @@ machine operator_masks16(
     let shifts: u64 = test_nonzero_mask16(@pair_class, @shift_class, @zero);
     let third_equals: u64 = test_nonzero_mask16(@third, @equals_class, @zero);
     let third_policy: u64 = test_nonzero_mask16(@third, @policy_class, @zero);
-    let next: |simd|::Lanes<u8, 16> = lookahead::<1u64, 15u64>(current, following);
+    let next: |simd|::Lanes<u8, 16> = lookahead(current, following, 1u64);
     let slash: |mask|::Mask<u8, 16> = eq_byte(current, 47u8);
     let next_slash: |mask|::Mask<u8, 16> = eq_byte(@next, 47u8);
     let next_star: |mask|::Mask<u8, 16> = eq_byte(@next, 42u8);
