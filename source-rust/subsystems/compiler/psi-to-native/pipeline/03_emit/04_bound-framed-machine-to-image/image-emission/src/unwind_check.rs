@@ -116,10 +116,6 @@ fn planned_frames(
 
 fn machine_register(name: &str) -> Result<MachineRegister, String> {
     use MachineRegister as R;
-    let numbered = |prefix: &str| {
-        name.strip_prefix(prefix)
-            .and_then(|number| number.parse::<u8>().ok())
-    };
     Ok(match name {
         "rax" => R::X86Rax,
         "rcx" => R::X86Rcx,
@@ -136,15 +132,30 @@ fn machine_register(name: &str) -> Result<MachineRegister, String> {
         "r13" => R::X86R13,
         "r14" => R::X86R14,
         "r15" => R::X86R15,
-        _ => match (numbered("x"), numbered("d"), numbered("xmm")) {
-            (Some(number), _, _) if number < 31 => R::Aarch64X(number),
-            (_, Some(number), _) if number < 32 => R::Aarch64V(number),
-            (_, _, Some(number)) if number < 16 => R::X86Xmm(number),
-            _ => {
+        _ => {
+            if let Some(number) = name
+                .strip_prefix("xmm")
+                .and_then(|rest| rest.parse::<u8>().ok())
+                .filter(|&number| number < 16)
+            {
+                R::X86Xmm(number)
+            } else if let Some(number) = name
+                .strip_prefix('x')
+                .and_then(|rest| rest.parse::<u8>().ok())
+                .filter(|&number| number < 31)
+            {
+                R::Aarch64X(number)
+            } else if let Some(number) = name
+                .strip_prefix('d')
+                .and_then(|rest| rest.parse::<u8>().ok())
+                .filter(|&number| number < 32)
+            {
+                R::Aarch64V(number)
+            } else {
                 return Err(format!(
                     "frame plan restores `{name}`, which no unwind record names"
                 ));
             }
-        },
+        }
     })
 }
