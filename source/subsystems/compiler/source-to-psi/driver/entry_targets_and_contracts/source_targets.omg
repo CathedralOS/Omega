@@ -1,0 +1,249 @@
+/*
+source-to-psi/driver/entry_targets_and_contracts/source_targets.omg:
+1:1 Omega port of source target profiles, entry slot lookups, and entry-contract
+file custody predicates from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entries/source_targets.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const ENTRY_SCHEMA_HOSTED: u8 = 0u8;
+public const ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE: u8 = 1u8;
+public const ENTRY_SCHEMA_LINUX_CLI_APPLICATION: u8 = 2u8;
+
+public const SCOPE_BUILD: u8 = 0u8;
+public const SCOPE_PRODUCT: u8 = 1u8;
+
+public const ORIGIN_USER: u8 = 0u8;
+public const ORIGIN_TOOLCHAIN_LIBRARY: u8 = 1u8;
+public const ORIGIN_TOOLCHAIN_CONTRACT: u8 = 2u8;
+
+public const STRATUM_BASE: u8 = 0u8;
+public const STRATUM_GENERATED: u8 = 1u8;
+
+public const MAX_ALTERNATE_SLOTS: u64 = 4u64;
+public const MAX_VISIBLE_PARAMETERS: u64 = 8u64;
+
+public data SourceEntrySlotDescriptor [copy] {
+    owner_id: u64;
+    slot_name_id: u64;
+    schema_kind: u8;
+    semantic_requirement_id: u64;
+    has_boundary_schema: bool;
+    boundary_schema_id: u64;
+    visible_parameter_count: u64;
+    visible_parameter_ordinals: [u64; 8];
+}
+
+public data SourceEntryContractDescriptor [copy] {
+    has_package_owner: bool;
+    package_owner_id: u64;
+    installed_root_id: u64;
+    relative_source_id: u64;
+    source_digest_id: u64;
+}
+
+public data SourceTargetProfile [copy] {
+    target_name_id: u64;
+    primary_slot: SourceEntrySlotDescriptor;
+    alternate_slot_count: u64;
+    alternate_slots: [SourceEntrySlotDescriptor; 4];
+    has_entry_contract: bool;
+    entry_contract: SourceEntryContractDescriptor;
+    has_address_model: bool;
+    address_model_id: u64;
+}
+
+public data EntryContractSourceFile [copy] {
+    source_id: u64;
+    package_root_id: u64;
+    relative_path_matches_root: bool;
+    relative_source_id: u64;
+    has_package_identity: bool;
+    package_identity_id: u64;
+    dependency_scope: u8;
+    origin_kind: u8;
+    resolution_stratum: u8;
+    entry_contract_digest_id: u64;
+    is_selected: bool;
+}
+
+public data SlotLookupResult [copy] {
+    found: bool;
+    slot: SourceEntrySlotDescriptor;
+}
+
+public data TargetLookupResult [copy] {
+    found: bool;
+    target_index: u64;
+}
+
+public machine entry_schema_uses_target_arrival(
+    schema_kind: u8
+) -> bool
+    reaches none
+{
+    schema_kind == ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE || schema_kind == ENTRY_SCHEMA_LINUX_CLI_APPLICATION
+}
+
+public machine entry_contract_owns_file(
+    contract: SourceEntryContractDescriptor,
+    source_file: EntryContractSourceFile
+) -> bool
+    reaches none
+{
+    let package_owner_matches: bool = source_file.has_package_identity == contract.has_package_owner && (!contract.has_package_owner || source_file.package_identity_id == contract.package_owner_id);
+    let origin_matches_owner: bool = (source_file.origin_kind == ORIGIN_TOOLCHAIN_CONTRACT && !source_file.has_package_identity) || (source_file.origin_kind == ORIGIN_USER
+        && source_file.has_package_identity);
+    package_owner_matches && source_file.package_root_id == contract.installed_root_id && source_file.relative_path_matches_root && source_file.relative_source_id == contract.relative_source_id
+        && source_file.resolution_stratum == STRATUM_BASE && source_file.dependency_scope == SCOPE_PRODUCT && origin_matches_owner && source_file.entry_contract_digest_id == contract.source_digest_id
+}
+
+public machine target_entry_slot_named(
+    profile: SourceTargetProfile,
+    slot_name_id: u64
+) -> SlotLookupResult
+    reaches none
+{
+    match profile.primary_slot.slot_name_id == slot_name_id {
+        true -> SlotLookupResult { found: true, slot: profile.primary_slot },
+        false -> {
+            let bounded_count: u64 = match profile.alternate_slot_count <= MAX_ALTERNATE_SLOTS {
+                true -> profile.alternate_slot_count,
+                false -> MAX_ALTERNATE_SLOTS
+            };
+            scan_alternates(profile, slot_name_id, 0u64, bounded_count)
+        }
+    }
+
+    machine scan_alternates(
+        profile: SourceTargetProfile,
+        slot_name_id: u64,
+        slot_index: u64,
+        bounded_count: u64
+    ) -> SlotLookupResult
+        reaches none
+        requires bounded_count <= MAX_ALTERNATE_SLOTS
+        requires slot_index <= bounded_count
+        terminates by bounded_count - slot_index
+    {
+        match slot_index == bounded_count {
+            true -> SlotLookupResult { found: false, slot: profile.primary_slot },
+            false ->
+                match profile.alternate_slots[slot_index].slot_name_id == slot_name_id {
+                    true -> SlotLookupResult { found: true, slot: profile.alternate_slots[slot_index] },
+                    false -> scan_alternates(profile, slot_name_id, slot_index + 1u64, bounded_count)
+                }
+        }
+    }
+}
+
+public machine target_entry_slot_for_binding(
+    profile: SourceTargetProfile,
+    binding_owner_id: u64,
+    binding_slot_name_id: u64
+) -> SlotLookupResult
+    reaches none
+{
+    match binding_owner_id == profile.primary_slot.owner_id {
+        true -> target_entry_slot_named(profile, binding_slot_name_id),
+        false -> SlotLookupResult { found: false, slot: profile.primary_slot }
+    }
+}
+
+public machine target_owns_boundary_schema(
+    profile: SourceTargetProfile,
+    schema_id: u64
+) -> bool
+    reaches none
+{
+    match profile.primary_slot.has_boundary_schema && profile.primary_slot.boundary_schema_id == schema_id {
+        true -> true,
+        false -> {
+            let bounded_count: u64 = match profile.alternate_slot_count <= MAX_ALTERNATE_SLOTS {
+                true -> profile.alternate_slot_count,
+                false -> MAX_ALTERNATE_SLOTS
+            };
+            scan_schemas(profile, schema_id, 0u64, bounded_count)
+        }
+    }
+
+    machine scan_schemas(
+        profile: SourceTargetProfile,
+        schema_id: u64,
+        slot_index: u64,
+        bounded_count: u64
+    ) -> bool
+        reaches none
+        requires bounded_count <= MAX_ALTERNATE_SLOTS
+        requires slot_index <= bounded_count
+        terminates by bounded_count - slot_index
+    {
+        match slot_index == bounded_count {
+            true -> false,
+            false -> {
+                let alternate: SourceEntrySlotDescriptor = profile.alternate_slots[slot_index];
+                match alternate.has_boundary_schema && alternate.boundary_schema_id == schema_id {
+                    true -> true,
+                    false -> scan_schemas(profile, schema_id, slot_index + 1u64, bounded_count)
+                }
+            }
+        }
+    }
+}
+
+public machine find_target_by_name(
+    targets: @[SourceTargetProfile],
+    target_name_id: u64
+) -> TargetLookupResult
+    reaches none
+{
+    scan(targets, target_name_id, 0u64)
+
+    machine scan(
+        targets: @[SourceTargetProfile],
+        target_name_id: u64,
+        target_index: u64
+    ) -> TargetLookupResult
+        reaches none
+        requires target_index <= targets.length
+        terminates by targets.length - target_index
+    {
+        match target_index == targets.length {
+            true -> TargetLookupResult { found: false, target_index: 0u64 },
+            false ->
+                match targets[target_index].target_name_id == target_name_id {
+                    true -> TargetLookupResult { found: true, target_index: target_index },
+                    false -> scan(targets, target_name_id, target_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine find_target_by_owner(
+    targets: @[SourceTargetProfile],
+    owner_id: u64
+) -> TargetLookupResult
+    reaches none
+{
+    scan(targets, owner_id, 0u64)
+
+    machine scan(
+        targets: @[SourceTargetProfile],
+        owner_id: u64,
+        target_index: u64
+    ) -> TargetLookupResult
+        reaches none
+        requires target_index <= targets.length
+        terminates by targets.length - target_index
+    {
+        match target_index == targets.length {
+            true -> TargetLookupResult { found: false, target_index: 0u64 },
+            false ->
+                match targets[target_index].primary_slot.owner_id == owner_id {
+                    true -> TargetLookupResult { found: true, target_index: target_index },
+                    false -> scan(targets, owner_id, target_index + 1u64)
+                }
+        }
+    }
+}

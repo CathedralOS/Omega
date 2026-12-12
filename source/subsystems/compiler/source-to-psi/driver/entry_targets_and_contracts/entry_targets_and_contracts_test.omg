@@ -1,0 +1,283 @@
+use entry_contracts.omg as contracts;
+use entry_shapes.omg as shapes;
+use source_targets.omg as targets;
+
+public trait CompilerDriverEntryTargetsAndContractsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_hosted_target(
+    target_name_id: u64,
+    owner_id: u64,
+    primary_slot_name_id: u64,
+    alternate_count: u64,
+    alternate_slot_name_id: u64
+) -> |targets|::SourceTargetProfile
+    reaches none
+{
+    let primary_slot: |targets|::SourceEntrySlotDescriptor = |targets|::SourceEntrySlotDescriptor {
+        owner_id: owner_id,
+        slot_name_id: primary_slot_name_id,
+        schema_kind: |targets|::ENTRY_SCHEMA_HOSTED,
+        semantic_requirement_id: 100u64,
+        has_boundary_schema: true,
+        boundary_schema_id: 500u64,
+        visible_parameter_count: 0u64,
+        visible_parameter_ordinals: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    let alternate_slot: |targets|::SourceEntrySlotDescriptor = |targets|::SourceEntrySlotDescriptor {
+        owner_id: owner_id,
+        slot_name_id: alternate_slot_name_id,
+        schema_kind: |targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION,
+        semantic_requirement_id: 200u64,
+        has_boundary_schema: true,
+        boundary_schema_id: 501u64,
+        visible_parameter_count: 2u64,
+        visible_parameter_ordinals: [1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    };
+    |targets|::SourceTargetProfile {
+        target_name_id: target_name_id,
+        primary_slot: primary_slot,
+        alternate_slot_count: alternate_count,
+        alternate_slots: [alternate_slot, alternate_slot, alternate_slot, alternate_slot],
+        has_entry_contract: true,
+        entry_contract: |targets|::SourceEntryContractDescriptor {
+            has_package_owner: false,
+            package_owner_id: 0u64,
+            installed_root_id: 77u64,
+            relative_source_id: 88u64,
+            source_digest_id: 999u64
+        },
+        has_address_model: true,
+        address_model_id: 64u64
+    }
+}
+
+public machine test_entry_contract_custody_and_schema_selection()
+    satisfies CompilerDriverEntryTargetsAndContractsTests::run
+    crashes? Trap
+{
+    let profile: |targets|::SourceTargetProfile = sample_hosted_target(1u64, 10u64, 1000u64, 1u64, 1001u64);
+    let good_file: |targets|::EntryContractSourceFile = |targets|::EntryContractSourceFile {
+        source_id: 7u64,
+        package_root_id: 77u64,
+        relative_path_matches_root: true,
+        relative_source_id: 88u64,
+        has_package_identity: false,
+        package_identity_id: 0u64,
+        dependency_scope: |targets|::SCOPE_PRODUCT,
+        origin_kind: |targets|::ORIGIN_TOOLCHAIN_CONTRACT,
+        resolution_stratum: |targets|::STRATUM_BASE,
+        entry_contract_digest_id: 999u64,
+        is_selected: true
+    };
+    require_true(|targets|::entry_contract_owns_file(profile.entry_contract, good_file));
+
+    // Negative twin: Build scope fails custody
+    mutable wrong_scope_file: |targets|::EntryContractSourceFile = good_file;
+    wrong_scope_file.dependency_scope = |targets|::SCOPE_BUILD;
+    require_true(!|targets|::entry_contract_owns_file(profile.entry_contract, wrong_scope_file));
+
+    // Negative twin: User origin without package identity fails custody
+    mutable wrong_origin_file: |targets|::EntryContractSourceFile = good_file;
+    wrong_origin_file.origin_kind = |targets|::ORIGIN_USER;
+    require_true(!|targets|::entry_contract_owns_file(profile.entry_contract, wrong_origin_file));
+
+    // Schema resolution succeeds when unique owned file declares unique top-level boundary trait
+    let files: [|targets|::EntryContractSourceFile; 1] = [good_file];
+    let traits_ok: [|contracts|::BoundaryTraitCandidate; 2] = [
+        |contracts|::BoundaryTraitCandidate {
+            symbol_id: 40u64,
+            is_boundary: true,
+            source_id: 7u64,
+            has_top_level_parent: false,
+            declaration_path_id: 500u64
+        },
+        |contracts|::BoundaryTraitCandidate {
+            symbol_id: 41u64,
+            is_boundary: true,
+            source_id: 7u64,
+            has_top_level_parent: true,
+            declaration_path_id: 500u64
+        }
+    ];
+    let selected: |contracts|::SchemaSelectionResult = |contracts|::select_entry_contract_schema(profile, false, 0u64, files[0u64..1u64], traits_ok[0u64..2u64]);
+    require_true(selected.status == |contracts|::SCHEMA_SELECT_OK && selected.schema_symbol_id == 41u64);
+
+    // Negative twin: duplicate matching top-level boundary traits refuse
+    let traits_dup: [|contracts|::BoundaryTraitCandidate; 2] = [
+        |contracts|::BoundaryTraitCandidate {
+            symbol_id: 41u64,
+            is_boundary: true,
+            source_id: 7u64,
+            has_top_level_parent: true,
+            declaration_path_id: 500u64
+        },
+        |contracts|::BoundaryTraitCandidate {
+            symbol_id: 42u64,
+            is_boundary: true,
+            source_id: 7u64,
+            has_top_level_parent: true,
+            declaration_path_id: 500u64
+        }
+    ];
+    let dup_res: |contracts|::SchemaSelectionResult = |contracts|::select_entry_contract_schema(profile, false, 0u64, files[0u64..1u64], traits_dup[0u64..2u64]);
+    require_true(dup_res.status == |contracts|::SCHEMA_SELECT_DECLARATION_NOT_UNIQUE);
+}
+
+public machine test_entry_slot_selection_and_refusals()
+    satisfies CompilerDriverEntryTargetsAndContractsTests::run
+    crashes? Trap
+{
+    let target_list: [|targets|::SourceTargetProfile; 2] = [
+        sample_hosted_target(1u64, 10u64, 1000u64, 1u64, 1001u64),
+        sample_hosted_target(2u64, 20u64, 1000u64, 0u64, 1000u64)
+    ];
+
+    let ok_bindings: [|contracts|::RootSlotBindingInput; 2] = [
+        |contracts|::RootSlotBindingInput {
+            is_target_qualified: true,
+            owner_id: 20u64,
+            slot_name_id: 1000u64
+        },
+        |contracts|::RootSlotBindingInput {
+            is_target_qualified: true,
+            owner_id: 10u64,
+            slot_name_id: 1000u64
+        }
+    ];
+    let ok_res: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(ok_bindings[0u64..2u64], target_list[0u64], target_list[0u64..2u64]);
+    require_true(ok_res.status == |contracts|::ENTRY_SLOT_SELECTED && ok_res.selected_ordinal == 1u64);
+
+    // Mutually exclusive slots for same target
+    let exclusive_bindings: [|contracts|::RootSlotBindingInput; 2] = [
+        |contracts|::RootSlotBindingInput {
+            is_target_qualified: true,
+            owner_id: 10u64,
+            slot_name_id: 1000u64
+        },
+        |contracts|::RootSlotBindingInput {
+            is_target_qualified: true,
+            owner_id: 10u64,
+            slot_name_id: 1001u64
+        }
+    ];
+    let exclusive_res: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
+        exclusive_bindings[0u64..2u64],
+        target_list[0u64],
+        target_list[0u64..2u64]
+    );
+    require_true(exclusive_res.status == |contracts|::ENTRY_SLOT_MUTUALLY_EXCLUSIVE);
+
+    // Duplicate identical slots for same target
+    let duplicate_bindings: [|contracts|::RootSlotBindingInput; 2] = [ok_bindings[1u64], ok_bindings[1u64]];
+    let dup_res: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
+        duplicate_bindings[0u64..2u64],
+        target_list[0u64],
+        target_list[0u64..2u64]
+    );
+    require_true(dup_res.status == |contracts|::ENTRY_SLOT_DUPLICATE_SAME);
+
+    // Unknown owner refusal
+    let unknown_bindings: [|contracts|::RootSlotBindingInput; 1] = [|contracts|::RootSlotBindingInput { is_target_qualified: true, owner_id: 99u64, slot_name_id: 1000u64 }];
+    let unknown_res: |contracts|::EntrySlotSelectionResult = |contracts|::select_entry_slot(
+        unknown_bindings[0u64..1u64],
+        target_list[0u64],
+        target_list[0u64..2u64]
+    );
+    require_true(unknown_res.status == |contracts|::ENTRY_SLOT_UNKNOWN_OWNER);
+}
+
+public machine test_bound_entry_shape_projection_and_parameter_bounds()
+    satisfies CompilerDriverEntryTargetsAndContractsTests::run
+    crashes? Trap
+{
+    let target_list: [|targets|::SourceTargetProfile; 1] = [sample_hosted_target(1u64, 10u64, 1000u64, 1u64, 1001u64)];
+    let requirements: [|shapes|::ArrivalRequirementDescriptor; 2] = [
+        |shapes|::ArrivalRequirementDescriptor {
+            requirement_id: 100u64,
+            is_target_physical: false,
+            target_name_id: 0u64,
+            schema_symbol_id: 300u64,
+            requirement_symbol_id: 301u64,
+            parameter_count: 0u64,
+            parameter_symbol_ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        },
+        |shapes|::ArrivalRequirementDescriptor {
+            requirement_id: 200u64,
+            is_target_physical: true,
+            target_name_id: 1u64,
+            schema_symbol_id: 400u64,
+            requirement_symbol_id: 401u64,
+            parameter_count: 2u64,
+            parameter_symbol_ids: [700u64, 701u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+        }
+    ];
+
+    // Hosted slot projects zero visible parameters with hosted arrival description
+    mutable hosted_out: |shapes|::ProjectedEntryShape;
+    let hosted_status: u8 = |shapes|::project_bound_entry_shape(
+        |shapes|::BoundEntryShapeInput {
+            is_target_qualified: true,
+            owner_id: 10u64,
+            slot_name_id: 1000u64,
+            implementation_symbol_id: 888u64
+        },
+        target_list[0u64..1u64],
+        requirements[0u64..2u64],
+        @mutable hosted_out
+    );
+    require_true(hosted_status == |shapes|::SHAPE_OK);
+    require_true(hosted_out.arrival_description_kind == |shapes|::ARRIVAL_DESCRIPTION_HOSTED_NONE);
+    require_true(hosted_out.semantic_schema_symbol_id == 300u64 && hosted_out.visible_parameter_count == 0u64);
+
+    // Physical Linux CLI slot projects visible parameters in declared ordinal order [1, 0] -> [701, 700]
+    mutable cli_out: |shapes|::ProjectedEntryShape;
+    let cli_status: u8 = |shapes|::project_bound_entry_shape(
+        |shapes|::BoundEntryShapeInput {
+            is_target_qualified: true,
+            owner_id: 10u64,
+            slot_name_id: 1001u64,
+            implementation_symbol_id: 889u64
+        },
+        target_list[0u64..1u64],
+        requirements[0u64..2u64],
+        @mutable cli_out
+    );
+    require_true(cli_status == |shapes|::SHAPE_OK);
+    require_true(cli_out.arrival_description_kind == |shapes|::ARRIVAL_DESCRIPTION_INSTALLED_SUPPLIED);
+    require_true(cli_out.visible_parameter_count == 2u64);
+    require_true(cli_out.visible_parameter_symbols[0u64] == 701u64 && cli_out.visible_parameter_symbols[1u64] == 700u64);
+
+    // Negative twin: missing parameter ordinal refuses
+    let short_requirements: [|shapes|::ArrivalRequirementDescriptor; 1] = [|shapes|::ArrivalRequirementDescriptor { requirement_id: 200u64, is_target_physical: true, target_name_id: 1u64, schema_symbol_id: 400u64, requirement_symbol_id: 401u64, parameter_count: 1u64, parameter_symbol_ids: [700u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
+    mutable bad_out: |shapes|::ProjectedEntryShape;
+    let bad_status: u8 = |shapes|::project_bound_entry_shape(
+        |shapes|::BoundEntryShapeInput {
+            is_target_qualified: true,
+            owner_id: 10u64,
+            slot_name_id: 1001u64,
+            implementation_symbol_id: 889u64
+        },
+        target_list[0u64..1u64],
+        short_requirements[0u64..1u64],
+        @mutable bad_out
+    );
+    require_true(bad_status == |shapes|::SHAPE_PARAMETER_OUT_OF_RANGE);
+}
