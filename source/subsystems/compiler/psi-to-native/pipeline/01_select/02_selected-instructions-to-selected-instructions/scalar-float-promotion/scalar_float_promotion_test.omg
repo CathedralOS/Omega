@@ -493,3 +493,30 @@ public machine test_float_param_csr_offsets_and_fast_exit_gates()
     require_true(|bp|::can_skip_multi_block_exit_state(1u64));
     require_true(!|bp|::can_skip_multi_block_exit_state(2u64));
 }
+
+public machine test_sorted_vec128_store_lane_range_lookup()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+{
+    let stores: [|sfp|::SortedVec128StoreEntry; 4] = [
+        |sfp|::SortedVec128StoreEntry { slot_id: 0u32, byte_offset: 0u32, vector_vreg: 10u32 },
+        |sfp|::SortedVec128StoreEntry { slot_id: 1u32, byte_offset: 16u32, vector_vreg: 20u32 },
+        |sfp|::SortedVec128StoreEntry { slot_id: 1u32, byte_offset: 32u32, vector_vreg: 21u32 },
+        |sfp|::SortedVec128StoreEntry { slot_id: 2u32, byte_offset: 0u32, vector_vreg: 30u32 }
+    ];
+    let hit_lane2: |sfp|::Vec128LaneLookupResult = |sfp|::find_covering_vec128_store_lane(@stores[..], 4u64, 1u32, 24u32);
+    require_true(hit_lane2.matched && hit_lane2.vector_vreg == 20u32 && hit_lane2.lane_index == 2u8);
+
+    let hit_lane3: |sfp|::Vec128LaneLookupResult = |sfp|::find_covering_vec128_store_lane(@stores[..], 4u64, 1u32, 44u32);
+    require_true(hit_lane3.matched && hit_lane3.vector_vreg == 21u32 && hit_lane3.lane_index == 3u8);
+
+    // Unaligned offset (not multiple of 4) misses.
+    let miss_unaligned: |sfp|::Vec128LaneLookupResult = |sfp|::find_covering_vec128_store_lane(@stores[..], 4u64, 1u32, 26u32);
+    require_true(!miss_unaligned.matched);
+
+    // Out-of-range offset or missing slot misses.
+    let miss_gap: |sfp|::Vec128LaneLookupResult = |sfp|::find_covering_vec128_store_lane(@stores[..], 4u64, 1u32, 48u32);
+    require_true(!miss_gap.matched);
+    let miss_slot: |sfp|::Vec128LaneLookupResult = |sfp|::find_covering_vec128_store_lane(@stores[..], 4u64, 5u32, 0u32);
+    require_true(!miss_slot.matched);
+}

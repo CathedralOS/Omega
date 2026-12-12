@@ -158,7 +158,7 @@ struct BlockDisjointInfo<'a> {
     /// For each `OutgoingArgumentSlotId` defined in this block, the earliest
     /// instruction index at which any pointer derived from it escapes (e.g., call
     /// argument or stored value), or `usize::MAX` if it does not escape in this block.
-    outgoing_escape_idx: Vec<(selected_instructions::OutgoingArgumentSlotId, usize)>,
+    outgoing_escape_idx: FlatMap<selected_instructions::OutgoingArgumentSlotId, usize>,
 }
 
 impl<'a> BlockDisjointInfo<'a> {
@@ -173,7 +173,7 @@ impl<'a> BlockDisjointInfo<'a> {
             non_escaping_locals,
             global_local_ptrs,
             vreg_slot,
-            outgoing_escape_idx: Vec::new(),
+            outgoing_escape_idx: FlatMap::new(),
         }
     }
 
@@ -327,9 +327,7 @@ impl<'a> BlockDisjointInfo<'a> {
                             }
                             FrameStorageSlotId::Outgoing(out) => {
                                 self.vreg_slot.insert(dst.0, (slot, byte_offset));
-                                if !self.outgoing_escape_idx.iter().any(|&(o, _)| o == out) {
-                                    self.outgoing_escape_idx.push((out, usize::MAX));
-                                }
+                                self.outgoing_escape_idx.entry(out).or_insert(usize::MAX);
                             }
                             FrameStorageSlotId::Local(_)
                             | FrameStorageSlotId::ActivationBase
@@ -388,10 +386,7 @@ impl<'a> BlockDisjointInfo<'a> {
                                     SelectedInstructionKind::CopyI64
                                         | SelectedInstructionKind::AddressOffset { .. }
                                 ));
-                        if !safe_use
-                            && let Some((_, esc)) =
-                                self.outgoing_escape_idx.iter_mut().find(|(o, _)| *o == out)
-                        {
+                        if !safe_use && let Some(esc) = self.outgoing_escape_idx.get_mut(&out) {
                             *esc = (*esc).min(idx);
                         }
                     }
@@ -417,11 +412,7 @@ impl<'a> BlockDisjointInfo<'a> {
                 Some(SlotAccessOrigin::NonEscapingLocal(local, total))
             }
             FrameStorageSlotId::Outgoing(out) => {
-                let esc = self
-                    .outgoing_escape_idx
-                    .iter()
-                    .find(|&&(o, _)| o == out)
-                    .map_or(0, |&(_, e)| e);
+                let esc = self.outgoing_escape_idx.get(&out).copied().unwrap_or(0);
                 (before_idx < esc).then_some(SlotAccessOrigin::PreCallOutgoing(out, total))
             }
             FrameStorageSlotId::Local(_)
@@ -442,11 +433,7 @@ impl<'a> BlockDisjointInfo<'a> {
                 SlotAccessOrigin::NonEscapingLocal(local, byte_offset)
             }
             FrameStorageSlotId::Outgoing(out) => {
-                let esc = self
-                    .outgoing_escape_idx
-                    .iter()
-                    .find(|&&(o, _)| o == out)
-                    .map_or(0, |&(_, e)| e);
+                let esc = self.outgoing_escape_idx.get(&out).copied().unwrap_or(0);
                 if before_idx < esc {
                     SlotAccessOrigin::PreCallOutgoing(out, byte_offset)
                 } else {

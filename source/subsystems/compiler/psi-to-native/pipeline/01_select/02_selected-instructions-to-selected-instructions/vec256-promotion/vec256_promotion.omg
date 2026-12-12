@@ -965,3 +965,128 @@ public machine promote_vec256_block(
     init_u32_slice(qword_valid_scratch, 0u64, 0u32);
     step_block_promo(insts, 0u64, chunks, live_out_mask, cached_vec_scratch, qword_valid_scratch, outcomes, 0u64, 0u32, 0u32, 0u32, 0u32)
 }
+
+public data SortedSlotVectorEntry [copy] {
+    slot_id: u32;
+    chunk_offset: u32;
+    vector_vreg: u32;
+}
+
+public data CoveringVectorQwordMatch [copy] {
+    matched: bool;
+    vector_vreg: u32;
+    qword_index: u8;
+}
+
+machine slot_vector_key_less(
+    entry: SortedSlotVectorEntry,
+    slot_id: u32,
+    chunk_offset: u32
+) -> bool {
+    match entry.slot_id != slot_id {
+        true -> entry.slot_id < slot_id,
+        false -> entry.chunk_offset < chunk_offset
+    }
+}
+
+machine lower_bound_slot_vector(
+    entries: @[SortedSlotVectorEntry],
+    entry_count: u64,
+    slot_id: u32,
+    min_chunk_offset: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    search_span(entries, entry_count, slot_id, min_chunk_offset, 0u64, entry_count)
+
+    machine search_span(
+        rows: @[SortedSlotVectorEntry],
+        limit_count: u64,
+        slot_id: u32,
+        min_chunk_offset: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match slot_vector_key_less(rows[mid_index], slot_id, min_chunk_offset) {
+                                    true -> search_span(rows, limit_count, slot_id, min_chunk_offset, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, slot_id, min_chunk_offset, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the sorted `slot_vectors.partition_point(...)` qword lookup
+// in `vec256_promotion.rs::promote_wide_vector_slots`.
+public machine find_covering_slot_vector_qword(
+    entries: @[SortedSlotVectorEntry],
+    entry_count: u64,
+    slot_id: u32,
+    total_offset: u32,
+    vector_bytes: u32
+) -> CoveringVectorQwordMatch
+    requires entry_count <= entries.length && vector_bytes >= 8u32 && vector_bytes <= 64u32
+{
+    let max_delta: u32 = vector_bytes - 1u32;
+    let min_chunk_offset: u32 = match total_offset >= max_delta {
+        true -> total_offset - max_delta,
+        false -> 0u32
+    };
+    let start_index: u64 = lower_bound_slot_vector(entries, entry_count, slot_id, min_chunk_offset);
+    scan_window(entries, entry_count, slot_id, total_offset, vector_bytes, start_index)
+
+    machine scan_window(
+        rows: @[SortedSlotVectorEntry],
+        limit_count: u64,
+        slot_id: u32,
+        total_offset: u32,
+        vector_bytes: u32,
+        entry_index: u64
+    ) -> CoveringVectorQwordMatch
+        requires limit_count <= rows.length && entry_index <= limit_count && vector_bytes <= 64u32
+        terminates by limit_count - entry_index
+    {
+        transition entry_index < limit_count {
+            false -> CoveringVectorQwordMatch { matched: false, vector_vreg: 0u32, qword_index: 0u8 },
+            true -> {
+                let entry: SortedSlotVectorEntry = rows[entry_index];
+                match entry.slot_id != slot_id || entry.chunk_offset > total_offset {
+                    true -> CoveringVectorQwordMatch { matched: false, vector_vreg: 0u32, qword_index: 0u8 },
+                    false -> {
+                        let delta: u32 = total_offset - entry.chunk_offset;
+                        let qword_raw: u32 = delta / 8u32;
+                        match delta < vector_bytes && (delta % 8u32) == 0u32 && qword_raw < 8u32 {
+                            true -> CoveringVectorQwordMatch {
+                                    matched: true,
+                                    vector_vreg: entry.vector_vreg,
+                                    qword_index: qword_raw as u8
+                                },
+                            false -> scan_window(rows, limit_count, slot_id, total_offset, vector_bytes, entry_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

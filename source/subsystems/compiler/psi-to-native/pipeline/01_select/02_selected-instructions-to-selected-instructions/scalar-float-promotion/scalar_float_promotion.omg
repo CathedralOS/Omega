@@ -878,3 +878,124 @@ public machine compute_rpo(
         }
     }
 }
+
+public data SortedVec128StoreEntry [copy] {
+    slot_id: u32;
+    byte_offset: u32;
+    vector_vreg: u32;
+}
+
+public data Vec128LaneLookupResult [copy] {
+    matched: bool;
+    vector_vreg: u32;
+    lane_index: u8;
+}
+
+machine vec128_store_key_less(
+    entry: SortedVec128StoreEntry,
+    slot_id: u32,
+    byte_offset: u32
+) -> bool {
+    match entry.slot_id != slot_id {
+        true -> entry.slot_id < slot_id,
+        false -> entry.byte_offset < byte_offset
+    }
+}
+
+machine lower_bound_vec128_store(
+    entries: @[SortedVec128StoreEntry],
+    entry_count: u64,
+    slot_id: u32,
+    min_offset: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    search_span(entries, entry_count, slot_id, min_offset, 0u64, entry_count)
+
+    machine search_span(
+        rows: @[SortedVec128StoreEntry],
+        limit_count: u64,
+        slot_id: u32,
+        min_offset: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match vec128_store_key_less(rows[mid_index], slot_id, min_offset) {
+                                    true -> search_span(rows, limit_count, slot_id, min_offset, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, slot_id, min_offset, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the sorted `local_vec128_stores.range_from(...)` 4-byte lane lookup
+// in `scalar_float_promotion.rs::promote_scalar_floats`.
+public machine find_covering_vec128_store_lane(
+    entries: @[SortedVec128StoreEntry],
+    entry_count: u64,
+    slot_id: u32,
+    total_offset: u32
+) -> Vec128LaneLookupResult
+    requires entry_count <= entries.length
+{
+    let min_offset: u32 = match total_offset >= 15u32 {
+        true -> total_offset - 15u32,
+        false -> 0u32
+    };
+    let start_index: u64 = lower_bound_vec128_store(entries, entry_count, slot_id, min_offset);
+    scan_window(entries, entry_count, slot_id, total_offset, start_index)
+
+    machine scan_window(
+        rows: @[SortedVec128StoreEntry],
+        limit_count: u64,
+        slot_id: u32,
+        total_offset: u32,
+        entry_index: u64
+    ) -> Vec128LaneLookupResult
+        requires limit_count <= rows.length && entry_index <= limit_count
+        terminates by limit_count - entry_index
+    {
+        transition entry_index < limit_count {
+            false -> Vec128LaneLookupResult { matched: false, vector_vreg: 0u32, lane_index: 0u8 },
+            true -> {
+                let entry: SortedVec128StoreEntry = rows[entry_index];
+                match entry.slot_id != slot_id || entry.byte_offset > total_offset {
+                    true -> Vec128LaneLookupResult { matched: false, vector_vreg: 0u32, lane_index: 0u8 },
+                    false -> {
+                        let delta: u32 = total_offset - entry.byte_offset;
+                        match delta < 16u32 && (delta % 4u32) == 0u32 {
+                            true -> Vec128LaneLookupResult {
+                                    matched: true,
+                                    vector_vreg: entry.vector_vreg,
+                                    lane_index: (delta / 4u32) as u8
+                                },
+                            false -> scan_window(rows, limit_count, slot_id, total_offset, entry_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
