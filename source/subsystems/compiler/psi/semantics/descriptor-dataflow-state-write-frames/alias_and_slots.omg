@@ -144,7 +144,6 @@ data AliasInput [copy] {
 
 data AliasStep [copy] {
     input: AliasInput;
-    key: |paths|::DestPath;
     outermost: u64;
     keep: bool;
 }
@@ -169,9 +168,7 @@ machine alias_step(
     };
     transition update < updates.length && order >= 0i8 {
         true -> {
-            let incoming: AliasUpdate = updates[update];
-            let key: |paths|::DestPath = incoming.path;
-            let nested: bool = covered(updates, outermost, key);
+            let nested: bool = covered(updates, outermost, updates[update].path);
             let prefix: u64 = match {
                 operation == SlotWrite::Insert -> 0u64,
                 nested -> outermost,
@@ -183,19 +180,17 @@ machine alias_step(
             };
             let keep: bool = (order == 0i8 && !nested) || may_redirect_for_root(
                 storage,
-                key.len,
-                incoming.contains_referent,
-                incoming.ends_with_unknown_contents
+                updates[update].path.len,
+                updates[update].contains_referent,
+                updates[update].ends_with_unknown_contents
             );
-            AliasStep { input: input, key: key, outermost: prefix, keep: keep }
+            AliasStep { input: input, outermost: prefix, keep: keep }
         },
         false -> {
-            let key: |paths|::DestPath = existing[prior];
             AliasStep {
                 input: AliasInput::Existing,
-                key: key,
                 outermost: outermost,
-                keep: !covered(updates, outermost, key)
+                keep: !covered(updates, outermost, existing[prior])
             }
         }
     }
@@ -258,22 +253,35 @@ machine apply_alias_updates(
         requires written <= output.length
         terminates by 0u128 + ((existing.length - prior) as u128) + ((updates.length - update) as u128)
     {
-        transition prior < existing.length || update < updates.length {
-            false ->
+        transition {
+            prior < existing.length && existing[prior].len > |paths|::RD_MAX_SEGMENTS -> AliasBatch::InvalidPath,
+            update < updates.length && updates[update].path.len > |paths|::RD_MAX_SEGMENTS -> AliasBatch::InvalidPath,
+            prior == existing.length && update == updates.length ->
                 match inspect {
                     true -> AliasBatch::Unchanged,
                     false -> AliasBatch::Written { count: written }
                 },
-            true -> {
+            _ -> {
                 let step: AliasStep = alias_step(operation, storage, existing, updates, prior, update, outermost);
                 let present: bool = step.input != AliasInput::Update;
                 transition {
-                    prior < existing.length && existing[prior].len > |paths|::RD_MAX_SEGMENTS -> AliasBatch::InvalidPath,
-                    update < updates.length && updates[update].path.len > |paths|::RD_MAX_SEGMENTS -> AliasBatch::InvalidPath,
                     inspect && present != step.keep -> AliasBatch::NeedsOutput,
                     !inspect && step.keep && written == output.length -> AliasBatch::NeedsOutput,
                     _ -> {
-                        let next: u64 = emit(output, written, step, inspect);
+                        // Keep only the input choice during inspection. Equal
+                        // paths take their stored representation from the update.
+                        let next: u64 = match {
+                            inspect || !step.keep -> written,
+                            step.input == AliasInput::Existing && prior < existing.length && written < output.length -> {
+                                output[written] = existing[prior];
+                                written + 1u64
+                            },
+                            update < updates.length && written < output.length -> {
+                                output[written] = updates[update].path;
+                                written + 1u64
+                            },
+                            _ -> written
+                        };
                         transition {
                             step.input == AliasInput::Existing && prior < existing.length ->
                                 merge(operation, storage, existing, updates, output, prior + 1u64, update, step.outermost, next, inspect),
@@ -286,24 +294,6 @@ machine apply_alias_updates(
                     }
                 }
             }
-        }
-    }
-
-    machine emit(
-        output: @mutable [|paths|::DestPath],
-        written: u64,
-        step: AliasStep,
-        inspect: bool
-    ) -> u64
-        requires written <= output.length
-        ensures result <= output.length
-    {
-        transition !inspect && step.keep && written < output.length {
-            true -> {
-                output[written] = step.key;
-                written + 1u64
-            },
-            false -> written
         }
     }
 }
