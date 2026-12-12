@@ -9,6 +9,74 @@ use selected_instructions::SelectedInstructionPlan;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+// Preserve the typed register census before any region rewrites. Include
+// successor transfers, which are not instruction operands.
+fn bindings(function: &SelectedFunction, sites: &str) -> String {
+    use super::{EdgeRegister, successor_registers, terminator_successors};
+    let mut result = String::new();
+    for register in &function.virtual_registers {
+        write!(
+            result,
+            "{}~{}~{:?}~{:?}~{:?}~{:?};",
+            register.id.0,
+            register.class.0,
+            register.scalar_type,
+            register.origin,
+            register.definition_site,
+            register.entry_fixed_view
+        )
+        .unwrap();
+    }
+    result.push('!');
+    let mut roster = sites.split_terminator(',');
+    for block in &function.blocks {
+        for instruction in block
+            .instructions
+            .iter()
+            .chain([terminator_instruction(&block.terminator)])
+        {
+            let site = roster.next().unwrap();
+            if matches!(site.as_bytes()[0], b'p' | b'c' | b'd' | b'r')
+                || matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                )
+            {
+                write!(result, "{:?}", instruction.kind).unwrap();
+            }
+            result.push('~');
+            for register in instruction.vreg_uses() {
+                write!(result, "{},", register.0).unwrap();
+            }
+            result.push('~');
+            for register in instruction.vreg_defs() {
+                write!(result, "{},", register.0).unwrap();
+            }
+            result.push('~');
+            for value in &instruction.provenance.values {
+                write!(result, "v{},", value.get()).unwrap();
+            }
+            for obligation in &instruction.provenance.obligations {
+                write!(result, "o{},", obligation.get()).unwrap();
+            }
+            result.push(';');
+        }
+    }
+    result.push('!');
+    for block in &function.blocks {
+        for successor in terminator_successors(&block.terminator) {
+            successor_registers(successor, |role, register| {
+                let access = match role {
+                    EdgeRegister::Parameter | EdgeRegister::CaseParameter => 'd',
+                    EdgeRegister::Argument | EdgeRegister::Case | EdgeRegister::Structural => 'u',
+                };
+                write!(result, "{access}{},", register.0).unwrap();
+            });
+        }
+    }
+    result.replace(' ', "")
+}
+
 fn next() -> usize {
     static SERIAL: AtomicUsize = AtomicUsize::new(0);
     SERIAL.fetch_add(1, Ordering::Relaxed)
@@ -110,6 +178,10 @@ pub(super) fn inventory(
                 (false, false) => 'c',
             }
         });
-        visit(arch, function, sites)
+        let serial = next();
+        let machine = function.machine.get();
+        let operands = bindings(function, &sites);
+        eprintln!("DAGPASS2 {serial} {arch:?} {machine} {sites} {operands}");
+        serial
     })
 }

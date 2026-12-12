@@ -7,7 +7,52 @@ use std::fmt::Write;
 #[derive(Default)]
 pub(super) struct Capture {
     graph: Option<String>,
+    incoming: String,
+    leaves: String,
     pub(super) joined: bool,
+}
+
+// Record selected rows independently of the e-graph. Keep the signed
+// IntegerValue, exact arithmetic obligation and accepted fact in the kind.
+// The cost key remains alpha-renamed, but this witness never is.
+fn instructions(arch: Architecture, rows: &[SelectedInstruction], totals: &[u32]) -> String {
+    let mut result = String::new();
+    for row in rows {
+        let destination = row.operands.last().expect("pure definition");
+        let uses = totals
+            .get(destination.virtual_register.0 as usize)
+            .copied()
+            .unwrap_or(0);
+        write!(result, "{}~{:?}~", row.id.0, row.kind).unwrap();
+        for operand in &row.operands {
+            write!(
+                result,
+                "{}.{}.{:?},",
+                operand.virtual_register.0, operand.class.0, operand.access
+            )
+            .unwrap();
+        }
+        write!(
+            result,
+            "~{uses}~{}~{:?}~{:?}~{:?}~",
+            cost(byte_cost::encoded_bytes(arch, row)),
+            row.implicit_uses,
+            row.implicit_defs,
+            row.clobbers
+        )
+        .unwrap();
+        for operation in &row.provenance.operations {
+            write!(result, "{},", operation.get()).unwrap();
+        }
+        for value in &row.provenance.values {
+            write!(result, "v{},", value.get()).unwrap();
+        }
+        for obligation in &row.provenance.obligations {
+            write!(result, "o{},", obligation.get()).unwrap();
+        }
+        result.push(';');
+    }
+    result.replace(' ', "")
 }
 
 fn cost(value: Option<u32>) -> String {
@@ -28,6 +73,26 @@ fn intern(class: EClassId, pending: &mut Vec<EClassId>, ids: &mut [Option<usize>
 }
 
 impl Capture {
+    pub(super) fn begin(
+        &mut self,
+        arch: Architecture,
+        original: &[SelectedInstruction],
+        totals: &[u32],
+        constants: &[Option<u64>],
+        live: &[RegisterUnitId],
+        scalar: RegisterClassId,
+    ) {
+        self.incoming = format!("{}!{:?}!", scalar.0, live).replace(' ', "");
+        for source in original.iter().flat_map(SelectedInstruction::vreg_uses) {
+            if let Some(value) = constants[source.0 as usize] {
+                write!(self.incoming, "{}={value},", source.0).unwrap();
+            }
+        }
+        self.incoming.push('!');
+        self.incoming
+            .push_str(&instructions(arch, original, totals));
+    }
+
     pub(super) fn empty(&mut self) {
         self.graph = Some("empty/ empty".into());
     }
@@ -107,6 +172,7 @@ impl Capture {
                         .live_out_vregs
                         .partition_point(|&(_, position)| position < last);
                     write!(cutoffs, ",{cutoff}").unwrap();
+                    write!(self.leaves, "{},", source.0).unwrap();
                 }
                 if position != 0 {
                     table.push(';');
@@ -169,11 +235,14 @@ impl Capture {
                 original.iter().map(|row| &row.kind).collect::<Vec<_>>()
             );
         }
-        let row = self.row(arch, original, rewrite);
         if let Some((visit, block, start)) = site {
             let width = original.len();
-            eprintln!("DAGBYTES3 {arch:?} {visit} {block} {start} {width} {row}");
+            let retained = rewrite.map_or_else(|| "=".into(), |rows| instructions(arch, rows, &[]));
+            let witness = format!("{}!{}!{retained}", self.incoming, self.leaves);
+            let row = self.row(arch, original, rewrite);
+            eprintln!("DAGBYTES4 {arch:?} {visit} {block} {start} {width} {witness} {row}");
         } else {
+            let row = self.row(arch, original, rewrite);
             eprintln!("DAGBYTES2 {arch:?} {row}");
         }
     }

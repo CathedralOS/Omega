@@ -1,0 +1,205 @@
+//! Check witnesses against the pre-pass register inventory and all uses,
+//! including other blocks, terminators and successor arguments. Retire each
+//! function's inventory when its last region arrives.
+use super::Span;
+use std::fmt::Write;
+
+struct Register {
+    class: u16,
+    definitions: usize,
+    uses: usize,
+    literal: Option<u64>,
+}
+
+struct Site {
+    id: u32,
+    operations: String,
+    reads: Vec<usize>,
+    writes: Vec<usize>,
+    kind: String,
+}
+
+pub(super) struct Input {
+    pub(super) serial: usize,
+    remaining: usize,
+    blocks: Vec<usize>,
+    registers: Vec<Register>,
+    rows: Vec<Site>,
+    fresh: Vec<usize>,
+}
+
+fn numbers(text: &str) -> Vec<usize> {
+    text.split_terminator(',')
+        .map(|field| field.parse().expect("register"))
+        .collect()
+}
+
+fn bits(text: &str) -> Option<u64> {
+    let body = text
+        .strip_prefix("MaterializeI64{value:")?
+        .strip_suffix(")}")?;
+    if let Some(value) = body.strip_prefix("Unsigned(") {
+        value.parse().ok()
+    } else {
+        body.strip_prefix("Signed(")?
+            .parse::<i64>()
+            .ok()
+            .map(|value| value as u64)
+    }
+}
+
+impl Input {
+    pub(super) fn new(serial: usize, remaining: usize, roster: &str, stream: &str) -> Self {
+        let mut parts = stream.split('!');
+        let mut registers = Vec::new();
+        for entry in parts.next().unwrap().split_terminator(';') {
+            let fields = entry.split('~').collect::<Vec<_>>();
+            assert_eq!(fields.len(), 6);
+            assert_eq!(
+                fields[0].parse::<usize>().unwrap(),
+                registers.len(),
+                "register order"
+            );
+            assert!(fields[2..].iter().all(|field| !field.is_empty()));
+            registers.push(Register {
+                class: fields[1].parse().unwrap(),
+                definitions: usize::from(
+                    fields[5] != "None"
+                        || ["EntryParameter{", "StructuralParameter{", "BlockParameter{"]
+                            .iter()
+                            .any(|prefix| fields[3].starts_with(prefix)),
+                ),
+                uses: 0,
+                literal: None,
+            });
+        }
+        let mut rows = Vec::new();
+        let mut blocks = vec![0];
+        let mut operands = parts.next().unwrap().split_terminator(';');
+        for site in roster.split_terminator(',') {
+            let mut references = site[1..].split('.');
+            let id = references.next().unwrap().parse().unwrap();
+            let mut operations = String::new();
+            for reference in references {
+                write!(operations, "{reference},").unwrap();
+            }
+            let mut fields = operands.next().expect("absent instruction").split('~');
+            let kind = fields.next().unwrap();
+            let reads = numbers(fields.next().unwrap());
+            let writes = numbers(fields.next().unwrap());
+            operations.push_str(fields.next().unwrap());
+            assert!(fields.next().is_none());
+            for &source in &reads {
+                registers[source].uses += 1;
+            }
+            for &destination in &writes {
+                registers[destination].definitions += 1;
+                if writes.len() == 1 {
+                    registers[destination].literal = bits(kind);
+                }
+            }
+            rows.push(Site {
+                id,
+                operations,
+                reads,
+                writes,
+                kind: kind.into(),
+            });
+            if site.starts_with('t') {
+                blocks.push(rows.len());
+            }
+        }
+        assert!(operands.next().is_none());
+        for edge in parts.next().unwrap().split_terminator(',') {
+            let register = &mut registers[edge[1..].parse::<usize>().unwrap()];
+            match edge.as_bytes()[0] {
+                b'u' => register.uses += 1,
+                b'd' => register.definitions += 1,
+                _ => panic!("invalid edge role"),
+            }
+        }
+        assert!(parts.next().is_none());
+        Self {
+            serial,
+            remaining,
+            blocks,
+            registers,
+            rows,
+            fresh: Vec::new(),
+        }
+    }
+
+    pub(super) fn consume(&mut self, span: &Span, witness: &str) -> bool {
+        let fields = witness.split('!').collect::<Vec<_>>();
+        let [_, _, constants, incoming, _, retained] = fields.as_slice() else {
+            panic!("bad witness")
+        };
+        let start = self.blocks[span.block] + span.start;
+        let region = &self.rows[start..start + span.width];
+        let mut expected = String::new();
+        let mut observed = incoming.split_terminator(';');
+        for site in region {
+            let row = observed
+                .next()
+                .expect("missing row")
+                .split('~')
+                .collect::<Vec<_>>();
+            assert_eq!(row.len(), 9);
+            assert_eq!(row[0].parse::<u32>().unwrap(), site.id, "wrong instruction");
+            assert_eq!(row[8], site.operations, "wrong operation");
+            assert_eq!(row[1], site.kind, "wrong incoming instruction");
+            let mut operands = String::new();
+            for &source in &site.reads {
+                let register = &self.registers[source];
+                write!(operands, "{source}.{}.Use,", register.class).unwrap();
+                if register.definitions == 1
+                    && let Some(bits) = register.literal
+                {
+                    write!(expected, "{source}={bits},").unwrap();
+                }
+            }
+            let &[destination] = site.writes.as_slice() else {
+                panic!("non-scalar definition")
+            };
+            let register = &self.registers[destination];
+            assert_eq!(register.definitions, 1);
+            write!(operands, "{destination}.{}.Def,", register.class).unwrap();
+            assert_eq!(row[2], operands, "operand substitution");
+            assert_eq!(
+                row[3].parse::<usize>().unwrap(),
+                register.uses,
+                "wrong demand"
+            );
+        }
+        assert!(observed.next().is_none());
+        assert_eq!(*constants, expected, "wrong literal premises");
+        if *retained != "=" {
+            for record in retained.split_terminator(';') {
+                let operands = record.split('~').nth(2).unwrap();
+                let destination = operands
+                    .split_terminator(',')
+                    .next_back()
+                    .unwrap()
+                    .split('.')
+                    .next()
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap();
+                if destination < self.registers.len() {
+                    assert!(
+                        region.iter().any(|row| row.writes == [destination]),
+                        "unrelated register overwritten"
+                    );
+                } else {
+                    assert!(
+                        !self.fresh.contains(&destination),
+                        "reused scratch definition"
+                    );
+                    self.fresh.push(destination);
+                }
+            }
+        }
+        self.remaining -= 1;
+        self.remaining == 0
+    }
+}

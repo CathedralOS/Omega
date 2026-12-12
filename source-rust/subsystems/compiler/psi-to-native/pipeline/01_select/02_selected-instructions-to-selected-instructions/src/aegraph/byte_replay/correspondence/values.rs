@@ -1,0 +1,246 @@
+//! A sufficient equality test for scalar bit patterns. Expand small polynomials
+//! in Z/(2^64). Other operations are uninterpreted functions of normalized
+//! inputs. Intern full terms, never hashes. A budget refusal proves nothing.
+
+use super::{Check, Failure::Unsupported};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Value(Vec<(Vec<usize>, u64)>);
+
+impl Value {
+    pub(super) fn literal(bits: u64) -> Self {
+        Self(if bits == 0 {
+            Vec::new()
+        } else {
+            vec![(Vec::new(), bits)]
+        })
+    }
+
+    fn sum(mut self, other: Self) -> Check<Self> {
+        self.0.extend(other.0);
+        self.reduce()
+    }
+
+    fn reduce(mut self) -> Check<Self> {
+        self.0.sort_unstable();
+        let mut terms: Vec<(Vec<usize>, u64)> = Vec::new();
+        for (symbols, coefficient) in self.0 {
+            if let Some((prior, value)) = terms.last_mut()
+                && *prior == symbols
+            {
+                *value = value.wrapping_add(coefficient);
+            } else {
+                terms.push((symbols, coefficient));
+            }
+        }
+        terms.retain(|(_, value)| *value != 0);
+        if terms.len() > 64 {
+            return Err(Unsupported);
+        }
+        Ok(Self(terms))
+    }
+
+    fn product(self, other: Self) -> Check<Self> {
+        if self.0.len() * other.0.len() > 128 {
+            return Err(Unsupported);
+        }
+        let mut terms = Vec::new();
+        for (left, factor) in self.0 {
+            for (right, multiplier) in &other.0 {
+                if left.len() + right.len() > 32 {
+                    return Err(Unsupported);
+                }
+                let mut symbols = left.clone();
+                symbols.extend(right);
+                symbols.sort_unstable();
+                terms.push((symbols, factor.wrapping_mul(*multiplier)));
+            }
+        }
+        Self(terms).reduce()
+    }
+}
+
+#[derive(PartialEq)]
+enum Symbol {
+    Input(u32),
+    Unary(&'static str, u8, Value),
+    Binary(&'static str, Value, Value),
+}
+
+#[derive(Default)]
+pub(super) struct Algebra(Vec<Symbol>);
+
+impl Algebra {
+    fn intern(&mut self, symbol: Symbol) -> Value {
+        let index = self
+            .0
+            .iter()
+            .position(|prior| *prior == symbol)
+            .unwrap_or_else(|| {
+                self.0.push(symbol);
+                self.0.len() - 1
+            });
+        Value(vec![(vec![index], 1)])
+    }
+
+    pub(super) fn input(&mut self, register: u32) -> Value {
+        self.intern(Symbol::Input(register))
+    }
+
+    pub(super) fn apply(&mut self, name: &str, arguments: &[Value]) -> Check<Value> {
+        let literal = Value::literal;
+        let integer = |prefix: &str| name.strip_prefix(prefix)?.strip_suffix('}');
+        let field = |prefix: &str| name.strip_prefix(prefix)?.strip_suffix(')');
+        let signed = |bits: &str| {
+            bits.parse::<i32>()
+                .map(|value| i64::from(value) as u64)
+                .map_err(|_| Unsupported)
+        };
+        let shift = |bits: &str| {
+            bits.parse::<u8>()
+                .ok()
+                .filter(|count| (1..64).contains(count))
+                .ok_or(Unsupported)
+        };
+        match arguments {
+            [] => {
+                let bits = if let Some(bits) = field("Const(") {
+                    bits.parse().ok()
+                } else if let Some(bits) = integer("MaterializeI64{value:Unsigned(") {
+                    bits.strip_suffix(')').and_then(|value| value.parse().ok())
+                } else {
+                    integer("MaterializeI64{value:Signed(")
+                        .and_then(|bits| bits.strip_suffix(')'))
+                        .and_then(|value| value.parse::<i64>().ok())
+                        .map(|value| value as u64)
+                };
+                bits.map(literal).ok_or(Unsupported)
+            }
+            [value] => {
+                if name == "CopyI64" {
+                    return Ok(value.clone());
+                }
+                if let Some(bits) =
+                    integer("WrappingAddI64Immediate{offset:").or_else(|| field("AddImm(_,"))
+                {
+                    return value.clone().sum(literal(signed(bits)?));
+                }
+                if let Some(bits) = field("SubImm(_,").or_else(|| {
+                    integer("WrappingSubtractI64Immediate{immediate:Unsigned(")?.strip_suffix(')')
+                }) {
+                    return value.clone().sum(literal(
+                        u64::from(bits.parse::<u32>().map_err(|_| Unsupported)?).wrapping_neg(),
+                    ));
+                }
+                if let Some(bits) = field("MulImm(_,")
+                    .or_else(|| integer("WrappingMultiplyI64Immediate{immediate:"))
+                {
+                    return value.clone().product(literal(signed(bits)?));
+                }
+                if let Some(count) =
+                    field("ShlImm(_,").or_else(|| integer("ShiftLeftI64Immediate{shift:"))
+                {
+                    return value.clone().product(literal(1 << shift(count)?));
+                }
+                let (operation, amount) = match name {
+                    "Not(_)" | "BitwiseNotI64" => ("not", 0),
+                    "ZeroExtendU8" | "Zext(_,8)" => ("mask", 8),
+                    "ZeroExtendU16" | "Zext(_,16)" => ("mask", 16),
+                    "ZeroExtendU32" | "Zext(_,32)" => ("mask", 32),
+                    "SignExtendI8" | "Sext(_,8)" => ("sign", 8),
+                    "SignExtendI16" | "Sext(_,16)" => ("sign", 16),
+                    "SignExtendI32" | "Sext(_,32)" => ("sign", 32),
+                    _ => {
+                        if let Some(count) =
+                            field("AndMask(_,").or_else(|| integer("BitwiseAndI64Mask{width:"))
+                        {
+                            ("mask", shift(count)?)
+                        } else if let Some(count) =
+                            field("ShrUImm(_,").or_else(|| integer("ShiftRightU64Immediate{shift:"))
+                        {
+                            ("logical", shift(count)?)
+                        } else if let Some(count) =
+                            field("ShrSImm(_,").or_else(|| integer("ShiftRightI64Immediate{shift:"))
+                        {
+                            ("arithmetic", shift(count)?)
+                        } else {
+                            return Err(Unsupported);
+                        }
+                    }
+                };
+                Ok(self.intern(Symbol::Unary(operation, amount, value.clone())))
+            }
+            [left, right] => {
+                let operation = match name {
+                    "WrappingAddI64" | "Add(_,_)" => return left.clone().sum(right.clone()),
+                    "WrappingSubtractI64" | "Sub(_,_)" => {
+                        return left.clone().sum(right.clone().product(literal(u64::MAX))?);
+                    }
+                    "WrappingMultiplyI64" | "Mul(_,_)" => {
+                        return left.clone().product(right.clone());
+                    }
+                    "BitwiseAndI64" | "And(_,_)" => "and",
+                    "BitwiseOrI64" | "Or(_,_)" => "or",
+                    "BitwiseXorI64" | "Xor(_,_)" => "xor",
+                    _ if name.starts_with("ShiftedAlu") => {
+                        let (operation, direction, count) =
+                            if let Some(fields) = integer("ShiftedAlu{op:") {
+                                let (operation, tail) =
+                                    fields.split_once(",dir:").ok_or(Unsupported)?;
+                                let (direction, count) =
+                                    tail.split_once(",lhs:_,rhs:_,shift:").ok_or(Unsupported)?;
+                                (operation, direction, count)
+                            } else {
+                                let fields = integer("ShiftedAluI64{op:").ok_or(Unsupported)?;
+                                let (operation, tail) =
+                                    fields.split_once(",shift_kind:").ok_or(Unsupported)?;
+                                let (direction, count) =
+                                    tail.split_once(",shift:").ok_or(Unsupported)?;
+                                (operation, direction, count)
+                            };
+                        let amount = shift(count)?;
+                        let shifted = match direction {
+                            "Left" => right.clone().product(literal(1 << amount))?,
+                            "RightUnsigned" => {
+                                self.intern(Symbol::Unary("logical", amount, right.clone()))
+                            }
+                            "RightSigned" => {
+                                self.intern(Symbol::Unary("arithmetic", amount, right.clone()))
+                            }
+                            _ => return Err(Unsupported),
+                        };
+                        let basic = match operation {
+                            "Add" => "Add(_,_)",
+                            "Subtract" => "Sub(_,_)",
+                            "BitwiseAnd" => "And(_,_)",
+                            "BitwiseOr" => "Or(_,_)",
+                            "BitwiseXor" => "Xor(_,_)",
+                            _ => return Err(Unsupported),
+                        };
+                        return self.apply(basic, &[left.clone(), shifted]);
+                    }
+                    _ => {
+                        let count = integer("AddShiftedLeft{base:_,index:_,shift:")
+                            .or_else(|| integer("AddShiftedLeftI64{shift:"))
+                            .ok_or(Unsupported)?;
+                        return left
+                            .clone()
+                            .sum(right.clone().product(literal(1 << shift(count)?))?);
+                    }
+                };
+                let (first, second) = if left <= right {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                Ok(self.intern(Symbol::Binary(operation, first.clone(), second.clone())))
+            }
+            [left, right, addend]
+                if matches!(name, "MultiplyAddI64" | "Madd{lhs:_,rhs:_,addend:_}") =>
+            {
+                left.clone().product(right.clone())?.sum(addend.clone())
+            }
+            _ => Err(Unsupported),
+        }
+    }
+}
