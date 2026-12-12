@@ -32,13 +32,50 @@ public data EdgeCheckResult [copy] {
     offending_service_bit: u64;
 }
 
-// Mirrors `dependency_reach.rs::is_generated_accessor_boundary` using O(log A) binary search
-// over sorted accessor boundary IDs.
+// Mirrors `dependency_reach.rs::contains_sorted_boundary` using O(1) dense probe,
+// endpoint range guards, and interior O(log A) binary search over sorted accessor boundary IDs.
 public machine is_generated_accessor_boundary_sorted(
     sorted_accessors: @[u32],
     boundary_id: u32
 ) -> bool {
-    bsearch(sorted_accessors, boundary_id, 0u64, sorted_accessors.length)
+    match sorted_accessors.length == 0u64 {
+        true -> false,
+        _ ->
+            match boundary_id > 0u32 {
+                true -> {
+                    let probe: u64 = (boundary_id - 1u32) as u64;
+                    match probe < sorted_accessors.length && sorted_accessors[probe] == boundary_id {
+                        true -> true,
+                        _ -> bsearch_bounded(sorted_accessors, boundary_id)
+                    }
+                },
+                _ -> bsearch_bounded(sorted_accessors, boundary_id)
+            }
+    }
+
+    machine bsearch_bounded(
+        xs: @[u32],
+        target: u32
+    ) -> bool
+        requires xs.length > 0u64
+    {
+        let first: u32 = xs[0u64];
+        match target <= first {
+            true -> target == first,
+            _ -> {
+                let last_index: u64 = xs.length - 1u64;
+                let last: u32 = xs[last_index];
+                match target >= last {
+                    true -> target == last,
+                    _ ->
+                        match last_index <= 1u64 {
+                            true -> false,
+                            _ -> bsearch(xs, target, 1u64, last_index - 1u64)
+                        }
+                }
+            }
+        }
+    }
 
     machine bsearch(
         xs: @[u32],
@@ -550,16 +587,64 @@ public machine normalize_accessor_boundaries(
     }
 }
 
-// Mirrors adaptive sorted binary-search / linear implementation lookup in
-// `dependency_reach.rs` and `logical_reach.rs`.
+// Mirrors adaptive dense-probe + bounded sorted binary-search / linear implementation
+// lookup in `dependency_reach.rs` and `logical_reach.rs`.
 public machine lookup_implementation_boundary(
     implementations: @[ImplementationBinding],
     implementations_sorted: bool,
     boundary_id: u32
 ) -> u64 {
-    match implementations_sorted {
-        true -> bsearch_impl(implementations, boundary_id, 0u64, implementations.length),
-        _ -> scan_impl(implementations, boundary_id, 0u64)
+    match implementations.length == 0u64 {
+        true -> 0u64,
+        _ ->
+            match boundary_id > 0u32 {
+                true -> {
+                    let probe: u64 = (boundary_id - 1u32) as u64;
+                    match probe < implementations.length && implementations[probe].boundary_id == boundary_id {
+                        true -> probe,
+                        _ -> lookup_fallback(implementations, implementations_sorted, boundary_id)
+                    }
+                },
+                _ -> lookup_fallback(implementations, implementations_sorted, boundary_id)
+            }
+    }
+
+    machine lookup_fallback(
+        rows: @[ImplementationBinding],
+        sorted: bool,
+        target: u32
+    ) -> u64
+        requires rows.length > 0u64
+    {
+        match sorted {
+            true -> {
+                let first: u32 = rows[0u64].boundary_id;
+                match target <= first {
+                    true ->
+                        match target == first {
+                            true -> 0u64,
+                            _ -> rows.length
+                        },
+                    _ -> {
+                        let last_index: u64 = rows.length - 1u64;
+                        let last: u32 = rows[last_index].boundary_id;
+                        match target >= last {
+                            true ->
+                                match target == last {
+                                    true -> last_index,
+                                    _ -> rows.length
+                                },
+                            _ ->
+                                match last_index <= 1u64 {
+                                    true -> rows.length,
+                                    _ -> bsearch_impl(rows, target, 1u64, last_index - 1u64)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> scan_impl(rows, target, 0u64)
+        }
     }
 
     machine scan_impl(
@@ -648,26 +733,63 @@ public machine lookup_atom_service(
     }
 }
 
-// Mirrors O(1) dense probe + binary-search fallback on sorted
+// Mirrors O(1) dense probe + endpoint-guarded binary-search fallback on sorted
 // `(declaration_id, header_index)` rows in `dependency_reach.rs`.
 public machine lookup_declaration_header(
     declarations: @[DeclarationHeaderEntry],
     declaration_id: u32
 ) -> u64 {
-    let raw: u64 = declaration_id as u64;
-    match raw < declarations.length && declarations[raw].declaration_id == declaration_id {
-        true -> raw,
-        _ ->
-            match raw > 0u64 {
-                true -> {
-                    let one_based: u64 = raw - 1u64;
-                    match one_based < declarations.length && declarations[one_based].declaration_id == declaration_id {
-                        true -> one_based,
-                        _ -> bsearch_decl(declarations, declaration_id, 0u64, declarations.length)
+    match declarations.length == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let raw: u64 = declaration_id as u64;
+            match raw < declarations.length && declarations[raw].declaration_id == declaration_id {
+                true -> raw,
+                _ ->
+                    match raw > 0u64 {
+                        true -> {
+                            let one_based: u64 = raw - 1u64;
+                            match one_based < declarations.length && declarations[one_based].declaration_id == declaration_id {
+                                true -> one_based,
+                                _ -> bsearch_decl_bounded(declarations, declaration_id)
+                            }
+                        },
+                        _ -> bsearch_decl_bounded(declarations, declaration_id)
                     }
-                },
-                _ -> bsearch_decl(declarations, declaration_id, 0u64, declarations.length)
             }
+        }
+    }
+
+    machine bsearch_decl_bounded(
+        rows: @[DeclarationHeaderEntry],
+        target: u32
+    ) -> u64
+        requires rows.length > 0u64
+    {
+        let first: u32 = rows[0u64].declaration_id;
+        match target <= first {
+            true ->
+                match target == first {
+                    true -> 0u64,
+                    _ -> rows.length
+                },
+            _ -> {
+                let last_index: u64 = rows.length - 1u64;
+                let last: u32 = rows[last_index].declaration_id;
+                match target >= last {
+                    true ->
+                        match target == last {
+                            true -> last_index,
+                            _ -> rows.length
+                        },
+                    _ ->
+                        match last_index <= 1u64 {
+                            true -> rows.length,
+                            _ -> bsearch_decl(rows, target, 1u64, last_index - 1u64)
+                        }
+                }
+            }
+        }
     }
 
     machine bsearch_decl(

@@ -15,6 +15,76 @@ fn defect(detail: String) -> Diagnostic {
     .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid)
 }
 
+fn lookup_implementation_boundary(
+    implementations: &[CallableBoundaryImplementation],
+    implementations_sorted: bool,
+    boundary: BoundaryMachineId,
+) -> Option<&CallableBoundaryImplementation> {
+    if implementations.is_empty() {
+        return None;
+    }
+    if let Some(slot) = boundary
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && let Some(row) = implementations.get(slot)
+        && row.boundary == boundary
+    {
+        return Some(row);
+    }
+    if !implementations_sorted {
+        return implementations.iter().find(|row| row.boundary == boundary);
+    }
+    let first = &implementations[0];
+    if boundary <= first.boundary {
+        return (boundary == first.boundary).then_some(first);
+    }
+    let last_index = implementations.len() - 1;
+    let last = &implementations[last_index];
+    if boundary >= last.boundary {
+        return (boundary == last.boundary).then_some(last);
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    implementations[1..last_index]
+        .binary_search_by_key(&boundary, |row| row.boundary)
+        .ok()
+        .map(|position| &implementations[1 + position])
+}
+
+fn sorted_contains_boundary(
+    sorted_boundaries: &[BoundaryMachineId],
+    boundary: BoundaryMachineId,
+) -> bool {
+    if sorted_boundaries.is_empty() {
+        return false;
+    }
+    if let Some(slot) = boundary
+        .get()
+        .checked_sub(1)
+        .and_then(|slot| usize::try_from(slot).ok())
+        && sorted_boundaries.get(slot) == Some(&boundary)
+    {
+        return true;
+    }
+    let first = sorted_boundaries[0];
+    if boundary <= first {
+        return boundary == first;
+    }
+    let last_index = sorted_boundaries.len() - 1;
+    let last = sorted_boundaries[last_index];
+    if boundary >= last {
+        return boundary == last;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    sorted_boundaries[1..last_index]
+        .binary_search(&boundary)
+        .is_ok()
+}
+
 pub fn boundary_call_reach(
     module: &TerminalModule,
     entry: MachineId,
@@ -81,23 +151,11 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
                 semantic_vocabulary::TargetMachineCallable::Machine(machine) => roots.push(machine),
                 semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
                     boundaries.push(boundary);
-                    let matched = boundary
-                        .get()
-                        .checked_sub(1)
-                        .and_then(|slot| usize::try_from(slot).ok())
-                        .and_then(|slot| implementations.get(slot))
-                        .filter(|row| row.boundary == boundary)
-                        .or_else(|| {
-                            if implementations_sorted {
-                                implementations
-                                    .binary_search_by_key(&boundary, |row| row.boundary)
-                                    .ok()
-                                    .map(|position| &implementations[position])
-                            } else {
-                                implementations.iter().find(|row| row.boundary == boundary)
-                            }
-                        });
-                    if let Some(row) = matched {
+                    if let Some(row) = lookup_implementation_boundary(
+                        implementations,
+                        implementations_sorted,
+                        boundary,
+                    ) {
                         roots.push(row.machine);
                     }
                 }
@@ -375,8 +433,23 @@ fn close_roots_with_analyses(
         let raw = id.get() as usize;
         if raw < dense.len() {
             dense[raw]
+        } else if overflow.is_empty() {
+            false
         } else {
-            overflow.binary_search(&id).is_ok()
+            let first = overflow[0];
+            if id <= first {
+                id == first
+            } else {
+                let last_index = overflow.len() - 1;
+                let last = overflow[last_index];
+                if id >= last {
+                    id == last
+                } else if last_index <= 1 {
+                    false
+                } else {
+                    overflow[1..last_index].binary_search(&id).is_ok()
+                }
+            }
         }
     };
     let mark_invoked = |ids: &[semantic_vocabulary::MachineId],
@@ -386,10 +459,28 @@ fn close_roots_with_analyses(
             let raw = id.get() as usize;
             if raw < dense.len() {
                 dense[raw] = true;
-            } else if overflow.last().is_none_or(|&last| last < id) {
+            } else if let Some(&last) = overflow.last() {
+                match last.cmp(&id) {
+                    std::cmp::Ordering::Less => overflow.push(id),
+                    std::cmp::Ordering::Equal => {}
+                    std::cmp::Ordering::Greater => {
+                        let first = overflow[0];
+                        if id < first {
+                            overflow.insert(0, id);
+                        } else if id > first {
+                            let last_index = overflow.len() - 1;
+                            if last_index == 1 {
+                                overflow.insert(1, id);
+                            } else if let Err(insert_index) =
+                                overflow[1..last_index].binary_search(&id)
+                            {
+                                overflow.insert(1 + insert_index, id);
+                            }
+                        }
+                    }
+                }
+            } else {
                 overflow.push(id);
-            } else if let Err(insert_index) = overflow.binary_search(&id) {
-                overflow.insert(insert_index, id);
             }
         }
     };
@@ -429,19 +520,7 @@ fn close_roots_with_analyses(
         if !selected_requirements.is_empty() && !bindings.is_empty() {
             let mut selected_bindings: Vec<(bool, &CallableBoundaryImplementation)> = bindings
                 .iter()
-                .filter(|binding| {
-                    binding
-                        .boundary
-                        .get()
-                        .checked_sub(1)
-                        .and_then(|slot| usize::try_from(slot).ok())
-                        .is_some_and(|slot| {
-                            selected_requirements.get(slot) == Some(&binding.boundary)
-                        })
-                        || selected_requirements
-                            .binary_search(&binding.boundary)
-                            .is_ok()
-                })
+                .filter(|binding| sorted_contains_boundary(selected_requirements, binding.boundary))
                 .map(|binding| {
                     let has_callable_formal =
                         module.machine(binding.machine).is_some_and(|machine| {
@@ -595,11 +674,23 @@ fn close_roots_with_analyses(
 }
 
 fn sorted_subset_of<T: Ord>(previous: &[T], next: &[T]) -> bool {
+    if previous.is_empty() {
+        return true;
+    }
     if previous.len() > next.len() {
         return false;
     }
+    if previous.len() == next.len() {
+        return previous == next;
+    }
+    if previous[0] < next[0] || previous[previous.len() - 1] > next[next.len() - 1] {
+        return false;
+    }
     let mut next_idx = 0usize;
-    for item in previous {
+    for (prev_idx, item) in previous.iter().enumerate() {
+        if previous.len() - prev_idx > next.len() - next_idx {
+            return false;
+        }
         while next_idx < next.len() && &next[next_idx] < item {
             next_idx += 1;
         }

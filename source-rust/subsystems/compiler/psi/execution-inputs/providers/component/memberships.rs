@@ -143,10 +143,23 @@ fn admit_memberships(
         .iter()
         .map(|source| {
             let found = if bindings_sorted {
-                bindings
-                    .binary_search_by_key(source, |(domain, _)| *domain)
-                    .ok()
-                    .map(|index| bindings[index].1)
+                let first = bindings[0];
+                if *source <= first.0 {
+                    (*source == first.0).then_some(first.1)
+                } else {
+                    let last_index = bindings.len() - 1;
+                    let last = bindings[last_index];
+                    if *source >= last.0 {
+                        (*source == last.0).then_some(last.1)
+                    } else if last_index <= 1 {
+                        None
+                    } else {
+                        bindings[1..last_index]
+                            .binary_search_by_key(source, |(domain, _)| *domain)
+                            .ok()
+                            .map(|index| bindings[1 + index].1)
+                    }
+                }
             } else {
                 bindings
                     .iter()
@@ -368,7 +381,7 @@ fn same_domain_definition(
                     .map(|name| (kind, owner, name))
             })
             .collect::<Option<Vec<_>>>()?;
-        if rows.len() > 1 {
+        if rows.len() > 1 && !rows.is_sorted() {
             rows.sort_unstable();
         }
         Some(rows)
