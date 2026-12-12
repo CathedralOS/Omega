@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_psi}/psi.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
+use psi_wire_progress.omg as progress;
 
 // Wire integers occupy the low bits of the carrier. Restore the sign before
 // a widening operation observes the whole word, including conversion to IEEE.
@@ -284,6 +285,22 @@ public machine decode_blk_row(
 
 // Execute a single non-call Psi op; returns true on success, false on trap/fault.
 public machine eval_simple_op(
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
+    f: u64,
+    oidx: u64
+) -> bool
+    requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
+{
+    transition {
+        oidx == 0 || oidx > m.op_count || !|progress|::ordinary_execution(m) -> false,
+        _ -> eval_simple_inner(m, st, f, oidx)
+    }
+}
+
+// Package-private. The dispatch loop checks the immutable module once on entry.
+// A direct call through eval_simple_op above must establish the same check.
+machine eval_simple_inner(
     m: @|pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState,
     f: u64,

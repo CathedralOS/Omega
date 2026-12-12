@@ -50,6 +50,29 @@ fn inventory(
     boundaries: usize,
     expected: &[&str],
 ) {
+    // None of the decoded fixtures has in-process producer custody, even
+    // when the independent Lean receiver can prove its unit-call graph.
+    assert!(
+        matches!(
+            terminal_interpreter::TerminalProgram::borrow(artifact.view()),
+            Err(psi_authorization::ArtifactTrustError::ProducerTrustRequired)
+        ),
+        "{name}"
+    );
+    assert!(
+        matches!(
+            terminal_interpreter::TerminalProgram::borrow_admitted(artifact.view()),
+            Err(psi_authorization::ArtifactTrustError::ProducerTrustRequired)
+        ),
+        "{name}"
+    );
+    assert!(
+        matches!(
+            terminal_interpreter::TerminalProgram::retain(artifact.retain_code()),
+            Err(psi_authorization::ArtifactTrustError::ProducerTrustRequired)
+        ),
+        "{name}"
+    );
     let module = artifact.semantic_module();
     let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
         panic!("{name} has no local entry");
@@ -201,5 +224,118 @@ fn saved_synchronization_coverage() {
         programs::FOREIGN_DEFAULT,
     ] {
         inspect(name, 1, &["boundary call"]);
+    }
+}
+
+// Reconstruct the self-host saved synchronization example in the companion
+// proofs. Its PSITERM dialect has format 321 and vocabulary 144.
+fn saved_sync_image() -> Vec<u8> {
+    let mut bytes = b"PSITERM\0".to_vec();
+    bytes.extend(321u16.to_le_bytes());
+    bytes.extend(144u16.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(1u64.to_le_bytes()); // entry
+    bytes.extend([0; 16]); // four empty tables
+    bytes.extend(1u32.to_le_bytes()); // one unit machine
+    bytes.extend(1u64.to_le_bytes());
+    bytes.extend([0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(1u32.to_le_bytes()); // one block
+    bytes.extend(1u64.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes()); // no parameters
+    bytes.extend(4u32.to_le_bytes());
+    for (id, tag, resource) in [(1u64, 188, 1u64), (2, 189, 1), (3, 190, 2), (4, 191, 2)] {
+        bytes.extend(id.to_le_bytes());
+        bytes.extend([0, 0, tag]);
+        bytes.extend(resource.to_le_bytes());
+        bytes.extend([0; 17]);
+    }
+    bytes.push(13); // return unit
+    bytes.extend(1u64.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    bytes
+}
+
+fn assert_separate_format(bytes: &[u8], reason: CodecError) {
+    use terminal_codec::CanonicalTerminalArtifactEnvelopeError;
+
+    assert_eq!(
+        CanonicalTerminalArtifact::from_bytes(bytes).unwrap_err(),
+        CanonicalTerminalArtifactError::Envelope(
+            CanonicalTerminalArtifactEnvelopeError::InvalidMagic
+        )
+    );
+    assert_eq!(terminal_codec::decode_module(bytes).unwrap_err(), reason);
+    assert_eq!(
+        terminal_codec::ClosedTerminalModule::from_semantic_bytes(bytes).unwrap_err(),
+        reason
+    );
+
+    // Also check the actual inner decoder of a portable artifact. The
+    // semantic section must fail before any companion data is consulted.
+    let mut envelope = b"PSIART\0\0\x03\0".to_vec();
+    envelope.extend((bytes.len() as u64).to_le_bytes());
+    envelope.extend([0; 9]); // empty optimization section, no debug section
+    envelope.extend(bytes);
+    assert_eq!(
+        CanonicalTerminalArtifact::from_bytes(&envelope).unwrap_err(),
+        CanonicalTerminalArtifactError::Semantic(reason)
+    );
+}
+
+#[test]
+fn ordinary_loaders_refuse_synchronization_images_and_certificates() {
+    use terminal_semantics::synchronization::{sync_executable as v1, sync_executable_v2 as v2};
+    use v1::Instruction;
+    use v2::Worker;
+
+    let ranks = [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let linear = v1::encode(
+        &[&[
+            Instruction::Acquire(1),
+            Instruction::Release(1),
+            Instruction::Return,
+        ]],
+        ranks,
+    )
+    .unwrap();
+    let nested = v2::encode(
+        &[Worker::Try {
+            lock: 1,
+            success: &Worker::Release(1, &Worker::Return),
+            failure: &Worker::Return,
+        }],
+        ranks,
+    )
+    .unwrap();
+
+    for (format, reference, image, reason) in [
+        (
+            1,
+            "acquire:1 release:1 return\n",
+            linear.executable,
+            CodecError::InvalidMagic,
+        ),
+        (
+            2,
+            "try:1 release:1 return return\n",
+            nested.executable,
+            CodecError::InvalidMagic,
+        ),
+        (
+            3,
+            "acquire:1 release:1 complete:2 wait:2 return\n",
+            saved_sync_image(),
+            CodecError::UnsupportedFormatMarker(321),
+        ),
+    ] {
+        assert_separate_format(&image, reason);
+        let mut certificate = b"PSICERT\x03".to_vec();
+        certificate.extend(ranks);
+        certificate.push(format);
+        certificate.extend([1; 16]); // generation
+        certificate.extend(reference.bytes().flat_map(|b| [1, b]));
+        certificate.push(0);
+        certificate.extend(image);
+        assert_separate_format(&certificate, CodecError::InvalidMagic);
     }
 }

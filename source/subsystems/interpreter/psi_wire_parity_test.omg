@@ -11,6 +11,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use psi_wire.omg;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_exec.omg as pw_exec;
+use psi_wire_eval.omg as pw_eval;
 use psi_wire_sync.omg as sync_wire;
 use psi_memory.omg as pmem;
 use psi_host.omg as phost;
@@ -360,8 +361,28 @@ machine reject_raw_sync(
     st.frame_pc[0] = 4;
     let stale: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
     require_true(stale.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_depth == 1);
-    // A manually assembled mixed module must fault before its first host effect.
+    // A plain-looking first row cannot run if later rows require admission.
     st.frame_pc[0] = 0;
+    st.frame_values[0] = |pw_cod|::FrameWindow { base: 0, count: 2 };
+    |pw_cod|::set_val(st, 0, 1, 7);
+    m.op_tag[1] = |pw_cod|::P_OP_INT_CONST;
+    m.op_dst[1] = 1;
+    m.op_res_ty[1] = |psi|::TY_U64;
+    m.op_imm[1] = 42;
+    require_true(!|pw_exec|::eval_simple_op(m, st, 0, 1) && |pw_cod|::get_val(st, 0, 1) == 7);
+    // Direct host primitives must also check the whole live module.
+    m.op_tag[1] = |pw_cod|::P_OP_CALL;
+    m.op_arg0[1] = |pw_cod|::HOST_BUILD_PRODUCT;
+    m.op_arg1[1] = 1;
+    m.op_imm[1] = 1;
+    m.call_args[1] = 1;
+    require_true(|psi_wire|::psi_host_read_arg(m, st, 0, 1, 0) == 0);
+    |psi_wire|::psi_host_write_ret(m, st, 0, 1, 99);
+    require_true(|pw_cod|::get_val(st, 0, 1) == 7);
+    |pw_cod|::reset_build_plan_host(@mutable host, 7);
+    let direct: |pw_cod|::StepRes = |pw_eval|::exec_build_host_call(m, st, 0, 1, @mutable host);
+    require_true(direct.status == |pw_cod|::PSI_OUTCOME_FAULTED && |pw_cod|::get_val(st, 0, 1) == 7);
+    // A manually assembled mixed module must fault before its first host effect.
     m.op_tag[1] = |pw_cod|::P_OP_CALL_UNIT;
     m.op_arg0[1] = |pw_cod|::HOST_SVC_CLOCK_NOW;
     let mixed: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
@@ -386,6 +407,27 @@ machine reject_raw_sync(
     let paused: |phost|::PsiHostRunResult = |phost|::PsiHostRunResult { outcome: |pw_cod|::PSI_OUTCOME_PAUSED, .. };
     let resumed: |phost|::PsiHostRunResult = |phost|::psi_resume_after_output(m, paused, st, @mutable mem, @mutable env);
     require_true(resumed.host_err == |phost|::CHK_HOST_DENIED && env.stdout_len == 1);
+    // An unknown tag after a live host call is not an ordinary vocabulary.
+    m.op_tag[2] = |pw_cod|::P_OP_INT_CONST;
+    m.op_tag[3] = |pw_cod|::P_OP_INT_CONST;
+    m.op_tag[4] = 192;
+    require_true(!|sync_wire|::supported(m));
+    let unknown: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(unknown.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0 && st.frame_pc[0] == 0);
+    // Restrict direct dispatch to the live prefix, including after a re-load.
+    m.op_tag[4] = |pw_cod|::P_OP_INT_CONST;
+    m.op_tag[5] = |pw_cod|::P_OP_INT_CONST;
+    require_true(|pw_exec|::eval_simple_op(m, st, 0, 4));
+    require_true(!|pw_exec|::eval_simple_op(m, st, 0, 5));
+    st.frame_pc[0] = 5;
+    let past_end: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(past_end.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.frame_depth == 1);
+    st.frame_pc[0] = 0;
+    st.frame_blk[0] = 2;
+    m.blk_first_op[2] = 1;
+    m.blk_op_count[2] = 1;
+    let inactive: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    require_true(inactive.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.frame_pc[0] == 0);
 }
 
 // Require a closed check before appending a pending body.
@@ -1642,6 +1684,19 @@ machine native_provider_record_writeback(
         );
         require_true(changed.host_err == |phost|::CHK_HOST_DENIED && state.pending_native_provider_step == request_step && (state.frame_mem_end[0] as u64) == before);
         module.op_tag[second_call] = original;
+        // A stale frame must not complete a request through an inactive block,
+        // even if that block still points at the same live operation.
+        let live_block: u64 = state.frame_blk[0];
+        let live_pc: u64 = state.frame_pc[0];
+        require_true(request.frame == 0 && module.blk_count < 2047);
+        module.blk_first_op[2047] = request.oidx;
+        module.blk_op_count[2047] = 1;
+        state.frame_blk[0] = 2047;
+        state.frame_pc[0] = 0;
+        let stale: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "abcdefghABCDEFGH");
+        require_true(stale == |phost|::CHK_HOST_DENIED && state.pending_native_provider_step == request_step && (state.frame_mem_end[0] as u64) == before);
+        state.frame_blk[0] = live_block;
+        state.frame_pc[0] = live_pc;
         let short_result: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "short");
         let refused_without_allocation: bool = short_result == |phost|::CHK_HOST_DENIED && (state.frame_mem_end[0] as u64) == before;
         let completed: |phost|::PsiHostRunResult = |phost|::psi_resume_native_provider_with_host(

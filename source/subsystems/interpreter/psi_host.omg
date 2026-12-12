@@ -1454,9 +1454,9 @@ machine pending_provider_request(
             let program_counter: u64 = state.frame_pc[frame_index];
             let operation_tag: u8 = module.op_tag[operation_index];
             let is_call: bool = operation_tag == |pw_cod|::P_OP_CALL || operation_tag == |pw_cod|::P_OP_CALL_UNIT || operation_tag == |pw_cod|::P_OP_BOUND_CALL;
-            is_call && request.cid > 0 && request.cid == (module.op_native_provider_import[operation_index] as u64) && block_index > 0 && block_index < |pw_cod|::PSI_MAX_BLKS
-                && program_counter < |pw_cod|::PSI_MAX_OPS && program_counter < module.blk_op_count[block_index] && module.blk_first_op[block_index] <= operation_index
-                && program_counter == operation_index - module.blk_first_op[block_index]
+            is_call && request.cid > 0 && request.cid == (module.op_native_provider_import[operation_index] as u64) && block_index > 0 && block_index <= module.blk_count
+                && block_index < |pw_cod|::PSI_MAX_BLKS && program_counter < |pw_cod|::PSI_MAX_OPS && program_counter < module.blk_op_count[block_index]
+                && module.blk_first_op[block_index] <= operation_index && program_counter == operation_index - module.blk_first_op[block_index]
         },
         _ -> false
     }

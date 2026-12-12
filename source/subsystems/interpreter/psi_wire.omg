@@ -1189,7 +1189,7 @@ machine exec_one_step(
     ) -> |pw_cod|::StepRes
         requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
     {
-        transition |pw_exe|::eval_simple_op(m, st, f, oidx) {
+        transition |pw_exe|::eval_simple_inner(m, st, f, oidx) {
             true -> |pw_cod|::StepRes { status: 0, exit_code: 0 },
             _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 }
         }
@@ -2419,7 +2419,7 @@ machine step_external_call(
         let f: u64 = st.frame_depth - 1;
         let bslot: u64 = st.frame_blk[f];
         let pc: u64 = st.frame_pc[f];
-        let step: |pw_cod|::PsiHostStep = match bslot < |pw_cod|::PSI_MAX_BLKS {
+        let step: |pw_cod|::PsiHostStep = match bslot > 0 && bslot <= m.blk_count && bslot < |pw_cod|::PSI_MAX_BLKS && pc <= m.blk_op_count[bslot] {
             true -> chk_op(m, st, f, bslot, pc),
             _ -> |pw_cod|::PsiHostStep {
                     status: |pw_cod|::PSI_OUTCOME_FAULTED,

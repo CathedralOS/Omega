@@ -22,6 +22,7 @@ public machine vocabulary(
         transition {
             i == 0 -> |wire|::PSI_VOCAB_MARKER,
             |wire|::is_sync_op(m.op_tag[i]) -> VOCABULARY,
+            !|wire|::is_valid_psi_op_tag(m.op_tag[i]) -> 0,
             _ -> scan(m, i - 1)
         }
     }

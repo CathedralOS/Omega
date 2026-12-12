@@ -3144,7 +3144,9 @@ public machine exec_build_host_call(
     let got_ticket: u64 = read_host_arg(m, st, f, first_ca, cnt, 0);
     let a1: u64 = read_host_arg(m, st, f, first_ca, cnt, 1);
     let a2: u64 = read_host_arg(m, st, f, first_ca, cnt, 2);
-    transition cnt >= 1 && host.activation_ticket != 0 && got_ticket == host.activation_ticket {
+    let tag: u8 = m.op_tag[oidx];
+    let call: bool = tag == |pw_cod|::P_OP_CALL || tag == |pw_cod|::P_OP_CALL_UNIT || tag == |pw_cod|::P_OP_BOUND_CALL;
+    transition oidx > 0 && oidx <= m.op_count && |progress|::ordinary_execution(m) && call && cnt >= 1 && host.activation_ticket != 0 && got_ticket == host.activation_ticket {
         true -> dispatch_host(st, f, dst, cid, a1, a2, host),
         _ -> fail_host(host, |chk|::CHK_BUILD_EVAL_TICKET)
     }
@@ -3504,7 +3506,7 @@ public machine psi_host_read_arg(
     oidx: u64,
     arg_idx: u64
 ) -> u64 {
-    transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
+    transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS && oidx > 0 && oidx <= m.op_count && |progress|::ordinary_execution(m) {
         true -> do_rd(m, st, f, oidx, arg_idx),
         _ -> 0
     }
@@ -3531,7 +3533,7 @@ public machine psi_host_write_ret(
     oidx: u64,
     rval: u64
 ) {
-    transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS {
+    transition f < |pw_cod|::PSI_MAX_FRAMES && oidx < |pw_cod|::PSI_MAX_OPS && oidx > 0 && oidx <= m.op_count && |progress|::ordinary_execution(m) {
         true -> do_wr(m, st, f, oidx, rval),
         _ -> {
         }

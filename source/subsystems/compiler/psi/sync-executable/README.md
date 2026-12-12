@@ -6,6 +6,42 @@ A successful encode establishes representability only. The independent
 Lean loader checks the exact translation, ownership and rank evidence
 before interpreting any worker.
 
+## Certified production entry
+
+Use the [PSISYNC v3 host](https://github.com/CathedralOS/omega-proofs/blob/3b90bcf705368d4cb9535b2b8adb31eb878b6afe/soundness/synchronization/PSISYNC-V3.md)
+for a production claim. It accepts the unchanged v1 and v2 images from
+both producers and the ordinary saved synchronization image. The 15
+ranks are a proposal. Production requires the complete certificate and
+independent inputs on each invocation.
+
+Run in the companion proofs checkout with the pinned Lean toolchain.
+Set `OMEGA` to this checkout. The example generation is for this demo.
+
+```sh
+python3 -B verify_soundness.py --synchronization "$OMEGA"
+work=$(mktemp -d)
+host="$work/omega-psi-production"
+python3 -B verify_soundness.py --psi-build-production "$host"
+ex=soundness/synchronization/examples/nested
+printf '%s' '20261212-release' > "$work/current"
+"$host" issue v2 "$work/current" "$ex.sync" "$ex.psisync" "$ex.ranks" "$work/cert"
+"$host" deliver v2 "$work/current" "$ex.sync" "$ex.psisync" "$work/cert"
+```
+
+Use `v1` for straight workers or `saved` for PSITERM 321/144. Both
+`deliver` and `skip` recheck the exact artifact, reference, 16-byte
+generation and ranks before executing. Keep the current generation and
+reference under deployment control. Rotate the generation to retire old
+evidence. This is proof checking, with no signature or rollback service.
+Issuance cannot launch a worker.
+
+The general interpreter denies saved synchronization modules even on a
+direct evaluator call, host access or resumed frame. The proofs check a
+restricted projection of the guard expressions. The recognizer, faithful
+compilation, host runtime and OS remain trusted. General Rust artifact
+authorization, earlier standalone runners and native code do not confer
+the v3 guarantee.
+
 ## Supplying a program
 
 * In Rust use `terminal_semantics::synchronization::sync_executable::encode`
