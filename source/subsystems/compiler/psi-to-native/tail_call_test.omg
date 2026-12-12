@@ -2,6 +2,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
+use {compiler_psi}/progress_evidence.omg as evidence;
 use {compiler_foundation}/check_state.omg as cst;
 use driver/driver.omg as native;
 use representations/target_program.omg as tp;
@@ -46,6 +47,7 @@ machine sibling_call_results(
     crashes? Trap
 {
     |arena|::reset_program(prog);
+    prog.decl_count = 2;
     prog.decls[1].kind = |arena|::DECL_MACHINE;
     prog.decls[2].kind = |arena|::DECL_MACHINE;
     cs.ok = true;
@@ -63,7 +65,7 @@ machine sibling_call_results(
     machine check_pair(
         prog: @|pops|::ProgramArena,
         ir: @mutable |psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
+        cs: @mutable |cst|::CheckState,
         plan: @mutable |ra|::RegAllocPlan,
         out: @mutable |obuf|::OutputBuffer,
         target: u8,
@@ -88,12 +90,12 @@ machine sibling_call_results(
             true -> result,
             _ -> 0
         };
-        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: result_type, dst: result, arg0: 2,.. }, 0);
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: result_type, dst: result, arg0: 2, arg1: 1,.. }, 0);
         let ret: u16 = ir.ret_type;
         _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: ret, arg0: returned,.. }, 0);
         _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
-        let emitted: bool = |native|::emit_body_with_plan(target, prog, ir, cs, plan, out);
-        let patch: u64 = out.fixups[0].patch_pos;
+        let emitted: bool = |evidence|::bind_local(prog, ir, @mutable cs.local_progress) && |native|::emit_body_with_plan(target, prog, ir, cs, plan, out);
+        let patch: u64 = out.fixups[0].patch_pos as u64;
         emitted && plan.selected.sibling_tail[1] == forward && out.fixup_count == 1 && out.fixups[0].target_id == 2 && patch < 65533 && patch + 3 < out.len
             && match target == |tp|::TARGET_LINUX_X86_64 {
             true -> patch > 0 && out.bytes[patch - 1] == opcode,
