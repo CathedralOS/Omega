@@ -906,21 +906,6 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
-    pub(crate) fn at_string_literal(&self) -> bool {
-        if self.start >= self.end {
-            return false;
-        }
-        match self.stream {
-            TokenSource::Compact(compact) => {
-                compact.kinds[self.start as usize] == KIND_STRING_LITERAL
-            }
-            TokenSource::Legacy(stream) => {
-                stream.as_slice()[self.start as usize].kind == TokenKind::StringLiteral
-            }
-        }
-    }
-
-    #[inline(always)]
     pub(crate) fn at_float(&self) -> bool {
         if self.start >= self.end {
             return false;
