@@ -131,7 +131,7 @@ pub(super) fn reference_backing_uses(
             }
         }
     }
-    if local_formations.len() > 1 {
+    if local_formations.len() > 1 && !local_formations.is_sorted_by_key(|(op_id, _)| *op_id) {
         local_formations.sort_unstable_by_key(|(op_id, _)| *op_id);
     }
     let mut entries: Vec<(
@@ -337,7 +337,8 @@ pub(super) fn reference_backing_uses(
             observe_input(&location)?;
         }
         if !position_roots.is_empty() {
-            if position_roots.len() > 1 {
+            if position_roots.len() > 1 && !position_roots.windows(2).all(|pair| pair[0] < pair[1])
+            {
                 position_roots.sort_unstable();
                 position_roots.dedup();
             }
@@ -345,7 +346,9 @@ pub(super) fn reference_backing_uses(
         }
     }
     if !entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        entries.sort_unstable_by_key(|(position, _)| *position);
+        if !entries.is_sorted_by_key(|(position, _)| *position) {
+            entries.sort_unstable_by_key(|(position, _)| *position);
+        }
         let mut merged: Vec<(
             crate::descriptor_lifetimes::DescriptorPosition,
             Vec<PlaceId>,
@@ -355,7 +358,7 @@ pub(super) fn reference_backing_uses(
                 && last.0 == position
             {
                 last.1.extend(roots);
-                if last.1.len() > 1 {
+                if last.1.len() > 1 && !last.1.windows(2).all(|pair| pair[0] < pair[1]) {
                     last.1.sort_unstable();
                     last.1.dedup();
                 }
@@ -412,7 +415,7 @@ pub(super) fn live_entries(
                 });
                 let names = incoming.storage_names(*block, place);
                 let mut roots: Vec<_> = names.captured_roots().collect();
-                if roots.len() > 1 {
+                if roots.len() > 1 && !roots.windows(2).all(|pair| pair[0] < pair[1]) {
                     roots.sort_unstable();
                     roots.dedup();
                 }
@@ -435,7 +438,7 @@ pub(super) fn live_entries(
     let block_count = machine.blocks.len();
     let mut transfers = Vec::with_capacity(block_count);
     transfers.resize_with(block_count, BlockTransfer::default);
-    let mut incoming = vec![Vec::new(); block_count];
+    let mut incoming_offsets = vec![0usize; block_count + 1];
     let mut queued = vec![false; block_count];
     let mut work = std::collections::VecDeque::with_capacity(block_count);
     for block in machine.blocks.iter().rev() {
@@ -513,13 +516,26 @@ pub(super) fn live_entries(
             return Err(Error::malformed("block is not at its identity"));
         }
         for &target in &transfer.successors {
-            incoming[target].push(block_index);
+            incoming_offsets[target + 1] += 1;
         }
         *slot = transfer;
         queued[block_index] = true;
         work.push_back(block_index);
     }
+    for block_index in 0..block_count {
+        incoming_offsets[block_index + 1] += incoming_offsets[block_index];
+    }
+    let mut incoming_slots = vec![0usize; incoming_offsets[block_count]];
+    let mut write_cursors = incoming_offsets[..block_count].to_vec();
+    for (block_index, transfer) in transfers.iter().enumerate() {
+        for &target in &transfer.successors {
+            let write_slot = write_cursors[target];
+            incoming_slots[write_slot] = block_index;
+            write_cursors[target] = write_slot + 1;
+        }
+    }
     let mut live = vec![IdSet::new(); block_count];
+    let mut before = IdSet::new();
     while let Some(block) = work.pop_front() {
         queued[block] = false;
         let transfer = &transfers[block];
@@ -531,7 +547,7 @@ pub(super) fn live_entries(
                 false
             }
         } else {
-            let mut before = IdSet::new();
+            before.clear();
             for &target in &transfer.successors {
                 before.union_with(&live[target]);
             }
@@ -540,14 +556,15 @@ pub(super) fn live_entries(
             }
             before.union_with(&transfer.uses);
             if live[block] != before {
-                live[block] = before;
+                std::mem::swap(&mut live[block], &mut before);
                 true
             } else {
                 false
             }
         };
         if changed {
-            for &predecessor in &incoming[block] {
+            let preds = &incoming_slots[incoming_offsets[block]..incoming_offsets[block + 1]];
+            for &predecessor in preds {
                 if !queued[predecessor] {
                     queued[predecessor] = true;
                     work.push_back(predecessor);
@@ -597,6 +614,18 @@ pub fn borrowed_address_liveness(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
 ) -> Result<BorrowedAddressLiveness, Error> {
+    let has_borrowed_block_param = machine.blocks.iter().any(|block| {
+        block
+            .structural_parameters
+            .iter()
+            .any(|parameter| parameter.access != StructuralAccess::Owned)
+    });
+    if !has_borrowed_block_param {
+        return Ok(BorrowedAddressLiveness {
+            headers: IdSet::new(),
+            blocks: (0..machine.blocks.len()).map(|_| None).collect(),
+        });
+    }
     let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
     let mut headers = IdSet::new();
     let mut header_places = Vec::new();
@@ -690,7 +719,7 @@ pub fn borrowed_address_liveness(
                 retain(place, position);
             }
         }
-        if last_uses.len() > 1 {
+        if last_uses.len() > 1 && !last_uses.windows(2).all(|pair| pair[0].0 < pair[1].0) {
             last_uses
                 .sort_unstable_by_key(|(place, position)| (*place, std::cmp::Reverse(*position)));
             last_uses.dedup_by_key(|(place, _)| *place);
