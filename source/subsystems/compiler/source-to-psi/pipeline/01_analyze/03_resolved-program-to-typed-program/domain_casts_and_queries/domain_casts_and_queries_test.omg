@@ -1,5 +1,6 @@
 use cast_operand_and_view_accounting.omg as cov;
 use domain_cast_accounting.omg as dca;
+use owner_and_step_accounting.omg as osa;
 use typing_queries.omg as tq;
 
 public trait DomainCastsAndQueriesTests {
@@ -312,4 +313,70 @@ public machine test_domain_cast_keep_reuse_and_policy_conflict_scan()
     // Keeping one policy and adding another leaves 2 surviving policies -> conflict!
     let conflict_kinds: [u8; 2] = [|cov|::ENTRY_KIND_KEEP, |cov|::ENTRY_KIND_ADD];
     require_true(|cov|::has_competing_arithmetic_policies(@conflict_kinds[..], @both_policy[..]));
+}
+
+public machine test_unique_cast_owner_and_non_exact_precheck()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    let init_map: [|osa|::InitializerOwnerMap; 2] = [
+        |osa|::InitializerOwnerMap { eval_entry_symbol: 90u32, const_decl_symbol: 12u32 },
+        |osa|::InitializerOwnerMap { eval_entry_symbol: 91u32, const_decl_symbol: 15u32 }
+    ];
+
+    // All invalid (0) owners -> OWNER_NONE.
+    let none_owners: [u32; 2] = [0u32, 0u32];
+    let none_res: |osa|::CastOwnerResolution = |osa|::resolve_unique_cast_owner(@none_owners[..], @init_map[..]);
+    require_true(none_res.status == |osa|::OWNER_NONE);
+
+    // Invalid (0), direct const_decl 12, and eval entry 90 remapping to 12 -> OWNER_UNIQUE(12).
+    let unique_owners: [u32; 3] = [0u32, 12u32, 90u32];
+    let unique_res: |osa|::CastOwnerResolution = |osa|::resolve_unique_cast_owner(@unique_owners[..], @init_map[..]);
+    require_true(unique_res.status == |osa|::OWNER_UNIQUE && unique_res.owner_symbol == 12u32);
+
+    // Remapped 90 -> 12 and 91 -> 15 -> OWNER_AMBIGUOUS short-circuit.
+    let ambig_owners: [u32; 2] = [90u32, 91u32];
+    let ambig_res: |osa|::CastOwnerResolution = |osa|::resolve_unique_cast_owner(@ambig_owners[..], @init_map[..]);
+    require_true(ambig_res.status == |osa|::OWNER_AMBIGUOUS);
+
+    // Zero-alloc non-Exact precheck: Exact-only passes; Policy or Domain triggers refusal.
+    let exact_only: [u8; 2] = [|osa|::CONSTRAINT_EXACT, |osa|::CONSTRAINT_EXACT];
+    require_true(!|osa|::has_non_exact_carried_domain(@exact_only[..]));
+
+    let with_domain: [u8; 2] = [|osa|::CONSTRAINT_EXACT, |osa|::CONSTRAINT_DOMAIN];
+    require_true(|osa|::has_non_exact_carried_domain(@with_domain[..]));
+}
+
+public machine test_incremental_domain_cast_step_type_reuse()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap
+{
+    let kinds: [u8; 4] = [
+        |osa|::STEP_KIND_KEEP,
+        |osa|::STEP_KIND_REMOVE,
+        |osa|::STEP_KIND_KEEP,
+        |osa|::STEP_KIND_ADD
+    ];
+    let zero_plan: |osa|::CastStepTypePlan = |osa|::CastStepTypePlan {
+        before_version: 0u32,
+        after_version: 0u32,
+        target_version: 0u32,
+        result_version: 0u32
+    };
+    mutable steps: [|osa|::CastStepTypePlan; 4] = [zero_plan, zero_plan, zero_plan, zero_plan];
+    let summary: |osa|::CastStepSummary = |osa|::plan_domain_cast_step_types(@kinds[..], @mutable steps[..]);
+
+    // 1 initial spell + 1 Remove + 1 Add = 3 spells (2 Keeps cost 0 spells, and each step reuses prev_after).
+    require_true(summary.spell_calls == 3u64);
+    require_true(summary.first_before_version == 1u32);
+    require_true(summary.last_after_version == 3u32);
+
+    // Step 0 (Keep): before=1, after=1, target=1.
+    require_true(steps[0u64].before_version == 1u32 && steps[0u64].after_version == 1u32 && steps[0u64].target_version == 1u32);
+    // Step 1 (Remove): before=1, after=2, target=2.
+    require_true(steps[1u64].before_version == 1u32 && steps[1u64].after_version == 2u32 && steps[1u64].target_version == 2u32);
+    // Step 2 (Keep): reuses after=2, before=2, after=2.
+    require_true(steps[2u64].before_version == 2u32 && steps[2u64].after_version == 2u32);
+    // Step 3 (Add): before=2, after=3, target=2 (before), result=3 (after).
+    require_true(steps[3u64].before_version == 2u32 && steps[3u64].after_version == 3u32 && steps[3u64].target_version == 2u32);
 }

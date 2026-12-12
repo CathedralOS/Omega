@@ -292,7 +292,9 @@ impl PreparedCasts {
             .filter(|(_, cast)| !cast.form.entry().is_some_and(|entry| entry.first))
             .map(|(_, cast)| cast.value)
             .collect();
-        inner.sort_unstable_by_key(|handle| expr_key(*handle));
+        if inner.len() > 1 && !inner.is_sorted_by_key(|handle| expr_key(*handle)) {
+            inner.sort_unstable_by_key(|handle| expr_key(*handle));
+        }
         // A retained constant and its exact initializer entry share source
         // expressions. They are one source owner, unlike two unrelated callables
         // that happen to retain the same expression handle.
@@ -317,7 +319,11 @@ impl PreparedCasts {
                 )
             })
             .collect::<Vec<_>>();
-        initializer_owners.sort_unstable_by_key(|(entry, _)| symbol_key(*entry));
+        if initializer_owners.len() > 1
+            && !initializer_owners.is_sorted_by_key(|(entry, _)| symbol_key(*entry))
+        {
+            initializer_owners.sort_unstable_by_key(|(entry, _)| symbol_key(*entry));
+        }
         if initializer_owners
             .windows(2)
             .any(|pair| pair[0].0 == pair[1].0)
@@ -367,45 +373,45 @@ impl PreparedCasts {
         let run = &self.runs[position];
         let symbol_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
         let outermost = run[run.len() - 1].0;
-        let mut holders = owners
+        let mut owner: Option<SymbolHandle> = None;
+        for raw_owner in owners
             .expression_owners(outermost)
             .filter(|owner| owner.is_valid())
-            .map(|owner| {
+        {
+            let mapped = if self.initializer_owners.is_empty() {
+                raw_owner
+            } else {
                 self.initializer_owners
-                    .binary_search_by_key(&symbol_key(owner), |(entry, _)| symbol_key(*entry))
-                    .map_or(owner, |position| self.initializer_owners[position].1)
-            })
-            .collect::<Vec<_>>();
-        holders.sort_unstable_by_key(|owner| symbol_key(*owner));
-        holders.dedup();
-        let owner = match holders.as_slice() {
-            [owner] => Some(*owner),
-            [] => None,
-            _ => {
-                return Err(
-                    Diagnostic::error("domain cast has more than one exact lexical owner")
-                        .with_source_span(expression_table(program).source_span(outermost))
-                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect),
-                );
+                    .binary_search_by_key(&symbol_key(raw_owner), |(entry, _)| symbol_key(*entry))
+                    .map_or(raw_owner, |position| self.initializer_owners[position].1)
+            };
+            match owner {
+                None => owner = Some(mapped),
+                Some(existing) if existing == mapped => {}
+                Some(_) => {
+                    return Err(Diagnostic::error(
+                        "domain cast has more than one exact lexical owner",
+                    )
+                    .with_source_span(expression_table(program).source_span(outermost))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
+                }
             }
-        };
+        }
         let request = match account_run(source, program, owner, run, cast_destinations, None) {
             Ok(()) => return Ok(()),
             Err(Unaccounted::Rejected(diagnostic)) => return Err(diagnostic),
             Err(Unaccounted::Deferred(request)) => request,
         };
         let source_span = program.expression_table.source_span(run[0].0);
-        if holders.is_empty() {
+        let Some(holder) = owner else {
             return Err(Diagnostic::error(format!(
                 "no product route yet: an expression outside every declaration is one {}",
                 request.construct()
             ))
             .with_source_span(source_span)
             .with_refusal_kind(diagnostics::TypingRefusalKind::NoProductRoute));
-        }
-        for holder in holders {
-            program.record_deferred_refusal(holder, request, source_span);
-        }
+        };
+        program.record_deferred_refusal(holder, request, source_span);
 
         Ok(())
     }
@@ -486,22 +492,32 @@ fn ancestors(
         };
         let parent = fact.domain_symbol;
         let mut parent_id = fact.semantic_domain;
-        let mut arguments = program
-            .type_reference_table
-            .type_reference_handles(fact.domain_arguments)
-            .to_vec();
+        let mut arguments = if fact.domain_arguments.is_empty() {
+            Vec::new()
+        } else {
+            program
+                .type_reference_table
+                .type_reference_handles(fact.domain_arguments)
+                .to_vec()
+        };
         if prepared.is_none() {
             let bindings = program
                 .domain_arguments_for_instance(symbol, identity)
                 .ok_or_else(unavailable)?;
-            let bindings = bindings.to_vec();
-            if !crate::types::type_reference::carrier_qualifications::substitute_indices(
-                program,
-                symbol,
-                &bindings,
-                &mut arguments,
-            ) {
-                return Err(unavailable());
+            if arguments.is_empty() {
+                if program.domain_type_parameters(declaration).len() != bindings.len() {
+                    return Err(unavailable());
+                }
+            } else {
+                let bindings = bindings.to_vec();
+                if !crate::types::type_reference::carrier_qualifications::substitute_indices(
+                    program,
+                    symbol,
+                    &bindings,
+                    &mut arguments,
+                ) {
+                    return Err(unavailable());
+                }
             }
             parent_id = program.retain_domain_application(parent, carrier, &arguments)?;
         }
@@ -600,6 +616,14 @@ fn refuse_qualified_carrier_operand(
         return Ok(());
     }
     let (_, constraints) = flatten(program, converted);
+    if !constraints.iter().any(|constraint| {
+        !matches!(
+            constraint,
+            TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Exact)
+        )
+    }) {
+        return Ok(());
+    }
     let carried = constraints
         .iter()
         .filter_map(|constraint| match constraint {
@@ -614,9 +638,6 @@ fn refuse_qualified_carrier_operand(
             TypeConstraintNode::Named(name) => Some(name.as_str().to_owned()),
         })
         .collect::<Vec<_>>();
-    if carried.is_empty() {
-        return Ok(());
-    }
     let target = program.display_type_reference(carrier_cast.target_type);
     let removal = carried
         .iter()
@@ -898,26 +919,35 @@ fn named_domains(
             )]
         } else {
             let name = expression_table(program).name_path_string(cast.semantic_domain);
-            let arguments = program
-                .type_reference_table
-                .type_reference_handles(cast.semantic_domain_arguments)
-                .to_vec();
-            let mut candidates = select_domain_candidates_where(
-                source,
-                program,
-                &name,
-                authored_span(program, *handle),
-                SymbolHandle::invalid(),
-                |domain| {
-                    crate::source_state::domain::domain_accepts_underlying_carrier(
-                        program, domain, carrier, &arguments,
-                    )
-                },
-            );
+            let mut candidates = {
+                let arguments = program
+                    .type_reference_table
+                    .type_reference_handles(cast.semantic_domain_arguments);
+                select_domain_candidates_where(
+                    source,
+                    program,
+                    &name,
+                    authored_span(program, *handle),
+                    SymbolHandle::invalid(),
+                    |domain| {
+                        crate::source_state::domain::domain_accepts_underlying_carrier(
+                            program, domain, carrier, arguments,
+                        )
+                    },
+                )
+            };
             let competing = candidates.len() > 1;
             if competing {
                 use crate::types::type_reference::carrier_qualifications::{
                     CarrierQualifications, DomainUse,
+                };
+                let arguments = if cast.semantic_domain_arguments.is_empty() {
+                    Vec::new()
+                } else {
+                    program
+                        .type_reference_table
+                        .type_reference_handles(cast.semantic_domain_arguments)
+                        .to_vec()
                 };
                 for (excluded, side) in [
                     (CastEntryKind::Add, &mut before),
@@ -938,10 +968,14 @@ fn named_domains(
                             }
                             let name =
                                 expression_table(program).name_path_string(cast.semantic_domain);
-                            let arguments = program
-                                .type_reference_table
-                                .type_reference_handles(cast.semantic_domain_arguments)
-                                .to_vec();
+                            let arguments = if cast.semantic_domain_arguments.is_empty() {
+                                Vec::new()
+                            } else {
+                                program
+                                    .type_reference_table
+                                    .type_reference_handles(cast.semantic_domain_arguments)
+                                    .to_vec()
+                            };
                             available.include(
                                 source,
                                 program,
@@ -994,10 +1028,6 @@ fn named_domains(
                     carrier,
                     cast.semantic_domain_arguments,
                 )?;
-            let arguments = program
-                .type_reference_table
-                .type_reference_handles(supplied)
-                .to_vec();
             selection = Some((domain.symbol, semantic_id, supplied));
             if domain.alias.is_some() {
                 crate::source_state::domain::expanded_alias_members(program, domain.symbol)
@@ -1018,6 +1048,14 @@ fn named_domains(
                     })
                     .collect()
             } else {
+                let arguments = if supplied.is_empty() {
+                    Vec::new()
+                } else {
+                    program
+                        .type_reference_table
+                        .type_reference_handles(supplied)
+                        .to_vec()
+                };
                 vec![(
                     Atom::Declared(domain.symbol, semantic_id),
                     domain_label(program, domain),
@@ -1254,8 +1292,13 @@ fn account_run(
     let mut first_before = TypeReferenceHandle::invalid();
     let mut last_after = TypeReferenceHandle::invalid();
     let mut removed_domains = Vec::new();
+    let mut current_inner = if named.is_empty() {
+        TypeReferenceHandle::invalid()
+    } else {
+        spell(source, program, carrier, &running)?
+    };
     for (position, entry) in named.iter().enumerate() {
-        let before = spell(source, program, carrier, &running)?;
+        let before = current_inner;
         let after = match entry.entry.kind {
             CastEntryKind::Keep => before,
             CastEntryKind::Remove => {
@@ -1298,6 +1341,7 @@ fn account_run(
                 spell(source, program, carrier, &running)?
             }
         };
+        current_inner = after;
         // A view's entry carries the same reference to each referent type.
         let (before, after) = match &view {
             Some((ref_occurrence, access, lifetime)) => {

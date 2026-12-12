@@ -1,0 +1,219 @@
+// 1:1 port of Stage 03 `types/domain_cast_accounting.rs` owner resolution,
+// carrier-cast precheck, and incremental step-type reuse:
+// - `PreparedCasts::account`: inline zero-alloc unique lexical-owner resolution
+//   with const initializer-entry remapping
+// - `refuse_qualified_carrier_operand`: zero-alloc non-Exact precheck
+// - `account_run`: step-by-step `before`/`after` spelling with `prev_after` reuse
+
+public const OWNER_NONE: u8 = 0u8;
+public const OWNER_UNIQUE: u8 = 1u8;
+public const OWNER_AMBIGUOUS: u8 = 2u8;
+
+public const CONSTRAINT_EXACT: u8 = 0u8;
+public const CONSTRAINT_POLICY: u8 = 1u8;
+public const CONSTRAINT_DOMAIN: u8 = 2u8;
+public const CONSTRAINT_NAMED: u8 = 3u8;
+
+public const STEP_KIND_KEEP: u8 = 0u8;
+public const STEP_KIND_REMOVE: u8 = 1u8;
+public const STEP_KIND_ADD: u8 = 2u8;
+
+public data InitializerOwnerMap [copy] {
+    eval_entry_symbol: u32;
+    const_decl_symbol: u32;
+}
+
+public data CastOwnerResolution [copy] {
+    status: u8;
+    owner_symbol: u32;
+}
+
+public data CastStepTypePlan [copy] {
+    before_version: u32;
+    after_version: u32;
+    target_version: u32;
+    result_version: u32;
+}
+
+public data CastStepSummary [copy] {
+    spell_calls: u64;
+    first_before_version: u32;
+    last_after_version: u32;
+}
+
+machine remap_initializer_owner(
+    init_map: @[InitializerOwnerMap],
+    symbol: u32,
+    cursor: u64
+) -> u32
+    requires init_map.length <= 4096u64
+    requires cursor <= init_map.length
+    terminates by init_map.length - cursor
+{
+    transition cursor == init_map.length {
+        true -> symbol,
+        false -> {
+            let entry: InitializerOwnerMap = init_map[cursor];
+            transition entry.eval_entry_symbol == symbol {
+                true -> entry.const_decl_symbol,
+                false -> remap_initializer_owner(init_map, symbol, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine resolve_owner_loop(
+    raw_owners: @[u32],
+    init_map: @[InitializerOwnerMap],
+    cursor: u64,
+    has_owner: bool,
+    current_owner: u32
+) -> CastOwnerResolution
+    requires raw_owners.length <= 4096u64
+    requires init_map.length <= 4096u64
+    requires cursor <= raw_owners.length
+    terminates by raw_owners.length - cursor
+{
+    transition cursor == raw_owners.length {
+        true ->
+            CastOwnerResolution {
+                status: match has_owner {
+                    true -> OWNER_UNIQUE,
+                    false -> OWNER_NONE
+                },
+                owner_symbol: current_owner
+            },
+        false -> {
+            let raw: u32 = raw_owners[cursor];
+            transition raw == 0u32 {
+                true -> resolve_owner_loop(raw_owners, init_map, cursor + 1u64, has_owner, current_owner),
+                false -> {
+                    let mapped: u32 = remap_initializer_owner(init_map, raw, 0u64);
+                    transition has_owner {
+                        false -> resolve_owner_loop(raw_owners, init_map, cursor + 1u64, true, mapped),
+                        true -> {
+                            transition mapped == current_owner {
+                                true -> resolve_owner_loop(raw_owners, init_map, cursor + 1u64, true, current_owner),
+                                false -> CastOwnerResolution { status: OWNER_AMBIGUOUS, owner_symbol: 0u32 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PreparedCasts::account` zero-alloc single-owner resolution: remaps
+// const initializer-entry owners, skips invalid (0) symbols, deduplicates equal
+// owners inline, and short-circuits on a second distinct owner.
+public machine resolve_unique_cast_owner(
+    raw_owners: @[u32],
+    init_map: @[InitializerOwnerMap]
+) -> CastOwnerResolution
+    requires raw_owners.length <= 4096u64
+    requires init_map.length <= 4096u64
+{
+    resolve_owner_loop(raw_owners, init_map, 0u64, false, 0u32)
+}
+
+machine scan_non_exact_constraints(
+    constraint_kinds: @[u8],
+    cursor: u64
+) -> bool
+    requires constraint_kinds.length <= 4096u64
+    requires cursor <= constraint_kinds.length
+    terminates by constraint_kinds.length - cursor
+{
+    transition cursor == constraint_kinds.length {
+        true -> false,
+        false -> {
+            transition constraint_kinds[cursor] != CONSTRAINT_EXACT {
+                true -> true,
+                false -> scan_non_exact_constraints(constraint_kinds, cursor + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `refuse_qualified_carrier_operand` zero-alloc precheck before
+// formatting error strings.
+public machine has_non_exact_carried_domain(
+    constraint_kinds: @[u8]
+) -> bool
+    requires constraint_kinds.length <= 4096u64
+{
+    scan_non_exact_constraints(constraint_kinds, 0u64)
+}
+
+machine step_types_loop(
+    entry_kinds: @[u8],
+    cursor: u64,
+    current_version: u64,
+    spell_calls: u64,
+    steps_out: @mutable [CastStepTypePlan]
+) -> CastStepSummary
+    requires entry_kinds.length <= 4096u64
+    requires steps_out.length <= 1048576u64
+    requires entry_kinds.length <= steps_out.length
+    requires cursor <= entry_kinds.length
+    requires current_version <= cursor + 1u64
+    requires spell_calls <= cursor + 1u64
+    terminates by entry_kinds.length - cursor
+{
+    transition cursor == entry_kinds.length {
+        true ->
+            CastStepSummary {
+                spell_calls: spell_calls,
+                first_before_version: match entry_kinds.length > 0u64 {
+                    true -> 1u32,
+                    false -> 0u32
+                },
+                last_after_version: current_version as u32
+            },
+        false -> {
+            let kind: u8 = entry_kinds[cursor];
+            let before: u64 = current_version;
+            let after: u64 = match kind == STEP_KIND_KEEP {
+                true -> before,
+                false -> before + 1u64
+            };
+            let next_spells: u64 = match kind == STEP_KIND_KEEP {
+                true -> spell_calls,
+                false -> spell_calls + 1u64
+            };
+            let target: u64 = match kind == STEP_KIND_ADD {
+                true -> before,
+                false -> after
+            };
+            steps_out[cursor] = CastStepTypePlan {
+                before_version: before as u32,
+                after_version: after as u32,
+                target_version: target as u32,
+                result_version: after as u32
+            };
+            step_types_loop(entry_kinds, cursor + 1u64, after, next_spells, steps_out)
+        }
+    }
+}
+
+// Mirrors `account_run` incremental step-type reuse: spells the initial `before`
+// type once (version 1), then reuses `prev_after` across entries so `Keep` costs
+// 0 spells and `Add`/`Remove` costs 1 spell each (`1 + count(Add|Remove)` total).
+public machine plan_domain_cast_step_types(
+    entry_kinds: @[u8],
+    steps_out: @mutable [CastStepTypePlan]
+) -> CastStepSummary
+    requires entry_kinds.length <= 4096u64
+    requires steps_out.length <= 1048576u64
+    requires entry_kinds.length <= steps_out.length
+{
+    transition entry_kinds.length == 0u64 {
+        true -> CastStepSummary {
+                spell_calls: 0u64,
+                first_before_version: 0u32,
+                last_after_version: 0u32
+            },
+        false -> step_types_loop(entry_kinds, 0u64, 1u64, 1u64, steps_out)
+    }
+}
