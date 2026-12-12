@@ -6278,14 +6278,16 @@ machine prove_struct_subterm(
     }
 }
 
-// Equal limits reverse the order of the cursors. Unsigned saturating ranks
-// decrease strictly only when the entry cursor is below the limit.
+// Equal limits reverse the order of the cursors. A bounded distance also
+// decreases if the limit shrinks while the cursor does not retreat.
+// Unsigned saturating ranks require a positive entry distance for strictness.
 // Exact casts retain their input's mathematical value after the ordinary range check.
 machine difference_rank_step(
     ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     next: u64,
-    entry: u64
+    entry: u64,
+    bounded_distance: bool
 ) -> u8 {
     let n: u64 = |crel|::unwrap_math_val(ir, next, 0);
     let e: u64 = |crel|::unwrap_math_val(ir, entry, 0);
@@ -6294,7 +6296,7 @@ machine difference_rank_step(
             let nd: u64 = ir.vals[n].def_inst;
             let ed: u64 = ir.vals[e].def_inst;
             match nd > 0 && nd < |psi|::MAX_INSTS && ed > 0 && ed < |psi|::MAX_INSTS {
-                true -> compare(ir, cs, ir.insts[nd], ir.insts[ed]),
+                true -> compare(ir, cs, ir.insts[nd], ir.insts[ed], bounded_distance),
                 false -> 0
             }
         },
@@ -6304,16 +6306,20 @@ machine difference_rank_step(
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         n: |psi|::Inst,
-        e: |psi|::Inst
+        e: |psi|::Inst,
+        bounded_distance: bool
     ) -> u8 {
         let exact: bool = n.imm == |psi|::ARITH_EXACT && e.imm == |psi|::ARITH_EXACT;
         let saturating: bool = n.imm == |psi|::ARITH_SAT && e.imm == |psi|::ARITH_SAT && !|psi|::is_signed_type(e.type_id) && |psi|::int_bit_width(e.type_id) > 1;
-        let same_limit: bool = n.op == |psi|::OP_SUB_TRAP && e.op == |psi|::OP_SUB_TRAP && (exact || saturating) && n.type_id == e.type_id && n.arg0 > 0
-            && n.arg0 < |psi|::MAX_VALS && e.arg0 > 0 && e.arg0 < |psi|::MAX_VALS && (n.arg0 == e.arg0 || (ir.vals[n.arg0].kind == |psi|::VAL_CONST_INT
+        let comparable: bool = n.op == |psi|::OP_SUB_TRAP && e.op == |psi|::OP_SUB_TRAP && (exact || saturating) && n.type_id == e.type_id && n.arg0 > 0
+            && n.arg0 < |psi|::MAX_VALS && e.arg0 > 0 && e.arg0 < |psi|::MAX_VALS;
+        let same_limit: bool = comparable && n.arg0 < |psi|::MAX_VALS && e.arg0 < |psi|::MAX_VALS && (n.arg0 == e.arg0 || (ir.vals[n.arg0].kind == |psi|::VAL_CONST_INT
             && ir.vals[e.arg0].kind == |psi|::VAL_CONST_INT && |crel|::same_leaf_source(ir, cs, n.arg0, e.arg0)));
         let new_subject: u64 = |crel|::unwrap_math_val(ir, n.arg1, 0);
         let old_subject: u64 = |crel|::unwrap_math_val(ir, e.arg1, 0);
         transition {
+            comparable && !same_limit && bounded_distance && saturating && prove_val_lt(cs, ir, old_subject, e.arg0) && prove_val_lt(cs, ir, n.arg0, e.arg0) && prove_val_le(cs, ir, old_subject, new_subject) ->
+                |arena|::EDGE_STRICT,
             !same_limit -> 0,
             (exact || prove_val_lt(cs, ir, old_subject, e.arg0)) && prove_val_lt(cs, ir, old_subject, new_subject) -> |arena|::EDGE_STRICT,
             prove_val_le(cs, ir, old_subject, new_subject) -> |arena|::EDGE_PRESERVE,
@@ -6323,6 +6329,7 @@ machine difference_rank_step(
 }
 
 public machine check_rank_check_inst(
+    prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     ins: |psi|::Inst,
     idx: u64,
@@ -6332,6 +6339,8 @@ public machine check_rank_check_inst(
     let first_a: u64 = ins.arg1;
     let eid: u64 = ins.imm >> 8;
     let arity: u64 = ins.imm & 255;
+    let bounded_distance: bool = ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && callee > 0 && callee < |arena|::MAX_DECLS && prog.term.rank_view[ir.decl_id] == |arena|::RANK_VIEW_BOUNDED_DIST
+        && prog.term.rank_view[callee] == |arena|::RANK_VIEW_BOUNDED_DIST;
     let fail_code: u8 = match cs.is_theorem != 0 {
         true -> |cst|::CHK_INDUCTION_STEP_FAIL,
         _ -> |cst|::CHK_TERM_NO_DECREASE
@@ -6339,13 +6348,13 @@ public machine check_rank_check_inst(
     transition {
         arity == 0 || arity > 4 || (arity as u8) != cs.entry_rank_arity -> |cint|::reject(cs, |cst|::CHK_TERM_MISSING_MEASURE, idx, ins.src_tok),
         first_a == 0 || first_a >= 512 || first_a + arity > 512 -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
-        _ -> check_nn(ir, ins, idx, callee, first_a, eid, arity, 0, fail_code, cs)
+        _ -> check_nn(ir, ins, idx, bounded_distance, first_a, eid, arity, 0, fail_code, cs)
     }
     machine check_nn(
         ir: @|psi|::TerminalMachine,
         ins: |psi|::Inst,
         idx: u64,
-        callee: u64,
+        bounded_distance: bool,
         first_a: u64,
         eid: u64,
         arity: u64,
@@ -6371,21 +6380,21 @@ public machine check_rank_check_inst(
                             }
                         );
                         transition ok {
-                            true -> check_nn(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
+                            true -> check_nn(ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
                             _ -> |cint|::reject(cs, |cst|::CHK_TERM_NONNEGATIVE, idx, ins.src_tok)
                         }
                     },
                     _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
                 }
             },
-            _ -> check_lex(ir, ins, idx, callee, first_a, eid, arity, 0, fail_code, cs)
+            _ -> check_lex(ir, ins, idx, bounded_distance, first_a, eid, arity, 0, fail_code, cs)
         }
     }
     machine check_lex(
         ir: @|psi|::TerminalMachine,
         ins: |psi|::Inst,
         idx: u64,
-        callee: u64,
+        bounded_distance: bool,
         first_a: u64,
         eid: u64,
         arity: u64,
@@ -6406,7 +6415,7 @@ public machine check_rank_check_inst(
                         let ev: u64 = cs.entry_rank_val[k];
                         let stable: bool = rank_field_stable(ir, ev, nv);
                         let difference: u8 = match stable {
-                            true -> difference_rank_step(ir, cs, nv, ev),
+                            true -> difference_rank_step(ir, cs, nv, ev, bounded_distance),
                             false -> 0
                         };
                         let copied: u8 = match stable && difference == 0 {
@@ -6419,7 +6428,7 @@ public machine check_rank_check_inst(
                                 let low: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[ev], mag: cs.val_lo[ev] };
                                 match {
                                     |cint|::sm_lt(high, low) -> finish_strict(eid, cs),
-                                    |cint|::sm_le(high, low) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
+                                    |cint|::sm_le(high, low) -> check_lex(ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
                                     _ -> |cint|::reject(cs, fail_code, idx, ins.src_tok)
                                 }
                             },
@@ -6427,14 +6436,14 @@ public machine check_rank_check_inst(
                             prove_struct_subterm(cs, ir, nv, ev) -> finish_strict(eid, cs),
                             difference == |arena|::EDGE_STRICT || copied == |arena|::EDGE_STRICT || prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
                             difference == |arena|::EDGE_PRESERVE || copied == |arena|::EDGE_PRESERVE || prove_val_le(cs, ir, nv, ev) ->
-                                check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
+                                check_lex(ir, ins, idx, bounded_distance, first_a, eid, arity, k + 1, fail_code, cs),
                             _ -> |cint|::reject(cs, fail_code, idx, ins.src_tok)
                         }
                     },
                     _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
                 }
             },
-            _ -> finish_preserve(ir, ins, idx, callee, eid, fail_code, cs)
+            _ -> finish_preserve(ir, ins, idx, ins.arg0, eid, fail_code, cs)
         }
     }
     machine finish_strict(

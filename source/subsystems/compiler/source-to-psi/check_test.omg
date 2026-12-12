@@ -4319,6 +4319,55 @@ machine check_divmod_remainder_bounds(
     require_true(test_check_divmod_remainder_bounds(ts, prog, mono, ir, cs));
 }
 
+machine check_quotient_order(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // A positive difference divided by at least two stays strictly inside the span.
+    let inside: [u8; 206] = "machine probe(items: @[u8], lower: u64, upper: u64, divisor: u64) -> u8 requires lower < upper && upper <= items.length && divisor >= 2 { let middle: u64 = lower + (upper - lower) / divisor; items[middle] }";
+    require_true(compile_and_check(@inside[..], tokens, program, mono, ir, state) && state.ok);
+    let unit: [u8; 206] = "machine probe(items: @[u8], lower: u64, upper: u64, divisor: u64) -> u8 requires lower < upper && upper <= items.length && divisor >= 1 { let middle: u64 = lower + (upper - lower) / divisor; items[middle] }";
+    require_true(!compile_and_check(@unit[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let empty: [u8; 207] = "machine probe(items: @[u8], lower: u64, upper: u64, divisor: u64) -> u8 requires lower <= upper && upper <= items.length && divisor >= 2 { let middle: u64 = lower + (upper - lower) / divisor; items[middle] }";
+    require_true(!compile_and_check(@empty[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_INDEX_OOB);
+    let inclusive: [u8; 136] = "machine bound(lower: u64, upper: u64, divisor: u64) -> u64 requires lower <= upper && divisor >= 1 { (upper - lower) / divisor + lower }";
+    require_true(compile_and_check(@inclusive[..], tokens, program, mono, ir, state) && state.ok);
+    let negative: [u8; 71] = "machine divide(value: i64) -> i64 ensures result <= value { value / 2 }";
+    require_true(!compile_and_check(@negative[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_POSTCOND);
+    let zero: [u8; 67] = "machine divide(value: u64, divisor: u64) -> u64 { value / divisor }";
+    require_true(!compile_and_check(@zero[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_DIV_ZERO);
+}
+
+machine check_narrowing_distance(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    let shrinking: [u8; 243] = "use {omega}/language/core/math/nat.omg; machine narrow(lower:u64,upper:u64)->u64 requires lower<=upper terminates by (lower,upper) -> |nat|::Nat::BoundedDistance { transition lower<upper { true->narrow(lower,lower+(upper-lower)/2),_->lower } }";
+    require_true(compile_and_check_mono(@shrinking[..], tokens, program, mono, ir, state) && state.ok);
+    let stalled: [u8; 243] = "use {omega}/language/core/math/nat.omg; machine narrow(lower:u64,upper:u64)->u64 requires lower<=upper terminates by (lower,upper) -> |nat|::Nat::BoundedDistance { transition lower<upper { true->narrow(lower,lower+(upper-lower)/1),_->lower } }";
+    require_true(!compile_and_check_mono(@stalled[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+    let fixed: [u8; 239] = "use {omega}/language/core/math/nat.omg; machine narrow(lower:u64,upper:u64)->u64 requires lower<=upper terminates by lower -> |nat|::Nat::IncreasingTo(upper) { transition lower<upper { true->narrow(lower,lower+(upper-lower)/2),_->lower } }";
+    require_true(!compile_and_check_mono(@fixed[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+    let exhausted: [u8; 225] = "use {omega}/language/core/math/nat.omg; machine narrow(lower:u64,upper:u64)->u64 requires lower>=upper terminates by (lower,upper) -> |nat|::Nat::BoundedDistance { transition upper>0 { true->narrow(lower,upper-1),_->lower } }";
+    require_true(!compile_and_check_mono(@exhausted[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+    let retreat: [u8; 220] = "use {omega}/language/core/math/nat.omg; machine narrow(lower:u64,upper:u64)->u64 terminates by (lower,upper) -> |nat|::Nat::BoundedDistance { transition lower>0 && lower<upper { true->narrow(lower-1,upper-1),_->lower } }";
+    require_true(!compile_and_check_mono(@retreat[..], tokens, program, mono, ir, state) && state.err_kind == |cst|::CHK_TERM_NO_DECREASE);
+}
+
 machine check_shift_and_bitwise_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
