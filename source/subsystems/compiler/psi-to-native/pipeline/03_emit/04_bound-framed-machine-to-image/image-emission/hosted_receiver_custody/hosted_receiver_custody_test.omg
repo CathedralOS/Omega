@@ -1,0 +1,195 @@
+use hosted_receiver_custody.omg as hrc;
+
+public trait HostedReceiverCustodyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine valid_binding_check(
+) -> |hrc|::HostedReceiverBindingCheck {
+    |hrc|::HostedReceiverBindingCheck {
+        physical_contract_matches: true,
+        profile_matches_slot_owner: true,
+        physical_slot_matches_source_slot: true,
+        owner_target_matches_artifact: true,
+        stack_demand_matches_hosted_entry: true,
+        entry_arguments_valid: true
+    }
+}
+
+public machine test_elf_entry_and_hosted_receiver_image_custody()
+    satisfies HostedReceiverCustodyTests::run
+    crashes? Trap
+{
+    // text_address = 0x400000 (4194304), shim_offset = 0x40 (64) -> e_entry = 0x00400040
+    // LE bytes at 24..32: [0x40, 0x00, 0x40, 0x00, 0, 0, 0, 0]
+    let elf_header: [u8; 32] = [
+        127u8,
+        69u8,
+        76u8,
+        70u8,
+        2u8,
+        1u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        62u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        64u8,
+        0u8,
+        64u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|hrc|::elf_entry_points_to(4194304u64, 64u64, @elf_header[..]));
+    assert_true(!|hrc|::elf_entry_points_to(4194304u64, 68u64, @elf_header[..]));
+
+    // Short ELF header fails closed
+    let short_header: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(!|hrc|::elf_entry_points_to(4194304u64, 64u64, @short_header[..]));
+
+    let receiver_check: |hrc|::HostedReceiverImageCheck = |hrc|::HostedReceiverImageCheck {
+        target_kind: |hrc|::TARGET_LINUX_X64,
+        object_format: |hrc|::OBJECT_FORMAT_ELF,
+        has_binding: true,
+        binding_check: valid_binding_check(),
+        has_prepared_shim: true,
+        shim_matches_expected: true,
+        object_matches_expected: true,
+        base_text_len: 64u64,
+        expected_shim_len: 48u64,
+        actual_text_len: 112u64,
+        prefix_text_matches: true,
+        tail_text_matches_expected_shim: true,
+        relocations_match_expected: true,
+        shim_offset: 64u64,
+        unique_region_valid: true,
+        final_text_len: 112u64,
+        macho_main_points_to_offset: false,
+        pe_entry_points_to_offset: false,
+        has_hosted_entry: true,
+        backing_kind: |hrc|::BACKING_RECEIVER,
+        final_shim_matches_expected_bytes: true,
+        partitions_valid: true,
+        text_address: 4194304u64,
+        entry_function_text_offset: 0u64,
+        windows_x64_instructions_valid: false,
+        windows_arm64_instructions_valid: false,
+        aarch64_instructions_valid: false,
+        x86_64_instructions_valid: true
+    };
+    assert_true(|hrc|::validate_hosted_receiver_image(receiver_check, @elf_header[..]) == |hrc|::STATUS_OK);
+
+    // Wasm object format fails entry selection
+    let wasm_check: |hrc|::HostedReceiverImageCheck = |hrc|::HostedReceiverImageCheck {
+        target_kind: |hrc|::TARGET_LINUX_X64,
+        object_format: |hrc|::OBJECT_FORMAT_WASM_MODULE,
+        has_binding: true,
+        binding_check: valid_binding_check(),
+        has_prepared_shim: true,
+        shim_matches_expected: true,
+        object_matches_expected: true,
+        base_text_len: 64u64,
+        expected_shim_len: 48u64,
+        actual_text_len: 112u64,
+        prefix_text_matches: true,
+        tail_text_matches_expected_shim: true,
+        relocations_match_expected: true,
+        shim_offset: 64u64,
+        unique_region_valid: true,
+        final_text_len: 112u64,
+        macho_main_points_to_offset: true,
+        pe_entry_points_to_offset: true,
+        has_hosted_entry: true,
+        backing_kind: |hrc|::BACKING_RECEIVER,
+        final_shim_matches_expected_bytes: true,
+        partitions_valid: true,
+        text_address: 4194304u64,
+        entry_function_text_offset: 0u64,
+        windows_x64_instructions_valid: true,
+        windows_arm64_instructions_valid: true,
+        aarch64_instructions_valid: true,
+        x86_64_instructions_valid: true
+    };
+    assert_true(|hrc|::validate_hosted_receiver_image(wasm_check, @elf_header[..]) == |hrc|::STATUS_ENTRY_SELECTION_FAILED);
+
+    // LinuxArguments backing accepts exact final shim bytes without receiver partitions
+    let linux_args_check: |hrc|::HostedReceiverImageCheck = |hrc|::HostedReceiverImageCheck {
+        target_kind: |hrc|::TARGET_LINUX_X64,
+        object_format: |hrc|::OBJECT_FORMAT_ELF,
+        has_binding: true,
+        binding_check: valid_binding_check(),
+        has_prepared_shim: true,
+        shim_matches_expected: true,
+        object_matches_expected: true,
+        base_text_len: 64u64,
+        expected_shim_len: 48u64,
+        actual_text_len: 112u64,
+        prefix_text_matches: true,
+        tail_text_matches_expected_shim: true,
+        relocations_match_expected: true,
+        shim_offset: 64u64,
+        unique_region_valid: true,
+        final_text_len: 112u64,
+        macho_main_points_to_offset: false,
+        pe_entry_points_to_offset: false,
+        has_hosted_entry: true,
+        backing_kind: |hrc|::BACKING_LINUX_ARGUMENTS,
+        final_shim_matches_expected_bytes: true,
+        partitions_valid: false,
+        text_address: 4194304u64,
+        entry_function_text_offset: 0u64,
+        windows_x64_instructions_valid: false,
+        windows_arm64_instructions_valid: false,
+        aarch64_instructions_valid: false,
+        x86_64_instructions_valid: false
+    };
+    assert_true(|hrc|::validate_hosted_receiver_image(linux_args_check, @elf_header[..]) == |hrc|::STATUS_OK);
+}
