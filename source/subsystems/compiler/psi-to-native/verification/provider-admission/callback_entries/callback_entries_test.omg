@@ -1,0 +1,241 @@
+use callback_entries.omg as ce;
+
+public trait CallbackEntriesTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    transition cond {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass()
+        reaches none
+    {
+    }
+    machine fail()
+        crashes? Trap
+        reaches none
+    {
+        crash Trap;
+    }
+}
+
+machine test_project_native_callback_arguments()
+    satisfies CallbackEntriesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable apps: [|ce|::CallbackApplication; 32];
+    mutable placements: [|ce|::CallbackPlacement; 32];
+    mutable occs: [|ce|::CallbackOccurrence; 32];
+
+    // Empty occurrences fast path returns OK with 0 proposals.
+    let empty_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(@apps, 0, @placements, 0, @occs, 0);
+    require_true(empty_res.status == |ce|::STATUS_OK && empty_res.count == 0);
+
+    apps[0].registrar_operation = 50;
+    apps[0].registrar_machine = 7;
+    placements[0] = |ce|::CallbackPlacement {
+        has_materialization: true,
+        registrar_invokes_callback: true,
+        destination_id: 101,
+        registrar_application_commitment: 888,
+        binder_id: 12
+    };
+    occs[0].placement_index = 0;
+    occs[0].application_index = 0;
+    occs[0].terminal_operation = 50;
+    occs[0].callback_thunk_id = 300;
+
+    // Positive projection.
+    let ok_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(@apps, 1, @placements, 1, @occs, 1);
+    require_true(ok_res.status == |ce|::STATUS_OK && ok_res.count == 1);
+    require_true(ok_res.proposals[0].registrar_machine == 7 && ok_res.proposals[0].destination_id == 101);
+
+    // Negative twin 1: absent materialization yields STATUS_ABSENT_MATERIALIZATION (Ok(None)).
+    placements[0].has_materialization = false;
+    let none_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(@apps, 1, @placements, 1, @occs, 1);
+    require_true(none_res.status == |ce|::STATUS_ABSENT_MATERIALIZATION);
+    placements[0].has_materialization = true;
+
+    // Negative twin 2: duplicate placement index refused.
+    occs[1] = occs[0];
+    let dup_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(@apps, 1, @placements, 1, @occs, 2);
+    require_true(dup_res.status == |ce|::STATUS_DUPLICATE_PLACEMENT);
+
+    // Negative twin 3: registrar operation mismatch refused.
+    occs[0].terminal_operation = 51;
+    let reg_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(@apps, 1, @placements, 1, @occs, 1);
+    require_true(reg_res.status == |ce|::STATUS_REGISTRAR_MISMATCH);
+}
+
+machine test_prepare_and_admit_in_order_and_permuted_formals()
+    satisfies CallbackEntriesTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable ctx: |ce|::AdmissionContext;
+    ctx.plan_psi = 777;
+    ctx.target_id = 1;
+    ctx.machine_count = 2;
+    // Unsorted machines: 20 then 10.
+    ctx.machines[0].machine_id = 20;
+    ctx.machines[0].has_declaration = true;
+    ctx.machines[0].declaration_id = 200;
+    ctx.machines[0].formal_count = 2;
+    ctx.machines[0].formals[0] = 0;
+    ctx.machines[0].formals[1] = 1;
+
+    ctx.machines[1].machine_id = 10;
+    ctx.machines[1].has_declaration = true;
+    ctx.machines[1].declaration_id = 100;
+    ctx.machines[1].formal_count = 2;
+    // Permuted body formal order [1, 0] to exercise binary search remap path.
+    ctx.machines[1].formals[0] = 1;
+    ctx.machines[1].formals[1] = 0;
+
+    ctx.application_count = 2;
+    ctx.applications[0] = |ce|::CallbackApplication {
+        entry_admitted: true,
+        application_index: 0,
+        registrar_operation: 10,
+        registrar_machine: 5,
+        body_declaration_id: 200,
+        has_boundary: true,
+        boundary_id: 1,
+        calling_owner_id: 9
+    };
+    ctx.applications[1] = |ce|::CallbackApplication {
+        entry_admitted: true,
+        application_index: 1,
+        registrar_operation: 11,
+        registrar_machine: 6,
+        body_declaration_id: 100,
+        has_boundary: true,
+        boundary_id: 1,
+        calling_owner_id: 9
+    };
+
+    ctx.boundary_abi_count = 1;
+    ctx.boundary_abis[0] = |ce|::BoundaryAbiBinding { boundary_id: 1, abi_id: 42 };
+
+    ctx.calling_count = 1;
+    ctx.calling[0].abi_id = 42;
+    ctx.calling[0].has_owner = true;
+    ctx.calling[0].owner_id = 9;
+    ctx.calling[0].target_id = 1;
+    ctx.calling[0].commitment = 555;
+    ctx.calling[0].recomputed_commitment = 555;
+    ctx.calling[0].plan_id = 88;
+    ctx.calling[0].has_dispatch_only_formal = false;
+    ctx.calling[0].parameter_count = 2;
+    ctx.calling[0].expected_parameters[0] = |ce|::EntryParameterSpec {
+        is_semantic_formal: true,
+        formal_ordinal: 0,
+        parameter_identity: 1,
+        native_ordinal: 3,
+        placement_id: 10,
+        shape_id: 1
+    };
+    ctx.calling[0].expected_parameters[1] = |ce|::EntryParameterSpec {
+        is_semantic_formal: true,
+        formal_ordinal: 1,
+        parameter_identity: 2,
+        native_ordinal: 7,
+        placement_id: 11,
+        shape_id: 2
+    };
+
+    ctx.occurrence_count = 2;
+    // Placement 1 before Placement 0 to exercise occurrence sorting.
+    ctx.occurrences[0].placement_index = 1;
+    ctx.occurrences[0].application_index = 1;
+    ctx.occurrences[0].terminal_operation = 11;
+    ctx.occurrences[0].callback_thunk_id = 501;
+    ctx.occurrences[0].thunk_caller_psi = 777;
+    ctx.occurrences[0].has_thunk_placement_index = true;
+    ctx.occurrences[0].thunk_placement_index = 1;
+    ctx.occurrences[0].thunk_artifact_psi = 777;
+    ctx.occurrences[0].thunk_entry_machine = 10;
+    ctx.occurrences[0].boundary_entry_plan_id = 88;
+    ctx.occurrences[0].thunk_formal_count = 2;
+    ctx.occurrences[0].thunk_formals[0] = 1;
+    ctx.occurrences[0].thunk_formals[1] = 0;
+    ctx.occurrences[0].entry_parameter_count = 2;
+    ctx.occurrences[0].entry_parameters[0] = ctx.calling[0].expected_parameters[0];
+    ctx.occurrences[0].entry_parameters[1] = ctx.calling[0].expected_parameters[1];
+
+    ctx.occurrences[1].placement_index = 0;
+    ctx.occurrences[1].application_index = 0;
+    ctx.occurrences[1].terminal_operation = 10;
+    ctx.occurrences[1].callback_thunk_id = 500;
+    ctx.occurrences[1].thunk_caller_psi = 777;
+    ctx.occurrences[1].has_thunk_placement_index = true;
+    ctx.occurrences[1].thunk_placement_index = 0;
+    ctx.occurrences[1].thunk_artifact_psi = 777;
+    ctx.occurrences[1].thunk_entry_machine = 20;
+    ctx.occurrences[1].boundary_entry_plan_id = 88;
+    ctx.occurrences[1].thunk_formal_count = 2;
+    ctx.occurrences[1].thunk_formals[0] = 0;
+    ctx.occurrences[1].thunk_formals[1] = 1;
+    ctx.occurrences[1].entry_parameter_count = 2;
+    ctx.occurrences[1].entry_parameters[0] = ctx.calling[0].expected_parameters[0];
+    ctx.occurrences[1].entry_parameters[1] = ctx.calling[0].expected_parameters[1];
+
+    let prepared: |ce|::PreparedEntriesIndex = |ce|::prepare_callback_entries(@ctx);
+    require_true(prepared.status == |ce|::STATUS_OK);
+
+    mutable proposals: [|ce|::ProjectedCallbackArgument; 32];
+    proposals[0] = |ce|::ProjectedCallbackArgument {
+        registrar_invokes_callback: true,
+        registrar_machine: 5,
+        terminal_operation: 10,
+        placement_index: 0,
+        callback_function: 500,
+        destination_id: 1,
+        registrar_application_commitment: 1,
+        binder_id: 1
+    };
+    proposals[1] = |ce|::ProjectedCallbackArgument {
+        registrar_invokes_callback: true,
+        registrar_machine: 6,
+        terminal_operation: 11,
+        placement_index: 1,
+        callback_function: 501,
+        destination_id: 2,
+        registrar_application_commitment: 2,
+        binder_id: 2
+    };
+
+    // Positive admission: entry 0 uses in-order fast path ([3, 7]), entry 1 uses binary-search remap ([7, 3]).
+    let admitted: |ce|::AdmissionResult = |ce|::admit_callback_entries(@ctx, @prepared, @proposals, 2);
+    require_true(admitted.status == |ce|::STATUS_OK && admitted.count == 2);
+    require_true(admitted.entries[0].machine_id == 20 && admitted.entries[0].inbound_ordinals[0] == 3 && admitted.entries[0].inbound_ordinals[1] == 7);
+    require_true(admitted.entries[1].machine_id == 10 && admitted.entries[1].inbound_ordinals[0] == 7 && admitted.entries[1].inbound_ordinals[1] == 3);
+
+    // Negative twin 1: Calling commitment tamper refused.
+    ctx.calling[0].recomputed_commitment = 999;
+    let bad_commit: |ce|::AdmissionResult = |ce|::admit_callback_entries(@ctx, @prepared, @proposals, 2);
+    require_true(bad_commit.status == |ce|::STATUS_CALLING_COMMITMENT_DRIFT);
+    ctx.calling[0].recomputed_commitment = 555;
+
+    // Negative twin 2: duplicate application index refused during preparation.
+    ctx.occurrences[1].application_index = 1;
+    let dup_app: |ce|::PreparedEntriesIndex = |ce|::prepare_callback_entries(@ctx);
+    require_true(dup_app.status == |ce|::STATUS_DUPLICATE_APPLICATION);
+    ctx.occurrences[1].application_index = 0;
+
+    // Negative twin 3: duplicate semantic formal ordinal refused during admission.
+    ctx.calling[0].expected_parameters[1].formal_ordinal = 0;
+    ctx.occurrences[1].entry_parameters[1].formal_ordinal = 0;
+    let dup_formal: |ce|::AdmissionResult = |ce|::admit_callback_entries(@ctx, @prepared, @proposals, 1);
+    require_true(dup_formal.status == |ce|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
+}

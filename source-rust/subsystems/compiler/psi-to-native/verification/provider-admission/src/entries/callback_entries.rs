@@ -24,6 +24,9 @@ pub fn project_native_callback_arguments(
     placements: &[provider_correspondence::callbacks::NativeCallbackPlacement],
     occurrences: &[provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal],
 ) -> Result<Option<Vec<crate::NativeCallbackArgumentProposal>>, Vec<Diagnostic>> {
+    if occurrences.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
     let mut admitted = Vec::with_capacity(occurrences.len());
     let mut admitted_placements = vec![false; placements.len()];
     for occurrence in occurrences {
@@ -142,7 +145,9 @@ impl<'a> PreparedEntries<'a> {
                 .iter()
                 .map(|machine| (machine.id, Some(machine)))
                 .collect();
-            machines.sort_unstable_by_key(|(id, _)| *id);
+            if machines.len() > 1 && !machines.is_sorted_by_key(|(id, _)| *id) {
+                machines.sort_unstable_by_key(|(id, _)| *id);
+            }
             IdTable::from_rows_with_gaps(machines, usize::MAX).map_err(|error| match error {
                 arena::IdTableBuildError::RepeatedOrUnordered { .. } => {
                     "canonical callback body identity is duplicated"
@@ -170,26 +175,44 @@ impl<'a> PreparedEntries<'a> {
             .iter()
             .map(|row| (row.placement_index(), row))
             .collect();
-        occurrences.sort_unstable_by_key(|row| row.0);
-        if occurrences.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err("retained callback placement is duplicated".into());
+        if occurrences.len() > 1 {
+            if !occurrences.is_sorted_by_key(|row| row.0) {
+                occurrences.sort_unstable_by_key(|row| row.0);
+            }
+            if occurrences.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("retained callback placement is duplicated".into());
+            }
         }
-        let mut applications: Vec<_> = occurrences
-            .iter()
-            .map(|(_, row)| row.application_index())
-            .collect();
-        applications.sort_unstable();
-        if applications.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err("retained callback application is duplicated".into());
+        if occurrences.len() == 2 {
+            if occurrences[0].1.application_index() == occurrences[1].1.application_index() {
+                return Err("retained callback application is duplicated".into());
+            }
+        } else if occurrences.len() > 2
+            && !occurrences
+                .windows(2)
+                .all(|pair| pair[0].1.application_index() < pair[1].1.application_index())
+        {
+            let mut applications: Vec<_> = occurrences
+                .iter()
+                .map(|(_, row)| row.application_index())
+                .collect();
+            applications.sort_unstable();
+            if applications.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err("retained callback application is duplicated".into());
+            }
         }
         let mut calling: Vec<_> = request
             .installed_calling
             .iter()
             .map(|row| ((&row.abi, row.calling_owner_application.as_deref()), row))
             .collect();
-        calling.sort_unstable_by_key(|(key, _)| *key);
-        if calling.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err("selected Calling application is duplicated".into());
+        if calling.len() > 1 {
+            if !calling.is_sorted_by_key(|(key, _)| *key) {
+                calling.sort_unstable_by_key(|(key, _)| *key);
+            }
+            if calling.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("selected Calling application is duplicated".into());
+            }
         }
         Ok(Self {
             input,
@@ -309,23 +332,38 @@ impl<'a> PreparedEntries<'a> {
             }
             formal_ordinals.push((formal_ordinal, actual.application.native_ordinal));
         }
-        formal_ordinals.sort_unstable();
-        if formal_ordinals
-            .windows(2)
-            .any(|pair| pair[0].0 == pair[1].0)
-        {
-            return Err("entry repeats an inbound semantic formal".into());
+        if formal_ordinals.len() > 1 {
+            if !formal_ordinals.is_sorted() {
+                formal_ordinals.sort_unstable();
+            }
+            if formal_ordinals
+                .windows(2)
+                .any(|pair| pair[0].0 == pair[1].0)
+            {
+                return Err("entry repeats an inbound semantic formal".into());
+            }
         }
-        let inbound_ordinals = formals
+        let inbound_ordinals = if formal_ordinals
             .iter()
-            .map(|formal| {
-                formal_ordinals
-                    .binary_search_by_key(formal, |row| row.0)
-                    .ok()
-                    .map(|i| formal_ordinals[i].1)
-                    .ok_or("entry lost a canonical body's semantic formal".to_owned())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            .zip(formals.iter())
+            .all(|((ordinal, _), formal)| ordinal == formal)
+        {
+            formal_ordinals
+                .into_iter()
+                .map(|(_, native_ordinal)| native_ordinal)
+                .collect()
+        } else {
+            formals
+                .iter()
+                .map(|formal| {
+                    formal_ordinals
+                        .binary_search_by_key(formal, |row| row.0)
+                        .ok()
+                        .map(|i| formal_ordinals[i].1)
+                        .ok_or("entry lost a canonical body's semantic formal".to_owned())
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
         Ok(AdmittedCallbackEntry::issue(
             provider_cohorts::issuer::PROVIDER_COHORT_ISSUER,
             std::sync::Arc::new(bound_installations::BoundCallbackEntry {

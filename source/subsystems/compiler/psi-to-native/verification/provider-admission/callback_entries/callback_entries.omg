@@ -1,0 +1,1483 @@
+/*
+1:1 structurally total Omega port of `provider-admission`'s callback argument
+projection and inbound handler entry ABI admission
+(`source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/src/entries/callback_entries.rs`).
+
+All index tables use flat sorted arrays with guarded sorting, zero-allocation
+uniqueness fast paths, O(n) in-order formal-ordinal projection, and explicit
+ranking measures without termination escapes.
+*/
+
+public const MAX_MACHINES: u64 = 32;
+public const MAX_PLACEMENTS: u64 = 32;
+public const MAX_OCCURRENCES: u64 = 32;
+public const MAX_APPLICATIONS: u64 = 32;
+public const MAX_CALLING: u64 = 32;
+public const MAX_FORMALS: u64 = 16;
+
+public const STATUS_OK: u8 = 0;
+public const STATUS_ABSENT_MATERIALIZATION: u8 = 1;
+public const STATUS_DUPLICATE_PLACEMENT: u8 = 2;
+public const STATUS_ABSENT_PLACEMENT: u8 = 3;
+public const STATUS_REGISTRAR_MISMATCH: u8 = 4;
+public const STATUS_DUPLICATE_BODY_ID: u8 = 5;
+public const STATUS_DUPLICATE_APPLICATION: u8 = 6;
+public const STATUS_DUPLICATE_CALLING: u8 = 7;
+public const STATUS_ABSENT_OCCURRENCE: u8 = 8;
+public const STATUS_OCCURRENCE_DRIFT: u8 = 9;
+public const STATUS_ABSENT_APPLICATION: u8 = 10;
+public const STATUS_REGISTRAR_MACHINE_DRIFT: u8 = 11;
+public const STATUS_ENTRY_IDENTITY_DRIFT: u8 = 12;
+public const STATUS_MISSING_BODY: u8 = 13;
+public const STATUS_BODY_FORMALS_DRIFT: u8 = 14;
+public const STATUS_MISSING_BOUNDARY: u8 = 15;
+public const STATUS_MISSING_CALLING: u8 = 16;
+public const STATUS_CALLING_COMMITMENT_DRIFT: u8 = 17;
+public const STATUS_INBOUND_PLAN_DRIFT: u8 = 18;
+public const STATUS_PARAMETER_ROSTER_DRIFT: u8 = 19;
+public const STATUS_PARAMETER_ORIGIN_OR_PLACEMENT_DRIFT: u8 = 20;
+public const STATUS_DUPLICATE_SEMANTIC_FORMAL: u8 = 21;
+public const STATUS_MISSING_SEMANTIC_FORMAL: u8 = 22;
+
+public data CallbackPlacement [copy] {
+    has_materialization: bool;
+    registrar_invokes_callback: bool;
+    destination_id: u64;
+    registrar_application_commitment: u64;
+    binder_id: u64;
+}
+
+public data CallbackApplication [copy] {
+    entry_admitted: bool;
+    application_index: u64;
+    registrar_operation: u64;
+    registrar_machine: u64;
+    body_declaration_id: u64;
+    has_boundary: bool;
+    boundary_id: u64;
+    calling_owner_id: u64;
+}
+
+public data EntryParameterSpec [copy] {
+    is_semantic_formal: bool;
+    formal_ordinal: u64;
+    parameter_identity: u64;
+    native_ordinal: u64;
+    placement_id: u64;
+    shape_id: u64;
+}
+
+public data CallbackOccurrence [copy] {
+    placement_index: u64;
+    application_index: u64;
+    terminal_operation: u64;
+    callback_thunk_id: u64;
+    thunk_caller_psi: u64;
+    has_thunk_placement_index: bool;
+    thunk_placement_index: u64;
+    thunk_artifact_psi: u64;
+    thunk_entry_machine: u64;
+    boundary_entry_plan_id: u64;
+    thunk_formal_count: u64;
+    thunk_formals: [u64; 16];
+    entry_parameter_count: u64;
+    entry_parameters: [EntryParameterSpec; 16];
+}
+
+public data ProjectedCallbackArgument [copy] {
+    registrar_invokes_callback: bool;
+    registrar_machine: u64;
+    terminal_operation: u64;
+    placement_index: u64;
+    callback_function: u64;
+    destination_id: u64;
+    registrar_application_commitment: u64;
+    binder_id: u64;
+}
+
+public data ProjectionResult [copy] {
+    status: u8;
+    count: u64;
+    proposals: [ProjectedCallbackArgument; 32];
+}
+
+public data CanonicalBody [copy] {
+    machine_id: u64;
+    has_declaration: bool;
+    declaration_id: u64;
+    formal_count: u64;
+    formals: [u64; 16];
+}
+
+public data InstalledCalling [copy] {
+    abi_id: u64;
+    has_owner: bool;
+    owner_id: u64;
+    target_id: u64;
+    commitment: u64;
+    recomputed_commitment: u64;
+    plan_id: u64;
+    has_dispatch_only_formal: bool;
+    parameter_count: u64;
+    expected_parameters: [EntryParameterSpec; 16];
+}
+
+public data BoundaryAbiBinding [copy] {
+    boundary_id: u64;
+    abi_id: u64;
+}
+
+public data AdmissionContext [copy] {
+    plan_psi: u64;
+    target_id: u64;
+    has_installed_interrupts: bool;
+    machine_count: u64;
+    machines: [CanonicalBody; 32];
+    application_count: u64;
+    applications: [CallbackApplication; 32];
+    occurrence_count: u64;
+    occurrences: [CallbackOccurrence; 32];
+    calling_count: u64;
+    calling: [InstalledCalling; 32];
+    boundary_abi_count: u64;
+    boundary_abis: [BoundaryAbiBinding; 32];
+}
+
+public data PreparedEntriesIndex [copy] {
+    status: u8;
+    machine_order_count: u64;
+    machine_order: [u64; 32];
+    occurrence_order_count: u64;
+    occurrence_order: [u64; 32];
+    calling_order_count: u64;
+    calling_order: [u64; 32];
+}
+
+public data AdmittedCallbackEntry [copy] {
+    psi: u64;
+    target_id: u64;
+    machine_id: u64;
+    plan_id: u64;
+    inbound_ordinal_count: u64;
+    inbound_ordinals: [u64; 16];
+}
+
+public data AdmissionResult [copy] {
+    status: u8;
+    count: u64;
+    entries: [AdmittedCallbackEntry; 32];
+}
+
+data FormalPair [copy] {
+    formal_ordinal: u64;
+    native_ordinal: u64;
+}
+
+machine calling_key_lt(
+    a: InstalledCalling,
+    b: InstalledCalling
+) -> bool {
+    let a_ho: u8 = match a.has_owner {
+        true -> 1,
+        _ -> 0
+    };
+    let b_ho: u8 = match b.has_owner {
+        true -> 1,
+        _ -> 0
+    };
+    a.abi_id < b.abi_id || (a.abi_id == b.abi_id && (a_ho < b_ho || (a_ho == b_ho && a.owner_id < b.owner_id)))
+}
+
+machine calling_key_eq(
+    a: InstalledCalling,
+    b: InstalledCalling
+) -> bool {
+    a.abi_id == b.abi_id && a.has_owner == b.has_owner && (!a.has_owner || a.owner_id == b.owner_id)
+}
+
+machine formal_pair_lt(
+    a: FormalPair,
+    b: FormalPair
+) -> bool {
+    a.formal_ordinal < b.formal_ordinal || (a.formal_ordinal == b.formal_ordinal && a.native_ordinal < b.native_ordinal)
+}
+
+// Projects callback arguments in occurrence order from retained placements.
+public machine project_native_callback_arguments(
+    applications: @[CallbackApplication; 32],
+    application_count: u64,
+    placements: @[CallbackPlacement; 32],
+    placement_count: u64,
+    occurrences: @[CallbackOccurrence; 32],
+    occurrence_count: u64
+) -> ProjectionResult
+    requires application_count <= MAX_APPLICATIONS, placement_count <= MAX_PLACEMENTS, occurrence_count <= MAX_OCCURRENCES
+{
+    mutable out: ProjectionResult;
+    transition occurrence_count == 0 {
+        true -> {
+            out.status = STATUS_OK;
+            out
+        },
+        _ -> {
+            mutable seen_placements: [bool; 32];
+            step(applications, application_count, placements, placement_count, occurrences, occurrence_count, @mutable seen_placements, 0, @mutable out);
+            out
+        }
+    }
+
+    machine step(
+        applications: @[CallbackApplication; 32],
+        application_count: u64,
+        placements: @[CallbackPlacement; 32],
+        placement_count: u64,
+        occurrences: @[CallbackOccurrence; 32],
+        occurrence_count: u64,
+        seen_placements: @mutable [bool; 32],
+        i: u64,
+        out: @mutable ProjectionResult
+    )
+        requires application_count <= MAX_APPLICATIONS, placement_count <= MAX_PLACEMENTS, occurrence_count <= MAX_OCCURRENCES, i <= occurrence_count
+        terminates by occurrence_count - i
+    {
+        transition i < occurrence_count {
+            true -> {
+                let occ: CallbackOccurrence = occurrences[i];
+                let pidx: u64 = occ.placement_index;
+                match pidx >= placement_count {
+                    true -> {
+                        out.status = STATUS_ABSENT_PLACEMENT;
+                    },
+                    _ ->
+                        match seen_placements[pidx] {
+                            true -> {
+                                out.status = STATUS_DUPLICATE_PLACEMENT;
+                            },
+                            _ -> {
+                                seen_placements[pidx] = true;
+                                let pl: CallbackPlacement = placements[pidx];
+                                match !pl.has_materialization {
+                                    true -> {
+                                        out.status = STATUS_ABSENT_MATERIALIZATION;
+                                    },
+                                    _ -> {
+                                        let aidx: u64 = occ.application_index;
+                                        match aidx < application_count && applications[aidx].registrar_operation == occ.terminal_operation {
+                                            true -> {
+                                                let cb: CallbackApplication = applications[aidx];
+                                                out.proposals[i] = ProjectedCallbackArgument {
+                                                    registrar_invokes_callback: pl.registrar_invokes_callback,
+                                                    registrar_machine: cb.registrar_machine,
+                                                    terminal_operation: occ.terminal_operation,
+                                                    placement_index: pidx,
+                                                    callback_function: occ.callback_thunk_id,
+                                                    destination_id: pl.destination_id,
+                                                    registrar_application_commitment: pl.registrar_application_commitment,
+                                                    binder_id: pl.binder_id
+                                                };
+                                                out.count = i + 1;
+                                                step(
+                                                    applications,
+                                                    application_count,
+                                                    placements,
+                                                    placement_count,
+                                                    occurrences,
+                                                    occurrence_count,
+                                                    seen_placements,
+                                                    i + 1,
+                                                    out
+                                                )
+                                            },
+                                            _ -> {
+                                                out.status = STATUS_REGISTRAR_MISMATCH;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> {
+                out.status = STATUS_OK;
+            }
+        }
+    }
+}
+
+// Prepares sorted unique machine, occurrence, and Calling indexes (`PreparedEntries::new`).
+public machine prepare_callback_entries(
+    ctx: @AdmissionContext
+) -> PreparedEntriesIndex {
+    mutable idx: PreparedEntriesIndex;
+    let mc: u64 = match ctx.machine_count > MAX_MACHINES {
+        true -> MAX_MACHINES,
+        _ -> ctx.machine_count
+    };
+    let oc: u64 = match ctx.occurrence_count > MAX_OCCURRENCES {
+        true -> MAX_OCCURRENCES,
+        _ -> ctx.occurrence_count
+    };
+    let cc: u64 = match ctx.calling_count > MAX_CALLING {
+        true -> MAX_CALLING,
+        _ -> ctx.calling_count
+    };
+    let need_bodies: bool = oc > 0 || ctx.has_installed_interrupts;
+    let bodies_ok: bool = match need_bodies {
+        true -> {
+            init_seq(@mutable idx.machine_order, mc, 0);
+            match mc > 1 && !machines_sorted(ctx, @idx.machine_order, mc) {
+                true -> sort_machines(ctx, @mutable idx.machine_order, mc, 1),
+                _ -> {
+                }
+            };
+            idx.machine_order_count = mc;
+            mc <= 1 || !machines_have_dup(ctx, @idx.machine_order, mc, 1)
+        },
+        _ -> true
+    };
+    transition !bodies_ok {
+        true -> {
+            idx.status = STATUS_DUPLICATE_BODY_ID;
+            idx
+        },
+        _ ->
+            match oc == 0 {
+                true -> {
+                    idx.status = STATUS_OK;
+                    idx
+                },
+                _ -> {
+                    init_seq(@mutable idx.occurrence_order, oc, 0);
+                    match oc > 1 && !occurrences_sorted(ctx, @idx.occurrence_order, oc) {
+                        true -> sort_occurrences(ctx, @mutable idx.occurrence_order, oc, 1),
+                        _ -> {
+                        }
+                    };
+                    idx.occurrence_order_count = oc;
+                    match oc > 1 && occurrences_have_dup(ctx, @idx.occurrence_order, oc, 1) {
+                        true -> {
+                            idx.status = STATUS_DUPLICATE_PLACEMENT;
+                            idx
+                        },
+                        _ -> {
+                            let apps_unique: bool = check_applications_unique(ctx, @idx.occurrence_order, oc);
+                            match !apps_unique {
+                                true -> {
+                                    idx.status = STATUS_DUPLICATE_APPLICATION;
+                                    idx
+                                },
+                                _ -> {
+                                    init_seq(@mutable idx.calling_order, cc, 0);
+                                    match cc > 1 && !calling_sorted(ctx, @idx.calling_order, cc) {
+                                        true -> sort_calling(ctx, @mutable idx.calling_order, cc, 1),
+                                        _ -> {
+                                        }
+                                    };
+                                    idx.calling_order_count = cc;
+                                    match cc > 1 && calling_have_dup(ctx, @idx.calling_order, cc, 1) {
+                                        true -> {
+                                            idx.status = STATUS_DUPLICATE_CALLING;
+                                            idx
+                                        },
+                                        _ -> {
+                                            idx.status = STATUS_OK;
+                                            idx
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine init_seq(
+        arr: @mutable [u64; 32],
+        n: u64,
+        i: u64
+    )
+        requires n <= 32, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                arr[i] = i;
+                init_seq(arr, n, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine machines_sorted(
+        ctx: @AdmissionContext,
+        order: @[u64; 32],
+        mc: u64
+    ) -> bool
+        requires mc <= MAX_MACHINES
+    {
+        match mc <= 1 {
+            true -> true,
+            _ -> walk(ctx, order, mc, 1)
+        }
+
+        machine walk(
+            ctx: @AdmissionContext,
+            order: @[u64; 32],
+            mc: u64,
+            i: u64
+        ) -> bool
+            requires mc <= MAX_MACHINES, i >= 1, i <= mc
+            terminates by mc - i
+        {
+            transition i < mc {
+                true -> {
+                    let prev: u64 = order[i - 1];
+                    let curr: u64 = order[i];
+                    match prev < MAX_MACHINES && curr < MAX_MACHINES && ctx.machines[prev].machine_id <= ctx.machines[curr].machine_id {
+                        true -> walk(ctx, order, mc, i + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+
+    machine sort_machines(
+        ctx: @AdmissionContext,
+        order: @mutable [u64; 32],
+        mc: u64,
+        i: u64
+    )
+        requires mc <= MAX_MACHINES, i >= 1, i <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true -> {
+                let key_idx: u64 = order[i];
+                shift(ctx, order, i, key_idx);
+                sort_machines(ctx, order, mc, i + 1)
+            },
+            _ -> {
+            }
+        }
+
+        machine shift(
+            ctx: @AdmissionContext,
+            order: @mutable [u64; 32],
+            j: u64,
+            key_idx: u64
+        )
+            requires j < MAX_MACHINES
+            terminates by j
+        {
+            transition j > 0 {
+                true -> {
+                    let prev: u64 = order[j - 1];
+                    match key_idx < MAX_MACHINES && prev < MAX_MACHINES && ctx.machines[key_idx].machine_id < ctx.machines[prev].machine_id {
+                        true -> {
+                            order[j] = prev;
+                            shift(ctx, order, j - 1, key_idx)
+                        },
+                        _ -> {
+                            order[j] = key_idx;
+                        }
+                    }
+                },
+                _ -> {
+                    order[0] = key_idx;
+                }
+            }
+        }
+    }
+
+    machine machines_have_dup(
+        ctx: @AdmissionContext,
+        order: @[u64; 32],
+        mc: u64,
+        i: u64
+    ) -> bool
+        requires mc <= MAX_MACHINES, i >= 1, i <= mc
+        terminates by mc - i
+    {
+        transition i < mc {
+            true -> {
+                let prev: u64 = order[i - 1];
+                let curr: u64 = order[i];
+                match prev < MAX_MACHINES && curr < MAX_MACHINES && ctx.machines[prev].machine_id == ctx.machines[curr].machine_id {
+                    true -> true,
+                    _ -> machines_have_dup(ctx, order, mc, i + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine occurrences_sorted(
+        ctx: @AdmissionContext,
+        order: @[u64; 32],
+        oc: u64
+    ) -> bool
+        requires oc <= MAX_OCCURRENCES
+    {
+        match oc <= 1 {
+            true -> true,
+            _ -> walk(ctx, order, oc, 1)
+        }
+
+        machine walk(
+            ctx: @AdmissionContext,
+            order: @[u64; 32],
+            oc: u64,
+            i: u64
+        ) -> bool
+            requires oc <= MAX_OCCURRENCES, i >= 1, i <= oc
+            terminates by oc - i
+        {
+            transition i < oc {
+                true -> {
+                    let prev: u64 = order[i - 1];
+                    let curr: u64 = order[i];
+                    match prev < MAX_OCCURRENCES && curr < MAX_OCCURRENCES && ctx.occurrences[prev].placement_index <= ctx.occurrences[curr].placement_index {
+                        true -> walk(ctx, order, oc, i + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+
+    machine sort_occurrences(
+        ctx: @AdmissionContext,
+        order: @mutable [u64; 32],
+        oc: u64,
+        i: u64
+    )
+        requires oc <= MAX_OCCURRENCES, i >= 1, i <= oc
+        terminates by oc - i
+    {
+        transition i < oc {
+            true -> {
+                let key_idx: u64 = order[i];
+                shift(ctx, order, i, key_idx);
+                sort_occurrences(ctx, order, oc, i + 1)
+            },
+            _ -> {
+            }
+        }
+
+        machine shift(
+            ctx: @AdmissionContext,
+            order: @mutable [u64; 32],
+            j: u64,
+            key_idx: u64
+        )
+            requires j < MAX_OCCURRENCES
+            terminates by j
+        {
+            transition j > 0 {
+                true -> {
+                    let prev: u64 = order[j - 1];
+                    match key_idx < MAX_OCCURRENCES && prev < MAX_OCCURRENCES && ctx.occurrences[key_idx].placement_index < ctx.occurrences[prev].placement_index {
+                        true -> {
+                            order[j] = prev;
+                            shift(ctx, order, j - 1, key_idx)
+                        },
+                        _ -> {
+                            order[j] = key_idx;
+                        }
+                    }
+                },
+                _ -> {
+                    order[0] = key_idx;
+                }
+            }
+        }
+    }
+
+    machine occurrences_have_dup(
+        ctx: @AdmissionContext,
+        order: @[u64; 32],
+        oc: u64,
+        i: u64
+    ) -> bool
+        requires oc <= MAX_OCCURRENCES, i >= 1, i <= oc
+        terminates by oc - i
+    {
+        transition i < oc {
+            true -> {
+                let prev: u64 = order[i - 1];
+                let curr: u64 = order[i];
+                match prev < MAX_OCCURRENCES && curr < MAX_OCCURRENCES && ctx.occurrences[prev].placement_index == ctx.occurrences[curr].placement_index {
+                    true -> true,
+                    _ -> occurrences_have_dup(ctx, order, oc, i + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_applications_unique(
+        ctx: @AdmissionContext,
+        order: @[u64; 32],
+        oc: u64
+    ) -> bool
+        requires oc <= MAX_OCCURRENCES
+    {
+        transition {
+            oc <= 1 -> true,
+            oc == 2 -> {
+                let a: u64 = order[0];
+                let b: u64 = order[1];
+                a < MAX_OCCURRENCES && b < MAX_OCCURRENCES && ctx.occurrences[a].application_index != ctx.occurrences[b].application_index
+            },
+            _ ->
+                match apps_strictly_increasing(ctx, order, oc, 1) {
+                    true -> true,
+                    _ -> {
+                        mutable apps: [u64; 32];
+                        collect_apps(ctx, order, oc, 0, @mutable apps);
+                        sort_u64(@mutable apps, oc, 1);
+                        !u64_has_dup(@apps, oc, 1)
+                    }
+                }
+        }
+
+        machine apps_strictly_increasing(
+            ctx: @AdmissionContext,
+            order: @[u64; 32],
+            oc: u64,
+            i: u64
+        ) -> bool
+            requires oc <= MAX_OCCURRENCES, i >= 1, i <= oc
+            terminates by oc - i
+        {
+            transition i < oc {
+                true -> {
+                    let prev: u64 = order[i - 1];
+                    let curr: u64 = order[i];
+                    match prev < MAX_OCCURRENCES && curr < MAX_OCCURRENCES && ctx.occurrences[prev].application_index < ctx.occurrences[curr].application_index {
+                        true -> apps_strictly_increasing(ctx, order, oc, i + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+
+        machine collect_apps(
+            ctx: @AdmissionContext,
+            order: @[u64; 32],
+            oc: u64,
+            i: u64,
+            apps: @mutable [u64; 32]
+        )
+            requires oc <= MAX_OCCURRENCES, i <= oc
+            terminates by oc - i
+        {
+            transition i < oc {
+                true -> {
+                    let slot: u64 = order[i];
+                    apps[i] = match slot < MAX_OCCURRENCES {
+                        true -> ctx.occurrences[slot].application_index,
+                        _ -> 0
+                    };
+                    collect_apps(ctx, order, oc, i + 1, apps)
+                },
+                _ -> {
+                }
+            }
+        }
+
+        machine sort_u64(
+            items: @mutable [u64; 32],
+            n: u64,
+            i: u64
+        )
+            requires n <= 32, i >= 1, i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true -> {
+                    let key: u64 = items[i];
+                    shift(items, i, key);
+                    sort_u64(items, n, i + 1)
+                },
+                _ -> {
+                }
+            }
+
+            machine shift(
+                items: @mutable [u64; 32],
+                j: u64,
+                key: u64
+            )
+                requires j < 32
+                terminates by j
+            {
+                transition j > 0 {
+                    true ->
+                        match items[j - 1] > key {
+                            true -> {
+                                items[j] = items[j - 1];
+                                shift(items, j - 1, key)
+                            },
+                            _ -> {
+                                items[j] = key;
+                            }
+                        },
+                    _ -> {
+                        items[0] = key;
+                    }
+                }
+            }
+        }
+
+        machine u64_has_dup(
+            items: @[u64; 32],
+            n: u64,
+            i: u64
+        ) -> bool
+            requires n <= 32, i >= 1, i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true ->
+                    match items[i - 1] == items[i] {
+                        true -> true,
+                        _ -> u64_has_dup(items, n, i + 1)
+                    },
+                _ -> false
+            }
+        }
+    }
+
+    machine calling_sorted(
+        ctx: @AdmissionContext,
+        order: @[u64; 32],
+        cc: u64
+    ) -> bool
+        requires cc <= MAX_CALLING
+    {
+        match cc <= 1 {
+            true -> true,
+            _ -> walk(ctx, order, cc, 1)
+        }
+
+        machine walk(
+            ctx: @AdmissionContext,
+            order: @[u64; 32],
+            cc: u64,
+            i: u64
+        ) -> bool
+            requires cc <= MAX_CALLING, i >= 1, i <= cc
+            terminates by cc - i
+        {
+            transition i < cc {
+                true -> {
+                    let prev: u64 = order[i - 1];
+                    let curr: u64 = order[i];
+                    match prev < MAX_CALLING && curr < MAX_CALLING && !calling_key_lt(ctx.calling[curr], ctx.calling[prev]) {
+                        true -> walk(ctx, order, cc, i + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+
+    machine sort_calling(
+        ctx: @AdmissionContext,
+        order: @mutable [u64; 32],
+        cc: u64,
+        i: u64
+    )
+        requires cc <= MAX_CALLING, i >= 1, i <= cc
+        terminates by cc - i
+    {
+        transition i < cc {
+            true -> {
+                let key_idx: u64 = order[i];
+                shift(ctx, order, i, key_idx);
+                sort_calling(ctx, order, cc, i + 1)
+            },
+            _ -> {
+            }
+        }
+
+        machine shift(
+            ctx: @AdmissionContext,
+            order: @mutable [u64; 32],
+            j: u64,
+            key_idx: u64
+        )
+            requires j < MAX_CALLING
+            terminates by j
+        {
+            transition j > 0 {
+                true -> {
+                    let prev: u64 = order[j - 1];
+                    match key_idx < MAX_CALLING && prev < MAX_CALLING && calling_key_lt(ctx.calling[key_idx], ctx.calling[prev]) {
+                        true -> {
+                            order[j] = prev;
+                            shift(ctx, order, j - 1, key_idx)
+                        },
+                        _ -> {
+                            order[j] = key_idx;
+                        }
+                    }
+                },
+                _ -> {
+                    order[0] = key_idx;
+                }
+            }
+        }
+    }
+
+    machine calling_have_dup(
+        ctx: @AdmissionContext,
+        order: @[u64; 32],
+        cc: u64,
+        i: u64
+    ) -> bool
+        requires cc <= MAX_CALLING, i >= 1, i <= cc
+        terminates by cc - i
+    {
+        transition i < cc {
+            true -> {
+                let prev: u64 = order[i - 1];
+                let curr: u64 = order[i];
+                match prev < MAX_CALLING && curr < MAX_CALLING && calling_key_eq(ctx.calling[prev], ctx.calling[curr]) {
+                    true -> true,
+                    _ -> calling_have_dup(ctx, order, cc, i + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine find_occurrence_slot(
+    ctx: @AdmissionContext,
+    index: @PreparedEntriesIndex,
+    placement_index: u64
+) -> u64
+    ensures result <= MAX_OCCURRENCES
+{
+    let oc: u64 = match index.occurrence_order_count > MAX_OCCURRENCES {
+        true -> MAX_OCCURRENCES,
+        _ -> index.occurrence_order_count
+    };
+    let pos: u64 = pp(ctx, index, 0, oc, placement_index);
+    match pos < oc {
+        true -> {
+            let slot: u64 = index.occurrence_order[pos];
+            match slot < MAX_OCCURRENCES && ctx.occurrences[slot].placement_index == placement_index {
+                true -> slot,
+                _ -> MAX_OCCURRENCES
+            }
+        },
+        _ -> MAX_OCCURRENCES
+    }
+
+    machine pp(
+        ctx: @AdmissionContext,
+        index: @PreparedEntriesIndex,
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires hi <= MAX_OCCURRENCES, lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                    true -> {
+                        let slot: u64 = index.occurrence_order[mid];
+                        match slot < MAX_OCCURRENCES && ctx.occurrences[slot].placement_index < target {
+                            true -> pp(ctx, index, mid + 1, hi, target),
+                            _ -> pp(ctx, index, lo, mid, target)
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine find_machine_slot(
+    ctx: @AdmissionContext,
+    index: @PreparedEntriesIndex,
+    machine_id: u64
+) -> u64
+    ensures result <= MAX_MACHINES
+{
+    let mc: u64 = match index.machine_order_count > MAX_MACHINES {
+        true -> MAX_MACHINES,
+        _ -> index.machine_order_count
+    };
+    let pos: u64 = pp(ctx, index, 0, mc, machine_id);
+    match pos < mc {
+        true -> {
+            let slot: u64 = index.machine_order[pos];
+            match slot < MAX_MACHINES && ctx.machines[slot].machine_id == machine_id {
+                true -> slot,
+                _ -> MAX_MACHINES
+            }
+        },
+        _ -> MAX_MACHINES
+    }
+
+    machine pp(
+        ctx: @AdmissionContext,
+        index: @PreparedEntriesIndex,
+        lo: u64,
+        hi: u64,
+        target: u64
+    ) -> u64
+        requires hi <= MAX_MACHINES, lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                    true -> {
+                        let slot: u64 = index.machine_order[mid];
+                        match slot < MAX_MACHINES && ctx.machines[slot].machine_id < target {
+                            true -> pp(ctx, index, mid + 1, hi, target),
+                            _ -> pp(ctx, index, lo, mid, target)
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine find_boundary_abi(
+    ctx: @AdmissionContext,
+    boundary_id: u64
+) -> u64 {
+    let bc: u64 = match ctx.boundary_abi_count > 32 {
+        true -> 32,
+        _ -> ctx.boundary_abi_count
+    };
+    scan(ctx, bc, boundary_id, 0)
+
+    machine scan(
+        ctx: @AdmissionContext,
+        bc: u64,
+        boundary_id: u64,
+        i: u64
+    ) -> u64
+        requires bc <= 32, i <= bc
+        terminates by bc - i
+    {
+        transition i < bc {
+            true ->
+                match ctx.boundary_abis[i].boundary_id == boundary_id {
+                    true -> ctx.boundary_abis[i].abi_id,
+                    _ -> scan(ctx, bc, boundary_id, i + 1)
+                },
+            _ -> 0
+        }
+    }
+}
+
+machine find_calling_slot(
+    ctx: @AdmissionContext,
+    index: @PreparedEntriesIndex,
+    abi_id: u64,
+    owner_id: u64
+) -> u64
+    ensures result <= MAX_CALLING
+{
+    let cc: u64 = match index.calling_order_count > MAX_CALLING {
+        true -> MAX_CALLING,
+        _ -> index.calling_order_count
+    };
+    mutable needle: InstalledCalling;
+    needle.abi_id = abi_id;
+    needle.has_owner = true;
+    needle.owner_id = owner_id;
+    let pos: u64 = pp(ctx, index, 0, cc, needle);
+    match pos < cc {
+        true -> {
+            let slot: u64 = index.calling_order[pos];
+            match slot < MAX_CALLING && calling_key_eq(ctx.calling[slot], needle) {
+                true -> slot,
+                _ -> MAX_CALLING
+            }
+        },
+        _ -> MAX_CALLING
+    }
+
+    machine pp(
+        ctx: @AdmissionContext,
+        index: @PreparedEntriesIndex,
+        lo: u64,
+        hi: u64,
+        needle: InstalledCalling
+    ) -> u64
+        requires hi <= MAX_CALLING, lo <= hi
+        ensures result <= hi
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                    true -> {
+                        let slot: u64 = index.calling_order[mid];
+                        match slot < MAX_CALLING && calling_key_lt(ctx.calling[slot], needle) {
+                            true -> pp(ctx, index, mid + 1, hi, needle),
+                            _ -> pp(ctx, index, lo, mid, needle)
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine u64_slices_eq(
+    a: @[u64; 16],
+    b: @[u64; 16],
+    n: u64,
+    i: u64
+) -> bool
+    requires n <= MAX_FORMALS, i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match a[i] == b[i] {
+                true -> u64_slices_eq(a, b, n, i + 1),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+// Admits every projected callback argument against `PreparedEntriesIndex` (`admit_entries` + `PreparedEntries::admit`).
+public machine admit_callback_entries(
+    ctx: @AdmissionContext,
+    index: @PreparedEntriesIndex,
+    proposals: @[ProjectedCallbackArgument; 32],
+    proposal_count: u64
+) -> AdmissionResult
+    requires proposal_count <= MAX_OCCURRENCES
+{
+    mutable out: AdmissionResult;
+    transition index.status != STATUS_OK {
+        true -> {
+            out.status = index.status;
+            out
+        },
+        _ -> {
+            step(ctx, index, proposals, proposal_count, 0, @mutable out);
+            out
+        }
+    }
+
+    machine step(
+        ctx: @AdmissionContext,
+        index: @PreparedEntriesIndex,
+        proposals: @[ProjectedCallbackArgument; 32],
+        proposal_count: u64,
+        i: u64,
+        out: @mutable AdmissionResult
+    )
+        requires proposal_count <= MAX_OCCURRENCES, i <= proposal_count
+        terminates by proposal_count - i
+    {
+        transition i < proposal_count {
+            true -> {
+                let prop: ProjectedCallbackArgument = proposals[i];
+                let occ_slot: u64 = find_occurrence_slot(ctx, index, prop.placement_index);
+                match occ_slot >= MAX_OCCURRENCES {
+                    true -> {
+                        out.status = STATUS_ABSENT_OCCURRENCE;
+                    },
+                    _ -> {
+                        let occ: CallbackOccurrence = ctx.occurrences[occ_slot];
+                        match occ.terminal_operation != prop.terminal_operation || occ.callback_thunk_id != prop.callback_function {
+                            true -> {
+                                out.status = STATUS_OCCURRENCE_DRIFT;
+                            },
+                            _ -> {
+                                let ac: u64 = match ctx.application_count > MAX_APPLICATIONS {
+                                    true -> MAX_APPLICATIONS,
+                                    _ -> ctx.application_count
+                                };
+                                match occ.application_index >= ac {
+                                    true -> {
+                                        out.status = STATUS_ABSENT_APPLICATION;
+                                    },
+                                    _ -> {
+                                        let cb: CallbackApplication = ctx.applications[occ.application_index];
+                                        match prop.registrar_machine != cb.registrar_machine {
+                                            true -> {
+                                                out.status = STATUS_REGISTRAR_MACHINE_DRIFT;
+                                            },
+                                            _ -> {
+                                                let st: u8 = admit_one(ctx, index, cb, occ, @mutable out.entries[i]);
+                                                match st != STATUS_OK {
+                                                    true -> {
+                                                        out.status = st;
+                                                    },
+                                                    _ -> {
+                                                        out.count = i + 1;
+                                                        step(ctx, index, proposals, proposal_count, i + 1, out)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                out.status = STATUS_OK;
+            }
+        }
+    }
+
+    machine admit_one(
+        ctx: @AdmissionContext,
+        index: @PreparedEntriesIndex,
+        cb: CallbackApplication,
+        occ: CallbackOccurrence,
+        entry_out: @mutable AdmittedCallbackEntry
+    ) -> u8 {
+        let identity_ok: bool = cb.entry_admitted && cb.application_index == occ.application_index && cb.registrar_operation == occ.terminal_operation
+            && occ.thunk_caller_psi == ctx.plan_psi && occ.has_thunk_placement_index && occ.thunk_placement_index == occ.placement_index && occ.thunk_artifact_psi == ctx.plan_psi;
+        transition !identity_ok {
+            true -> STATUS_ENTRY_IDENTITY_DRIFT,
+            _ -> {
+                let mslot: u64 = find_machine_slot(ctx, index, occ.thunk_entry_machine);
+                match mslot >= MAX_MACHINES {
+                    true -> STATUS_MISSING_BODY,
+                    _ -> {
+                        let body: CanonicalBody = ctx.machines[mslot];
+                        let fc: u64 = match body.formal_count > MAX_FORMALS {
+                            true -> MAX_FORMALS,
+                            _ -> body.formal_count
+                        };
+                        let body_ok: bool = body.has_declaration && body.declaration_id == cb.body_declaration_id && fc == occ.thunk_formal_count
+                            && u64_slices_eq(@body.formals, @occ.thunk_formals, fc, 0);
+                        match !body_ok {
+                            true -> STATUS_BODY_FORMALS_DRIFT,
+                            _ ->
+                                match !cb.has_boundary {
+                                    true -> STATUS_MISSING_BOUNDARY,
+                                    _ -> {
+                                        let abi_id: u64 = find_boundary_abi(ctx, cb.boundary_id);
+                                        let cslot: u64 = find_calling_slot(ctx, index, abi_id, cb.calling_owner_id);
+                                        match abi_id == 0 || cslot >= MAX_CALLING {
+                                            true -> STATUS_MISSING_CALLING,
+                                            _ -> {
+                                                let inbound: InstalledCalling = ctx.calling[cslot];
+                                                match inbound.target_id != ctx.target_id || inbound.recomputed_commitment != inbound.commitment {
+                                                    true -> STATUS_CALLING_COMMITMENT_DRIFT,
+                                                    _ ->
+                                                        match inbound.plan_id != occ.boundary_entry_plan_id {
+                                                            true -> STATUS_INBOUND_PLAN_DRIFT,
+                                                            _ ->
+                                                                match inbound.has_dispatch_only_formal || inbound.parameter_count != occ.entry_parameter_count
+                                                                        || inbound.parameter_count != fc {
+                                                                    true -> STATUS_PARAMETER_ROSTER_DRIFT,
+                                                                    _ -> verify_and_map_formals(ctx, body, inbound, occ, fc, entry_out)
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_and_map_formals(
+        ctx: @AdmissionContext,
+        body: CanonicalBody,
+        inbound: InstalledCalling,
+        occ: CallbackOccurrence,
+        fc: u64,
+        entry_out: @mutable AdmittedCallbackEntry
+    ) -> u8
+        requires fc <= MAX_FORMALS
+    {
+        mutable pairs: [FormalPair; 16];
+        let params_ok: bool = collect_pairs(inbound, occ, fc, 0, @mutable pairs);
+        transition !params_ok {
+            true -> STATUS_PARAMETER_ORIGIN_OR_PLACEMENT_DRIFT,
+            _ -> {
+                match fc > 1 && !pairs_sorted(@pairs, fc) {
+                    true -> sort_pairs(@mutable pairs, fc, 1),
+                    _ -> {
+                    }
+                };
+                match fc > 1 && pairs_have_dup(@pairs, fc, 1) {
+                    true -> STATUS_DUPLICATE_SEMANTIC_FORMAL,
+                    _ -> {
+                        let mapped_ok: bool = match pairs_match_formals(@pairs, @body.formals, fc, 0) {
+                            true -> {
+                                copy_in_order(@pairs, fc, 0, @mutable entry_out.inbound_ordinals);
+                                true
+                            },
+                            _ -> map_by_search(@pairs, @body.formals, fc, 0, @mutable entry_out.inbound_ordinals)
+                        };
+                        match mapped_ok {
+                            true -> {
+                                entry_out.psi = ctx.plan_psi;
+                                entry_out.target_id = ctx.target_id;
+                                entry_out.machine_id = body.machine_id;
+                                entry_out.plan_id = inbound.plan_id;
+                                entry_out.inbound_ordinal_count = fc;
+                                STATUS_OK
+                            },
+                            _ -> STATUS_MISSING_SEMANTIC_FORMAL
+                        }
+                    }
+                }
+            }
+        }
+
+        machine collect_pairs(
+            inbound: InstalledCalling,
+            occ: CallbackOccurrence,
+            fc: u64,
+            i: u64,
+            pairs: @mutable [FormalPair; 16]
+        ) -> bool
+            requires fc <= MAX_FORMALS, i <= fc
+            terminates by fc - i
+        {
+            transition i < fc {
+                true -> {
+                    let exp: EntryParameterSpec = inbound.expected_parameters[i];
+                    let act: EntryParameterSpec = occ.entry_parameters[i];
+                    let ok: bool = act.is_semantic_formal && exp.is_semantic_formal && act.formal_ordinal == exp.formal_ordinal && act.parameter_identity == exp.parameter_identity
+                        && act.native_ordinal == exp.native_ordinal && act.placement_id == exp.placement_id && act.shape_id == exp.shape_id;
+                    match ok {
+                        true -> {
+                            pairs[i] = FormalPair {
+                                formal_ordinal: act.formal_ordinal,
+                                native_ordinal: act.native_ordinal
+                            };
+                            collect_pairs(inbound, occ, fc, i + 1, pairs)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+
+        machine pairs_sorted(
+            pairs: @[FormalPair; 16],
+            n: u64
+        ) -> bool
+            requires n <= MAX_FORMALS
+        {
+            match n <= 1 {
+                true -> true,
+                _ -> walk(pairs, n, 1)
+            }
+
+            machine walk(
+                pairs: @[FormalPair; 16],
+                n: u64,
+                i: u64
+            ) -> bool
+                requires n <= MAX_FORMALS, i >= 1, i <= n
+                terminates by n - i
+            {
+                transition i < n {
+                    true ->
+                        match !formal_pair_lt(pairs[i], pairs[i - 1]) {
+                            true -> walk(pairs, n, i + 1),
+                            _ -> false
+                        },
+                    _ -> true
+                }
+            }
+        }
+
+        machine sort_pairs(
+            pairs: @mutable [FormalPair; 16],
+            n: u64,
+            i: u64
+        )
+            requires n <= MAX_FORMALS, i >= 1, i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true -> {
+                    let key: FormalPair = pairs[i];
+                    shift(pairs, i, key);
+                    sort_pairs(pairs, n, i + 1)
+                },
+                _ -> {
+                }
+            }
+
+            machine shift(
+                pairs: @mutable [FormalPair; 16],
+                j: u64,
+                key: FormalPair
+            )
+                requires j < MAX_FORMALS
+                terminates by j
+            {
+                transition j > 0 {
+                    true ->
+                        match formal_pair_lt(key, pairs[j - 1]) {
+                            true -> {
+                                pairs[j] = pairs[j - 1];
+                                shift(pairs, j - 1, key)
+                            },
+                            _ -> {
+                                pairs[j] = key;
+                            }
+                        },
+                    _ -> {
+                        pairs[0] = key;
+                    }
+                }
+            }
+        }
+
+        machine pairs_have_dup(
+            pairs: @[FormalPair; 16],
+            n: u64,
+            i: u64
+        ) -> bool
+            requires n <= MAX_FORMALS, i >= 1, i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true ->
+                    match pairs[i - 1].formal_ordinal == pairs[i].formal_ordinal {
+                        true -> true,
+                        _ -> pairs_have_dup(pairs, n, i + 1)
+                    },
+                _ -> false
+            }
+        }
+
+        machine pairs_match_formals(
+            pairs: @[FormalPair; 16],
+            formals: @[u64; 16],
+            n: u64,
+            i: u64
+        ) -> bool
+            requires n <= MAX_FORMALS, i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true ->
+                    match pairs[i].formal_ordinal == formals[i] {
+                        true -> pairs_match_formals(pairs, formals, n, i + 1),
+                        _ -> false
+                    },
+                _ -> true
+            }
+        }
+
+        machine copy_in_order(
+            pairs: @[FormalPair; 16],
+            n: u64,
+            i: u64,
+            dst: @mutable [u64; 16]
+        )
+            requires n <= MAX_FORMALS, i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true -> {
+                    dst[i] = pairs[i].native_ordinal;
+                    copy_in_order(pairs, n, i + 1, dst)
+                },
+                _ -> {
+                }
+            }
+        }
+
+        machine map_by_search(
+            pairs: @[FormalPair; 16],
+            formals: @[u64; 16],
+            n: u64,
+            i: u64,
+            dst: @mutable [u64; 16]
+        ) -> bool
+            requires n <= MAX_FORMALS, i <= n
+            terminates by n - i
+        {
+            transition i < n {
+                true -> {
+                    let target: u64 = formals[i];
+                    let pos: u64 = pp_pair(pairs, 0, n, target);
+                    match pos < n && pairs[pos].formal_ordinal == target {
+                        true -> {
+                            dst[i] = pairs[pos].native_ordinal;
+                            map_by_search(pairs, formals, n, i + 1, dst)
+                        },
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+
+            machine pp_pair(
+                pairs: @[FormalPair; 16],
+                lo: u64,
+                hi: u64,
+                target: u64
+            ) -> u64
+                requires hi <= MAX_FORMALS, lo <= hi
+                ensures result <= hi
+                terminates by hi - lo
+            {
+                transition lo < hi {
+                    true -> {
+                        let mid: u64 = lo + (hi - lo) / 2;
+                        match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                            true ->
+                                match pairs[mid].formal_ordinal < target {
+                                    true -> pp_pair(pairs, mid + 1, hi, target),
+                                    _ -> pp_pair(pairs, lo, mid, target)
+                                },
+                            _ -> lo
+                        }
+                    },
+                    _ -> lo
+                }
+            }
+        }
+    }
+}
