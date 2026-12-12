@@ -42,11 +42,22 @@ pub(super) fn template(
         .ok_or_else(|| unserved("a declaration template has no exact machine"))?;
     // Cloned signatures may create fresh type-reference handles, but the
     // declaration symbol still identifies the same enclosing parameter.
-    let mut parameters = program
-        .machine_callable_parameters(root)
-        .into_iter()
-        .map(|parameter| parameter.symbol)
-        .collect::<Vec<_>>();
+    let root_type_parameters = program.machine_type_parameters(root);
+    let mut parameters =
+        Vec::with_capacity(root_type_parameters.len() + root.conformance_bounds.len());
+    parameters.extend(
+        root_type_parameters
+            .iter()
+            .map(|parameter| parameter.symbol),
+    );
+    for bound in &root.conformance_bounds {
+        if !root_type_parameters
+            .iter()
+            .any(|parameter| parameter.symbol == bound.binder)
+        {
+            parameters.push(bound.binder);
+        }
+    }
     if parameters.len() > 1
         && !parameters
             .windows(2)
@@ -68,22 +79,30 @@ pub(super) fn template(
         // Enclosing parameters bind here. A nested child's own type parameters
         // stay on the child for later specialization; other child parameter kinds
         // are not yet supported.
-        if position != 0
-            && program
-                .machine_callable_parameters(&machine)
-                .iter()
-                .any(|parameter| {
-                    parameter.kind != TypeParameterKind::Type
-                        && parameters
-                            .binary_search_by_key(&symbol_order(parameter.symbol), |symbol| {
-                                symbol_order(*symbol)
-                            })
-                            .is_err()
-                })
-        {
-            return Err(unserved(
-                "a nested declaration has static binders different from its enclosing template",
-            ));
+        if position != 0 {
+            let child_type_parameters = program.machine_type_parameters(&machine);
+            let has_foreign_binder = child_type_parameters.iter().any(|parameter| {
+                parameter.kind != TypeParameterKind::Type
+                    && parameters
+                        .binary_search_by_key(&symbol_order(parameter.symbol), |symbol| {
+                            symbol_order(*symbol)
+                        })
+                        .is_err()
+            }) || machine.conformance_bounds.iter().any(|bound| {
+                !child_type_parameters
+                    .iter()
+                    .any(|parameter| parameter.symbol == bound.binder)
+                    && parameters
+                        .binary_search_by_key(&symbol_order(bound.binder), |symbol| {
+                            symbol_order(*symbol)
+                        })
+                        .is_err()
+            });
+            if has_foreign_binder {
+                return Err(unserved(
+                    "a nested declaration has static binders different from its enclosing template",
+                ));
+            }
         }
         if has_unserved_type_expression(program, &types, &mut staging, &mut embedded) {
             return Err(unserved(
@@ -488,6 +507,9 @@ fn reference_with_declared_lifetime(
     parameter: SymbolHandle,
     actual: TypeReferenceHandle,
 ) -> Served<TypeReferenceHandle> {
+    if template.declared_type_equations.is_empty() {
+        return Ok(actual);
+    }
     let table = &program.type_reference_table;
     let TypeReferenceNode::Reference {
         lifetime: None,
@@ -545,20 +567,28 @@ fn copy_declarations_with_region_binders(
     retain_originals: bool,
 ) -> Served<CopiedDeclarations> {
     let parts = template(program, template_symbol)?;
-    let mut bound_parameters = operands
-        .iter()
-        .map(|operand| symbol_order(operand.parameter))
-        .collect::<Vec<_>>();
-    if bound_parameters.len() > 1 && !bound_parameters.is_sorted() {
-        bound_parameters.sort_unstable();
-    }
-    let is_bound = |symbol| {
-        if bound_parameters.len() == 1 {
-            return bound_parameters[0] == symbol_order(symbol);
+    let single_bound = match operands {
+        [single] => Some(symbol_order(single.parameter)),
+        _ => None,
+    };
+    let bound_parameters = if operands.len() > 1 {
+        let mut params = operands
+            .iter()
+            .map(|operand| symbol_order(operand.parameter))
+            .collect::<Vec<_>>();
+        if !params.is_sorted() {
+            params.sort_unstable();
         }
-        bound_parameters
-            .binary_search(&symbol_order(symbol))
-            .is_ok()
+        params
+    } else {
+        Vec::new()
+    };
+    let is_bound = |symbol| {
+        let key = symbol_order(symbol);
+        if let Some(single) = single_bound {
+            return single == key;
+        }
+        !bound_parameters.is_empty() && bound_parameters.binary_search(&key).is_ok()
     };
     let selections = selections(program, operands)?;
     // Validate and stage the whole tree before adding any generated symbols.
@@ -586,25 +616,19 @@ fn copy_declarations_with_region_binders(
     // Type iteration starts at a 0-based count; expression iteration starts at 1-based ID.
     let type_start = program.type_reference_table.type_reference_count();
     let expression_start = program.expression_table.expression_count() + 1;
-    let spelled = match operands {
-        [] => String::new(),
-        [single] => single.spelled(program),
-        _ => {
-            let mut spelled = String::new();
-            for (index, operand) in operands.iter().enumerate() {
-                if index > 0 {
-                    spelled.push('$');
-                }
-                spelled.push_str(&operand.spelled(program));
-            }
-            spelled
+    let base_name = parts[0].0.name.as_str();
+    let mut root_name = String::with_capacity(base_name.len() + 24 + operands.len() * 8);
+    root_name.push_str(base_name);
+    root_name.push_str("$specialized$");
+    for (index, operand) in operands.iter().enumerate() {
+        if index > 0 {
+            root_name.push('$');
         }
-    };
-    let root_name = format!(
-        "{}$specialized${spelled}${}",
-        parts[0].0.name.as_str(),
-        program.symbols.symbols().len() + 1
-    );
+        root_name.push_str(&operand.spelled(program));
+    }
+    root_name.push('$');
+    use std::fmt::Write as _;
+    let _ = write!(root_name, "{}", program.symbols.symbols().len() + 1);
     let machine_symbol = program.symbols.insert_generated_root_from(
         template_symbol,
         SymbolKind::Machine,
@@ -1081,14 +1105,18 @@ pub(super) fn generate(
                 .retained_static_machine_contract(operand.parameter)
                 .ok_or(Stop::Defect("a callable operand lost its published binder"))?
                 .signature();
-            let machine = program
-                .machine_by_symbol(argument.symbol)
-                .or_else(|| {
-                    program
+            let machine = if !argument.symbol.is_valid() {
+                None
+            } else {
+                match program.symbols.get(argument.symbol).kind {
+                    SymbolKind::Machine => program.machine_by_symbol(argument.symbol),
+                    SymbolKind::State => program
                         .unique_machine_by_entry_state_symbol(argument.symbol)
-                        .map(|(machine, _)| machine)
-                })
-                .ok_or(unserved("a static callable argument has no machine entry"))?;
+                        .map(|(machine, _)| machine),
+                    _ => None,
+                }
+            }
+            .ok_or(unserved("a static callable argument has no machine entry"))?;
             callable_binder::binder_shape(
                 program,
                 binder,
