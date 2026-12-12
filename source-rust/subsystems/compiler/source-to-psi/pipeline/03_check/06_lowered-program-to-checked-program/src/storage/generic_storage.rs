@@ -17,6 +17,23 @@ pub(crate) fn declared(elaboration: &crate::Elaboration) -> Checked<()> {
         )
     };
     let types = &elaboration.module.types.structural_types;
+    if elaboration.generic_storage.is_empty() {
+        let mut previous_id = None;
+        for row in types {
+            if previous_id.is_some_and(|previous| previous >= row.id) {
+                return Err(fault(
+                    "symbolic storage requires the ordered type declaration roster",
+                ));
+            }
+            previous_id = Some(row.id);
+            if matches!(row.shape, StructuralTypeShape::TypeParameter) {
+                return Err(fault(
+                    "symbolic storage has no complete source binder context",
+                ));
+            }
+        }
+        return Ok(());
+    }
     if types.windows(2).any(|pair| pair[0].id >= pair[1].id) {
         return Err(fault(
             "symbolic storage requires the ordered type declaration roster",
@@ -46,10 +63,16 @@ pub(crate) fn declared(elaboration: &crate::Elaboration) -> Checked<()> {
         {
             return Err(fault("symbolic storage changed its exact source binder"));
         }
+        let direct_slot = (source.storage.get() as usize).wrapping_sub(1);
         let row = types
-            .binary_search_by_key(&source.storage, |row| row.id)
-            .ok()
-            .and_then(|position| types.get(position))
+            .get(direct_slot)
+            .filter(|candidate| candidate.id == source.storage)
+            .or_else(|| {
+                types
+                    .binary_search_by_key(&source.storage, |candidate| candidate.id)
+                    .ok()
+                    .and_then(|position| types.get(position))
+            })
             .ok_or_else(|| fault("symbolic storage lost its declared carrier"))?;
         let identity = elaboration.module.identities.text(row.identity);
         let declaration = elaboration.module.identities.text(row.declaration_identity);

@@ -288,6 +288,75 @@ public machine test_overlap_single_and_family_partitioning()
         @r_offs[..],
         @r_segs[..]
     ));
+
+    // Multi-root and multi-segment galloping skips across disjoint prefixes to a late miss/hit.
+    let gallop_left_fam: |lin|::AddressFamily = |lin|::AddressFamily { count: 5u64 };
+    let gallop_left_roots: [u64; 5] = [1u64, 2u64, 10u64, 10u64, 10u64];
+    let gallop_left_natives: [bool; 5] = [false, false, false, false, false];
+    let gallop_left_offsets: [u64; 6] = [0u64, 1u64, 2u64, 4u64, 6u64, 8u64];
+    let gallop_left_segments: [|lin|::Segment; 8] = [
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(2u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(5u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(9u64)
+    ];
+    let gallop_miss_fam: |lin|::AddressFamily = |lin|::AddressFamily { count: 4u64 };
+    let gallop_miss_roots: [u64; 4] = [4u64, 7u64, 10u64, 10u64];
+    let gallop_miss_natives: [bool; 4] = [false, false, false, false];
+    let gallop_miss_offsets: [u64; 5] = [0u64, 1u64, 2u64, 4u64, 6u64];
+    let gallop_miss_segments: [|lin|::Segment; 6] = [
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(3u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(8u64)
+    ];
+    let gallop_hit_fam: |lin|::AddressFamily = |lin|::AddressFamily { count: 3u64 };
+    let gallop_hit_roots: [u64; 3] = [5u64, 10u64, 10u64];
+    let gallop_hit_natives: [bool; 3] = [false, false, false];
+    let gallop_hit_offsets: [u64; 4] = [0u64, 1u64, 3u64, 5u64];
+    let gallop_hit_segments: [|lin|::Segment; 5] = [
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(3u64),
+        |lin|::seg_field(1u64),
+        |lin|::seg_field(9u64)
+    ];
+    assert_true(!|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        gallop_left_fam,
+        @gallop_left_roots[..],
+        @gallop_left_natives[..],
+        @gallop_left_offsets[..],
+        @gallop_left_segments[..],
+        gallop_miss_fam,
+        @gallop_miss_roots[..],
+        @gallop_miss_natives[..],
+        @gallop_miss_offsets[..],
+        @gallop_miss_segments[..]
+    ));
+    assert_true(|lin|::overlap_families(
+        empty_fields,
+        @empty_f_off[..],
+        @empty_f_sib[..],
+        gallop_left_fam,
+        @gallop_left_roots[..],
+        @gallop_left_natives[..],
+        @gallop_left_offsets[..],
+        @gallop_left_segments[..],
+        gallop_hit_fam,
+        @gallop_hit_roots[..],
+        @gallop_hit_natives[..],
+        @gallop_hit_offsets[..],
+        @gallop_hit_segments[..]
+    ));
 }
 
 // 3. Two-pass CSR StorageBoundaries::form and strict ordering refusal.

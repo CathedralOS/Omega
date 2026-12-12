@@ -133,6 +133,19 @@ public machine test_omission_transfers_valid_chain_and_lookup()
     assert_true(|om|::transfers_starts(@sites[..], @transfers[..], res.transfer_count, 0u64));
     assert_true(|om|::transfers_starts(@sites[..], @transfers[..], res.transfer_count, 1u64));
     assert_true(!|om|::transfers_starts(@sites[..], @transfers[..], res.transfer_count, 2u64));
+
+    // Empty fast path returns STATUS_OK with zero transfers and zero segments.
+    let empty_result: |om|::OmissionBuildResult = |om|::verify_omission_transfers(
+        @ops[..],
+        @op_dest_segs[..],
+        @field_entries[..],
+        @sites[0u64..0u64],
+        @stores[0u64..0u64],
+        @inits[0u64..0u64],
+        @mutable transfers[..],
+        @mutable t_segs[..]
+    );
+    assert_true(empty_result.status == |om|::STATUS_OK && empty_result.transfer_count == 0u64 && empty_result.seg_count == 0u64);
 }
 
 // 2. Refusal checks: out-of-order sites, non-adjacent store, child >= parent, and parent not mutable literal.

@@ -685,6 +685,28 @@ machine has_duplicate_operand(
     }
 }
 
+machine transfers_strictly_ascending(
+    transfers: @[TransferRow],
+    transfer_index: u64,
+    count: u64
+) -> bool
+    requires transfer_index <= count && count <= transfers.length
+    terminates by count - transfer_index
+{
+    match transfer_index < count {
+        false -> true,
+        true ->
+            match transfer_index + 1u64 < count {
+                false -> true,
+                true ->
+                    match transfers[transfer_index].operand < transfers[transfer_index + 1u64].operand {
+                        false -> false,
+                        true -> transfers_strictly_ascending(transfers, transfer_index + 1u64, count)
+                    }
+            }
+    }
+}
+
 machine verify_init_parents_start(
     sites: @[u64],
     transfers: @[TransferRow],
@@ -719,65 +741,74 @@ public machine verify_omission_transfers(
     ensures result.transfer_count <= transfers.length
     ensures result.seg_count <= out_segs.length
 {
-    match !sites_strictly_ascending(sites, 0u64) || !stores_strictly_ascending(stores, 0u64) {
-        true -> OmissionBuildResult {
-                status: STATUS_FOREIGN_IDENTITY,
-                transfer_count: 0u64,
-                seg_count: 0u64
-            },
+    match sites.length == 0u64 && stores.length == 0u64 && inits.length == 0u64 {
+        true -> OmissionBuildResult { status: STATUS_OK, transfer_count: 0u64, seg_count: 0u64 },
         false ->
-            match validate_sites_are_ctors(ops, sites, 0u64) {
-                false -> OmissionBuildResult {
+            match !sites_strictly_ascending(sites, 0u64) || !stores_strictly_ascending(stores, 0u64) {
+                true -> OmissionBuildResult {
                         status: STATUS_FOREIGN_IDENTITY,
                         transfer_count: 0u64,
                         seg_count: 0u64
                     },
-                true -> {
-                    let r1: OmissionBuildResult = process_store_links(ops, op_dest_segs, sites, stores, 0u64, transfers, 0u64, out_segs, 0u64);
-                    match r1.status == STATUS_OK {
-                        false -> r1,
+                false ->
+                    match validate_sites_are_ctors(ops, sites, 0u64) {
+                        false -> OmissionBuildResult {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                transfer_count: 0u64,
+                                seg_count: 0u64
+                            },
                         true -> {
-                            let r2: OmissionBuildResult = process_omitted_field_inits(
-                                ops,
-                                field_entries,
-                                inits,
-                                0u64,
-                                transfers,
-                                r1.transfer_count,
-                                out_segs,
-                                r1.seg_count
-                            );
-                            match r2.status == STATUS_OK {
-                                false -> r2,
+                            let r1: OmissionBuildResult = process_store_links(ops, op_dest_segs, sites, stores, 0u64, transfers, 0u64, out_segs, 0u64);
+                            match r1.status == STATUS_OK {
+                                false -> r1,
                                 true -> {
-                                    match r2.transfer_count > 1u64 {
+                                    let r2: OmissionBuildResult = process_omitted_field_inits(
+                                        ops,
+                                        field_entries,
+                                        inits,
+                                        0u64,
+                                        transfers,
+                                        r1.transfer_count,
+                                        out_segs,
+                                        r1.seg_count
+                                    );
+                                    match r2.status == STATUS_OK {
+                                        false -> r2,
                                         true -> {
-                                            sort_transfers_step(transfers, 1u64, r2.transfer_count);
-                                        },
-                                        false -> {
-                                        }
-                                    };
-                                    match has_duplicate_operand(transfers, 0u64, r2.transfer_count) {
-                                        true -> OmissionBuildResult {
-                                                status: STATUS_FOREIGN_IDENTITY,
-                                                transfer_count: 0u64,
-                                                seg_count: 0u64
-                                            },
-                                        false ->
-                                            match verify_init_parents_start(sites, transfers, r2.transfer_count, inits, 0u64) {
-                                                false -> OmissionBuildResult {
+                                            let already_strictly_ordered: bool = r2.transfer_count <= 1u64 || transfers_strictly_ascending(
+                                                transfers,
+                                                0u64,
+                                                r2.transfer_count
+                                            );
+                                            let has_duplicate: bool = match already_strictly_ordered {
+                                                true -> false,
+                                                false -> {
+                                                    sort_transfers_step(transfers, 1u64, r2.transfer_count);
+                                                    has_duplicate_operand(transfers, 0u64, r2.transfer_count)
+                                                }
+                                            };
+                                            match has_duplicate {
+                                                true -> OmissionBuildResult {
                                                         status: STATUS_FOREIGN_IDENTITY,
                                                         transfer_count: 0u64,
                                                         seg_count: 0u64
                                                     },
-                                                true -> r2
+                                                false ->
+                                                    match verify_init_parents_start(sites, transfers, r2.transfer_count, inits, 0u64) {
+                                                        false -> OmissionBuildResult {
+                                                                status: STATUS_FOREIGN_IDENTITY,
+                                                                transfer_count: 0u64,
+                                                                seg_count: 0u64
+                                                            },
+                                                        true -> r2
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
     }
 }

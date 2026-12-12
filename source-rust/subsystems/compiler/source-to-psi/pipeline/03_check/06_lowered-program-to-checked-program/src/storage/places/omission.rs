@@ -41,6 +41,10 @@ impl<'a> Storage<'a> {
     pub(crate) fn omission_transfers(&self, tables: &MachineTables) -> Checked<OmissionTransfers> {
         let sites = &tables.mutable_omission_constructions;
         let stores = &tables.mutable_omission_stores;
+        if sites.is_empty() && stores.is_empty() && tables.omitted_field_initializations.is_empty()
+        {
+            return Ok(OmissionTransfers(Vec::new()));
+        }
         if sites.windows(2).any(|pair| pair[0] >= pair[1])
             || stores
                 .windows(2)
@@ -159,7 +163,11 @@ impl<'a> Storage<'a> {
                 destination,
             });
         }
-        if transfers.len() > 1 {
+        if transfers.len() > 1
+            && !transfers
+                .windows(2)
+                .all(|pair| pair[0].operand < pair[1].operand)
+        {
             transfers.sort_unstable_by_key(|row| row.operand);
             if transfers
                 .windows(2)
@@ -223,11 +231,7 @@ impl<'a> Storage<'a> {
         if holes.is_empty() {
             return Ok(false);
         }
-        let used = touch
-            .used
-            .iter()
-            .map(|place| self.backing_for_touch(references, place, touch))
-            .collect::<Checked<Vec<_>>>()?;
+        let mut used: Option<Vec<Backing>> = None;
         for hole in holes {
             if hole.transferred_to.map(Construct::Operation) == Some(touch.at)
                 || hole.transferred_to.is_some() && matches!(touch.how, Touching::Retirement)
@@ -238,10 +242,27 @@ impl<'a> Storage<'a> {
                 && touch.cleanup.is_none()
                 && touch.releases
                 && matches!(touch.at, Construct::Edge(_));
-            if (expires
-                || used
+            let overlaps = if expires {
+                true
+            } else if touch.used.is_empty() {
+                false
+            } else {
+                let resolved = match &used {
+                    Some(existing) => existing.as_slice(),
+                    None => {
+                        let built = touch
+                            .used
+                            .iter()
+                            .map(|place| self.backing_for_touch(references, place, touch))
+                            .collect::<Checked<Vec<_>>>()?;
+                        used.insert(built).as_slice()
+                    }
+                };
+                resolved
                     .iter()
-                    .any(|place| crate::places::overlap(&self.field_overlaps, place, &hole.place)))
+                    .any(|place| crate::places::overlap(&self.field_overlaps, place, &hole.place))
+            };
+            if overlaps
                 && self.open_at(references, tables, &hole.place, hole.opened_by, &[], touch)?
             {
                 return Ok(true);
