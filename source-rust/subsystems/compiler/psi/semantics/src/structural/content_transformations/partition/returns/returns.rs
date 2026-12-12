@@ -294,9 +294,11 @@ struct Flow {
     // Held records this body opened, paired with their active projection.
     // Their content must reappear in the records it builds.
     consumed: Vec<(Record, ContentProjectionIdentity)>,
-    // The pieces each conserving call returned together. The callee's law
-    // already proves them separate from one another.
-    separated: Vec<Vec<Key>>,
+    // The pieces each conserving call returned together, packed into one flat
+    // sorted-run CSR table (`separated_spans` indexes into `separated_keys`).
+    // The callee's law already proves each group separate from one another.
+    separated_spans: Vec<(usize, usize)>,
+    separated_keys: Vec<Key>,
     // Locals declared without a value. A whole-value store fills one once.
     vacant: arena::IdSet<PlaceId>,
     // Exact arrivals of constructed children, including the destination of a
@@ -305,6 +307,15 @@ struct Flow {
 }
 
 impl Flow {
+    fn has_separated_group(&self, forwarded: &[Key]) -> bool {
+        self.separated_spans
+            .iter()
+            .any(|&(start_index, end_index)| {
+                end_index - start_index == forwarded.len()
+                    && self.separated_keys[start_index..end_index] == *forwarded
+            })
+    }
+
     fn number(&self, id: ValueId) -> Checked<Term> {
         self.values
             .get(&id)
@@ -431,7 +442,8 @@ impl Flow {
             if supplied != law.inputs.len() {
                 return Err("conserving call receives content this partition does not hold");
             }
-            let mut pieces = Vec::with_capacity(law.outputs.len());
+            let group_start = self.separated_keys.len();
+            self.separated_keys.reserve(law.outputs.len());
             for output in &law.outputs {
                 let path = (output.place.root == declared.place)
                     .then(|| {
@@ -451,12 +463,14 @@ impl Flow {
                     .key()
                     .filter(|key| self.held.insert(key.clone(), output.projection).is_none())
                     .ok_or("conserving call returns the same piece more than once")?;
-                pieces.push(key);
+                self.separated_keys.push(key);
             }
-            if pieces.len() > 1 && !pieces.is_sorted() {
-                pieces.sort();
+            let group_slice = &mut self.separated_keys[group_start..];
+            if group_slice.len() > 1 && !group_slice.is_sorted() {
+                group_slice.sort();
             }
-            self.separated.push(pieces);
+            self.separated_spans
+                .push((group_start, self.separated_keys.len()));
         }
         if let (Some(result), Some(returned)) = (result, returned) {
             self.storage.insert(result.place, returned)?;
@@ -1101,7 +1115,7 @@ pub(super) fn check(
                 }
                 let restated = flow.consumed.is_empty()
                     && origins.is_empty()
-                    && flow.separated.contains(&forwarded);
+                    && flow.has_separated_group(&forwarded);
                 let mut originals = Measurements::new(algebra.kind);
                 for (record, projection) in leaving.iter().filter(|_| !restated) {
                     let expression =
