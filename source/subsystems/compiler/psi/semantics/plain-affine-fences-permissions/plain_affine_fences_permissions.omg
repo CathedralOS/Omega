@@ -445,6 +445,125 @@ public machine propagate_machine_fences(
     }
 }
 
+machine spread_csr_callers_loop(
+    caller_slots: @[u64],
+    edge_cursor: u64,
+    end_cursor: u64,
+    fence: u64,
+    fences_out: @mutable [u64],
+    pending: @mutable [u64],
+    stack_len: u64
+) -> u64
+    requires edge_cursor <= end_cursor && end_cursor <= caller_slots.length && stack_len <= pending.length
+    ensures result <= pending.length
+    terminates by end_cursor - edge_cursor
+{
+    match edge_cursor == end_cursor {
+        true -> stack_len,
+        false -> {
+            let caller_machine: u64 = caller_slots[edge_cursor];
+            let next_stack_len: u64 = match caller_machine < fences_out.length {
+                false -> stack_len,
+                true ->
+                    match fences_out[caller_machine] == FENCE_NONE {
+                        false -> stack_len,
+                        true -> {
+                            fences_out[caller_machine] = fence;
+                            match stack_len < pending.length {
+                                true -> {
+                                    pending[stack_len] = caller_machine;
+                                    stack_len + 1u64
+                                },
+                                false -> stack_len
+                            }
+                        }
+                    }
+            };
+            spread_csr_callers_loop(caller_slots, edge_cursor + 1u64, end_cursor, fence, fences_out, pending, next_stack_len)
+        }
+    }
+}
+
+machine propagate_fences_csr_worklist_loop(
+    machine_count: u64,
+    caller_offsets: @[u64],
+    caller_slots: @[u64],
+    fences_out: @mutable [u64],
+    pending: @mutable [u64],
+    stack_len: u64,
+    remaining_steps: u64
+)
+    requires machine_count < caller_offsets.length && stack_len <= pending.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || stack_len == 0u64 {
+        true -> {
+        },
+        false -> {
+            let popped_len: u64 = stack_len - 1u64;
+            let callee_machine: u64 = pending[popped_len];
+            match callee_machine < machine_count && callee_machine < fences_out.length {
+                false ->
+                    propagate_fences_csr_worklist_loop(machine_count, caller_offsets, caller_slots, fences_out, pending, popped_len, remaining_steps - 1u64),
+                true -> {
+                    let fence: u64 = fences_out[callee_machine];
+                    match fence == FENCE_NONE {
+                        true ->
+                            propagate_fences_csr_worklist_loop(
+                                machine_count,
+                                caller_offsets,
+                                caller_slots,
+                                fences_out,
+                                pending,
+                                popped_len,
+                                remaining_steps - 1u64
+                            ),
+                        false -> {
+                            let start_cursor: u64 = caller_offsets[callee_machine];
+                            let end_cursor: u64 = caller_offsets[callee_machine + 1u64];
+                            let next_stack_len: u64 = match start_cursor <= end_cursor && end_cursor <= caller_slots.length {
+                                false -> popped_len,
+                                true -> spread_csr_callers_loop(caller_slots, start_cursor, end_cursor, fence, fences_out, pending, popped_len)
+                            };
+                            propagate_fences_csr_worklist_loop(
+                                machine_count,
+                                caller_offsets,
+                                caller_slots,
+                                fences_out,
+                                pending,
+                                next_stack_len,
+                                remaining_steps - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine propagate_machine_fences_csr(
+    machine_count: u64,
+    local_fences: @[u64],
+    caller_offsets: @[u64],
+    caller_slots: @[u64],
+    fences_out: @mutable [u64],
+    pending: @mutable [u64]
+) {
+    clear_u64_loop(fences_out, 0u64);
+    let seeded: u64 = seed_fenced_machines_loop(local_fences, 0u64, fences_out, pending, 0u64);
+    match seeded == 0u64 || caller_slots.length == 0u64 {
+        true -> {
+        },
+        false ->
+            match machine_count < caller_offsets.length && seeded <= pending.length {
+                false -> {
+                },
+                true -> propagate_fences_csr_worklist_loop(machine_count, caller_offsets, caller_slots, fences_out, pending, seeded, machine_count)
+            }
+    }
+}
+
 // --- Permissions & disposition (permissions.rs) ---
 
 public machine declared_multiplicity(

@@ -68,7 +68,9 @@ impl<'types> StorageTypeGraph<'types> {
         self.reachability().visit(roots, |declaration| {
             storage.push(declaration.id);
         })?;
-        storage.sort_unstable();
+        if storage.len() > 1 && !storage.is_sorted() {
+            storage.sort_unstable();
+        }
         Ok(storage)
     }
 

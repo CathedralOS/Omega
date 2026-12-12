@@ -252,3 +252,36 @@ public machine test_permissions_and_disposition()
     ];
     require_true(!|pafp|::validate_type_permissions(@bad_nodes[..], @valid_fields[..]));
 }
+
+public machine test_propagate_machine_fences_csr()
+    satisfies PlainAffineFencesPermissionsTests::run
+    crashes? Trap
+{
+    // Call graph: 0 -> 1 -> 2 (local ServiceReach), 3 (local Callback) -> 2, 4 <-> 5 (clean cycle).
+    // Reverse CSR callers by callee:
+    //   callers[0] = []    (0..0)
+    //   callers[1] = [0]   (0..1)
+    //   callers[2] = [1,3] (1..3)
+    //   callers[3] = []    (3..3)
+    //   callers[4] = [5]   (3..4)
+    //   callers[5] = [4]   (4..5)
+    let local_fences: [u64; 6] = [
+        |pafp|::FENCE_NONE,
+        |pafp|::FENCE_NONE,
+        |pafp|::FENCE_SERVICE_REACH,
+        |pafp|::FENCE_CALLBACK,
+        |pafp|::FENCE_NONE,
+        |pafp|::FENCE_NONE
+    ];
+    let caller_offsets: [u64; 7] = [0u64, 0u64, 1u64, 3u64, 3u64, 4u64, 5u64];
+    let caller_slots: [u64; 5] = [0u64, 1u64, 3u64, 5u64, 4u64];
+    mutable fences_out: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pending: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    |pafp|::propagate_machine_fences_csr(6u64, @local_fences[..], @caller_offsets[..], @caller_slots[..], @mutable fences_out[..], @mutable pending[..]);
+    require_true(fences_out[0u64] == |pafp|::FENCE_SERVICE_REACH);
+    require_true(fences_out[1u64] == |pafp|::FENCE_SERVICE_REACH);
+    require_true(fences_out[2u64] == |pafp|::FENCE_SERVICE_REACH);
+    require_true(fences_out[3u64] == |pafp|::FENCE_CALLBACK);
+    require_true(fences_out[4u64] == |pafp|::FENCE_NONE);
+    require_true(fences_out[5u64] == |pafp|::FENCE_NONE);
+}

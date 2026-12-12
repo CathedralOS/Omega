@@ -42,6 +42,11 @@ impl<'a> Analysis<'a> {
                     Error::Unsupported { detail, site }
                 }
             })?;
+        if rules.captures.is_empty() {
+            self.residences.clear();
+            self.residence_places.clear();
+            return Ok(());
+        }
         let mut births = vec![None; self.roots.len()];
         let mut dispositions = Vec::new();
         for parameter in &body.structural_parameters {
@@ -85,19 +90,18 @@ impl<'a> Analysis<'a> {
                 }
             }
         }
-        dispositions.sort_unstable();
-        dispositions.dedup();
+        if dispositions.len() > 1 && dispositions.windows(2).any(|pair| pair[0] >= pair[1]) {
+            dispositions.sort_unstable();
+            dispositions.dedup();
+        }
         let mut captured = rules
             .captures
             .iter()
             .map(|(_, source, _)| source.clone())
             .collect::<Vec<_>>();
-        captured.sort();
-        captured.dedup();
-        if captured.is_empty() {
-            self.residences.clear();
-            self.residence_places.clear();
-            return Ok(());
+        if captured.len() > 1 && captured.windows(2).any(|pair| pair[0] >= pair[1]) {
+            captured.sort();
+            captured.dedup();
         }
         let mut residences = (0..self.roots.len())
             .map(|_| Vec::new())
@@ -142,7 +146,9 @@ impl<'a> Analysis<'a> {
             }
             residences[raw].push(Residence { path, live });
         }
-        residence_places.sort_unstable();
+        if residence_places.len() > 1 && !residence_places.is_sorted() {
+            residence_places.sort_unstable();
+        }
         self.residences = residences;
         self.residence_places = residence_places;
         Ok(())
@@ -760,7 +766,9 @@ impl<'a> Analysis<'a> {
         // actual local successors, never allocate up to a serialized raw ID.
         let mut targets: Vec<_> = block.terminator.successor_edge_transfers().collect();
         if targets.len() > 1 {
-            targets.sort_by_key(|(edge, _, _)| *edge);
+            if !targets.is_sorted_by_key(|(edge, _, _)| *edge) {
+                targets.sort_by_key(|(edge, _, _)| *edge);
+            }
             if targets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
                 return Err(Error::malformed("successor edge has two binding rosters"));
             }

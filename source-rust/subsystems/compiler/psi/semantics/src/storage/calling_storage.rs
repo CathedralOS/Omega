@@ -143,7 +143,7 @@ pub(crate) fn foreign_storage_extent_dependencies(
             }
         }
     }
-    if applications.len() > 1 {
+    if applications.len() > 1 && applications.windows(2).any(|pair| pair[0] >= pair[1]) {
         applications.sort_unstable();
         applications.dedup();
     }
