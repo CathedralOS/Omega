@@ -524,9 +524,11 @@ impl Inhabitation {
                     error = Some(Error::MissingType(child));
                     return;
                 };
-                // A whole-owner proof already covers its declared cases.
-                // Validate every field even when no reverse link is needed.
-                if self.types[index].empty {
+                // Validate every child first. A later field cannot change
+                // an exclusion already proved for the owner or this case.
+                if self.types[index].empty
+                    || matches!(dependent, Dependent::Case(slot) if self.cases[slot].is_excluded())
+                {
                     return;
                 }
                 if self.types[child].empty {
@@ -1030,6 +1032,38 @@ mod tests {
         assert_eq!(query.status(id(2)), Status::ProvedEmpty);
         assert_eq!(query.case_status(id(2), 0), Status::ProvedEmpty);
         assert_eq!(query.status(id(3)), Status::ProvedEmpty);
+    }
+
+    #[test]
+    fn excluded_cases_skip_links_and_validate_children() {
+        let subject = crate::theorems::data_subjects::invariant_self();
+        let in_case = |raw| Proposition::StructuralCaseMembership {
+            subject: semantic_vocabulary::StructuralCaseSubject::new(subject, Vec::new()),
+            case: StructuralCaseId::new(raw).unwrap(),
+        };
+        // The requirement excludes case 0. The first field of case 1
+        // excludes it immediately. Case 2 is still live.
+        let mut owner = declaration(1, sum(&[&[3], &[2, 3], &[]]));
+        owner
+            .requires
+            .push(Proposition::Disjunction(vec![in_case(2), in_case(3)]));
+        let mut declarations = [owner, empty(2), declaration(3, record(&[]))];
+        let mut query = Inhabitation::default();
+        query
+            .extend(&TerminalContracts::from_slice(&declarations))
+            .unwrap();
+        assert_eq!(query.status(id(1)), Status::Unknown);
+        assert_eq!(query.case_status(id(1), 0), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 1), Status::ProvedEmpty);
+        assert_eq!(query.case_status(id(1), 2), Status::Unknown);
+        assert_eq!(query.propagation.links.capacity(), 0);
+        assert_eq!(query.propagation.heads.capacity(), 0);
+
+        declarations[0].shape = sum(&[&[4], &[2, 3], &[]]);
+        assert!(matches!(
+            Inhabitation::prepare(&TerminalContracts::from_slice(&declarations)),
+            Err(Error::MissingType(missing)) if missing == id(4)
+        ));
     }
 
     #[test]

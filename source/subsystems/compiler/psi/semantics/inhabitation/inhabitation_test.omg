@@ -276,6 +276,36 @@ public machine test_seeded_sum_keeps_its_case_owner()
     require_true(!case_empty[0] && case_empty[1] && !case_empty[2]);
 }
 
+public machine test_excluded_cases_still_validate_later_fields()
+    satisfies InhabitationTests::run
+    crashes? Trap
+{
+    mutable types: [|inh|::TypeContractDesc; 3];
+    types[0].id = 1u64;
+    types[0].is_sum = true;
+    types[0].case_count = 3u64;
+    types[0].excluded_case_mask = 1u64;
+    types[1].id = 2u64;
+    types[1].requires_false = true;
+    types[2].id = 3u64;
+    mutable edges: [|inh|::OwnedFieldEdge; 3];
+    edges[0].is_case = true;
+    edges[0].child_id = 3u64;
+    edges[1].is_case = true;
+    edges[1].case_idx = 1u64;
+    edges[1].child_id = 2u64;
+    edges[2] = edges[1];
+    edges[2].child_id = 3u64;
+    mutable case_empty: [bool; 128];
+    let result: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 3u64, @mutable case_empty[..]);
+    require_true(result.status == |inh|::INHAB_OK && result.empty_type_mask == 2u64);
+    require_true(case_empty[0] && case_empty[1] && !case_empty[2]);
+    edges[0].child_id = 4u64;
+    let invalid: |inh|::SolveResult = |inh|::solve_inhabitation(@types[..], 3u64, @edges[..], 3u64, @mutable case_empty[..]);
+    require_true(invalid.status == |inh|::INHAB_ERR_MISSING_TYPE && invalid.offending_id == 4u64);
+    require_true(case_empty[0] && case_empty[1] && !case_empty[2]);
+}
+
 public machine test_cases_do_not_overlap_when_the_table_is_full()
     satisfies InhabitationTests::run
     crashes? Trap

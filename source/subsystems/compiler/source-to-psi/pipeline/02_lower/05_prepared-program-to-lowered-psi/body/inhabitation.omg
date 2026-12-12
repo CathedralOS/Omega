@@ -625,23 +625,30 @@ machine wire_fields(
                 true -> (type_first_case[owner] as u64) + (field.case_index as u64),
                 false -> owner
             };
-            let child: u64 = find_type_index(sparse_ids, total_len, dense_count, field.child_type_id);
-            let next: PropagationState = wire_dependency(
-                child,
-                total_len,
-                start,
-                field.is_case,
-                dependent,
-                progress,
-                type_empty,
-                type_cases_left,
-                type_first_link,
-                pending_case_owner,
-                link_is_case,
-                link_dependent,
-                link_next,
-                queue
-            );
+            // Validation already checked every field. A consumed case
+            // cannot reduce the owner's remaining count a second time.
+            let next: PropagationState = match field.is_case && dependent < pending_case_owner.length && pending_case_owner[dependent] == 0u32 {
+                true -> progress,
+                false -> {
+                    let child: u64 = find_type_index(sparse_ids, total_len, dense_count, field.child_type_id);
+                    wire_dependency(
+                        child,
+                        total_len,
+                        start,
+                        field.is_case,
+                        dependent,
+                        progress,
+                        type_empty,
+                        type_cases_left,
+                        type_first_link,
+                        pending_case_owner,
+                        link_is_case,
+                        link_dependent,
+                        link_next,
+                        queue
+                    )
+                }
+            };
             wire_fields(
                 fields,
                 index + 1u64,

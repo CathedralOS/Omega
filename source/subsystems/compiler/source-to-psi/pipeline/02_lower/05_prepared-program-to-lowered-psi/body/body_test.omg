@@ -404,6 +404,79 @@ machine check_reverse_link_chain(
     }
 }
 
+public machine test_excluded_cases_skip_links_and_validate_children()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    mutable contracts: [|inh|::TypeContractRow; 3];
+    contracts[0].type_id = 1u64;
+    contracts[0].shape_kind = |inh|::SHAPE_SUM;
+    contracts[0].case_count = 3u32;
+    contracts[0].excluded_case_mask = 1u64;
+    contracts[0].field_end = 3u32;
+    contracts[1].type_id = 2u64;
+    contracts[1].requires_false = true;
+    contracts[2].type_id = 3u64;
+    mutable fields: [|inh|::OwnedFieldEdge; 3];
+    fields[0].is_case = true;
+    fields[0].child_type_id = 3u64;
+    fields[1].is_case = true;
+    fields[1].case_index = 1u32;
+    fields[1].child_type_id = 2u64;
+    fields[2] = fields[1];
+    fields[2].child_type_id = 3u64;
+    mutable sparse_ids: [u64; 1];
+    mutable type_empty: [bool; 3];
+    mutable type_cases_left: [u32; 3];
+    mutable type_first_case: [u32; 3];
+    mutable type_first_link: [u32; 3];
+    mutable pending_case_owner: [u32; 3];
+    mutable link_is_case: [bool; 3];
+    mutable link_dependent: [u32; 3];
+    mutable link_next: [u32; 3];
+    mutable queue: [u32; 3];
+    link_next[0] = 99u32;
+    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        |inh|::empty_inhabitation_meta(),
+        @contracts[..],
+        3u64,
+        @fields[..],
+        3u64,
+        @mutable sparse_ids[..],
+        @mutable type_empty[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[..],
+        @mutable link_dependent[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(graph.error_code == |inh|::EXTEND_OK && graph.link_count == 0u64);
+    require_true(!type_empty[0] && type_cases_left[0] == 1u32 && type_first_link[2] == 0u32 && link_next[0] == 99u32);
+    require_true(pending_case_owner[0] == 0u32 && pending_case_owner[1] == 0u32 && pending_case_owner[2] == 1u32);
+    fields[0].child_type_id = 4u64;
+    let invalid: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
+        |inh|::empty_inhabitation_meta(),
+        @contracts[..],
+        3u64,
+        @fields[..],
+        3u64,
+        @mutable sparse_ids[..],
+        @mutable type_empty[..],
+        @mutable type_cases_left[..],
+        @mutable type_first_case[..],
+        @mutable type_first_link[..],
+        @mutable pending_case_owner[..],
+        @mutable link_is_case[..],
+        @mutable link_dependent[..],
+        @mutable link_next[..],
+        @mutable queue[..]
+    );
+    require_true(invalid.error_code == |inh|::EXTEND_MISSING_TYPE && invalid.error_id == 4u64);
+}
+
 public machine test_seed_mask_ends_at_the_sixty_fourth_case()
     satisfies Stage05LoweringBodyTests::run
     crashes? Trap
