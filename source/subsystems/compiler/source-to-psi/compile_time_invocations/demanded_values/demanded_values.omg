@@ -1,0 +1,1371 @@
+/*
+source-to-psi/compile_time_invocations/demanded_values/demanded_values.omg:
+1:1 Omega port of `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/demanded_values.rs`.
+
+Demand-ordered compile-time value settlement:
+- `computation_reach`: two-stack DFS (executed dependencies drained before
+  described-only dependencies) with O(1) dense visited marking and sorted
+  `(source, executed)` attribution outputs
+- `settle_in_demand_order`: flattens multi-kind value slots, computes reach
+  for each slot, delegates round scheduling & circle extraction to
+  `{compiler_compile_time_demand_order}/demand_order.omg`, groups consecutive
+  same-kind families per round, shares round callers when > 1 call is planned,
+  tracks recorded-request refreshes, and constructs structured cycle diagnostics
+All loops carry exact structural termination measures with zero synthetic fuel.
+*/
+
+use {compiler_compile_time_demand_order}/demand_order.omg as order;
+
+public const MAX_SYMBOLS: u64 = 64u64;
+public const MAX_STACK: u64 = 128u64;
+public const MAX_VALUES: u64 = 32u64;
+public const MAX_KINDS: u64 = 4u64;
+
+public const SETTLE_OK: u8 = 0u8;
+public const SETTLE_ERR_CYCLE_SELF: u8 = 1u8;
+public const SETTLE_ERR_CYCLE_MULTI: u8 = 2u8;
+public const SETTLE_ERR_CAPACITY: u8 = 3u8;
+
+public data SymbolDependencyRow [copy] {
+    valid: bool;
+    refusal_target: |order|::SymbolKey;
+    edge_start: u64;
+    edge_len: u64;
+    only_described_start: u64;
+    only_described_len: u64;
+}
+
+public data DemandedKindSpec [copy] {
+    value_count: u64;
+    waits_for_itself: bool;
+    serves_recorded_requests: bool;
+}
+
+public data DemandedValueSpec [copy] {
+    holder_start: u64;
+    holder_len: u64;
+    root_start: u64;
+    root_len: u64;
+    has_planned_call: bool;
+    planned_call_id: u32;
+    has_source_span: bool;
+    source_span_id: u32;
+}
+
+public data ValueSlot [copy] {
+    kind: u8;
+    value: u32;
+}
+
+public data ReachSummary [copy] {
+    source_len: u64;
+    executed_len: u64;
+    overflow: bool;
+}
+
+public data RoundSummary [copy] {
+    round_number: u64;
+    item_start: u64;
+    item_len: u64;
+    family_count: u64;
+    planned_call_count: u64;
+    shared_calls: bool;
+    refreshed_requests: bool;
+}
+
+public data CycleSummary [copy] {
+    len: u64;
+    is_self_cycle: bool;
+    positions: [u32; 32];
+    primary_kind: u8;
+    primary_value: u32;
+    has_primary_span: bool;
+    primary_span_id: u32;
+    note_count: u64;
+}
+
+public data SettlementOutcome [copy] {
+    status: u8;
+    slot_count: u64;
+    round_count: u64;
+    settled_count: u64;
+    refresh_count: u64;
+    shared_round_count: u64;
+    cycle: CycleSummary;
+}
+
+machine sym_eq(
+    a: |order|::SymbolKey,
+    b: |order|::SymbolKey
+) -> bool
+    reaches none
+{
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+machine sym_lt(
+    a: |order|::SymbolKey,
+    b: |order|::SymbolKey
+) -> bool
+    reaches none
+{
+    match a.arena_index < b.arena_index {
+        true -> true,
+        false -> a.arena_index == b.arena_index && a.generation < b.generation
+    }
+}
+
+machine is_sorted_syms_loop(
+    arr: @[|order|::SymbolKey],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match len == 0u64 || idx >= len - 1u64 {
+        true -> true,
+        false ->
+            match sym_lt(arr[idx + 1u64], arr[idx]) {
+                true -> false,
+                false -> is_sorted_syms_loop(arr, len, idx + 1u64)
+            }
+    }
+}
+
+machine insert_sym_loop(
+    arr: @mutable [|order|::SymbolKey],
+    val: |order|::SymbolKey,
+    pos: u64
+)
+    requires pos < arr.length
+    reaches none
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            arr[0u64] = val;
+        },
+        false -> {
+            let prev: |order|::SymbolKey = arr[pos - 1u64];
+            match sym_lt(val, prev) {
+                true -> {
+                    arr[pos] = prev;
+                    insert_sym_loop(arr, val, pos - 1u64)
+                },
+                false -> {
+                    arr[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_syms_loop(
+    arr: @mutable [|order|::SymbolKey],
+    len: u64,
+    idx: u64
+)
+    requires len <= arr.length && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            let cur: |order|::SymbolKey = arr[idx];
+            insert_sym_loop(arr, cur, idx);
+            sort_syms_loop(arr, len, idx + 1u64)
+        }
+    }
+}
+
+machine sort_syms_if_needed(
+    arr: @mutable [|order|::SymbolKey],
+    len: u64
+)
+    requires len <= arr.length
+    reaches none
+{
+    match len > 1u64 && !is_sorted_syms_loop(arr, len, 0u64) {
+        true -> {
+            sort_syms_loop(arr, len, 1u64);
+        },
+        false -> {
+        }
+    };
+}
+
+// Binary search in sorted `only_described[lo..lo+span]`.
+machine bsearch_sym_loop(
+    arr: @[|order|::SymbolKey],
+    lo: u64,
+    span: u64,
+    target: |order|::SymbolKey
+) -> bool
+    requires lo <= arr.length && span <= arr.length - lo
+    reaches none
+    terminates by span
+{
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < arr.length - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: |order|::SymbolKey = arr[mid];
+                    match sym_eq(cur, target) {
+                        true -> true,
+                        false ->
+                            match sym_lt(cur, target) {
+                                true -> bsearch_sym_loop(arr, mid + 1u64, span_m1 - half, target),
+                                false -> bsearch_sym_loop(arr, lo, half, target)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_start_to_pending_loop(
+    start: @[|order|::SymbolKey],
+    idx: u64,
+    pending: @mutable [|order|::SymbolKey]
+) -> u64
+    requires idx <= start.length && start.length <= pending.length
+    ensures result == start.length
+    reaches none
+    terminates by start.length - idx
+{
+    match idx == start.length {
+        true -> idx,
+        false -> {
+            pending[idx] = start[idx];
+            copy_start_to_pending_loop(start, idx + 1u64, pending)
+        }
+    }
+}
+
+data PushEdgesResult [copy] {
+    next_pending: u64;
+    next_described: u64;
+    overflow: bool;
+}
+
+machine push_reach_edges_loop(
+    edges: @[|order|::SymbolKey],
+    edge_idx: u64,
+    edge_end: u64,
+    only_described: @[|order|::SymbolKey],
+    od_start: u64,
+    od_end: u64,
+    executes: bool,
+    pending: @mutable [|order|::SymbolKey],
+    pending_len: u64,
+    described: @mutable [|order|::SymbolKey],
+    described_len: u64
+) -> PushEdgesResult
+    requires edge_idx <= edge_end
+        && edge_end <= edges.length
+        && od_start <= od_end
+        && od_end <= only_described.length
+        && pending.length <= 128u64
+        && described.length <= 128u64
+        && pending_len <= pending.length
+        && described_len <= described.length
+    ensures result.next_pending <= pending.length
+        && result.next_described <= described.length
+        && result.next_pending <= 128u64
+        && result.next_described <= 128u64
+    reaches none
+    terminates by edge_end - edge_idx
+{
+    match edge_idx == edge_end {
+        true -> PushEdgesResult {
+                next_pending: pending_len,
+                next_described: described_len,
+                overflow: false
+            },
+        false -> {
+            let edge: |order|::SymbolKey = edges[edge_idx];
+            let goes_to_pending: bool = match executes {
+                false -> false,
+                true ->
+                    match od_start == od_end {
+                        true -> true,
+                        false -> !bsearch_sym_loop(only_described, od_start, od_end - od_start, edge)
+                    }
+            };
+            match goes_to_pending {
+                true ->
+                    match pending_len >= pending.length {
+                        true -> PushEdgesResult {
+                                next_pending: pending_len,
+                                next_described: described_len,
+                                overflow: true
+                            },
+                        false -> {
+                            pending[pending_len] = edge;
+                            push_reach_edges_loop(
+                                edges,
+                                edge_idx + 1u64,
+                                edge_end,
+                                only_described,
+                                od_start,
+                                od_end,
+                                executes,
+                                pending,
+                                pending_len + 1u64,
+                                described,
+                                described_len
+                            )
+                        }
+                    },
+                false ->
+                    match described_len >= described.length {
+                        true -> PushEdgesResult {
+                                next_pending: pending_len,
+                                next_described: described_len,
+                                overflow: true
+                            },
+                        false -> {
+                            described[described_len] = edge;
+                            push_reach_edges_loop(
+                                edges,
+                                edge_idx + 1u64,
+                                edge_end,
+                                only_described,
+                                od_start,
+                                od_end,
+                                executes,
+                                pending,
+                                pending_len,
+                                described,
+                                described_len + 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data VisitStep [copy] {
+    overflow: bool;
+    visited_new: bool;
+    next_pending: u64;
+    next_described: u64;
+    next_src: u64;
+    next_exec: u64;
+}
+
+machine visit_one_reach_node(
+    rows: @[SymbolDependencyRow],
+    edges: @[|order|::SymbolKey],
+    only_described: @[|order|::SymbolKey],
+    raw_sym: |order|::SymbolKey,
+    executes: bool,
+    pending: @mutable [|order|::SymbolKey],
+    pop_pending: u64,
+    described: @mutable [|order|::SymbolKey],
+    pop_described: u64,
+    visited: @mutable [bool; 64],
+    rem_unvisited: u64,
+    out_source: @mutable [|order|::SymbolKey],
+    src_cap: u64,
+    src_len: u64,
+    out_executed: @mutable [|order|::SymbolKey],
+    exec_cap: u64,
+    exec_len: u64
+) -> VisitStep
+    requires pending.length <= 128u64
+        && described.length <= 128u64
+        && pop_pending <= pending.length
+        && pop_described <= described.length
+        && pop_pending <= 128u64
+        && pop_described <= 128u64
+        && rem_unvisited <= 64u64
+        && src_cap <= out_source.length
+        && src_len <= src_cap
+        && exec_cap <= out_executed.length
+        && exec_len <= exec_cap
+    ensures result.next_pending <= pending.length
+        && result.next_described <= described.length
+        && result.next_pending <= 128u64
+        && result.next_described <= 128u64
+        && result.next_src <= src_cap
+        && result.next_exec <= exec_cap
+    reaches none
+{
+    let raw_idx: u64 = raw_sym.arena_index as u64;
+    match raw_idx >= rows.length || raw_idx >= 64u64 || !rows[raw_idx].valid {
+        true ->
+            VisitStep {
+                overflow: false,
+                visited_new: false,
+                next_pending: pop_pending,
+                next_described: pop_described,
+                next_src: src_len,
+                next_exec: exec_len
+            },
+        false -> {
+            let sym: |order|::SymbolKey = rows[raw_idx].refusal_target;
+            let idx: u64 = sym.arena_index as u64;
+            match idx >= rows.length || idx >= 64u64 || !rows[idx].valid || visited[idx] {
+                true ->
+                    VisitStep {
+                        overflow: false,
+                        visited_new: false,
+                        next_pending: pop_pending,
+                        next_described: pop_described,
+                        next_src: src_len,
+                        next_exec: exec_len
+                    },
+                false ->
+                    match rem_unvisited == 0u64 || src_len >= src_cap || (executes && exec_len >= exec_cap) {
+                        true ->
+                            VisitStep {
+                                overflow: true,
+                                visited_new: false,
+                                next_pending: pop_pending,
+                                next_described: pop_described,
+                                next_src: src_len,
+                                next_exec: exec_len
+                            },
+                        false -> {
+                            visited[idx] = true;
+                            out_source[src_len] = sym;
+                            let next_src: u64 = src_len + 1u64;
+                            let next_exec: u64 = match executes {
+                                true -> {
+                                    out_executed[exec_len] = sym;
+                                    exec_len + 1u64
+                                },
+                                false -> exec_len
+                            };
+                            let row: SymbolDependencyRow = rows[idx];
+                            let es: u64 = row.edge_start;
+                            let el: u64 = row.edge_len;
+                            let os: u64 = row.only_described_start;
+                            let ol: u64 = row.only_described_len;
+                            match es <= edges.length && el <= edges.length - es && os <= only_described.length && ol <= only_described.length - os
+                                    && next_exec <= exec_cap {
+                                false ->
+                                    VisitStep {
+                                        overflow: true,
+                                        visited_new: false,
+                                        next_pending: pop_pending,
+                                        next_described: pop_described,
+                                        next_src: next_src,
+                                        next_exec: exec_len
+                                    },
+                                true -> {
+                                    let pe: PushEdgesResult = push_reach_edges_loop(
+                                        edges,
+                                        es,
+                                        es + el,
+                                        only_described,
+                                        os,
+                                        os + ol,
+                                        executes,
+                                        pending,
+                                        pop_pending,
+                                        described,
+                                        pop_described
+                                    );
+                                    VisitStep {
+                                        overflow: pe.overflow,
+                                        visited_new: true,
+                                        next_pending: pe.next_pending,
+                                        next_described: pe.next_described,
+                                        next_src: next_src,
+                                        next_exec: next_exec
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine computation_reach_loop(
+    rows: @[SymbolDependencyRow],
+    edges: @[|order|::SymbolKey],
+    only_described: @[|order|::SymbolKey],
+    pending: @mutable [|order|::SymbolKey],
+    pending_len: u64,
+    described: @mutable [|order|::SymbolKey],
+    described_len: u64,
+    visited: @mutable [bool; 64],
+    rem_unvisited: u64,
+    out_source: @mutable [|order|::SymbolKey],
+    src_cap: u64,
+    src_len: u64,
+    out_executed: @mutable [|order|::SymbolKey],
+    exec_cap: u64,
+    exec_len: u64
+) -> ReachSummary
+    requires pending.length <= 128u64
+        && described.length <= 128u64
+        && pending_len <= pending.length
+        && described_len <= described.length
+        && pending_len <= 128u64
+        && described_len <= 128u64
+        && rem_unvisited <= 64u64
+        && src_cap <= out_source.length
+        && src_len <= src_cap
+        && exec_cap <= out_executed.length
+        && exec_len <= exec_cap
+    ensures result.source_len <= src_cap && result.executed_len <= exec_cap
+    reaches none
+    terminates by 257u64 * rem_unvisited + pending_len + described_len
+{
+    match pending_len > 0u64 {
+        true -> {
+            let pop_p: u64 = pending_len - 1u64;
+            let raw_sym: |order|::SymbolKey = pending[pop_p];
+            let step: VisitStep = visit_one_reach_node(
+                rows,
+                edges,
+                only_described,
+                raw_sym,
+                true,
+                pending,
+                pop_p,
+                described,
+                described_len,
+                visited,
+                rem_unvisited,
+                out_source,
+                src_cap,
+                src_len,
+                out_executed,
+                exec_cap,
+                exec_len
+            );
+            match step.overflow {
+                true -> ReachSummary {
+                        source_len: step.next_src,
+                        executed_len: step.next_exec,
+                        overflow: true
+                    },
+                false ->
+                    match step.visited_new {
+                        true -> {
+                            let next_p: u64 = step.next_pending;
+                            let next_d: u64 = step.next_described;
+                            match rem_unvisited == 0u64 || 257u64 * (rem_unvisited - 1u64) + next_p + next_d >= 257u64 * rem_unvisited + pending_len + described_len {
+                                true -> ReachSummary {
+                                        source_len: step.next_src,
+                                        executed_len: step.next_exec,
+                                        overflow: true
+                                    },
+                                false ->
+                                    computation_reach_loop(
+                                        rows,
+                                        edges,
+                                        only_described,
+                                        pending,
+                                        next_p,
+                                        described,
+                                        next_d,
+                                        visited,
+                                        rem_unvisited - 1u64,
+                                        out_source,
+                                        src_cap,
+                                        step.next_src,
+                                        out_executed,
+                                        exec_cap,
+                                        step.next_exec
+                                    )
+                            }
+                        },
+                        false ->
+                            computation_reach_loop(
+                                rows,
+                                edges,
+                                only_described,
+                                pending,
+                                pop_p,
+                                described,
+                                described_len,
+                                visited,
+                                rem_unvisited,
+                                out_source,
+                                src_cap,
+                                src_len,
+                                out_executed,
+                                exec_cap,
+                                exec_len
+                            )
+                    }
+            }
+        },
+        false ->
+            match described_len == 0u64 {
+                true -> ReachSummary { source_len: src_len, executed_len: exec_len, overflow: false },
+                false -> {
+                    let pop_d: u64 = described_len - 1u64;
+                    let raw_sym: |order|::SymbolKey = described[pop_d];
+                    let step: VisitStep = visit_one_reach_node(
+                        rows,
+                        edges,
+                        only_described,
+                        raw_sym,
+                        false,
+                        pending,
+                        pending_len,
+                        described,
+                        pop_d,
+                        visited,
+                        rem_unvisited,
+                        out_source,
+                        src_cap,
+                        src_len,
+                        out_executed,
+                        exec_cap,
+                        exec_len
+                    );
+                    match step.overflow {
+                        true -> ReachSummary {
+                                source_len: step.next_src,
+                                executed_len: step.next_exec,
+                                overflow: true
+                            },
+                        false ->
+                            match step.visited_new {
+                                true -> {
+                                    let next_p: u64 = step.next_pending;
+                                    let next_d: u64 = step.next_described;
+                                    match rem_unvisited == 0u64 || 257u64 * (rem_unvisited - 1u64) + next_p + next_d >= 257u64 * rem_unvisited + pending_len + described_len {
+                                        true -> ReachSummary {
+                                                source_len: step.next_src,
+                                                executed_len: step.next_exec,
+                                                overflow: true
+                                            },
+                                        false ->
+                                            computation_reach_loop(
+                                                rows,
+                                                edges,
+                                                only_described,
+                                                pending,
+                                                next_p,
+                                                described,
+                                                next_d,
+                                                visited,
+                                                rem_unvisited - 1u64,
+                                                out_source,
+                                                src_cap,
+                                                step.next_src,
+                                                out_executed,
+                                                exec_cap,
+                                                step.next_exec
+                                            )
+                                    }
+                                },
+                                false ->
+                                    computation_reach_loop(
+                                        rows,
+                                        edges,
+                                        only_described,
+                                        pending,
+                                        pending_len,
+                                        described,
+                                        pop_d,
+                                        visited,
+                                        rem_unvisited,
+                                        out_source,
+                                        src_cap,
+                                        src_len,
+                                        out_executed,
+                                        exec_cap,
+                                        exec_len
+                                    )
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// 1:1 port of `demanded_values.rs::computation_reach`.
+public machine computation_reach(
+    rows: @[SymbolDependencyRow],
+    edges: @[|order|::SymbolKey],
+    only_described: @[|order|::SymbolKey],
+    start: @[|order|::SymbolKey],
+    out_source: @mutable [|order|::SymbolKey],
+    out_executed: @mutable [|order|::SymbolKey]
+) -> ReachSummary
+    ensures result.source_len <= out_source.length && result.executed_len <= out_executed.length
+    reaches none
+{
+    match start.length > MAX_STACK {
+        true -> ReachSummary { source_len: 0u64, executed_len: 0u64, overflow: true },
+        false -> {
+            mutable pending: [|order|::SymbolKey; 128];
+            mutable described: [|order|::SymbolKey; 128];
+            mutable visited: [bool; 64] = zero_value::<[bool; 64]>();
+            let init_pending: u64 = copy_start_to_pending_loop(start, 0u64, @mutable pending[..]);
+            let rem: u64 = match rows.length <= MAX_SYMBOLS {
+                true -> rows.length,
+                false -> MAX_SYMBOLS
+            };
+            let src_cap: u64 = out_source.length;
+            let exec_cap: u64 = out_executed.length;
+            let res: ReachSummary = computation_reach_loop(
+                rows,
+                edges,
+                only_described,
+                @mutable pending[..],
+                init_pending,
+                @mutable described[..],
+                0u64,
+                @mutable visited,
+                rem,
+                out_source,
+                src_cap,
+                0u64,
+                out_executed,
+                exec_cap,
+                0u64
+            );
+            match res.overflow {
+                true -> res,
+                false -> {
+                    sort_syms_if_needed(out_source, res.source_len);
+                    sort_syms_if_needed(out_executed, res.executed_len);
+                    res
+                }
+            }
+        }
+    }
+}
+
+machine push_kind_slots_loop(
+    kind: u8,
+    val_idx: u64,
+    val_count: u64,
+    slots: @mutable [ValueSlot],
+    slot_len: u64
+) -> u64
+    requires val_idx <= val_count && val_count <= MAX_VALUES && slot_len <= slots.length
+    ensures result <= slots.length
+    reaches none
+    terminates by val_count - val_idx
+{
+    match val_idx == val_count || slot_len >= slots.length {
+        true -> slot_len,
+        false -> {
+            slots[slot_len] = ValueSlot { kind: kind, value: val_idx as u32 };
+            push_kind_slots_loop(kind, val_idx + 1u64, val_count, slots, slot_len + 1u64)
+        }
+    }
+}
+
+machine flatten_kinds_loop(
+    kinds: @[DemandedKindSpec],
+    kind_idx: u64,
+    slots: @mutable [ValueSlot],
+    slot_len: u64
+) -> u64
+    requires kind_idx <= kinds.length && kinds.length <= MAX_KINDS && slot_len <= slots.length
+    ensures result <= slots.length
+    reaches none
+    terminates by kinds.length - kind_idx
+{
+    match kind_idx == kinds.length {
+        true -> slot_len,
+        false -> {
+            let vc: u64 = kinds[kind_idx].value_count;
+            match vc > MAX_VALUES {
+                true -> slot_len,
+                false -> {
+                    let next_len: u64 = push_kind_slots_loop(kind_idx as u8, 0u64, vc, slots, slot_len);
+                    flatten_kinds_loop(kinds, kind_idx + 1u64, slots, next_len)
+                }
+            }
+        }
+    }
+}
+
+machine total_kind_values_loop(
+    kinds: @[DemandedKindSpec],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= kinds.length && acc <= MAX_VALUES
+    reaches none
+    terminates by kinds.length - idx
+{
+    match idx == kinds.length {
+        true -> acc,
+        false -> {
+            let c: u64 = kinds[idx].value_count;
+            match c > MAX_VALUES - acc {
+                true -> MAX_VALUES + 1u64,
+                false -> total_kind_values_loop(kinds, idx + 1u64, acc + c)
+            }
+        }
+    }
+}
+
+data BuildReachAllResult [copy] {
+    ok: bool;
+    total_source_len: u64;
+    total_exec_len: u64;
+}
+
+machine build_reach_all_loop(
+    rows: @[SymbolDependencyRow],
+    edges: @[|order|::SymbolKey],
+    only_described: @[|order|::SymbolKey],
+    kinds: @[DemandedKindSpec],
+    slots: @[ValueSlot],
+    specs: @[DemandedValueSpec],
+    root_syms: @[|order|::SymbolKey],
+    slot_idx: u64,
+    slot_count: u64,
+    holder_spans: @mutable [|order|::SliceSpan],
+    source_spans: @mutable [|order|::SliceSpan],
+    source_buf: @mutable [|order|::SymbolKey],
+    src_off: u64,
+    exec_spans: @mutable [|order|::SliceSpan],
+    exec_buf: @mutable [|order|::SymbolKey],
+    exec_off: u64,
+    waits_self: @mutable [bool]
+) -> BuildReachAllResult
+    requires slot_idx <= slot_count
+        && slot_count <= slots.length
+        && slot_count <= specs.length
+        && slot_count <= holder_spans.length
+        && slot_count <= source_spans.length
+        && slot_count <= exec_spans.length
+        && slot_count <= waits_self.length
+        && src_off <= source_buf.length
+        && exec_off <= exec_buf.length
+    ensures result.total_exec_len <= exec_buf.length
+    reaches none
+    terminates by slot_count - slot_idx
+{
+    match slot_idx == slot_count {
+        true -> BuildReachAllResult {
+                ok: true,
+                total_source_len: src_off,
+                total_exec_len: exec_off
+            },
+        false -> {
+            let slot: ValueSlot = slots[slot_idx];
+            let spec: DemandedValueSpec = specs[slot_idx];
+            let kidx: u64 = slot.kind as u64;
+            let rs: u64 = spec.root_start;
+            let rl: u64 = spec.root_len;
+            match kidx >= kinds.length || rs > root_syms.length || rl > root_syms.length - rs {
+                true -> BuildReachAllResult {
+                        ok: false,
+                        total_source_len: src_off,
+                        total_exec_len: exec_off
+                    },
+                false -> {
+                    holder_spans[slot_idx] = |order|::SliceSpan { start: spec.holder_start, len: spec.holder_len };
+                    waits_self[slot_idx] = kinds[kidx].waits_for_itself;
+                    let r: ReachSummary = computation_reach(
+                        rows,
+                        edges,
+                        only_described,
+                        @root_syms[rs..rs + rl],
+                        @mutable source_buf[src_off..source_buf.length],
+                        @mutable exec_buf[exec_off..exec_buf.length]
+                    );
+                    match r.overflow || r.source_len > source_buf.length - src_off || r.executed_len > exec_buf.length - exec_off {
+                        true -> BuildReachAllResult {
+                                ok: false,
+                                total_source_len: src_off,
+                                total_exec_len: exec_off
+                            },
+                        false -> {
+                            source_spans[slot_idx] = |order|::SliceSpan { start: src_off, len: r.source_len };
+                            exec_spans[slot_idx] = |order|::SliceSpan { start: exec_off, len: r.executed_len };
+                            build_reach_all_loop(
+                                rows,
+                                edges,
+                                only_described,
+                                kinds,
+                                slots,
+                                specs,
+                                root_syms,
+                                slot_idx + 1u64,
+                                slot_count,
+                                holder_spans,
+                                source_spans,
+                                source_buf,
+                                src_off + r.source_len,
+                                exec_spans,
+                                exec_buf,
+                                exec_off + r.executed_len,
+                                waits_self
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_families_loop(
+    slots: @[ValueSlot],
+    items: @[u32],
+    idx: u64,
+    len: u64,
+    prev_kind: u8,
+    has_prev: bool,
+    acc: u64
+) -> u64
+    requires idx <= len && len <= items.length
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> acc,
+        false -> {
+            let pos: u64 = items[idx] as u64;
+            match pos >= slots.length {
+                true -> acc,
+                false -> {
+                    let k: u8 = slots[pos].kind;
+                    let next_acc: u64 = match !has_prev || k != prev_kind {
+                        true ->
+                            match acc < MAX_VALUES {
+                                true -> acc + 1u64,
+                                false -> acc
+                            },
+                        false -> acc
+                    };
+                    count_families_loop(slots, items, idx + 1u64, len, k, true, next_acc)
+                }
+            }
+        }
+    }
+}
+
+machine count_planned_calls_loop(
+    specs: @[DemandedValueSpec],
+    items: @[u32],
+    idx: u64,
+    len: u64,
+    acc: u64
+) -> u64
+    requires idx <= len && len <= items.length
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> acc,
+        false -> {
+            let pos: u64 = items[idx] as u64;
+            let next_acc: u64 = match pos < specs.length && specs[pos].has_planned_call && acc < MAX_VALUES {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_planned_calls_loop(specs, items, idx + 1u64, len, next_acc)
+        }
+    }
+}
+
+data SettleRoundItemsResult [copy] {
+    ok: bool;
+    settled_len: u64;
+    served: bool;
+}
+
+machine settle_round_items_loop(
+    ord: @mutable |order|::DemandOrder,
+    kinds: @[DemandedKindSpec],
+    slots: @[ValueSlot],
+    items: @[u32],
+    idx: u64,
+    len: u64,
+    out_settled: @mutable [u32],
+    settled_len: u64,
+    served: bool
+) -> SettleRoundItemsResult
+    requires idx <= len && len <= items.length && settled_len <= out_settled.length
+    ensures result.settled_len <= out_settled.length
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> SettleRoundItemsResult { ok: true, settled_len: settled_len, served: served },
+        false -> {
+            let pos: u32 = items[idx];
+            let pos_u64: u64 = pos as u64;
+            match pos_u64 >= slots.length || settled_len >= out_settled.length {
+                true -> SettleRoundItemsResult { ok: false, settled_len: settled_len, served: served },
+                false -> {
+                    let kidx: u64 = slots[pos_u64].kind as u64;
+                    let kind_serves: bool = match kidx < kinds.length {
+                        true -> kinds[kidx].serves_recorded_requests,
+                        false -> false
+                    };
+                    match !|order|::demand_order_settle(ord, pos_u64) {
+                        true -> SettleRoundItemsResult { ok: false, settled_len: settled_len, served: served },
+                        false -> {
+                            out_settled[settled_len] = pos;
+                            settle_round_items_loop(ord, kinds, slots, items, idx + 1u64, len, out_settled, settled_len + 1u64, served || kind_serves)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_u32_slice_loop(
+    src: @[u32],
+    dst: @mutable [u32],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len && len <= src.length && len <= dst.length
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {
+        },
+        false -> {
+            dst[idx] = src[idx];
+            copy_u32_slice_loop(src, dst, idx + 1u64, len)
+        }
+    }
+}
+
+machine empty_cycle_summary(
+) -> CycleSummary
+    reaches none
+{
+    CycleSummary {
+        len: 0u64,
+        is_self_cycle: false,
+        positions: zero_value::<[u32; 32]>(),
+        primary_kind: 0u8,
+        primary_value: 0u32,
+        has_primary_span: false,
+        primary_span_id: 0u32,
+        note_count: 0u64
+    }
+}
+
+// Mirrors `demanded_values.rs::no_first_step`.
+machine build_cycle_summary(
+    slots: @[ValueSlot],
+    specs: @[DemandedValueSpec],
+    circle_items: @[u32],
+    circle_len: u64
+) -> CycleSummary
+    requires circle_len <= circle_items.length && circle_len <= MAX_VALUES
+    reaches none
+{
+    mutable out_pos: [u32; 32] = zero_value::<[u32; 32]>();
+    copy_u32_slice_loop(circle_items, @mutable out_pos[..], 0u64, circle_len);
+    match circle_len == 0u64 {
+        true -> empty_cycle_summary(),
+        false -> {
+            let first: u64 = circle_items[0u64] as u64;
+            let pkind: u8 = match first < slots.length {
+                true -> slots[first].kind,
+                false -> 0u8
+            };
+            let pval: u32 = match first < slots.length {
+                true -> slots[first].value,
+                false -> 0u32
+            };
+            let has_span: bool = match first < specs.length {
+                true -> specs[first].has_source_span,
+                false -> false
+            };
+            let span_id: u32 = match first < specs.length {
+                true -> specs[first].source_span_id,
+                false -> 0u32
+            };
+            CycleSummary {
+                len: circle_len,
+                is_self_cycle: circle_len == 1u64,
+                positions: out_pos,
+                primary_kind: pkind,
+                primary_value: pval,
+                has_primary_span: has_span,
+                primary_span_id: span_id,
+                note_count: circle_len - 1u64
+            }
+        }
+    }
+}
+
+machine settle_rounds_loop(
+    ord: @mutable |order|::DemandOrder,
+    kinds: @[DemandedKindSpec],
+    slots: @[ValueSlot],
+    specs: @[DemandedValueSpec],
+    slot_count: u64,
+    rem_unsettled: u64,
+    round_num: u64,
+    out_rounds: @mutable [RoundSummary],
+    out_settled: @mutable [u32],
+    settled_len: u64,
+    refresh_count: u64,
+    shared_round_count: u64
+) -> SettlementOutcome
+    requires rem_unsettled <= MAX_VALUES
+        && round_num <= MAX_VALUES
+        && settled_len <= out_settled.length
+        && refresh_count <= MAX_VALUES
+        && shared_round_count <= MAX_VALUES
+    reaches none
+    terminates by rem_unsettled
+{
+    let rr: |order|::RoundResult = |order|::demand_order_next_round(ord);
+    match rr.kind {
+        1u8 ->
+            SettlementOutcome {
+                status: SETTLE_OK,
+                slot_count: slot_count,
+                round_count: round_num,
+                settled_count: settled_len,
+                refresh_count: refresh_count,
+                shared_round_count: shared_round_count,
+                cycle: empty_cycle_summary()
+            },
+        2u8 -> {
+            let clen: u64 = match rr.len <= MAX_VALUES {
+                true -> rr.len,
+                false -> MAX_VALUES
+            };
+            let cyc: CycleSummary = build_cycle_summary(slots, specs, @rr.items[..], clen);
+            let st: u8 = match cyc.is_self_cycle {
+                true -> SETTLE_ERR_CYCLE_SELF,
+                false -> SETTLE_ERR_CYCLE_MULTI
+            };
+            SettlementOutcome {
+                status: st,
+                slot_count: slot_count,
+                round_count: round_num,
+                settled_count: settled_len,
+                refresh_count: refresh_count,
+                shared_round_count: shared_round_count,
+                cycle: cyc
+            }
+        },
+        _ -> {
+            let rlen: u64 = rr.len;
+            match rlen == 0u64 || rlen > rem_unsettled || round_num >= out_rounds.length || round_num >= MAX_VALUES {
+                true ->
+                    SettlementOutcome {
+                        status: SETTLE_ERR_CAPACITY,
+                        slot_count: slot_count,
+                        round_count: round_num,
+                        settled_count: settled_len,
+                        refresh_count: refresh_count,
+                        shared_round_count: shared_round_count,
+                        cycle: empty_cycle_summary()
+                    },
+                false -> {
+                    let fams: u64 = count_families_loop(slots, @rr.items[..], 0u64, rlen, 0u8, false, 0u64);
+                    let planned: u64 = count_planned_calls_loop(specs, @rr.items[..], 0u64, rlen, 0u64);
+                    let shared: bool = planned > 1u64;
+                    let step: SettleRoundItemsResult = settle_round_items_loop(ord, kinds, slots, @rr.items[..], 0u64, rlen, out_settled, settled_len, false);
+                    match !step.ok {
+                        true ->
+                            SettlementOutcome {
+                                status: SETTLE_ERR_CAPACITY,
+                                slot_count: slot_count,
+                                round_count: round_num,
+                                settled_count: step.settled_len,
+                                refresh_count: refresh_count,
+                                shared_round_count: shared_round_count,
+                                cycle: empty_cycle_summary()
+                            },
+                        false -> {
+                            out_rounds[round_num] = RoundSummary {
+                                round_number: round_num,
+                                item_start: settled_len,
+                                item_len: rlen,
+                                family_count: fams,
+                                planned_call_count: planned,
+                                shared_calls: shared,
+                                refreshed_requests: step.served
+                            };
+                            let next_refreshes: u64 = match step.served && refresh_count < MAX_VALUES {
+                                true -> refresh_count + 1u64,
+                                false -> refresh_count
+                            };
+                            let next_shared: u64 = match shared && shared_round_count < MAX_VALUES {
+                                true -> shared_round_count + 1u64,
+                                false -> shared_round_count
+                            };
+                            settle_rounds_loop(
+                                ord,
+                                kinds,
+                                slots,
+                                specs,
+                                slot_count,
+                                rem_unsettled - rlen,
+                                round_num + 1u64,
+                                out_rounds,
+                                out_settled,
+                                step.settled_len,
+                                next_refreshes,
+                                next_shared
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `demanded_values.rs::settle_in_demand_order`.
+public machine settle_in_demand_order(
+    rows: @[SymbolDependencyRow],
+    edges: @[|order|::SymbolKey],
+    only_described: @[|order|::SymbolKey],
+    kinds: @[DemandedKindSpec],
+    specs: @[DemandedValueSpec],
+    holder_syms: @[|order|::SymbolKey],
+    root_syms: @[|order|::SymbolKey],
+    out_slots: @mutable [ValueSlot],
+    out_source_spans: @mutable [|order|::SliceSpan],
+    out_source_buf: @mutable [|order|::SymbolKey],
+    out_rounds: @mutable [RoundSummary],
+    out_settled: @mutable [u32]
+) -> SettlementOutcome
+    reaches none
+{
+    let total: u64 = total_kind_values_loop(kinds, 0u64, 0u64);
+    match total == 0u64 {
+        true ->
+            SettlementOutcome {
+                status: SETTLE_OK,
+                slot_count: 0u64,
+                round_count: 0u64,
+                settled_count: 0u64,
+                refresh_count: 0u64,
+                shared_round_count: 0u64,
+                cycle: empty_cycle_summary()
+            },
+        false ->
+            match total > MAX_VALUES || kinds.length > MAX_KINDS || total > specs.length || total > out_slots.length || total > out_source_spans.length
+                    || total > out_settled.length {
+                true ->
+                    SettlementOutcome {
+                        status: SETTLE_ERR_CAPACITY,
+                        slot_count: 0u64,
+                        round_count: 0u64,
+                        settled_count: 0u64,
+                        refresh_count: 0u64,
+                        shared_round_count: 0u64,
+                        cycle: empty_cycle_summary()
+                    },
+                false -> {
+                    let flat_len: u64 = flatten_kinds_loop(kinds, 0u64, out_slots, 0u64);
+                    match flat_len != total {
+                        true ->
+                            SettlementOutcome {
+                                status: SETTLE_ERR_CAPACITY,
+                                slot_count: flat_len,
+                                round_count: 0u64,
+                                settled_count: 0u64,
+                                refresh_count: 0u64,
+                                shared_round_count: 0u64,
+                                cycle: empty_cycle_summary()
+                            },
+                        false -> {
+                            mutable holder_spans: [|order|::SliceSpan; 32];
+                            mutable exec_spans: [|order|::SliceSpan; 32];
+                            mutable exec_buf: [|order|::SymbolKey; 256];
+                            mutable waits_self: [bool; 32];
+                            let built: BuildReachAllResult = build_reach_all_loop(
+                                rows,
+                                edges,
+                                only_described,
+                                kinds,
+                                out_slots,
+                                specs,
+                                root_syms,
+                                0u64,
+                                total,
+                                @mutable holder_spans[..],
+                                out_source_spans,
+                                out_source_buf,
+                                0u64,
+                                @mutable exec_spans[..],
+                                @mutable exec_buf[..],
+                                0u64,
+                                @mutable waits_self[..]
+                            );
+                            match !built.ok {
+                                true ->
+                                    SettlementOutcome {
+                                        status: SETTLE_ERR_CAPACITY,
+                                        slot_count: total,
+                                        round_count: 0u64,
+                                        settled_count: 0u64,
+                                        refresh_count: 0u64,
+                                        shared_round_count: 0u64,
+                                        cycle: empty_cycle_summary()
+                                    },
+                                false -> {
+                                    mutable ord: |order|::DemandOrder;
+                                    let ok: bool = |order|::demand_order_build(
+                                        @holder_spans[0u64..total],
+                                        holder_syms,
+                                        @exec_spans[0u64..total],
+                                        @exec_buf[0u64..built.total_exec_len],
+                                        @waits_self[0u64..total],
+                                        @mutable ord
+                                    );
+                                    match !ok {
+                                        true ->
+                                            SettlementOutcome {
+                                                status: SETTLE_ERR_CAPACITY,
+                                                slot_count: total,
+                                                round_count: 0u64,
+                                                settled_count: 0u64,
+                                                refresh_count: 0u64,
+                                                shared_round_count: 0u64,
+                                                cycle: empty_cycle_summary()
+                                            },
+                                        false ->
+                                            settle_rounds_loop(
+                                                @mutable ord,
+                                                kinds,
+                                                out_slots,
+                                                specs,
+                                                total,
+                                                total,
+                                                0u64,
+                                                out_rounds,
+                                                out_settled,
+                                                0u64,
+                                                0u64,
+                                                0u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

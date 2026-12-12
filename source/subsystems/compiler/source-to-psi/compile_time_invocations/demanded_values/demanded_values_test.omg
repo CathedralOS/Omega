@@ -1,0 +1,374 @@
+use {compiler_compile_time_demand_order}/demand_order.omg as order;
+use demanded_values.omg as dv;
+
+public trait CompileTimeDemandedValuesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sym(
+    idx: u32
+) -> |order|::SymbolKey {
+    |order|::SymbolKey { arena_index: idx, generation: 1u32 }
+}
+
+public machine test_computation_reach_executed_before_described_and_refusal_redirect()
+    satisfies CompileTimeDemandedValuesTests::run
+    crashes? Trap
+{
+    // Graph:
+    // 0 (root) -> edges [1 (only_described), 2 (executed)]
+    // 1 -> edges [3 (executed)]
+    // 2 -> edges [1 (executed), 4 (executed)]
+    // 3 -> refusal_target = 5 (valid)
+    // 4 -> no edges
+    // 5 -> no edges
+    // Because `pending` drains before `described`:
+    // - 0 pops from pending (executes=true): pushes 1 to described, 2 to pending.
+    // - 2 pops from pending BEFORE 1 pops from described: pushes 1 and 4 to pending!
+    // - 4 pops from pending (executes=true).
+    // - 1 pops from pending (executes=true!): visits 1 as EXECUTED and pushes 3 to pending!
+    // - 3 pops from pending -> redirects via refusal_target to 5 (executes=true)!
+    // - 1 pops from described -> already visited, skipped!
+    // Result: source = [0, 1, 2, 4, 5], executed = [0, 1, 2, 4, 5].
+    //
+    // Contrast with a root 6 -> edges [7 (only_described)], 7 -> edges [8 (executed)]:
+    // - 6 executes, pushes 7 to described
+    // - 7 pops from described (executes=false), pushes 8 to described
+    // - 8 pops from described (executes=false)
+    // Result: source = [6, 7, 8], executed = [6].
+    mutable rows: [|dv|::SymbolDependencyRow; 9] = zero_value::<[|dv|::SymbolDependencyRow; 9]>();
+    rows[0u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(0u32),
+        edge_start: 0u64,
+        edge_len: 2u64,
+        only_described_start: 0u64,
+        only_described_len: 1u64
+    };
+    rows[1u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(1u32),
+        edge_start: 2u64,
+        edge_len: 1u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[2u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(2u32),
+        edge_start: 3u64,
+        edge_len: 2u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[3u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(5u32),
+        edge_start: 0u64,
+        edge_len: 0u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[4u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(4u32),
+        edge_start: 0u64,
+        edge_len: 0u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[5u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(5u32),
+        edge_start: 0u64,
+        edge_len: 0u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[6u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(6u32),
+        edge_start: 5u64,
+        edge_len: 1u64,
+        only_described_start: 1u64,
+        only_described_len: 1u64
+    };
+    rows[7u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(7u32),
+        edge_start: 6u64,
+        edge_len: 1u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[8u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(8u32),
+        edge_start: 0u64,
+        edge_len: 0u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+
+    let edges: [|order|::SymbolKey; 7] = [
+        sym(1u32),
+        sym(2u32),
+        sym(3u32),
+        sym(1u32),
+        sym(4u32),
+        sym(7u32),
+        sym(8u32)
+    ];
+    let only_described: [|order|::SymbolKey; 2] = [sym(1u32), sym(7u32)];
+
+    let start_a: [|order|::SymbolKey; 1] = [sym(0u32)];
+    mutable src_a: [|order|::SymbolKey; 16];
+    mutable exec_a: [|order|::SymbolKey; 16];
+    let res_a: |dv|::ReachSummary = |dv|::computation_reach(@rows[..], @edges[..], @only_described[..], @start_a[..], @mutable src_a[..], @mutable exec_a[..]);
+    require_true(!res_a.overflow);
+    require_true(res_a.source_len == 5u64);
+    require_true(res_a.executed_len == 5u64);
+    require_true(src_a[0u64].arena_index == 0u32);
+    require_true(src_a[1u64].arena_index == 1u32);
+    require_true(src_a[2u64].arena_index == 2u32);
+    require_true(src_a[3u64].arena_index == 4u32);
+    require_true(src_a[4u64].arena_index == 5u32);
+    require_true(exec_a[4u64].arena_index == 5u32);
+
+    let start_b: [|order|::SymbolKey; 1] = [sym(6u32)];
+    mutable src_b: [|order|::SymbolKey; 16];
+    mutable exec_b: [|order|::SymbolKey; 16];
+    let res_b: |dv|::ReachSummary = |dv|::computation_reach(@rows[..], @edges[..], @only_described[..], @start_b[..], @mutable src_b[..], @mutable exec_b[..]);
+    require_true(!res_b.overflow);
+    require_true(res_b.source_len == 3u64);
+    require_true(res_b.executed_len == 1u64);
+    require_true(src_b[0u64].arena_index == 6u32);
+    require_true(src_b[1u64].arena_index == 7u32);
+    require_true(src_b[2u64].arena_index == 8u32);
+    require_true(exec_b[0u64].arena_index == 6u32);
+}
+
+public machine test_settle_in_demand_order_rounds_and_cycles()
+    satisfies CompileTimeDemandedValuesTests::run
+    crashes? Trap
+{
+    // Multi-kind settlement:
+    // Kind 0 (layouts, 1 value): slot 0 holds sym(0), roots [sym(1)] (wait: sym(0) does not wait on itself)
+    // Kind 1 (const args, 2 values):
+    //   slot 1 holds sym(1), roots [sym(1)] -> waits_for_itself=false! Ready in round 0!
+    //   slot 2 holds sym(2), roots [sym(3)] -> waits on slot 3? No, sym(3) is not held -> Ready in round 0!
+    // Kind 2 (initializers, 1 value, serves_recorded_requests=true):
+    //   slot 3 holds sym(4), roots [sym(0)] -> waits on slot 0 (which waits on slot 1)!
+    // Expected rounds:
+    //   Round 0: [slot 1, slot 2] (1 family, 2 planned calls -> shared_calls=true, refreshed=false)
+    //   Round 1: [slot 0] (1 family, 1 planned call -> shared_calls=false, refreshed=false)
+    //   Round 2: [slot 3] (1 family, 0 planned calls -> shared_calls=false, refreshed=true)
+    mutable rows: [|dv|::SymbolDependencyRow; 5] = zero_value::<[|dv|::SymbolDependencyRow; 5]>();
+    rows[0u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(0u32),
+        edge_start: 0u64,
+        edge_len: 1u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[1u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(1u32),
+        edge_start: 0u64,
+        edge_len: 0u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[2u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(2u32),
+        edge_start: 0u64,
+        edge_len: 0u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[3u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(3u32),
+        edge_start: 0u64,
+        edge_len: 0u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    rows[4u64] = |dv|::SymbolDependencyRow {
+        valid: true,
+        refusal_target: sym(4u32),
+        edge_start: 0u64,
+        edge_len: 0u64,
+        only_described_start: 0u64,
+        only_described_len: 0u64
+    };
+    let edges: [|order|::SymbolKey; 1] = [sym(1u32)];
+    let only_desc: [|order|::SymbolKey; 1] = [sym(0u32)];
+
+    let kinds: [|dv|::DemandedKindSpec; 3] = [
+        |dv|::DemandedKindSpec {
+            value_count: 1u64,
+            waits_for_itself: true,
+            serves_recorded_requests: false
+        },
+        |dv|::DemandedKindSpec {
+            value_count: 2u64,
+            waits_for_itself: false,
+            serves_recorded_requests: false
+        },
+        |dv|::DemandedKindSpec {
+            value_count: 1u64,
+            waits_for_itself: true,
+            serves_recorded_requests: true
+        }
+    ];
+    let holder_syms: [|order|::SymbolKey; 4] = [sym(0u32), sym(1u32), sym(2u32), sym(4u32)];
+    let root_syms: [|order|::SymbolKey; 4] = [sym(1u32), sym(1u32), sym(3u32), sym(0u32)];
+    let specs: [|dv|::DemandedValueSpec; 4] = [
+        |dv|::DemandedValueSpec {
+            holder_start: 0u64,
+            holder_len: 1u64,
+            root_start: 0u64,
+            root_len: 1u64,
+            has_planned_call: true,
+            planned_call_id: 10u32,
+            has_source_span: true,
+            source_span_id: 100u32
+        },
+        |dv|::DemandedValueSpec {
+            holder_start: 1u64,
+            holder_len: 1u64,
+            root_start: 1u64,
+            root_len: 1u64,
+            has_planned_call: true,
+            planned_call_id: 11u32,
+            has_source_span: true,
+            source_span_id: 101u32
+        },
+        |dv|::DemandedValueSpec {
+            holder_start: 2u64,
+            holder_len: 1u64,
+            root_start: 2u64,
+            root_len: 1u64,
+            has_planned_call: true,
+            planned_call_id: 12u32,
+            has_source_span: true,
+            source_span_id: 102u32
+        },
+        |dv|::DemandedValueSpec {
+            holder_start: 3u64,
+            holder_len: 1u64,
+            root_start: 3u64,
+            root_len: 1u64,
+            has_planned_call: false,
+            planned_call_id: 0u32,
+            has_source_span: true,
+            source_span_id: 103u32
+        }
+    ];
+    mutable out_slots: [|dv|::ValueSlot; 4];
+    mutable out_src_spans: [|order|::SliceSpan; 4];
+    mutable out_src_buf: [|order|::SymbolKey; 64];
+    mutable out_rounds: [|dv|::RoundSummary; 8];
+    mutable out_settled: [u32; 4];
+
+    let out: |dv|::SettlementOutcome = |dv|::settle_in_demand_order(
+        @rows[..],
+        @edges[..],
+        @only_desc[0u64..0u64],
+        @kinds[..],
+        @specs[..],
+        @holder_syms[..],
+        @root_syms[..],
+        @mutable out_slots[..],
+        @mutable out_src_spans[..],
+        @mutable out_src_buf[..],
+        @mutable out_rounds[..],
+        @mutable out_settled[..]
+    );
+    require_true(out.status == |dv|::SETTLE_OK);
+    require_true(out.slot_count == 4u64);
+    require_true(out.round_count == 3u64);
+    require_true(out.settled_count == 4u64);
+    require_true(out.shared_round_count == 1u64);
+    require_true(out.refresh_count == 1u64);
+    require_true(out_rounds[0u64].item_len == 2u64);
+    require_true(out_rounds[0u64].family_count == 1u64);
+    require_true(out_rounds[0u64].shared_calls);
+    require_true(!out_rounds[0u64].refreshed_requests);
+    require_true(out_rounds[1u64].item_len == 1u64);
+    require_true(!out_rounds[1u64].shared_calls);
+    require_true(out_rounds[2u64].item_len == 1u64);
+    require_true(out_rounds[2u64].refreshed_requests);
+    require_true(out_settled[0u64] == 1u32);
+    require_true(out_settled[1u64] == 2u32);
+    require_true(out_settled[2u64] == 0u32);
+    require_true(out_settled[3u64] == 3u32);
+
+    // Cycle refusal test: 2 values mutually waiting on each other -> SETTLE_ERR_CYCLE_MULTI.
+    let cyc_kinds: [|dv|::DemandedKindSpec; 1] = [|dv|::DemandedKindSpec { value_count: 2u64, waits_for_itself: true, serves_recorded_requests: false }];
+    let cyc_holders: [|order|::SymbolKey; 2] = [sym(1u32), sym(2u32)];
+    let cyc_roots: [|order|::SymbolKey; 2] = [sym(2u32), sym(1u32)];
+    let cyc_specs: [|dv|::DemandedValueSpec; 2] = [
+        |dv|::DemandedValueSpec {
+            holder_start: 0u64,
+            holder_len: 1u64,
+            root_start: 0u64,
+            root_len: 1u64,
+            has_planned_call: false,
+            planned_call_id: 0u32,
+            has_source_span: true,
+            source_span_id: 500u32
+        },
+        |dv|::DemandedValueSpec {
+            holder_start: 1u64,
+            holder_len: 1u64,
+            root_start: 1u64,
+            root_len: 1u64,
+            has_planned_call: false,
+            planned_call_id: 0u32,
+            has_source_span: true,
+            source_span_id: 501u32
+        }
+    ];
+    let cyc_out: |dv|::SettlementOutcome = |dv|::settle_in_demand_order(
+        @rows[..],
+        @edges[..],
+        @only_desc[0u64..0u64],
+        @cyc_kinds[..],
+        @cyc_specs[..],
+        @cyc_holders[..],
+        @cyc_roots[..],
+        @mutable out_slots[0u64..2u64],
+        @mutable out_src_spans[0u64..2u64],
+        @mutable out_src_buf[..],
+        @mutable out_rounds[..],
+        @mutable out_settled[0u64..2u64]
+    );
+    require_true(cyc_out.status == |dv|::SETTLE_ERR_CYCLE_MULTI);
+    require_true(cyc_out.cycle.len == 2u64);
+    require_true(!cyc_out.cycle.is_self_cycle);
+    require_true(cyc_out.cycle.note_count == 1u64);
+    require_true(cyc_out.cycle.has_primary_span);
+    require_true(cyc_out.cycle.primary_span_id == 500u32);
+    require_true(cyc_out.cycle.positions[0u64] == 0u32);
+    require_true(cyc_out.cycle.positions[1u64] == 1u32);
+}
