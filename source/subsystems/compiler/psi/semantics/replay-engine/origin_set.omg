@@ -1,3 +1,5 @@
+use sorted_keys.omg;
+
 // Origin sets are strictly increasing slices of keys in caller-owned storage.
 // Only a successful write publishes a prefix. On failure the scratch contents
 // are unspecified and the returned length is zero.
@@ -15,94 +17,15 @@ public machine origin_set_first(
     }
 }
 
-machine lower_bound(
-    origins: @[u64],
-    target: u64,
-    lower: u64,
-    upper: u64
-) -> u64
-    requires lower <= upper
-    requires upper <= origins.length
-    ensures result <= origins.length
-    terminates by upper - lower
-{
-    transition lower < upper {
-        false -> lower,
-        true -> {
-            let middle: u64 = lower + (upper - lower) / 2u64;
-            transition middle >= lower && middle < upper {
-                false -> lower,
-                true -> {
-                    transition origins[middle] < target {
-                        true -> {
-                            let next: u64 = middle + 1u64;
-                            transition next < upper && upper - next < upper - lower {
-                                true -> lower_bound(origins, target, next, upper),
-                                false -> next
-                            }
-                        },
-                        false -> {
-                            transition middle > lower && middle - lower < upper - lower {
-                                true -> lower_bound(origins, target, lower, middle),
-                                false -> lower
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 public machine origin_set_contains(
     origins: @[u64],
     target: u64
 ) -> bool {
-    let position: u64 = lower_bound(origins, target, 0u64, origins.length);
+    let position: u64 = |sorted_keys|::lower_bound(origins, target);
     transition position < origins.length {
         false -> false,
         true -> {
             origins[position] == target
-        }
-    }
-}
-
-machine shift_and_insert(
-    storage: @mutable [u64],
-    position: u64,
-    cursor: u64,
-    origin: u64
-)
-    requires cursor < storage.length
-    requires position <= cursor
-    terminates by cursor
-{
-    transition position < cursor {
-        false -> {
-            storage[cursor] = origin;
-        },
-        true -> {
-            let previous: u64 = cursor - 1u64;
-            storage[cursor] = storage[previous];
-            shift_and_insert(storage, position, previous, origin)
-        }
-    }
-}
-
-machine insertion_position(
-    origins: @[u64],
-    origin: u64
-) -> u64
-    ensures result <= origins.length
-{
-    transition origins.length == 0u64 {
-        true -> 0u64,
-        false -> {
-            let last: u64 = origins.length - 1u64;
-            transition origins[last] < origin {
-                true -> origins.length,
-                false -> lower_bound(origins, origin, 0u64, origins.length)
-            }
         }
     }
 }
@@ -116,14 +39,14 @@ public machine origin_set_insert(
     requires count <= storage.length
     ensures result.length <= storage.length
 {
-    let position: u64 = insertion_position(@storage[..count], origin);
+    let position: u64 = |sorted_keys|::insertion_position(@storage[..count], origin);
     transition position < count && storage[position] == origin {
         true -> OriginSetResult { ok: true, length: count },
         false -> {
             transition position <= count && count < storage.length {
                 false -> OriginSetResult { ok: false, length: 0u64 },
                 true -> {
-                    shift_and_insert(storage, position, count, origin);
+                    |sorted_keys|::shift_and_insert(storage, position, count, origin);
                     OriginSetResult { ok: true, length: count + 1u64 }
                 }
             }

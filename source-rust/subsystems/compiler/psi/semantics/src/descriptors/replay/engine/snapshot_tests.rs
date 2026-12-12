@@ -3974,6 +3974,52 @@ fn complete_storage_family_refuses_missing_capture_unknown_and_stale_inputs() {
 }
 
 #[test]
+fn replay_lookup_requires_a_unique_identity_in_any_row_order() {
+    let machine = |number| {
+        bare_machine(
+            MachineId::new(number).unwrap(),
+            Vec::new(),
+            BTreeMap::new(),
+            BTreeSet::new(),
+        )
+    };
+    for identities in [
+        [1, 2, 2, 4, 5, 7, 7, 20, 20, 99],
+        [20, 1, 5, 4, 99, 7, 20, 2, 7, 2],
+    ] {
+        let rows = identities.map(machine);
+        let replay = Replay::new(&[], &rows);
+        for number in [1, 2, 3, 4, 5, 6, 7, 20, 99, 100] {
+            let identity = MachineId::new(number).unwrap();
+            let mut matches = rows.iter().filter(|row| row.id == identity);
+            let expected = matches.next().filter(|_| matches.next().is_none());
+            assert_eq!(
+                replay.machine(identity).map(|row| row.id),
+                expected.map(|row| row.id)
+            );
+        }
+    }
+}
+
+#[test]
+fn replay_machine_table_preserves_sparse_and_contiguous_entries() {
+    let mut table = MachineTable::new();
+    for number in [1, 3, 4, 5, 6, 7, 8, 9, 2, 99] {
+        let identity = MachineId::new(number).unwrap();
+        assert_eq!(table.insert(identity, number * 10), None);
+    }
+    let ninth = MachineId::new(9).unwrap();
+    assert_eq!(table.insert(ninth, 91), Some(90));
+    *table.get_mut(&ninth).unwrap() += 1;
+    for number in [1, 2, 3, 4, 5, 6, 7, 8, 9, 99] {
+        let identity = MachineId::new(number).unwrap();
+        let expected = if number == 9 { 92 } else { number * 10 };
+        assert_eq!(table.get(&identity), Some(&expected));
+    }
+    assert!(!table.contains_key(&MachineId::new(10).unwrap()));
+}
+
+#[test]
 fn storage_queries_reject_duplicate_machine_ids() {
     let (types, first) = mixed_storage_arrival();
     let (_, second) = mixed_storage_arrival();
