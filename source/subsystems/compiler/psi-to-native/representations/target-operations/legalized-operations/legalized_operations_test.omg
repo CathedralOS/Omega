@@ -10,6 +10,7 @@ use reference_geometry.omg as rg;
 use {target_vocabulary}/operations.omg as ops;
 use {target_vocabulary}/calling.omg as callv;
 use validation.omg as val;
+use scalar_graph.omg as sg;
 
 public trait LegalizedOperationsTests {
     machine run()
@@ -707,4 +708,149 @@ public machine test_validation_blocks_and_producers()
     require_true(sp8.start == 3u64 && sp8.end == 4u64);
     let sp3: |val|::ProducerSpan = |val|::find_structural_producers(@prod_rows[..], 3u64);
     require_true(sp3.start == 1u64 && sp3.end == 1u64);
+}
+
+public machine test_scalar_graph_operands_and_function_references()
+    satisfies LegalizedOperationsTests::run
+    crashes? Trap
+{
+    // O(1) dense BlockId probe and sparse binary-search fallback.
+    let block_headers: [|sg|::ScalarBlockHeader; 3] = [
+        |sg|::ScalarBlockHeader {
+            block_id: 1u64,
+            instructions_start: 0u32,
+            instructions_length: 2u32,
+            terminator_index: 0u32
+        },
+        |sg|::ScalarBlockHeader {
+            block_id: 2u64,
+            instructions_start: 2u32,
+            instructions_length: 1u32,
+            terminator_index: 1u32
+        },
+        |sg|::ScalarBlockHeader {
+            block_id: 10u64,
+            instructions_start: 3u32,
+            instructions_length: 0u32,
+            terminator_index: 2u32
+        }
+    ];
+    let hit_dense: |sg|::ScalarBlockLookup = |sg|::find_scalar_block_index(@block_headers[..], 2u64);
+    let hit_sparse: |sg|::ScalarBlockLookup = |sg|::find_scalar_block_index(@block_headers[..], 10u64);
+    let miss_gap: |sg|::ScalarBlockLookup = |sg|::find_scalar_block_index(@block_headers[..], 5u64);
+    require_true(hit_dense.found && hit_dense.block_index == 1u64);
+    require_true(hit_sparse.found && hit_sparse.block_index == 2u64);
+    require_true(!miss_gap.found);
+
+    let value_pool: [u32; 6] = [101u32, 102u32, 201u32, 301u32, 401u32, 501u32];
+
+    // Indexed store visits indices [101, 102] BEFORE stored value 77.
+    let store_inst: |sg|::ScalarInstructionDescriptor = |sg|::ScalarInstructionDescriptor {
+        operation_id: 1u32,
+        operand_shape: |sg|::ScalarOperandShape::IndicesThenSingleValue,
+        primary_value_id: 77u32,
+        secondary_value_id: 0u32,
+        tertiary_value_id: 0u32,
+        has_optional_value: false,
+        indices_start: 0u32,
+        indices_length: 2u32,
+        structural_result_mode: |sg|::StructuralResultMode::NoStructuralResult,
+        has_optional_structural_result: false,
+        structural_result_place_id: 0u32
+    };
+    mutable collected: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let store_count: u64 = |sg|::collect_instruction_scalar_operands(store_inst, @value_pool[..], @mutable collected[..]);
+    require_true(store_count == 3u64);
+    require_true(collected[0u64] == 101u32 && collected[1u64] == 102u32 && collected[2u64] == 77u32);
+
+    // Call with selector 55 visits selector BEFORE argument indices [201].
+    let call_inst: |sg|::ScalarInstructionDescriptor = |sg|::ScalarInstructionDescriptor {
+        operation_id: 2u32,
+        operand_shape: |sg|::ScalarOperandShape::SelectorThenIndices,
+        primary_value_id: 55u32,
+        secondary_value_id: 0u32,
+        tertiary_value_id: 0u32,
+        has_optional_value: true,
+        indices_start: 2u32,
+        indices_length: 1u32,
+        structural_result_mode: |sg|::StructuralResultMode::OptionalStructural,
+        has_optional_structural_result: true,
+        structural_result_place_id: 900u32
+    };
+    let call_count: u64 = |sg|::collect_instruction_scalar_operands(call_inst, @value_pool[..], @mutable collected[..]);
+    require_true(call_count == 2u64 && collected[0u64] == 55u32 && collected[1u64] == 201u32);
+
+    let call_result: |sg|::StructuralResultLookup = |sg|::instruction_structural_result(call_inst);
+    require_true(call_result.has_result && call_result.place_id == 900u32);
+    let store_result: |sg|::StructuralResultLookup = |sg|::instruction_structural_result(store_inst);
+    require_true(!store_result.has_result);
+
+    // ElementViewRead visits (index=88, length=89) before runtime indices [301].
+    let view_read_inst: |sg|::ScalarInstructionDescriptor = |sg|::ScalarInstructionDescriptor {
+        operation_id: 3u32,
+        operand_shape: |sg|::ScalarOperandShape::PairThenIndices,
+        primary_value_id: 88u32,
+        secondary_value_id: 89u32,
+        tertiary_value_id: 0u32,
+        has_optional_value: false,
+        indices_start: 3u32,
+        indices_length: 1u32,
+        structural_result_mode: |sg|::StructuralResultMode::NoStructuralResult,
+        has_optional_structural_result: false,
+        structural_result_place_id: 0u32
+    };
+    let view_count: u64 = |sg|::collect_instruction_scalar_operands(view_read_inst, @value_pool[..], @mutable collected[..]);
+    require_true(view_count == 3u64 && collected[0u64] == 88u32 && collected[1u64] == 89u32 && collected[2u64] == 301u32);
+
+    let instructions: [|sg|::ScalarInstructionDescriptor; 3] = [store_inst, call_inst, view_read_inst];
+    let terminators: [|sg|::ScalarTerminatorDescriptor; 3] = [
+        |sg|::ScalarTerminatorDescriptor {
+            kind: |sg|::ScalarTerminatorKind::Conditional,
+            direct_value_id: 600u32,
+            operand_span_start: 4u32,
+            operand_span_length: 1u32,
+            secondary_span_start: 5u32,
+            secondary_span_length: 1u32,
+            direct_cleanup_count: 2u32,
+            alternative_cleanup_count: 1u32
+        },
+        |sg|::ScalarTerminatorDescriptor {
+            kind: |sg|::ScalarTerminatorKind::ReturnCleanupValue,
+            direct_value_id: 700u32,
+            operand_span_start: 0u32,
+            operand_span_length: 0u32,
+            secondary_span_start: 0u32,
+            secondary_span_length: 0u32,
+            direct_cleanup_count: 3u32,
+            alternative_cleanup_count: 0u32
+        },
+        |sg|::ScalarTerminatorDescriptor {
+            kind: |sg|::ScalarTerminatorKind::Crash,
+            direct_value_id: 0u32,
+            operand_span_start: 0u32,
+            operand_span_length: 0u32,
+            secondary_span_start: 0u32,
+            secondary_span_length: 0u32,
+            direct_cleanup_count: 0u32,
+            alternative_cleanup_count: 0u32
+        }
+    ];
+
+    require_true(|sg|::count_terminator_cleanup_calls(terminators[0u64]) == 3u64);
+    require_true(|sg|::count_terminator_cleanup_calls(terminators[1u64]) == 3u64);
+    require_true(|sg|::count_terminator_cleanup_calls(terminators[2u64]) == 0u64);
+
+    require_true(|sg|::function_references_value(@block_headers[..], @instructions[..], @terminators[..], @value_pool[..], 77u32));
+    require_true(|sg|::function_references_value(@block_headers[..], @instructions[..], @terminators[..], @value_pool[..], 600u32));
+    require_true(|sg|::function_references_value(@block_headers[..], @instructions[..], @terminators[..], @value_pool[..], 501u32));
+    require_true(|sg|::function_references_value(@block_headers[..], @instructions[..], @terminators[..], @value_pool[..], 700u32));
+    require_true(!|sg|::function_references_value(@block_headers[..], @instructions[..], @terminators[..], @value_pool[..], 999u32));
+
+    let case_source: |sg|::StructuralCaseSourceDescriptor = |sg|::StructuralCaseSourceDescriptor {
+        kind: |sg|::StructuralCaseSourceKind::BorrowedParameter,
+        place_id: 42u32,
+        structural_type_id: 73u32
+    };
+    require_true(|sg|::structural_case_source_place(case_source) == 42u32);
+    require_true(|sg|::structural_case_source_type(case_source) == 73u32);
 }
