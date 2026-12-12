@@ -1,4 +1,5 @@
 use expression_lowering.omg as el;
+use operand_hoisting_and_capture.omg as ohc;
 use statement_lowering.omg as sl;
 
 public trait Stage02BodyLoweringTests {
@@ -304,4 +305,78 @@ public machine test_transition_hoisting_and_record_schema_chain()
         symbol_is_trait: false
     };
     assert_equal_bool(|sl|::is_record_schema_chain(@schema_nodes[..], 0u32), false);
+}
+
+// 8. Child hoist action, cast operand hoisting, and short-circuit binary right-operand gating.
+public machine test_indexed_read_hoist_decisions()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u8(|ohc|::classify_child_hoist_action(|ohc|::HOIST_MODE_COMPUTATION, true, true, true), |ohc|::HOIST_ACTION_REF_STRUCT_MEMBER);
+    assert_equal_u8(|ohc|::classify_child_hoist_action(|ohc|::HOIST_MODE_COMPUTATION, false, true, false), |ohc|::HOIST_ACTION_RUNTIME_INDEXED);
+    assert_equal_u8(|ohc|::classify_child_hoist_action(|ohc|::HOIST_MODE_COMPUTATION, false, false, true), |ohc|::HOIST_ACTION_SELF_INDEXED_MEMBER);
+    assert_equal_u8(|ohc|::classify_child_hoist_action(|ohc|::HOIST_MODE_GUARD, false, false, true), |ohc|::HOIST_ACTION_RECURSE_ONLY);
+
+    assert_equal_u8(|ohc|::classify_cast_operand_hoisting(|ohc|::HOIST_MODE_VALUE, true, true, false, false), |ohc|::CAST_KEEP_RECAST_INDEXED);
+    assert_equal_u8(|ohc|::classify_cast_operand_hoisting(|ohc|::HOIST_MODE_VALUE, false, false, true, false), |ohc|::CAST_HOIST_VALUE_CALL);
+    assert_equal_u8(|ohc|::classify_cast_operand_hoisting(|ohc|::HOIST_MODE_VALUE, false, false, true, true), |ohc|::CAST_HOIST_CHILD);
+    assert_equal_u8(|ohc|::classify_cast_operand_hoisting(|ohc|::HOIST_MODE_COMPUTATION, false, false, true, false), |ohc|::CAST_HOIST_CHILD);
+
+    assert_equal_bool(|ohc|::binary_hoists_right_operand(true), false);
+    assert_equal_bool(|ohc|::binary_hoists_right_operand(false), true);
+}
+
+// 9. Subject address capture, operand capture, and selector capture decisions.
+public machine test_place_operand_and_selector_capture()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_MEMBER), true);
+    assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_INDEXED), true);
+    assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_BORROW), true);
+    assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_RECAST), true);
+    assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_NAME_OR_SAVED), false);
+
+    assert_equal_u8(|ohc|::classify_operand_capture_action(|ohc|::EXPR_NODE_NAME_OR_SAVED, true, true), |ohc|::CAPTURE_ACTION_KEEP);
+    assert_equal_u8(|ohc|::classify_operand_capture_action(|ohc|::EXPR_NODE_INDEXED, false, false), |ohc|::CAPTURE_ACTION_RECURSE);
+    assert_equal_u8(|ohc|::classify_operand_capture_action(|ohc|::EXPR_NODE_OTHER, false, true), |ohc|::CAPTURE_ACTION_HOIST);
+    assert_equal_u8(|ohc|::classify_operand_capture_action(|ohc|::EXPR_NODE_OTHER, false, false), |ohc|::CAPTURE_ACTION_KEEP);
+
+    assert_equal_u8(|ohc|::selector_capture_decision(true, false, true, true), |ohc|::CAPTURE_ACTION_KEEP);
+    assert_equal_u8(|ohc|::selector_capture_decision(false, true, true, false), |ohc|::CAPTURE_ACTION_RECURSE);
+    assert_equal_u8(|ohc|::selector_capture_decision(false, false, false, true), |ohc|::CAPTURE_ACTION_HOIST);
+    assert_equal_u8(|ohc|::selector_capture_decision(false, false, false, false), |ohc|::CAPTURE_ACTION_KEEP);
+}
+
+// 10. Numeric-literal expression tree check with leaf fast path and binary/unary traversal.
+public machine test_numeric_literal_selector_tree()
+    satisfies Stage02BodyLoweringTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|ohc|::NumericExprNode; 5];
+    nodes[0u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_BINARY, left: 1u32, right: 2u32 };
+    nodes[1u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_UNARY, left: 3u32, right: 0u32 };
+    nodes[2u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_NUMBER, left: 0u32, right: 0u32 };
+    nodes[3u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_NUMBER, left: 0u32, right: 0u32 };
+    nodes[4u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_NON_LITERAL, left: 0u32, right: 0u32 };
+
+    mutable stack: [u32; 8];
+    stack[0u64] = 0u32;
+    stack[1u64] = 0u32;
+    stack[2u64] = 0u32;
+    stack[3u64] = 0u32;
+    stack[4u64] = 0u32;
+    stack[5u64] = 0u32;
+    stack[6u64] = 0u32;
+    stack[7u64] = 0u32;
+
+    assert_equal_bool(|ohc|::is_numeric_literal_expr_tree(@nodes[..], 2u32, @mutable stack[..]), true);
+    assert_equal_bool(|ohc|::is_numeric_literal_expr_tree(@nodes[..], 4u32, @mutable stack[..]), false);
+    assert_equal_bool(|ohc|::is_numeric_literal_expr_tree(@nodes[..], 0u32, @mutable stack[..]), true);
+
+    nodes[1u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_UNARY, left: 4u32, right: 0u32 };
+    assert_equal_bool(|ohc|::is_numeric_literal_expr_tree(@nodes[..], 0u32, @mutable stack[..]), false);
 }

@@ -7,10 +7,8 @@ use crate::lowering::statement::match_subject_hoisting::{
     borrow_membership_subject, is_reference_struct_parameter_member,
 };
 use crate::lowering::statement::place_operand_capture::capture_address_operands;
-use crate::lowering::statement::statement_nodes::set_expression;
 use crate::source_resolved::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, TableBinaryExpression, TableCallExpression,
-    TableCastExpression, TableMembershipExpression, TableRangeExpression, TableUnaryExpression,
+    BinaryOperator, ExpressionHandle, ExpressionNode, TableCallExpression,
 };
 use crate::source_resolved::statement::Statement;
 
@@ -52,110 +50,105 @@ fn rewrite_children(
     hoisted: &mut Vec<Statement>,
     mode: OperandHoisting,
 ) {
-    let node = expression_table(lowerer).expression(expression).clone();
-    match node {
+    match expression_table(lowerer).expression(expression) {
         ExpressionNode::Binary(binary) => {
-            let left = hoist_child(lowerer, binary.left, hoisted, mode);
-            let right = if matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or) {
-                binary.right
+            let orig_left = binary.left;
+            let orig_right = binary.right;
+            let short_circuit = matches!(binary.operator, BinaryOperator::And | BinaryOperator::Or);
+            let left = hoist_child(lowerer, orig_left, hoisted, mode);
+            let right = if short_circuit {
+                orig_right
             } else {
-                hoist_child(lowerer, binary.right, hoisted, mode)
+                hoist_child(lowerer, orig_right, hoisted, mode)
             };
-            set_expression(
-                lowerer,
-                expression,
-                ExpressionNode::Binary(TableBinaryExpression {
-                    policy: binary.policy,
-                    negation: binary.negation,
-                    left,
-                    operator: binary.operator,
-                    right,
-                }),
-            );
+            if left != orig_left || right != orig_right {
+                let ExpressionNode::Binary(binary) =
+                    expression_table(lowerer).expression_mut(expression)
+                else {
+                    unreachable!()
+                };
+                binary.left = left;
+                binary.right = right;
+            }
         }
         ExpressionNode::Unary(unary) => {
-            let operand = hoist_child(lowerer, unary.operand, hoisted, mode);
-            set_expression(
-                lowerer,
-                expression,
-                ExpressionNode::Unary(TableUnaryExpression {
-                    operator: unary.operator,
-                    operand,
-                }),
-            );
+            let orig_operand = unary.operand;
+            let operand = hoist_child(lowerer, orig_operand, hoisted, mode);
+            if operand != orig_operand {
+                let ExpressionNode::Unary(unary) =
+                    expression_table(lowerer).expression_mut(expression)
+                else {
+                    unreachable!()
+                };
+                unary.operand = operand;
+            }
         }
         ExpressionNode::Cast(cast) => {
-            let value = if cast.form.is_recast()
+            let orig_value = cast.value;
+            let is_recast = cast.form.is_recast();
+            let value = if is_recast
                 && matches!(
-                    expression_table(lowerer).expression(cast.value),
+                    expression_table(lowerer).expression(orig_value),
                     ExpressionNode::Indexed(_)
                 ) {
-                cast.value
+                orig_value
             } else if mode == OperandHoisting::Value
-                && !cast.form.is_recast()
-                && is_hoistable_value_cast_call(lowerer, cast.value)
+                && !is_recast
+                && is_hoistable_value_cast_call(lowerer, orig_value)
             {
-                hoist_into_temp(lowerer, cast.value, hoisted)
+                hoist_into_temp(lowerer, orig_value, hoisted)
             } else {
-                hoist_child(lowerer, cast.value, hoisted, mode)
+                hoist_child(lowerer, orig_value, hoisted, mode)
             };
-            set_expression(
-                lowerer,
-                expression,
-                ExpressionNode::Cast(TableCastExpression {
-                    value,
-                    target_type: cast.target_type,
-                    target_label: cast.target_label,
-                    domain: cast.domain,
-                    semantic_domain: cast.semantic_domain,
-                    semantic_domain_arguments: cast.semantic_domain_arguments,
-                    semantic_domain_symbol: cast.semantic_domain_symbol,
-                    form: cast.form,
-                }),
-            );
+            if value != orig_value {
+                let ExpressionNode::Cast(cast) =
+                    expression_table(lowerer).expression_mut(expression)
+                else {
+                    unreachable!()
+                };
+                cast.value = value;
+            }
         }
         ExpressionNode::Membership(membership) => {
-            let value = if is_runtime_indexed_read(lowerer, membership.value) {
-                let observed = borrow_membership_subject(lowerer, membership.value);
+            let orig_value = membership.value;
+            let value = if is_runtime_indexed_read(lowerer, orig_value) {
+                let observed = borrow_membership_subject(lowerer, orig_value);
                 hoist_into_temp(lowerer, observed, hoisted)
             } else {
-                hoist_child(lowerer, membership.value, hoisted, mode)
+                hoist_child(lowerer, orig_value, hoisted, mode)
             };
-            set_expression(
-                lowerer,
-                expression,
-                ExpressionNode::Membership(TableMembershipExpression {
-                    is_pattern: membership.is_pattern,
-                    value,
-                    domain: membership.domain,
-                    domain_arguments: membership.domain_arguments,
-                    domain_symbol: membership.domain_symbol,
-                    case_type_symbol: membership.case_type_symbol,
-                    case_symbol: membership.case_symbol,
-                }),
-            );
+            if value != orig_value {
+                let ExpressionNode::Membership(membership) =
+                    expression_table(lowerer).expression_mut(expression)
+                else {
+                    unreachable!()
+                };
+                membership.value = value;
+            }
         }
         ExpressionNode::Borrow(_) => {}
         ExpressionNode::Range(range) => {
-            let start = if range.start.is_valid() {
-                hoist_child(lowerer, range.start, hoisted, mode)
+            let orig_start = range.start;
+            let orig_end = range.end;
+            let start = if orig_start.is_valid() {
+                hoist_child(lowerer, orig_start, hoisted, mode)
             } else {
-                range.start
+                orig_start
             };
-            let end = if range.end.is_valid() {
-                hoist_child(lowerer, range.end, hoisted, mode)
+            let end = if orig_end.is_valid() {
+                hoist_child(lowerer, orig_end, hoisted, mode)
             } else {
-                range.end
+                orig_end
             };
-            set_expression(
-                lowerer,
-                expression,
-                ExpressionNode::Range(TableRangeExpression {
-                    start,
-                    end,
-                    end_inclusive: range.end_inclusive,
-                }),
-            );
+            if start != orig_start || end != orig_end {
+                let ExpressionNode::Range(range) =
+                    expression_table(lowerer).expression_mut(expression)
+                else {
+                    unreachable!()
+                };
+                range.start = start;
+                range.end = end;
+            }
         }
         ExpressionNode::Indexed(_) => {
             capture_address_operands(lowerer, expression, hoisted);
