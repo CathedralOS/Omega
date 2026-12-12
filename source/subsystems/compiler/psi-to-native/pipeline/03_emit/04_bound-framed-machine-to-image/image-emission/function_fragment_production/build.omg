@@ -1,0 +1,8 @@
+use function_fragment_production_test.omg as ffptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_function_fragment_production" };
+    _ = builder.tests.group::<|ffptest|::FunctionFragmentProductionTests::run>();
+}

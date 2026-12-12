@@ -1,0 +1,79 @@
+use function_fragment_production.omg as ffp;
+
+public trait FunctionFragmentProductionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_function_stack_projection_tail_vs_normal_calls()
+    satisfies FunctionFragmentProductionTests::run
+    crashes? Trap
+{
+    // x86-64 adds 8 bytes of linkage on non-tail calls; sibling tail calls keep 0 caller live bytes
+    let tail_only: [|ffp|::StackCallInput; 1] = [|ffp|::StackCallInput { is_tail_call: true, section_offset: 16u64 }];
+    let tail_proj: |ffp|::FunctionStackProjection = |ffp|::project_function_stack(|ffp|::ARCH_X86_64, 32u64, true, 16u32, 4u32, true, @tail_only[..]);
+    assert_true(tail_proj.status == |ffp|::STATUS_OK);
+    assert_true(tail_proj.has_unit_stack && !tail_proj.has_scalar_stack);
+    assert_true(tail_proj.local_peak_bytes == 36u32);
+    assert_true(tail_proj.max_caller_live_bytes == 0u32);
+    assert_true(tail_proj.unit_call_stack_count == 1u64 && tail_proj.scalar_call_stack_count == 0u64);
+
+    // Non-tail call on x86-64 lifts local_peak from 36 to 32 + 8 = 40
+    let mixed_calls: [|ffp|::StackCallInput; 2] = [
+        |ffp|::StackCallInput { is_tail_call: true, section_offset: 16u64 },
+        |ffp|::StackCallInput { is_tail_call: false, section_offset: 48u64 }
+    ];
+    let x64_proj: |ffp|::FunctionStackProjection = |ffp|::project_function_stack(|ffp|::ARCH_X86_64, 32u64, true, 16u32, 4u32, false, @mixed_calls[..]);
+    assert_true(x64_proj.status == |ffp|::STATUS_OK);
+    assert_true(!x64_proj.has_unit_stack && x64_proj.has_scalar_stack);
+    assert_true(x64_proj.local_peak_bytes == 40u32);
+    assert_true(x64_proj.max_caller_live_bytes == 40u32);
+    assert_true(x64_proj.unit_call_stack_count == 0u64 && x64_proj.scalar_call_stack_count == 2u64);
+
+    // AArch64 has 0 linkage bytes so local_peak stays at frame + temporary = 36
+    let arm_proj: |ffp|::FunctionStackProjection = |ffp|::project_function_stack(|ffp|::ARCH_AARCH64, 32u64, true, 16u32, 4u32, true, @mixed_calls[..]);
+    assert_true(arm_proj.status == |ffp|::STATUS_OK);
+    assert_true(arm_proj.local_peak_bytes == 36u32);
+    assert_true(arm_proj.max_caller_live_bytes == 32u32);
+
+    // Frame size > u32::MAX fails closed with STATUS_OVERFLOW
+    let overflow_proj: |ffp|::FunctionStackProjection = |ffp|::project_function_stack(
+        |ffp|::ARCH_X86_64,
+        4294967296u64,
+        true,
+        16u32,
+        0u32,
+        true,
+        @tail_only[..]
+    );
+    assert_true(overflow_proj.status == |ffp|::STATUS_OVERFLOW);
+}
+
+public machine test_attribution_offsets_and_replay_attachment_custody()
+    satisfies FunctionFragmentProductionTests::run
+    crashes? Trap
+{
+    let ok_offsets: [u64; 2] = [0u64, 64u64];
+    assert_true(|ffp|::validate_attribution_text_offsets(1024u64, @ok_offsets[..]) == |ffp|::STATUS_OK);
+
+    let overflow_offsets: [u64; 1] = [18446744073709551610u64];
+    assert_true(|ffp|::validate_attribution_text_offsets(10u64, @overflow_offsets[..]) == |ffp|::STATUS_OVERFLOW);
+
+    assert_true(|ffp|::validate_fragment_replay_attachment(true, false) == |ffp|::STATUS_OK);
+    assert_true(|ffp|::validate_fragment_replay_attachment(false, false) == |ffp|::STATUS_DIFFERENT_PUBLICATION);
+    assert_true(|ffp|::validate_fragment_replay_attachment(true, true) == |ffp|::STATUS_ALREADY_HAS_REPLAY);
+}
