@@ -271,26 +271,58 @@ fn compute_x86_64_live_out(fragment: &FunctionFragment) -> Vec<u32> {
         block_transfer.push((pass, gen_mask));
     }
 
+    solve_x86_64_liveness_worklist(n, &succ_offsets, &succ_targets, &exit_live, &block_transfer)
+}
+
+fn solve_x86_64_liveness_worklist(
+    n: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    exit_live: &[u32],
+    block_transfer: &[(u32, u32)],
+) -> Vec<u32> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut pred_offsets = vec![0usize; n + 1];
+    for &dst in succ_targets {
+        pred_offsets[dst + 1] += 1;
+    }
+    for block_index in 0..n {
+        pred_offsets[block_index + 1] += pred_offsets[block_index];
+    }
+    let mut pred_targets = vec![0usize; succ_targets.len()];
+    let mut pred_cursors = pred_offsets[..n].to_vec();
+    for src in 0..n {
+        for &dst in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
+            let slot = pred_cursors[dst];
+            pred_targets[slot] = src;
+            pred_cursors[dst] = slot + 1;
+        }
+    }
+
     let mut live_in = vec![0u32; n];
     let mut live_out = vec![0u32; n];
-    loop {
-        let mut changed = false;
-        for b in (0..n).rev() {
-            let mut out = exit_live[b];
-            let edges = &succ_targets[succ_offsets[b]..succ_offsets[b + 1]];
-            for &s in edges {
-                out |= live_in[s];
-            }
-            live_out[b] = out;
-            let (pass, gen_mask) = block_transfer[b];
-            let live = (out & pass) | gen_mask;
-            if live != live_in[b] {
-                live_in[b] = live;
-                changed = true;
-            }
+    // Seed LIFO stack `0..n` so blocks pop in reverse order `n-1..0` (1-pass on DAGs).
+    let mut worklist: Vec<usize> = (0..n).collect();
+    let mut in_worklist = vec![true; n];
+    while let Some(b) = worklist.pop() {
+        in_worklist[b] = false;
+        let mut out = exit_live[b];
+        for &s in &succ_targets[succ_offsets[b]..succ_offsets[b + 1]] {
+            out |= live_in[s];
         }
-        if !changed {
-            break;
+        live_out[b] = out;
+        let (pass, gen_mask) = block_transfer[b];
+        let live = (out & pass) | gen_mask;
+        if live != live_in[b] {
+            live_in[b] = live;
+            for &pred in &pred_targets[pred_offsets[b]..pred_offsets[b + 1]] {
+                if !in_worklist[pred] {
+                    in_worklist[pred] = true;
+                    worklist.push(pred);
+                }
+            }
         }
     }
     live_out
@@ -774,6 +806,45 @@ fn shift_row_fixups_signed(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod worklist_liveness_tests {
+    use super::solve_x86_64_liveness_worklist;
+
+    #[test]
+    fn liveness_worklist_converges_on_loop_and_diamond() {
+        // B0 -> B1; B1 -> {B2, B3}; B2 -> B1; B3 exits with bit 0 live.
+        // B0: pass=!0, gen=0
+        // B1: pass=!(1<<1), gen=1<<2
+        // B2: pass=!0, gen=1<<3
+        // B3: pass=!0, gen=1<<4, exit_live=1<<0
+        let succ_offsets = [0, 1, 3, 4, 4];
+        let succ_targets = [1, 2, 3, 1];
+        let exit_live = [0u32, 0, 0, 1 << 0];
+        let block_transfer = [
+            (u32::MAX, 0u32),
+            (!(1u32 << 1), 1u32 << 2),
+            (u32::MAX, 1u32 << 3),
+            (u32::MAX, 1u32 << 4),
+        ];
+        let live_out = solve_x86_64_liveness_worklist(
+            4,
+            &succ_offsets,
+            &succ_targets,
+            &exit_live,
+            &block_transfer,
+        );
+        // B3: live_out = {0}, live_in = {0, 4}
+        // B1: live_out = live_in[B2] | live_in[B3] = {0, 2, 3, 4}, live_in = {0, 2, 3, 4}
+        // B2: live_out = live_in[B1] = {0, 2, 3, 4}, live_in = {0, 2, 3, 4}
+        // B0: live_out = live_in[B1] = {0, 2, 3, 4}
+        let expected_loop_bits = (1u32 << 0) | (1u32 << 2) | (1u32 << 3) | (1u32 << 4);
+        assert_eq!(live_out[3], 1u32 << 0);
+        assert_eq!(live_out[2], expected_loop_bits);
+        assert_eq!(live_out[1], expected_loop_bits);
+        assert_eq!(live_out[0], expected_loop_bits);
+    }
 }
 
 #[cfg(test)]

@@ -526,25 +526,20 @@ impl FunctionBranchWeights {
         // such as AV1 AC-coefficient parsing) stay warm unless an empirical `OMEGA_PGO_PROFILE`
         // reports zero or low execution counts for them.
         let mut is_cold = directly_cold;
+        let mut pred_csr: Option<(Vec<usize>, Vec<usize>)> = None;
 
-        // Backward fixed-point: a non-entry block whose every successor is cold is also cold.
+        // O(B + E) Kahn-style backward cold propagation: a non-entry block whose every
+        // successor is cold becomes cold as soon as its remaining warm-successor count hits 0.
         if any_directly_cold {
-            loop {
-                let mut changed = false;
-                for blk in 1..count {
-                    if is_cold[blk] {
-                        continue;
-                    }
-                    let succs = &succ_targets[succ_offsets[blk]..succ_offsets[blk + 1]];
-                    if !succs.is_empty() && succs.iter().all(|&succ_block| is_cold[succ_block]) {
-                        is_cold[blk] = true;
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
+            let (pred_offsets, pred_targets) = pred_csr
+                .get_or_insert_with(|| build_predecessor_csr(count, &succ_offsets, &succ_targets));
+            propagate_cold_blocks_worklist(
+                count,
+                &succ_offsets,
+                pred_offsets,
+                pred_targets,
+                &mut is_cold,
+            );
         }
 
         // Loop back-edge & natural loop-body detection via DFS from entry (block 0).
@@ -577,25 +572,9 @@ impl FunctionBranchWeights {
 
         let mut in_loop = vec![false; count];
         if !back_edges.is_empty() {
-            // Build flat CSR predecessors lazily only when at least one back-edge exists.
-            let mut pred_offsets = vec![0usize; count + 1];
-            for &dst_block in &succ_targets {
-                pred_offsets[dst_block + 1] += 1;
-            }
-            for block_pos in 0..count {
-                pred_offsets[block_pos + 1] += pred_offsets[block_pos];
-            }
-            let mut pred_targets = vec![0usize; succ_targets.len()];
-            let mut pred_write = pred_offsets[..count].to_vec();
-            for src_block in 0..count {
-                for &dst_block in
-                    &succ_targets[succ_offsets[src_block]..succ_offsets[src_block + 1]]
-                {
-                    let slot = pred_write[dst_block];
-                    pred_targets[slot] = src_block;
-                    pred_write[dst_block] = slot + 1;
-                }
-            }
+            // Reuse flat CSR predecessors if already built for cold propagation, or build lazily.
+            let (pred_offsets, pred_targets) = pred_csr
+                .get_or_insert_with(|| build_predecessor_csr(count, &succ_offsets, &succ_targets));
 
             let mut loop_worklist: Vec<usize> = Vec::new();
             for &(tail, header) in &back_edges {
@@ -678,6 +657,58 @@ impl FunctionBranchWeights {
     }
 }
 
+fn build_predecessor_csr(
+    count: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+) -> (Vec<usize>, Vec<usize>) {
+    let mut pred_offsets = vec![0usize; count + 1];
+    for &dst_block in succ_targets {
+        pred_offsets[dst_block + 1] += 1;
+    }
+    for block_pos in 0..count {
+        pred_offsets[block_pos + 1] += pred_offsets[block_pos];
+    }
+    let mut pred_targets = vec![0usize; succ_targets.len()];
+    let mut pred_write = pred_offsets[..count].to_vec();
+    for src_block in 0..count {
+        for &dst_block in &succ_targets[succ_offsets[src_block]..succ_offsets[src_block + 1]] {
+            let slot = pred_write[dst_block];
+            pred_targets[slot] = src_block;
+            pred_write[dst_block] = slot + 1;
+        }
+    }
+    (pred_offsets, pred_targets)
+}
+
+fn propagate_cold_blocks_worklist(
+    count: usize,
+    succ_offsets: &[usize],
+    pred_offsets: &[usize],
+    pred_targets: &[usize],
+    is_cold: &mut [bool],
+) {
+    let mut remaining_warm_succs = vec![0usize; count];
+    let mut worklist = Vec::new();
+    for blk in 0..count {
+        remaining_warm_succs[blk] = succ_offsets[blk + 1] - succ_offsets[blk];
+        if is_cold[blk] {
+            worklist.push(blk);
+        }
+    }
+    while let Some(cold_blk) = worklist.pop() {
+        for &pred_blk in &pred_targets[pred_offsets[cold_blk]..pred_offsets[cold_blk + 1]] {
+            if remaining_warm_succs[pred_blk] > 0 {
+                remaining_warm_succs[pred_blk] -= 1;
+                if pred_blk > 0 && !is_cold[pred_blk] && remaining_warm_succs[pred_blk] == 0 {
+                    is_cold[pred_blk] = true;
+                    worklist.push(pred_blk);
+                }
+            }
+        }
+    }
+}
+
 fn is_cold_control(control: &FunctionFragmentControlProvenance) -> bool {
     matches!(
         control,
@@ -691,4 +722,39 @@ fn is_cold_control(control: &FunctionFragmentControlProvenance) -> bool {
                 ..
             }
     )
+}
+
+#[cfg(test)]
+mod cold_worklist_tests {
+    use super::{build_predecessor_csr, propagate_cold_blocks_worklist};
+
+    #[test]
+    fn cold_worklist_propagates_through_chains_and_diamonds_preserving_entry() {
+        // B0 (entry) -> {B1, B2}
+        // B1 (warm diamond into cold): -> {B3, B4}
+        // B2 (mixed): -> {B4, B5(warm exit)}
+        // B3 -> B4
+        // B4 (directly cold trap)
+        // B5 (warm return)
+        let succ_offsets = [0, 2, 4, 6, 7, 7, 7];
+        let succ_targets = [1, 2, 3, 4, 4, 5, 4];
+        let (pred_offsets, pred_targets) = build_predecessor_csr(6, &succ_offsets, &succ_targets);
+        let mut is_cold = [false, false, false, false, true, false];
+        propagate_cold_blocks_worklist(
+            6,
+            &succ_offsets,
+            &pred_offsets,
+            &pred_targets,
+            &mut is_cold,
+        );
+        assert_eq!(is_cold, [false, true, false, true, true, false]);
+
+        // Even if every successor of entry B0 becomes cold, B0 itself must stay warm.
+        let succ_offsets_entry = [0, 1, 2, 2];
+        let succ_targets_entry = [1, 2];
+        let (p_off, p_tgt) = build_predecessor_csr(3, &succ_offsets_entry, &succ_targets_entry);
+        let mut entry_cold = [false, false, true];
+        propagate_cold_blocks_worklist(3, &succ_offsets_entry, &p_off, &p_tgt, &mut entry_cold);
+        assert_eq!(entry_cold, [false, true, true]);
+    }
 }
