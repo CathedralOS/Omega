@@ -11,23 +11,35 @@ use psi_wire_exec.omg as pw_exe;
 use instructions/execution/startup.omg;
 use instructions/execution/execution.omg;
 
+// Both saved artifacts and execution modules need a closed entry and
+// progress evidence for the exact bodies assembled in declaration order.
+public machine publication_error(
+    program: @|pops|::ProgramArena,
+    module: @|pw_cod|::PsiModule
+) -> u8
+    ensures result != |pw_cod|::PSI_ERR_NONE || module.machine_count < |pw_cod|::PSI_MAX_MACHINES
+{
+    transition {
+        module.build_invocation -> |pw_cod|::PSI_ERR_INVOCATION_ONLY,
+        !|progress|::live_layout(module) || !|pw_cod|::progress_entry_matches(module) -> |pw_cod|::PSI_ERR_UNCHECKED,
+        !program.ok || !module.ok || module.machine_count >= |pw_cod|::PSI_MAX_MACHINES -> |pw_cod|::PSI_ERR_LIMIT,
+        _ -> |pw_cod|::PSI_ERR_NONE
+    }
+}
+
 public machine encode_psi_module(
     prog: @|pops|::ProgramArena,
     m: @|pw_cod|::PsiModule,
     out: @mutable |pw_cod|::PsiBuffer
 ) -> bool {
     |pw_cod|::reset_psi_buffer(out);
-    transition {
-        m.build_invocation -> {
-            out.err_code = |pw_cod|::PSI_ERR_INVOCATION_ONLY;
+    let error: u8 = publication_error(prog, m);
+    transition error == |pw_cod|::PSI_ERR_NONE {
+        true -> write_hdr(prog, m, out),
+        _ -> {
+            out.err_code = error;
             false
-        },
-        !|progress|::live_layout(m) || !|pw_cod|::progress_entry_matches(m) -> {
-            out.err_code = |pw_cod|::PSI_ERR_UNCHECKED;
-            false
-        },
-        prog.ok && m.ok && m.machine_count < |pw_cod|::PSI_MAX_MACHINES -> write_hdr(prog, m, out),
-        _ -> fail_enc(out)
+        }
     }
     machine write_type_catalog(
         prog: @|pops|::ProgramArena,
@@ -494,13 +506,6 @@ public machine encode_psi_module(
     ) -> bool {
         out.ok = true;
         true
-    }
-    machine fail_enc(
-        out: @mutable |pw_cod|::PsiBuffer
-    ) -> bool {
-        out.err_code = |pw_cod|::PSI_ERR_LIMIT;
-        out.ok = false;
-        false
     }
 }
 

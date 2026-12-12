@@ -33,6 +33,9 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {omega_interpreter}/psi_wire.omg;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64_a64;
@@ -2531,7 +2534,7 @@ machine g9_excl_opt_invariance_leaf(
     terminates?
 {
     mutable pm: |pw_cod|::PsiModule;
-    mutable pbuf: |pw_cod|::PsiBuffer;
+    mutable publication: |cli|::PsiPublication;
     mutable mask_p: u64 = 0;
     mutable ep: u64 = 0;
     let pos0: bool = |cli|::parse_build_file(b_pos, ts, cfg, prov) && |index|::scan_file(p_pos, ts, prog) && |cli|::resolve_build_policies_with_prog(
@@ -2543,18 +2546,10 @@ machine g9_excl_opt_invariance_leaf(
         prov,
         @mutable mask_p,
         @mutable ep
-    ) == 0 && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_pos, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf) && |cli|::verify_excluded_services_closure_with_facts(
-        p_pos,
-        prog,
-        prov,
-        ef,
-        true,
-        0,
-        0,
-        0,
-        mask_p
-    ) == 0;
-    let pos_all: bool = |index|::scan_file(p_pos, ts, prog) && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(
+    ) == 0 && |cli|::cli_publish_loaded_psi(|cli|::PsiDestination::Execution, p_pos, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable publication)
+        && |cli|::verify_excluded_services_closure_with_facts(p_pos, prog, prov, ef, true, 0, 0, 0, mask_p) == 0;
+    let pos_all: bool = |index|::scan_file(p_pos, ts, prog) && |cli|::cli_publish_loaded_psi(
+        |cli|::PsiDestination::Execution,
         p_pos,
         0,
         0,
@@ -2567,7 +2562,7 @@ machine g9_excl_opt_invariance_leaf(
         ir,
         cs,
         @mutable pm,
-        @mutable pbuf
+        @mutable publication
     ) && |cli|::verify_excluded_services_closure_with_facts(p_pos, prog, prov, ef, true, 0, 0, 0, mask_p) == 0;
 
     mutable mask_n: u64 = 0;
@@ -2580,18 +2575,10 @@ machine g9_excl_opt_invariance_leaf(
         prov,
         @mutable mask_n,
         @mutable ep
-    ) == 0 && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(p_neg, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable pbuf) && |cli|::verify_excluded_services_closure_with_facts(
-        p_neg,
-        prog,
-        prov,
-        ef,
-        true,
-        0,
-        0,
-        0,
-        mask_n
-    ) == |arena|::CHK_BEHAVIOR_EXCLUDED;
-    let neg_all: bool = |index|::scan_file(p_neg, ts, prog) && |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(
+    ) == 0 && |cli|::cli_publish_loaded_psi(|cli|::PsiDestination::Execution, p_neg, 0, 0, 0, 0, ts, prog, prov, ef, ir, cs, @mutable pm, @mutable publication)
+        && |cli|::verify_excluded_services_closure_with_facts(p_neg, prog, prov, ef, true, 0, 0, 0, mask_n) == |arena|::CHK_BEHAVIOR_EXCLUDED;
+    let neg_all: bool = |index|::scan_file(p_neg, ts, prog) && |cli|::cli_publish_loaded_psi(
+        |cli|::PsiDestination::Execution,
         p_neg,
         0,
         0,
@@ -2604,7 +2591,7 @@ machine g9_excl_opt_invariance_leaf(
         ir,
         cs,
         @mutable pm,
-        @mutable pbuf
+        @mutable publication
     ) && |cli|::verify_excluded_services_closure_with_facts(p_neg, prog, prov, ef, true, 0, 0, 0, mask_n) == |arena|::CHK_BEHAVIOR_EXCLUDED;
 
     pos0 && pos_all && neg0 && neg_all
@@ -2851,6 +2838,75 @@ machine m19_g9_exclusions_opt_shapes(
     terminates?
 {
     |fix|::require_true(g9_exclusions_opt_shapes(prog, ir, cs));
+}
+
+// Reuse the destination across publication modes. A call to a later
+// declaration must resolve to the same machine in either representation.
+machine publish_forward_call(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable providers: |ptab|::ProviderTable;
+    mutable facts: |sa_cor|::ExclFacts;
+    mutable module: |pw_cod|::PsiModule;
+    mutable publication: |cli|::PsiPublication;
+    |arena|::reset_providers(@mutable providers, |cli|::TGT_LINUX_X86_64);
+    let source: [u8; 77] = "machine main() { _ = identity(23u32); } machine identity(x: u32) -> u32 { x }";
+    |fix|::require_true(|index|::scan_file(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
+        |cli|::PsiDestination::Artifact,
+        @source[..],
+        0,
+        0,
+        0,
+        0,
+        tokens,
+        program,
+        @providers,
+        @mutable facts,
+        body,
+        state,
+        @mutable module,
+        @mutable publication
+    ));
+    mutable parameters: [|scalar|::ScalarValue; 16];
+    mutable operations: [|scalar|::ScalarOperation; 16];
+    let size: u64 = publication.bytes.len;
+    let inspected: bool = match publication.bytes.ok && size <= |pw_cod|::PSI_MAX_BYTES {
+        true ->
+            match |inspect|::read(@publication.bytes.bytes[0..size], |closed|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+                |inspect|::Inspection::Program { summary, fingerprint as _ } ->
+                    summary.count == 2 && summary.machines[0].body.operation_count == 2 && operations[1].callee == summary.machines[1].id,
+                _ -> false
+            },
+        _ -> false
+    };
+    |fix|::require_true(inspected);
+    |fix|::require_true(module.machine_count == 2 && module.entry_machine_id == 1);
+
+    |fix|::require_true(|index|::scan_file(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
+        |cli|::PsiDestination::Execution,
+        @source[..],
+        0,
+        0,
+        0,
+        0,
+        tokens,
+        program,
+        @providers,
+        @mutable facts,
+        body,
+        state,
+        @mutable module,
+        @mutable publication
+    ));
+    |fix|::require_true(|psi_wire|::decode_psi_module(@mutable publication.bytes, |pw_cod|::PSI_MAX_BYTES, @mutable module));
+    |fix|::require_true(module.machine_count == 2 && module.entry_machine_id == 1);
 }
 
 machine m19_g9_exclude_svc_part1(
