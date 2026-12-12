@@ -263,6 +263,39 @@ public machine validate_return_row(
     }
 }
 
+machine rows_strictly_increasing_loop(
+    rows: @[ExitInstRow],
+    len: u64,
+    idx: u64,
+    prev_id: u32
+) -> bool
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> true,
+        true -> {
+            let cur: u32 = rows[idx].instruction_id;
+            match cur > prev_id {
+                true -> rows_strictly_increasing_loop(rows, len, idx + 1u64, cur),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine rows_strictly_increasing_inst_ids(
+    rows: @[ExitInstRow],
+    len: u64
+) -> bool
+    requires len <= rows.length
+{
+    match len <= 1u64 {
+        true -> true,
+        false -> rows_strictly_increasing_loop(rows, len, 1u64, rows[0u64].instruction_id)
+    }
+}
+
 machine has_dup_inst_inner_loop(
     rows: @[ExitInstRow],
     len: u64,
@@ -289,6 +322,7 @@ machine find_dup_inst_loop(
     idx: u64
 ) -> u64
     requires len <= rows.length && idx <= len
+    ensures result <= len
     terminates by len - idx
 {
     transition (idx < len) {
@@ -299,6 +333,19 @@ machine find_dup_inst_loop(
                 false -> find_dup_inst_loop(rows, len, idx + 1u64)
             }
         }
+    }
+}
+
+machine find_dup_inst(
+    rows: @[ExitInstRow],
+    len: u64
+) -> u64
+    requires len <= rows.length
+    ensures result <= len
+{
+    match rows_strictly_increasing_inst_ids(rows, len) {
+        true -> len,
+        false -> find_dup_inst_loop(rows, len, 0u64)
     }
 }
 
@@ -684,7 +731,7 @@ public machine verify_function_exit_contract(
 ) -> ExitCheckResult
     requires row_count <= rows.length
 {
-    let dup_pos: u64 = find_dup_inst_loop(rows, row_count, 0u64);
+    let dup_pos: u64 = find_dup_inst(rows, row_count);
     match dup_pos < row_count {
         true ->
             ExitCheckResult {
