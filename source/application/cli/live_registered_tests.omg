@@ -1241,6 +1241,14 @@ machine run_single_test_psi(
     }
 }
 
+// Freeze discovery before lowering any entry. Lowering can append declarations,
+// so looking up the next group after execution could change the test roster.
+data RegisteredTestPlan {
+    count: u64;
+    groups: [u8; 4096];
+    declarations: [u16; 4096];
+}
+
 public machine os_handle_registered_tests(
     path: @[u8],
     argv: @|cli_spec|::CliArgv,
@@ -1260,65 +1268,37 @@ public machine os_handle_registered_tests(
 {
     mutable selected: [bool; 32];
     let selectors_valid: bool = validate_and_select_test_groups(argv, plan, pool, @mutable selected);
-    transition selectors_valid {
-        true ->
-            run_groups(
-                path,
-                pool,
-                @selected,
-                source,
-                target_code,
-                target_display_name(target_code),
-                execution_mode,
-                disable_opt_mask,
-                budget,
-                policy,
-                tokens,
-                program,
-                0,
-                0
-            ),
+    mutable roster: RegisteredTestPlan;
+    let target_name: @[u8] = target_display_name(target_code);
+    let status: i32 = match selectors_valid {
+        true -> plan_groups(pool, @selected, source, target_code, target_name, execution_mode, @mutable roster, program, 0, 0),
         false -> 1
+    };
+    transition status == 0 {
+        true -> execute_plan(path, pool, @roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, 0, 0),
+        false -> status
     }
 
-    machine run_groups(
-        path: @[u8],
+    machine plan_groups(
         pool: @|pl_pool|::ProjectPool,
         selected: @[bool; 32],
         source: @[u8],
         target_code: u8,
         target_name: @[u8],
         execution_mode: u8,
-        disable_opt_mask: u64,
-        budget: u64,
-        policy: @|lr_hlp|::BuildPolicyState,
-        tokens: @mutable |lex|::TokenStream,
-        program: @mutable |pops|::ProgramArena,
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena,
         group_index: u64,
         worst_rc: i32
     ) -> i32
         requires group_index <= |pl_pool|::MAX_REGISTERED_TEST_GROUPS
+        terminates by |pl_pool|::MAX_REGISTERED_TEST_GROUPS - group_index
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates?
     {
         transition group_index < pool.test_group_count && group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS {
             true -> {
                 let group_rc: i32 = match selected[group_index] {
-                    true ->
-                        run_one_group(
-                            path,
-                            pool,
-                            group_index,
-                            source,
-                            target_code,
-                            target_name,
-                            execution_mode,
-                            disable_opt_mask,
-                            budget,
-                            policy,
-                            tokens,
-                            program
-                        ),
+                    true -> plan_one_group(pool, group_index, source, target_code, target_name, execution_mode, roster, program),
                     false -> 0
                 };
                 let next_rc: i32 = match {
@@ -1326,44 +1306,24 @@ public machine os_handle_registered_tests(
                     worst_rc == 2 || group_rc == 2 -> 2,
                     _ -> 0
                 };
-                run_groups(
-                    path,
-                    pool,
-                    selected,
-                    source,
-                    target_code,
-                    target_name,
-                    execution_mode,
-                    disable_opt_mask,
-                    budget,
-                    policy,
-                    tokens,
-                    program,
-                    group_index + 1,
-                    next_rc
-                )
+                plan_groups(pool, selected, source, target_code, target_name, execution_mode, roster, program, group_index + 1, next_rc)
             },
             false -> worst_rc
         }
     }
 
-    machine run_one_group(
-        path: @[u8],
+    machine plan_one_group(
         pool: @|pl_pool|::ProjectPool,
         group_index: u64,
         source: @[u8],
         target_code: u8,
         target_name: @[u8],
         execution_mode: u8,
-        disable_opt_mask: u64,
-        budget: u64,
-        policy: @|lr_hlp|::BuildPolicyState,
-        tokens: @mutable |lex|::TokenStream,
-        program: @mutable |pops|::ProgramArena
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena
     ) -> i32
         requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates?
     {
         let group_name: @[u8] = src_slice(@pool.buf[..], pool.test_group_name_start[group_index], pool.test_group_name_len[group_index]);
         transition pool.tests_global_disabled || pool.test_group_disabled[group_index] {
@@ -1375,27 +1335,11 @@ public machine os_handle_registered_tests(
                 |console|::Console::write_line("`): disabled; its tests were not run");
                 0
             },
-            false ->
-                discover_and_run(
-                    path,
-                    pool,
-                    group_index,
-                    group_name,
-                    source,
-                    target_code,
-                    target_name,
-                    execution_mode,
-                    disable_opt_mask,
-                    budget,
-                    policy,
-                    tokens,
-                    program
-                )
+            false -> discover_group(pool, group_index, group_name, source, target_code, target_name, execution_mode, roster, program)
         }
     }
 
-    machine discover_and_run(
-        path: @[u8],
+    machine discover_group(
         pool: @|pl_pool|::ProjectPool,
         group_index: u64,
         group_name: @[u8],
@@ -1403,15 +1347,11 @@ public machine os_handle_registered_tests(
         target_code: u8,
         target_name: @[u8],
         execution_mode: u8,
-        disable_opt_mask: u64,
-        budget: u64,
-        policy: @|lr_hlp|::BuildPolicyState,
-        tokens: @mutable |lex|::TokenStream,
-        program: @mutable |pops|::ProgramArena
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena
     ) -> i32
         requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates?
     {
         mutable candidates: [u64; 4096];
         let candidate_count: u64 = collect_group_candidates(source, program, group_name, @mutable candidates);
@@ -1425,8 +1365,7 @@ public machine os_handle_registered_tests(
                 0
             },
             false ->
-                run_candidates(
-                    path,
+                plan_candidates(
                     pool,
                     group_index,
                     group_name,
@@ -1436,10 +1375,7 @@ public machine os_handle_registered_tests(
                     target_code,
                     target_name,
                     execution_mode,
-                    disable_opt_mask,
-                    budget,
-                    policy,
-                    tokens,
+                    roster,
                     program,
                     0,
                     0
@@ -1447,8 +1383,7 @@ public machine os_handle_registered_tests(
         }
     }
 
-    machine run_candidates(
-        path: @[u8],
+    machine plan_candidates(
         pool: @|pl_pool|::ProjectPool,
         group_index: u64,
         group_name: @[u8],
@@ -1458,39 +1393,20 @@ public machine os_handle_registered_tests(
         target_code: u8,
         target_name: @[u8],
         execution_mode: u8,
-        disable_opt_mask: u64,
-        budget: u64,
-        policy: @|lr_hlp|::BuildPolicyState,
-        tokens: @mutable |lex|::TokenStream,
-        program: @mutable |pops|::ProgramArena,
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena,
         candidate_index: u64,
         worst_rc: i32
     ) -> i32
         requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS, candidate_count <= MAX_GROUP_CANDIDATES, candidate_index <= MAX_GROUP_CANDIDATES
+        terminates by MAX_GROUP_CANDIDATES - candidate_index
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates?
     {
         transition candidate_index < candidate_count {
             true -> {
                 let test_decl_id: u64 = candidates[candidate_index];
                 let test_rc: i32 = match test_decl_id > 0 && test_decl_id < |arena|::MAX_DECLS {
-                    true ->
-                        execute_one_test(
-                            path,
-                            pool,
-                            group_index,
-                            group_name,
-                            test_decl_id,
-                            source,
-                            target_code,
-                            target_name,
-                            execution_mode,
-                            disable_opt_mask,
-                            budget,
-                            policy,
-                            tokens,
-                            program
-                        ),
+                    true -> plan_one_test(pool, group_index, group_name, test_decl_id, source, target_code, target_name, execution_mode, roster, program),
                     false -> 1
                 };
                 let next_rc: i32 = match {
@@ -1498,8 +1414,7 @@ public machine os_handle_registered_tests(
                     worst_rc == 2 || test_rc == 2 -> 2,
                     _ -> 0
                 };
-                run_candidates(
-                    path,
+                plan_candidates(
                     pool,
                     group_index,
                     group_name,
@@ -1509,10 +1424,7 @@ public machine os_handle_registered_tests(
                     target_code,
                     target_name,
                     execution_mode,
-                    disable_opt_mask,
-                    budget,
-                    policy,
-                    tokens,
+                    roster,
                     program,
                     candidate_index + 1,
                     next_rc
@@ -1522,8 +1434,7 @@ public machine os_handle_registered_tests(
         }
     }
 
-    machine execute_one_test(
-        path: @[u8],
+    machine plan_one_test(
         pool: @|pl_pool|::ProjectPool,
         group_index: u64,
         group_name: @[u8],
@@ -1532,15 +1443,11 @@ public machine os_handle_registered_tests(
         target_code: u8,
         target_name: @[u8],
         execution_mode: u8,
-        disable_opt_mask: u64,
-        budget: u64,
-        policy: @|lr_hlp|::BuildPolicyState,
-        tokens: @mutable |lex|::TokenStream,
-        program: @mutable |pops|::ProgramArena
+        roster: @mutable RegisteredTestPlan,
+        program: @|pops|::ProgramArena
     ) -> i32
         requires group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS, test_decl_id < |arena|::MAX_DECLS
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
-        terminates?
     {
         let decl: |ptab|::Decl = program.decls[test_decl_id];
         let test_name: @[u8] = src_slice(source, decl.name_start, decl.name_len);
@@ -1590,24 +1497,91 @@ public machine os_handle_registered_tests(
                 |stderr_svc|::ErrorConsole::write_line("`: incomplete test plan, native test execution unavailable or Psi disabled");
                 2
             },
-            _ ->
-                compile_and_run_test(
-                    path,
-                    pool,
-                    group_index,
-                    group_name,
-                    test_decl_id,
-                    test_name,
-                    source,
-                    target_code,
-                    target_name,
-                    execution_mode,
-                    disable_opt_mask,
-                    budget,
-                    policy,
-                    tokens,
-                    program
-                )
+            _ -> {
+                let slot: u64 = roster.count;
+                match slot < MAX_GROUP_CANDIDATES {
+                    true -> {
+                        roster.groups[slot] = group_index as u8;
+                        roster.declarations[slot] = test_decl_id as u16;
+                        roster.count = slot + 1;
+                        |console|::Console::write("test plan for `");
+                        |console|::Console::write(test_name);
+                        |console|::Console::write("` in group `");
+                        |console|::Console::write(group_name);
+                        |console|::Console::write("` (target `");
+                        |console|::Console::write(target_name);
+                        match {
+                            execution_mode == TEST_EXEC_INTERPRET -> |console|::Console::write_line("`): Psi interpreter scheduled"),
+                            native_policy == |tg_parse|::TEST_ENGINE_POLICY_DISABLED ->
+                                |console|::Console::write_line("`): Psi interpreter scheduled; native disabled"),
+                            _ -> |console|::Console::write_line("`): Psi interpreter scheduled; native unavailable (no test process runner)")
+                        };
+                        0
+                    },
+                    false -> {
+                        |stderr_svc|::ErrorConsole::write_line("incomplete test plan: too many registered tests");
+                        2
+                    }
+                }
+            }
+        }
+    }
+
+    machine execute_plan(
+        path: @[u8],
+        pool: @|pl_pool|::ProjectPool,
+        roster: @RegisteredTestPlan,
+        source: @[u8],
+        target_name: @[u8],
+        disable_opt_mask: u64,
+        budget: u64,
+        policy: @|lr_hlp|::BuildPolicyState,
+        tokens: @mutable |lex|::TokenStream,
+        program: @mutable |pops|::ProgramArena,
+        slot: u64,
+        status: i32
+    ) -> i32
+        requires slot <= MAX_GROUP_CANDIDATES
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError
+        terminates?
+    {
+        transition slot < roster.count && slot < MAX_GROUP_CANDIDATES {
+            true -> {
+                let group_index: u64 = roster.groups[slot] as u64;
+                let declaration: u64 = roster.declarations[slot] as u64;
+                let result: i32 = match group_index < |pl_pool|::MAX_REGISTERED_TEST_GROUPS && declaration > 0 && declaration < |arena|::MAX_DECLS {
+                    true -> {
+                        let group_name: @[u8] = src_slice(@pool.buf[..], pool.test_group_name_start[group_index], pool.test_group_name_len[group_index]);
+                        let test_name: @[u8] = src_slice(source, program.decls[declaration].name_start, program.decls[declaration].name_len);
+                        compile_and_run_test(
+                            path,
+                            pool,
+                            group_index,
+                            group_name,
+                            declaration,
+                            test_name,
+                            source,
+                            target_name,
+                            disable_opt_mask,
+                            budget,
+                            policy,
+                            tokens,
+                            program
+                        )
+                    },
+                    false -> 3
+                };
+                let next_status: i32 = match {
+                    status == 1 || result == 1 -> 1,
+                    status == 2 || result == 2 -> 2,
+                    _ -> 0
+                };
+                transition result == 3 {
+                    true -> 3,
+                    false -> execute_plan(path, pool, roster, source, target_name, disable_opt_mask, budget, policy, tokens, program, slot + 1, next_status)
+                }
+            },
+            false -> status
         }
     }
 
@@ -1619,9 +1593,7 @@ public machine os_handle_registered_tests(
         test_decl_id: u64,
         test_name: @[u8],
         source: @[u8],
-        target_code: u8,
         target_name: @[u8],
-        execution_mode: u8,
         disable_opt_mask: u64,
         budget: u64,
         policy: @|lr_hlp|::BuildPolicyState,
@@ -1646,26 +1618,16 @@ public machine os_handle_registered_tests(
         );
         transition compiled_psi {
             true -> {
-                |console|::Console::write("test plan for `");
-                |console|::Console::write(test_name);
-                |console|::Console::write("` in group `");
-                |console|::Console::write(group_name);
-                |console|::Console::write("` (target `");
-                |console|::Console::write(target_name);
-                match execution_mode == TEST_EXEC_INTERPRET {
-                    true -> |console|::Console::write_line("`): Psi interpreter scheduled"),
-                    false -> |console|::Console::write_line("`): Psi interpreter scheduled; native unavailable (no test adapter)")
-                };
                 run_checked_test(pool, group_index, group_name, test_name, target_name, budget, @psi_module)
             },
             false -> {
-                |stderr_svc|::ErrorConsole::write("test plan for `");
+                |stderr_svc|::ErrorConsole::write("test `");
                 |stderr_svc|::ErrorConsole::write(test_name);
                 |stderr_svc|::ErrorConsole::write("` in group `");
                 |stderr_svc|::ErrorConsole::write(group_name);
                 |stderr_svc|::ErrorConsole::write("` (target `");
                 |stderr_svc|::ErrorConsole::write(target_name);
-                |stderr_svc|::ErrorConsole::write_line("`): not scheduled; cannot be produced");
+                |stderr_svc|::ErrorConsole::write_line("`): cannot be produced");
                 |lr_hlp|::report_err_simple("test", path, "registered test failed source checking or termination proof");
                 1
             }

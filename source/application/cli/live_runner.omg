@@ -536,8 +536,12 @@ machine run_project(
                     1
                 },
                 use_stream_p2 -> blocks? |lr_stm|::os_handle_stream_cmd(av, plan, path, out_path, pool, sidx, pol, ts, prog),
-                pool.streaming_mode && (plan.emit_psi || plan.cmd == |cli_spec|::SCMD_RUN || (plan.cmd == |cli_spec|::SCMD_BUILD && (plan.run_tests || plan.compare_tests))) -> {
-                    |lr_hlp|::report_err_simple("cli", path, "streaming mode does not support run, --emit-psi, --tests, or --compare-tests");
+                pool.streaming_mode && (plan.run_tests || plan.compare_tests) -> {
+                    |lr_hlp|::report_err_simple("test", path, "incomplete test plan: streaming mode cannot execute registered tests");
+                    2
+                },
+                pool.streaming_mode && (plan.emit_psi || plan.cmd == |cli_spec|::SCMD_RUN) -> {
+                    |lr_hlp|::report_err_simple("cli", path, "streaming mode does not support run or --emit-psi");
                     1
                 },
                 _ -> blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, pol, ts, prog)
@@ -1189,6 +1193,10 @@ machine run_project(
                     prog
                 ),
             plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(path, src, bld_efid, bld_ens, bld_enl, pol, ts, prog),
+            multi_tgt && (plan.run_tests || plan.compare_tests) -> {
+                |lr_hlp|::report_err_simple("test", path, "incomplete test plan: registered tests require one target per invocation");
+                2
+            },
             plan.cmd == |cli_spec|::SCMD_RUN && plan.run_tests ->
                 |lr_tests|::os_handle_registered_tests(path, av, plan, pool, src, eff_tgt, |lr_tests|::TEST_EXEC_INTERPRET, eff_dmask, budget, pol, ts, prog),
             plan.cmd == |cli_spec|::SCMD_RUN -> {
