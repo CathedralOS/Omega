@@ -1,0 +1,241 @@
+use block_promotion.omg as bp;
+use symbolic_bytes.omg as sym;
+
+public trait BlockPromotionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine blank_later_inst(
+    kind: u8
+) -> |bp|::LaterInstruction {
+    |bp|::LaterInstruction {
+        kind: kind,
+        direct_local_slot: 0u32,
+        packed_in_count: 0u8,
+        writes_through_op0: false,
+        store_byte_offset: 0u32,
+        store_byte_size: 0u8,
+        operand_count: 0u8,
+        op0_vreg: 0u32,
+        op0_is_def: false,
+        op1_vreg: 0u32,
+        op1_is_def: false,
+        op2_vreg: 0u32,
+        op2_is_def: false
+    }
+}
+
+public machine test_symbolic_byte_algebra()
+    satisfies BlockPromotionTests::run
+    crashes? Trap
+{
+    // Constant round-trip + sign/zero extension.
+    let c_neg1: |sym|::SymWord8 = |sym|::sym_word_from_const_u64(128u64);
+    let sext_i8: |sym|::SymWord8 = |sym|::extend_sym_word(c_neg1, 1u8, true);
+    let sext_val: |sym|::OptionalU64 = |sym|::sym_word_all_const_u64(sext_i8);
+    require_true(sext_val.is_some && sext_val.value == 18446744073709551488u64);
+
+    let zext_u8: |sym|::SymWord8 = |sym|::extend_sym_word(c_neg1, 1u8, false);
+    let zext_val: |sym|::OptionalU64 = |sym|::sym_word_all_const_u64(zext_u8);
+    require_true(zext_val.is_some && zext_val.value == 128u64);
+
+    // Byte-granular shifts: left 16, right unsigned 8, right signed 8, non-byte shift rejected.
+    let gpr_w: |sym|::SymWord8 = |sym|::sym_word_from_gpr(5u32);
+    let shl16: |sym|::OptionalSymWord8 = |sym|::shift_bytes_const(gpr_w, |sym|::SHIFT_DIR_LEFT, 16u8);
+    require_true(shl16.is_some);
+    require_true(shl16.word.b0.kind == |sym|::SYM_BYTE_CONST && shl16.word.b0.const_value == 0u8);
+    require_true(shl16.word.b1.kind == |sym|::SYM_BYTE_CONST && shl16.word.b1.const_value == 0u8);
+    require_true(|sym|::sym_byte_equal(shl16.word.b2, |sym|::sym_gpr_byte(5u32, 0u8)));
+    require_true(|sym|::sym_byte_equal(shl16.word.b7, |sym|::sym_gpr_byte(5u32, 5u8)));
+
+    let shl_bad: |sym|::OptionalSymWord8 = |sym|::shift_bytes_const(gpr_w, |sym|::SHIFT_DIR_LEFT, 12u8);
+    require_true(!shl_bad.is_some);
+
+    let shra8: |sym|::OptionalSymWord8 = |sym|::shift_bytes_const(sext_i8, |sym|::SHIFT_DIR_RIGHT_SIGNED, 8u8);
+    require_true(shra8.is_some && shra8.word.b7.kind == |sym|::SYM_BYTE_CONST && shra8.word.b7.const_value == 255u8);
+
+    // Bitwise AND mask, OR, AND, XOR identities.
+    let masked: |sym|::SymWord8 = |sym|::bitwise_and_mask_bytes(gpr_w, 65535u64, 9u32);
+    require_true(|sym|::sym_byte_equal(masked.b0, |sym|::sym_gpr_byte(5u32, 0u8)));
+    require_true(|sym|::sym_byte_equal(masked.b1, |sym|::sym_gpr_byte(5u32, 1u8)));
+    require_true(masked.b2.kind == |sym|::SYM_BYTE_CONST && masked.b2.const_value == 0u8);
+
+    // Combine low 2 bytes of v5 with shifted high bytes via OR.
+    let combined: |sym|::SymWord8 = |sym|::bitwise_or_bytes(masked, shl16.word, 10u32);
+    require_true(|sym|::sym_byte_equal(combined.b0, |sym|::sym_gpr_byte(5u32, 0u8)));
+    require_true(|sym|::sym_byte_equal(combined.b2, |sym|::sym_gpr_byte(5u32, 0u8)));
+
+    // Self-XOR cancels to all zero!
+    let self_xor: |sym|::SymWord8 = |sym|::bitwise_xor_bytes(gpr_w, gpr_w, 11u32);
+    require_true(|sym|::word_is_all_zero(self_xor, 8u8));
+}
+
+public machine test_pending_overlap_and_slot_read_raw_later()
+    satisfies BlockPromotionTests::run
+    crashes? Trap
+{
+    let pending: [|bp|::PendingVecWrite; 2] = [
+        |bp|::PendingVecWrite { slot_id: 1u32, byte_offset: 16u32, byte_length: 16u32 },
+        |bp|::PendingVecWrite { slot_id: 2u32, byte_offset: 0u32, byte_length: 8u32 }
+    ];
+    // Overlaps [16, 32) at [24, 32), does not overlap [32, 40) or [8, 16).
+    require_true(|bp|::load_overlaps_pending(@pending[..], 2u64, 1u32, 24u32, 8u32));
+    require_true(!|bp|::load_overlaps_pending(@pending[..], 2u64, 1u32, 32u32, 8u32));
+    require_true(!|bp|::load_overlaps_pending(@pending[..], 2u64, 1u32, 8u32, 8u32));
+
+    let blank_ptr: |bp|::LocalPtrEntry = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_NONE, slot_id: 0u32, byte_offset: 0u32 };
+    mutable ptrs: [|bp|::LocalPtrEntry; 6] = [
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr
+    ];
+    ptrs[1u64] = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_LOCAL, slot_id: 1u32, byte_offset: 0u32 };
+    ptrs[2u64] = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_LOCAL, slot_id: 2u32, byte_offset: 0u32 };
+
+    // CopyI64 / write-through Store / packed output write to slot 1 do NOT count as raw read of slot 1.
+    mutable copy_ptr: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_COPY_I64);
+    copy_ptr.operand_count = 2u8;
+    copy_ptr.op0_vreg = 1u32;
+    copy_ptr.op1_vreg = 3u32;
+    copy_ptr.op1_is_def = true;
+
+    mutable packed_out: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_PACKED_OP);
+    packed_out.packed_in_count = 1u8;
+    packed_out.operand_count = 2u8;
+    packed_out.op0_vreg = 2u32;
+    packed_out.op1_vreg = 1u32;
+
+    let safe_insts: [|bp|::LaterInstruction; 2] = [copy_ptr, packed_out];
+    require_true(!|bp|::slot_read_raw_later(false, false, @safe_insts[..], 0u64, 2u64, @ptrs[..], 1u32));
+    // Slot 2 IS read as packed input at pos 0.
+    require_true(|bp|::slot_read_raw_later(false, false, @safe_insts[..], 0u64, 2u64, @ptrs[..], 2u32));
+    // Call-like instruction conservatively reads every slot.
+    let call_only: [|bp|::LaterInstruction; 1] = [blank_later_inst(|bp|::LATER_INST_CALL_LIKE)];
+    require_true(|bp|::slot_read_raw_later(false, false, @call_only[..], 0u64, 1u64, @ptrs[..], 1u32));
+}
+
+public machine test_dst_consumed_only_symbolically_and_external_store()
+    satisfies BlockPromotionTests::run
+    crashes? Trap
+{
+    let blank_ptr: |bp|::LocalPtrEntry = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_NONE, slot_id: 0u32, byte_offset: 0u32 };
+    mutable ptrs: [|bp|::LocalPtrEntry; 8] = [
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr,
+        blank_ptr
+    ];
+    ptrs[1u64] = |bp|::LocalPtrEntry {
+        kind: |bp|::PTR_KIND_EXTERNAL,
+        slot_id: 0u32,
+        byte_offset: 16u32
+    };
+    ptrs[2u64] = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_LOCAL, slot_id: 1u32, byte_offset: 0u32 };
+
+    let multi_def: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let escapes: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let slot_ext: [bool; 4] = [false, false, false, false];
+    mutable scratch: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    // v4 (loaded low 8B of vec v7) -> CopyI64 v5 -> Store8(External ptr v1, v5) => purely symbolic!
+    mutable copy_val: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_COPY_I64);
+    copy_val.operand_count = 2u8;
+    copy_val.op0_vreg = 4u32;
+    copy_val.op1_vreg = 5u32;
+    copy_val.op1_is_def = true;
+
+    mutable ext_store: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_STORE_GENERIC);
+    ext_store.operand_count = 2u8;
+    ext_store.op0_vreg = 1u32;
+    ext_store.op1_vreg = 5u32;
+    ext_store.store_byte_offset = 8u32;
+    ext_store.store_byte_size = 8u8;
+
+    let low_vec_word: |sym|::SymWord8 = |sym|::sym_word_from_vec_half(7u32, 0u8);
+    let ok_seq: [|bp|::LaterInstruction; 2] = [copy_val, ext_store];
+    require_true(|bp|::dst_consumed_only_symbolically(
+        @ok_seq[..],
+        2u64,
+        @ptrs[..],
+        @multi_def[..],
+        @escapes[..],
+        @slot_ext[..],
+        4u32,
+        8u8,
+        low_vec_word,
+        4095u32,
+        @mutable scratch[..]
+    ));
+
+    // If an unrelated ALU instruction uses v5 after the store, symbolic consumption fails closed.
+    mutable bad_use: |bp|::LaterInstruction = blank_later_inst(|bp|::LATER_INST_OTHER);
+    bad_use.operand_count = 2u8;
+    bad_use.op0_vreg = 5u32;
+    bad_use.op1_vreg = 6u32;
+    let bad_seq: [|bp|::LaterInstruction; 3] = [copy_val, ext_store, bad_use];
+    require_true(!|bp|::dst_consumed_only_symbolically(
+        @bad_seq[..],
+        3u64,
+        @ptrs[..],
+        @multi_def[..],
+        @escapes[..],
+        @slot_ext[..],
+        4u32,
+        8u8,
+        low_vec_word,
+        4095u32,
+        @mutable scratch[..]
+    ));
+
+    // External store classification: low 8B vec -> PackedStore64; high 8B vec -> RecordVecSlice(8);
+    // all-zero 8B -> RecordZero; GPR splat -> RecordGprSplat.
+    let d_packed64: |bp|::ExternalStoreDecision = |bp|::classify_external_store(low_vec_word, 8u8, true, true, false, 0u32, 0u8);
+    require_true(d_packed64.action == |bp|::EXT_STORE_PACKED64_VEC0 && d_packed64.vec_vreg == 7u32);
+
+    let hi_vec_word: |sym|::SymWord8 = |sym|::sym_word_from_vec_half(7u32, 8u8);
+    let d_hi8: |bp|::ExternalStoreDecision = |bp|::classify_external_store(hi_vec_word, 8u8, true, true, false, 0u32, 0u8);
+    require_true(d_hi8.action == |bp|::EXT_STORE_RECORD_VEC_SLICE && d_hi8.vec_vreg == 7u32 && d_hi8.vec_byte_offset == 8u8);
+
+    let zero_word: |sym|::SymWord8 = |sym|::sym_word_from_const_u64(0u64);
+    let d_zero: |bp|::ExternalStoreDecision = |bp|::classify_external_store(zero_word, 8u8, true, true, false, 0u32, 0u8);
+    require_true(d_zero.action == |bp|::EXT_STORE_RECORD_ZERO);
+
+    let gpr_word: |sym|::SymWord8 = |sym|::sym_word_from_gpr(3u32);
+    let d_splat: |bp|::ExternalStoreDecision = |bp|::classify_external_store(gpr_word, 4u8, true, true, true, 3u32, 1u8);
+    require_true(d_splat.action == |bp|::EXT_STORE_RECORD_GPR_SPLAT && d_splat.splat_gpr_vreg == 3u32 && d_splat.splat_lane_bytes == 1u8);
+
+    // Inline encoded scalar codec classification.
+    require_true(|bp|::is_specializable_inline_codec(258u64));
+    require_true(!|bp|::is_specializable_inline_codec(3u64));
+    require_true(|bp|::classify_encoded_scalar_load_ext(258u64) == |bp|::ENCODED_EXT_SEXT_I16);
+    require_true(|bp|::classify_encoded_scalar_load_ext(4u64) == |bp|::ENCODED_EXT_ZEXT_U32);
+    require_true(|bp|::classify_encoded_scalar_load_ext(264u64) == |bp|::ENCODED_EXT_COPY_I64);
+}

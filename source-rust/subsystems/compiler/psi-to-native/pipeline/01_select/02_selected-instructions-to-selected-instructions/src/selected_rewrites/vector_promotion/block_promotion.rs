@@ -12,6 +12,40 @@ pub(super) fn is_call_like_inst(kind: &SelectedInstructionKind) -> bool {
     kind.is_call_or_barrier()
 }
 
+struct TrackedVregs {
+    inline: [VirtualRegisterId; 8],
+    inline_len: usize,
+    overflow: Vec<VirtualRegisterId>,
+}
+
+impl TrackedVregs {
+    fn new(initial: VirtualRegisterId) -> Self {
+        let mut inline = [VirtualRegisterId(0); 8];
+        inline[0] = initial;
+        Self {
+            inline,
+            inline_len: 1,
+            overflow: Vec::new(),
+        }
+    }
+
+    fn contains(&self, vreg: VirtualRegisterId) -> bool {
+        self.inline[..self.inline_len].contains(&vreg) || self.overflow.contains(&vreg)
+    }
+
+    fn push_unique(&mut self, vreg: VirtualRegisterId) {
+        if self.contains(vreg) {
+            return;
+        }
+        if self.inline_len < self.inline.len() {
+            self.inline[self.inline_len] = vreg;
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(vreg);
+        }
+    }
+}
+
 impl<'a> BlockCtx<'a> {
     fn slot_read_raw_later(
         &self,
@@ -86,6 +120,14 @@ impl<'a> BlockCtx<'a> {
         block: &SelectedBlock,
     ) -> Result<Vec<SelectedInstruction>, StructuralRewriteError> {
         let orig_insts = &block.instructions;
+        if orig_insts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let arch = self.environment.physical().model().architecture;
+        let bsl_target = self
+            .packed_keys
+            .bit_select_i16x8_reg
+            .and_then(|key| self.environment.constraint(key).map(|row| (key, row)));
         let mut block_local_ptrs = collect_block_local_ptrs(
             orig_insts,
             |s| self.local_slots.contains(&s),
@@ -488,10 +530,7 @@ impl<'a> BlockCtx<'a> {
                                             return None;
                                         };
                                     let total_u64 = u64::from(off_l).checked_add(extra_off)?;
-                                    if !external_offset_supported(
-                                        self.environment.physical().model().architecture,
-                                        total_u64,
-                                    ) {
+                                    if !external_offset_supported(arch, total_u64) {
                                         return None;
                                     }
                                     Some((
@@ -575,10 +614,7 @@ impl<'a> BlockCtx<'a> {
                                 }
                                 PtrOrigin::External { base, offset } => {
                                     if let Some(sum) = offset.checked_add(*byte_offset)
-                                        && external_offset_supported(
-                                            self.environment.physical().model().architecture,
-                                            u64::from(sum),
-                                        )
+                                        && external_offset_supported(arch, u64::from(sum))
                                     {
                                         self.ptr_origin
                                             .insert(dst, PtrOrigin::External { base, offset: sum });
@@ -735,10 +771,7 @@ impl<'a> BlockCtx<'a> {
                                 )?;
                                 self.vec_high8_zero.insert(
                                     splat_vec,
-                                    matches!(
-                                        self.environment.physical().model().architecture,
-                                        target::Architecture::Aarch64
-                                    ),
+                                    matches!(arch, target::Architecture::Aarch64),
                                 );
                                 let extract_row = constraint_row(self.environment, extract_key)?;
                                 out.push(SelectedInstruction {
@@ -774,10 +807,7 @@ impl<'a> BlockCtx<'a> {
                         if !self.multi_def_vregs.contains(&base)
                             && !self.multi_def_vregs.contains(&dst)
                             && let Some(eff_off) = offset.checked_add(*byte_offset)
-                            && external_offset_supported(
-                                self.environment.physical().model().architecture,
-                                u64::from(eff_off),
-                            )
+                            && external_offset_supported(arch, u64::from(eff_off))
                         {
                             let orig = ExtLoad8Origin {
                                 base,
@@ -884,11 +914,7 @@ impl<'a> BlockCtx<'a> {
                             )
                             && orig_lo.base == orig_hi.base
                             && orig_lo.offset.checked_add(8) == Some(orig_hi.offset)
-                            && packed_mem_offset_supported(
-                                self.environment.physical().model().architecture,
-                                orig_lo.offset,
-                                16,
-                            )
+                            && packed_mem_offset_supported(arch, orig_lo.offset, 16)
                         {
                             let load_row =
                                 constraint_row(self.environment, self.packed_keys.load_128)?;
@@ -1142,8 +1168,7 @@ impl<'a> BlockCtx<'a> {
                 SelectedInstructionKind::PackedBitOrU32x4Reg
                 | SelectedInstructionKind::PackedBitOrU8x16Reg => {
                     if inst.operands.len() == 3
-                        && let Some(bsl_key) = self.packed_keys.bit_select_i16x8_reg
-                        && let Some(bsl_row) = self.environment.constraint(bsl_key)
+                        && let Some((bsl_key, bsl_row)) = bsl_target
                     {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
@@ -1278,12 +1303,9 @@ impl<'a> BlockCtx<'a> {
                             out.push(inst.clone());
                         }
                         Some(PtrOrigin::External { base, offset })
-                            if offset.checked_add(*byte_offset).is_some_and(|s| {
-                                external_offset_supported(
-                                    self.environment.physical().model().architecture,
-                                    u64::from(s),
-                                )
-                            }) =>
+                            if offset
+                                .checked_add(*byte_offset)
+                                .is_some_and(|s| external_offset_supported(arch, u64::from(s))) =>
                         {
                             let eff_off = offset + *byte_offset;
                             self.emit_external_store(
@@ -1411,10 +1433,7 @@ impl<'a> BlockCtx<'a> {
                                 out.push(store_inst);
                             }
                             Some(PtrOrigin::External { base, offset })
-                                if external_offset_supported(
-                                    self.environment.physical().model().architecture,
-                                    u64::from(offset),
-                                ) =>
+                                if external_offset_supported(arch, u64::from(offset)) =>
                             {
                                 self.emit_external_store(
                                     &mut out,
@@ -1589,15 +1608,17 @@ impl<'a> BlockCtx<'a> {
                         // slot pointer (such as scalar float loads/stores or
                         // non-constant encoded scalar ops) must observe flushed
                         // pending vector writes and invalidate stale symbolic bytes.
-                        for op in &inst.operands {
-                            if let Some(PtrOrigin::Local { slot, .. }) =
-                                self.resolve_ptr(op.virtual_register)
-                                && let Some(len) =
-                                    self.slot_bytes.get(&slot).map(|b| b.len() as u32)
-                            {
-                                self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
-                                if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
-                                    bytes.fill(SymByte::Unknown);
+                        if !self.slot_bytes.is_empty() {
+                            for op in &inst.operands {
+                                if let Some(PtrOrigin::Local { slot, .. }) =
+                                    self.resolve_ptr(op.virtual_register)
+                                    && let Some(len) =
+                                        self.slot_bytes.get(&slot).map(|b| b.len() as u32)
+                                {
+                                    self.flush_pending_overlap(&mut out, slot, 0, len, false)?;
+                                    if let Some(bytes) = self.slot_bytes.get_mut(&slot) {
+                                        bytes.fill(SymByte::Unknown);
+                                    }
                                 }
                             }
                         }
@@ -1701,7 +1722,8 @@ impl<'a> BlockCtx<'a> {
 
         // Only permit CopyI64, dead Store64(Local)/Store(Local), or Store(External) matching a
         // promotable pattern; no chained external reads or arithmetic.
-        let mut tracked: Vec<VirtualRegisterId> = vec![loaded_vreg];
+        let mut tracked = TrackedVregs::new(loaded_vreg);
+        let arch = self.environment.physical().model().architecture;
         let is_low_vec = (loaded_slice.len() == 4 || loaded_slice.len() == 8)
             && match_vec_lanes(loaded_slice, 0).is_some();
 
@@ -1713,7 +1735,7 @@ impl<'a> BlockCtx<'a> {
                     later
                         .operands
                         .iter()
-                        .any(|op| tracked.contains(&op.virtual_register))
+                        .any(|op| tracked.contains(op.virtual_register))
                 });
             }
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -1721,7 +1743,7 @@ impl<'a> BlockCtx<'a> {
             match &inst.kind {
                 SelectedInstructionKind::CopyI64
                     if inst.operands.len() == 2
-                        && tracked.contains(&inst.operands[0].virtual_register) =>
+                        && tracked.contains(inst.operands[0].virtual_register) =>
                 {
                     let dst = inst.operands[1].virtual_register;
                     if self.multi_def_vregs.contains(&dst)
@@ -1729,15 +1751,13 @@ impl<'a> BlockCtx<'a> {
                     {
                         return false;
                     }
-                    if !tracked.contains(&dst) {
-                        tracked.push(dst);
-                    }
+                    tracked.push_unique(dst);
                 }
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(s),
                     ..
                 } if self.local_slots.contains(s) => {
-                    if tracked.contains(&inst.operands[0].virtual_register)
+                    if tracked.contains(inst.operands[0].virtual_register)
                         && self.slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, *s)
                     {
                         return false;
@@ -1747,10 +1767,10 @@ impl<'a> BlockCtx<'a> {
                     byte_offset,
                     byte_size,
                 } => {
-                    if tracked.contains(&inst.operands[0].virtual_register) {
+                    if tracked.contains(inst.operands[0].virtual_register) {
                         return false;
                     }
-                    if tracked.contains(&inst.operands[1].virtual_register) {
+                    if tracked.contains(inst.operands[1].virtual_register) {
                         let ptr = inst.operands[0].virtual_register;
                         match block_local_ptrs
                             .get(ptr.0)
@@ -1767,7 +1787,6 @@ impl<'a> BlockCtx<'a> {
                                 }
                             }
                             Some(PtrOrigin::External { offset, .. }) => {
-                                let arch = self.environment.physical().model().architecture;
                                 let eff_ok = offset.checked_add(*byte_offset).is_some_and(|eff| {
                                     external_offset_supported(arch, u64::from(eff))
                                         && packed_mem_offset_supported(
@@ -1793,7 +1812,7 @@ impl<'a> BlockCtx<'a> {
                     if inst
                         .operands
                         .iter()
-                        .any(|op| tracked.contains(&op.virtual_register))
+                        .any(|op| tracked.contains(op.virtual_register))
                     {
                         return false;
                     }
