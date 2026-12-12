@@ -1,4 +1,6 @@
 use placement.omg as pl;
+use same_home.omg as sh;
+use prepared_affinities.omg as pa;
 
 public trait HomeAssignmentTests {
     machine run()
@@ -169,4 +171,92 @@ public machine test_x86_select_i64_coalesces_dst_with_when_false_or_when_true()
     let v2_pref: u16 = |pl|::preferred_view_for_two_address_domain(2u32, all_mask, @homes[..], @edges[..], edge_count);
     let v5_pref: u16 = |pl|::preferred_view_for_two_address_domain(5u32, all_mask, @homes[..], @edges[..], edge_count);
     require_ok(v2_pref == 2u16 && v5_pref == 1u16);
+}
+
+public machine test_same_home_components_union_find_and_csr_buckets()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    let rels: [|sh|::SameHomeRelation; 4] = [
+        |sh|::SameHomeRelation { left: 4u32, right: 2u32 },
+        |sh|::SameHomeRelation { left: 2u32, right: 7u32 },
+        |sh|::SameHomeRelation { left: 5u32, right: 5u32 },
+        |sh|::SameHomeRelation { left: 9u32, right: 1u32 }
+    ];
+    mutable regs: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable parents: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable root_by_id: [u32; 12] = [
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable offsets: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable targets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let summary: |sh|::BuildSummary = |sh|::build_same_home_components(
+        @rels[..],
+        @mutable regs[..],
+        @mutable parents[..],
+        @mutable root_by_id[..],
+        @mutable offsets[..],
+        @mutable targets[..]
+    );
+    let rc: u64 = summary.register_count;
+    require_ok(rc == 6u64);
+    let l2: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 2u32);
+    let l7: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 7u32);
+    let l1: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 1u32);
+    let l5: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 5u32);
+    let l3: u32 = |sh|::same_home_leader(@regs[..], 6u64, @root_by_id[..], 3u32);
+    let r2: |sh|::MemberRange = |sh|::same_home_member_range(6u64, @root_by_id[..], @offsets[..], 2u32);
+    let r3: |sh|::MemberRange = |sh|::same_home_member_range(6u64, @root_by_id[..], @offsets[..], 3u32);
+    require_ok(l2 == 4u32 && l7 == 4u32 && l1 == 9u32 && l5 == 5u32 && l3 == 3u32 && |sh|::same_home_has_multiple_members(
+        6u64,
+        @root_by_id[..],
+        @offsets[..],
+        7u32
+    ) && |sh|::same_home_has_multiple_members(6u64, @root_by_id[..], @offsets[..], 1u32) && !|sh|::same_home_has_multiple_members(
+        6u64,
+        @root_by_id[..],
+        @offsets[..],
+        5u32
+    ) && !|sh|::same_home_has_multiple_members(6u64, @root_by_id[..], @offsets[..], 3u32) && r2.in_component && r2.start == 0u64 && r2.end == 3u64
+        && !r3.in_component && targets[0u64] == 2u32 && targets[1u64] == 4u32 && targets[2u64] == 7u32);
+}
+
+public machine test_prepared_affinities_csr_and_self_domain_dedup()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    let domain_of: [u32; 5] = [0u32, 1u32, 0u32, 2u32, |pa|::DOMAIN_NONE];
+    let affinities: [|pa|::CopyAffinityDesc; 4] = [
+        // d0 <-> d1 (2 entries)
+        |pa|::CopyAffinityDesc { source: 0u32, destination: 1u32 },
+        // d0 <-> d0 (same domain => 1 entry on d0 only!)
+        |pa|::CopyAffinityDesc { source: 0u32, destination: 2u32 },
+        // d1 -> non-domain 4 (1 entry on d1)
+        |pa|::CopyAffinityDesc { source: 1u32, destination: 4u32 },
+        // non-domain 4 -> d2 (1 entry on d2)
+        |pa|::CopyAffinityDesc { source: 4u32, destination: 3u32 }
+    ];
+    mutable offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let z: |pa|::DomainAffinity = |pa|::empty_affinity();
+    mutable entries: [|pa|::DomainAffinity; 8] = [z, z, z, z, z, z, z, z];
+    let total: u64 = |pa|::build_prepared_affinities(3u64, @domain_of[..], @affinities[..], @mutable offsets[..], @mutable entries[..]);
+    let r0: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 0u64);
+    let r1: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 1u64);
+    let r2: |pa|::AffinityRange = |pa|::get_domain_affinity_range(@offsets[..], total, 2u64);
+    require_ok(total == 5u64 && r0.start == 0u64 && r0.end == 2u64 && r1.start == 2u64 && r1.end == 4u64 && r2.start == 4u64 && r2.end == 5u64
+        && entries[0u64].partner == 1u32 && entries[0u64].has_partner_domain && entries[0u64].partner_domain == 1u32 && entries[1u64].partner == 2u32
+        && entries[1u64].has_partner_domain && entries[1u64].partner_domain == 0u32 && entries[2u64].partner == 0u32 && entries[2u64].has_partner_domain
+        && entries[2u64].partner_domain == 0u32 && entries[3u64].partner == 4u32 && !entries[3u64].has_partner_domain && entries[4u64].partner == 4u32
+        && !entries[4u64].has_partner_domain);
 }
