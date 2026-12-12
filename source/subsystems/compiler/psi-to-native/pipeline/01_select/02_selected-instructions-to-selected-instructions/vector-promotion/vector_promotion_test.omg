@@ -289,3 +289,29 @@ public machine test_vec_param_csr_span_and_fast_exit_gates()
     require_true(ref_cycle == 112u64 && scc_cycle == ref_cycle);
     require_true(|vp|::compute_in_call_cycle_scc(8u64, @succ_masks[..], 0u64) == 0u64);
 }
+
+public machine test_interprocedural_ymm_and_tail_return_bfs_matches_fixpoint()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // Call graph: 0 -> 1 -> 2 <-> 3; 4 -> 5 (clean island).
+    // All edges are tail calls; fn 3 directly dirties YMM; fn 0 is entry root.
+    mutable funcs: [|vz|::ModuleFunctionVzeroupperInfo; 16];
+    funcs[0u64].is_entry_machine = true;
+    funcs[3u64].directly_dirties_ymm = true;
+    mutable edges: [|vz|::CallGraphEdge; 32];
+    edges[0u64] = |vz|::CallGraphEdge { caller_index: 0u64, callee_index: 1u64, is_tail_call: true };
+    edges[1u64] = |vz|::CallGraphEdge { caller_index: 1u64, callee_index: 2u64, is_tail_call: true };
+    edges[2u64] = |vz|::CallGraphEdge { caller_index: 2u64, callee_index: 3u64, is_tail_call: true };
+    edges[3u64] = |vz|::CallGraphEdge { caller_index: 3u64, callee_index: 2u64, is_tail_call: true };
+    edges[4u64] = |vz|::CallGraphEdge { caller_index: 4u64, callee_index: 5u64, is_tail_call: true };
+
+    let ref_res: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@funcs, 6u64, @edges, 5u64, true);
+    let bfs_res: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs(@funcs, 6u64, @edges, 5u64, true);
+    require_true(bfs_res.any_dirty_ymm == ref_res.any_dirty_ymm && bfs_res.any_dirty_ymm);
+    require_true(bfs_res.may_dirty_ymm[0u64] && bfs_res.may_dirty_ymm[1u64] && bfs_res.may_dirty_ymm[2u64] && bfs_res.may_dirty_ymm[3u64]);
+    require_true(!bfs_res.may_dirty_ymm[4u64] && !bfs_res.may_dirty_ymm[5u64]);
+    require_true(bfs_res.returns_to_foreign[0u64] == ref_res.returns_to_foreign[0u64] && bfs_res.returns_to_foreign[1u64] == ref_res.returns_to_foreign[1u64]
+        && bfs_res.returns_to_foreign[2u64] == ref_res.returns_to_foreign[2u64] && bfs_res.returns_to_foreign[3u64] == ref_res.returns_to_foreign[3u64]
+        && bfs_res.returns_to_foreign[4u64] == ref_res.returns_to_foreign[4u64] && bfs_res.returns_to_foreign[5u64] == ref_res.returns_to_foreign[5u64]);
+}

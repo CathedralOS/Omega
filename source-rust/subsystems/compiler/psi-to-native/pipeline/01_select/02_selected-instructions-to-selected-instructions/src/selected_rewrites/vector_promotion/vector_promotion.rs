@@ -3269,23 +3269,13 @@ fn insert_module_late_vzeroupper(
     direct_callee_offsets.push(direct_callee_targets.len());
     tail_callee_offsets.push(tail_callee_targets.len());
 
-    loop {
-        let mut changed = false;
-        for i in 0..n {
-            let start = direct_callee_offsets[i];
-            let end = direct_callee_offsets[i + 1];
-            if !may_dirty_ymm[i]
-                && direct_callee_targets[start..end]
-                    .iter()
-                    .any(|&c| may_dirty_ymm[c])
-            {
-                may_dirty_ymm[i] = true;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
+    if !direct_callee_targets.is_empty() {
+        propagate_dirty_ymm_backward_bfs(
+            n,
+            &direct_callee_offsets,
+            &direct_callee_targets,
+            &mut may_dirty_ymm,
+        );
     }
 
     // 2. Compute which functions can return directly to foreign / non-Omega code
@@ -3314,24 +3304,12 @@ fn insert_module_late_vzeroupper(
             }
         }
         if !tail_callee_targets.is_empty() {
-            loop {
-                let mut changed = false;
-                for i in 0..n {
-                    if returns_to_foreign[i] {
-                        let start = tail_callee_offsets[i];
-                        let end = tail_callee_offsets[i + 1];
-                        for &callee in &tail_callee_targets[start..end] {
-                            if !returns_to_foreign[callee] {
-                                returns_to_foreign[callee] = true;
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
+            propagate_foreign_returns_forward_bfs(
+                n,
+                &tail_callee_offsets,
+                &tail_callee_targets,
+                &mut returns_to_foreign,
+            );
         }
     } else {
         returns_to_foreign.fill(true);
@@ -3731,9 +3709,77 @@ use slot_analysis::{SlotAnalysis, analyze_non_escaping_slots, collect_multi_def_
 #[cfg(test)]
 mod tests;
 
+/// O(F + E) backward BFS over reversed CSR direct-call edges: marks every
+/// transitive caller of any YMM-dirty function.
+fn propagate_dirty_ymm_backward_bfs(
+    function_count: usize,
+    direct_callee_offsets: &[usize],
+    direct_callee_targets: &[usize],
+    may_dirty_ymm: &mut [bool],
+) {
+    let mut caller_offsets = vec![0usize; function_count + 1];
+    for &callee in direct_callee_targets {
+        caller_offsets[callee + 1] += 1;
+    }
+    for fn_index in 0..function_count {
+        caller_offsets[fn_index + 1] += caller_offsets[fn_index];
+    }
+    let mut caller_targets = vec![0usize; direct_callee_targets.len()];
+    let mut write_cursors = caller_offsets[..function_count].to_vec();
+    for caller in 0..function_count {
+        for &callee in
+            &direct_callee_targets[direct_callee_offsets[caller]..direct_callee_offsets[caller + 1]]
+        {
+            let pos = write_cursors[callee];
+            caller_targets[pos] = caller;
+            write_cursors[callee] = pos + 1;
+        }
+    }
+
+    let mut worklist: Vec<usize> = (0..function_count)
+        .filter(|&fn_index| may_dirty_ymm[fn_index])
+        .collect();
+    while let Some(dirty_callee) = worklist.pop() {
+        for &caller in
+            &caller_targets[caller_offsets[dirty_callee]..caller_offsets[dirty_callee + 1]]
+        {
+            if !may_dirty_ymm[caller] {
+                may_dirty_ymm[caller] = true;
+                worklist.push(caller);
+            }
+        }
+    }
+}
+
+/// O(F + E) forward BFS over CSR tail-call edges: marks every function
+/// transitively tail-called from a foreign-returning root.
+fn propagate_foreign_returns_forward_bfs(
+    function_count: usize,
+    tail_callee_offsets: &[usize],
+    tail_callee_targets: &[usize],
+    returns_to_foreign: &mut [bool],
+) {
+    let mut worklist: Vec<usize> = (0..function_count)
+        .filter(|&fn_index| returns_to_foreign[fn_index])
+        .collect();
+    while let Some(caller) = worklist.pop() {
+        for &callee in
+            &tail_callee_targets[tail_callee_offsets[caller]..tail_callee_offsets[caller + 1]]
+        {
+            if !returns_to_foreign[callee] {
+                returns_to_foreign[callee] = true;
+                worklist.push(callee);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod cfg_analysis_tests {
-    use super::{DominatorTree, compute_in_call_cycle_scc};
+    use super::{
+        DominatorTree, compute_in_call_cycle_scc, propagate_dirty_ymm_backward_bfs,
+        propagate_foreign_returns_forward_bfs,
+    };
 
     #[test]
     fn tarjan_scc_call_cycle_and_euler_dominator_tree_handle_loops_self_loops_and_unreachable() {
@@ -3789,5 +3835,27 @@ mod cfg_analysis_tests {
         assert!(!dom.dominates(5, 4));
         assert!(!dom.dominates(0, 6));
         assert!(!dom.dominates(6, 6));
+    }
+
+    #[test]
+    fn interprocedural_ymm_and_tail_return_bfs_match_reachability() {
+        // Call graph: 0 -> 1 -> 2 <-> 3; 4 -> 5 (clean island).
+        // Function 3 directly dirties YMM => {0, 1, 2, 3} dirty, {4, 5} clean.
+        let direct_offsets = [0, 1, 2, 3, 4, 5, 5];
+        let direct_targets = [1, 2, 3, 2, 5];
+        let mut may_dirty = [false, false, false, true, false, false];
+        propagate_dirty_ymm_backward_bfs(6, &direct_offsets, &direct_targets, &mut may_dirty);
+        assert_eq!(may_dirty, [true, true, true, true, false, false]);
+
+        // Tail-call graph: 0 -tail-> 1 -tail-> 2 <-> 3; 4 -tail-> 5.
+        // Function 0 returns to foreign => {0, 1, 2, 3} return to foreign, {4, 5} stay internal.
+        let mut returns_to_foreign = [true, false, false, false, false, false];
+        propagate_foreign_returns_forward_bfs(
+            6,
+            &direct_offsets,
+            &direct_targets,
+            &mut returns_to_foreign,
+        );
+        assert_eq!(returns_to_foreign, [true, true, true, true, false, false]);
     }
 }

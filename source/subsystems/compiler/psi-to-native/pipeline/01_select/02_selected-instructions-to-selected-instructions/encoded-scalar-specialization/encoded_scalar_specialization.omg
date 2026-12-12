@@ -306,8 +306,7 @@ machine upsert_local_qword_entry(
                         lattice: next_lattice
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
         }
     };
@@ -361,14 +360,12 @@ machine mark_aligned_qwords_top_range(
     terminates by remaining_steps
 {
     transition (remaining_steps > 0u32 && current_offset < end_offset) {
-        false -> {
-        },
+        false -> {},
         true -> {
             upsert_local_qword_entry(entries, function_index, slot_id, current_offset, qword_top(), false);
             let next_offset: u32 = saturating_add_u32(current_offset, 8u32);
             match next_offset <= current_offset {
-                true -> {
-                },
+                true -> {},
                 false -> mark_aligned_qwords_top_range(entries, function_index, slot_id, next_offset, end_offset, remaining_steps - 1u32)
             }
         }
@@ -467,13 +464,11 @@ machine propagate_view_mutated_loop(
     terminates by remaining_rounds
 {
     transition (remaining_rounds > 0u64) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let changed: bool = propagate_view_mutated_round(edges, mutated_view_masks, 0u64, false);
             match changed {
-                false -> {
-                },
+                false -> {},
                 true -> propagate_view_mutated_loop(edges, mutated_view_masks, remaining_rounds - 1u64)
             }
         }
@@ -504,8 +499,7 @@ public machine propagate_view_mutated_at_8(
     mutated_view_masks: @mutable [u64]
 ) {
     match edges.length > 0u64 && has_any_nonzero_mask(mutated_view_masks, 0u64) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let max_rounds: u64 = match edges.length < 18446744073709551615u64 {
                 true -> edges.length + 1u64,
@@ -1114,4 +1108,181 @@ public machine run_interprocedural_codec_fixpoint(
         MAX_INTERPROCEDURAL_ROUNDS,
         0u32
     )
+}
+
+public data ViewWorkItem [copy] {
+    function_index: u32;
+    view_id: u32;
+}
+
+// Mirrors `encoded_scalar_specialization.rs::propagate_view_mutated_worklist`:
+// O((V + E) log E) binary-search reverse-edge worklist BFS over `(callee_function, callee_view)`-sorted edges.
+public machine propagate_view_mutated_at_8_sorted_worklist(
+    sorted_forward_edges: @[ForwardedViewEdge],
+    mutated_view_masks: @mutable [u64],
+    worklist: @mutable [ViewWorkItem]
+)
+    requires mutated_view_masks.length <= 256u64
+    requires worklist.length >= mutated_view_masks.length
+{
+    let seed_len: u64 = seed_mutated_views(mutated_view_masks, worklist, 0u64, 0u64);
+    let step_budget: u64 = mutated_view_masks.length * 64u64 + 1u64;
+    match seed_len <= worklist.length {
+        true -> drain_view_worklist(sorted_forward_edges, mutated_view_masks, worklist, seed_len, step_budget),
+        false -> {}
+    };
+
+    machine seed_fn_bits(
+        fn_index: u32,
+        mask: u64,
+        bit_index: u64,
+        wl: @mutable [ViewWorkItem],
+        len: u64
+    ) -> u64
+        requires bit_index <= 64u64 && len <= wl.length
+        terminates by 64u64 - bit_index
+    {
+        transition bit_index < 64u64 {
+            false -> len,
+            true -> {
+                let bit_mask: u64 = 1u64 << bit_index;
+                transition (mask & bit_mask) != 0u64 && len < wl.length {
+                    true -> {
+                        wl[len] = ViewWorkItem { function_index: fn_index, view_id: bit_index as u32 };
+                        seed_fn_bits(fn_index, mask, bit_index + 1u64, wl, len + 1u64)
+                    },
+                    false -> seed_fn_bits(fn_index, mask, bit_index + 1u64, wl, len)
+                }
+            }
+        }
+    }
+
+    machine seed_mutated_views(
+        masks: @[u64],
+        wl: @mutable [ViewWorkItem],
+        fn_index: u64,
+        len: u64
+    ) -> u64
+        requires fn_index <= masks.length && masks.length <= 256u64 && len <= wl.length
+        terminates by masks.length - fn_index
+    {
+        transition fn_index < masks.length {
+            false -> len,
+            true -> {
+                let mask: u64 = masks[fn_index];
+                match mask == 0u64 {
+                    true -> seed_mutated_views(masks, wl, fn_index + 1u64, len),
+                    false -> {
+                        let next_len: u64 = seed_fn_bits(fn_index as u32, mask, 0u64, wl, len);
+                        transition next_len <= wl.length {
+                            true -> seed_mutated_views(masks, wl, fn_index + 1u64, next_len),
+                            false -> len
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound_callee_view(
+        edges: @[ForwardedViewEdge],
+        callee_fn: u32,
+        callee_view: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires low_index <= edges.length && span_length <= edges.length - low_index
+        ensures result <= edges.length
+        terminates by span_length
+    {
+        transition span_length == 0u64 {
+            true -> low_index,
+            false -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length && half_span <= edges.length - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let edge: ForwardedViewEdge = edges[mid_index];
+                        let is_less: bool = edge.callee_function < callee_fn || (edge.callee_function == callee_fn && edge.callee_view < callee_view);
+                        match is_less {
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                let step_count: u64 = half_span + 1u64;
+                                let remaining_span: u64 = span_length - step_count;
+                                match next_low <= edges.length && remaining_span <= edges.length - next_low {
+                                    true -> lower_bound_callee_view(edges, callee_fn, callee_view, next_low, remaining_span),
+                                    false -> edges.length
+                                }
+                            },
+                            false -> lower_bound_callee_view(edges, callee_fn, callee_view, low_index, half_span)
+                        }
+                    },
+                    false -> low_index
+                }
+            }
+        }
+    }
+
+    machine relax_matching_callers(
+        edges: @[ForwardedViewEdge],
+        callee_fn: u32,
+        callee_view: u32,
+        cursor: u64,
+        masks: @mutable [u64],
+        wl: @mutable [ViewWorkItem],
+        stack_len: u64
+    ) -> u64
+        requires cursor <= edges.length && stack_len <= wl.length
+        terminates by edges.length - cursor
+    {
+        transition cursor < edges.length {
+            false -> stack_len,
+            true -> {
+                let edge: ForwardedViewEdge = edges[cursor];
+                match edge.callee_function == callee_fn && edge.callee_view == callee_view {
+                    false -> stack_len,
+                    true -> {
+                        let caller_idx: u64 = edge.caller_function as u64;
+                        let caller_bit: u64 = bit_u64_view(edge.caller_view);
+                        transition caller_idx < masks.length && caller_bit != 0u64 && (masks[caller_idx] & caller_bit) == 0u64 && stack_len < wl.length {
+                            true -> {
+                                masks[caller_idx] = masks[caller_idx] | caller_bit;
+                                wl[stack_len] = ViewWorkItem {
+                                    function_index: edge.caller_function,
+                                    view_id: edge.caller_view
+                                };
+                                relax_matching_callers(edges, callee_fn, callee_view, cursor + 1u64, masks, wl, stack_len + 1u64)
+                            },
+                            false -> relax_matching_callers(edges, callee_fn, callee_view, cursor + 1u64, masks, wl, stack_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_view_worklist(
+        edges: @[ForwardedViewEdge],
+        masks: @mutable [u64],
+        wl: @mutable [ViewWorkItem],
+        stack_len: u64,
+        budget: u64
+    )
+        requires stack_len <= wl.length
+        terminates by budget
+    {
+        transition stack_len == 0u64 || budget == 0u64 {
+            true -> {},
+            false -> {
+                let top: u64 = stack_len - 1u64;
+                let item: ViewWorkItem = wl[top];
+                let start_pos: u64 = lower_bound_callee_view(edges, item.function_index, item.view_id, 0u64, edges.length);
+                let next_len: u64 = relax_matching_callers(edges, item.function_index, item.view_id, start_pos, masks, wl, top);
+                transition next_len <= wl.length {
+                    true -> drain_view_worklist(edges, masks, wl, next_len, budget - 1u64),
+                    false -> {}
+                }
+            }
+        }
+    }
 }
