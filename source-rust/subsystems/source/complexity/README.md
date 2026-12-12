@@ -87,8 +87,9 @@ summaries leave the total unknown. Waiting requires a separate response
 contract.
 
 The default `--analysis-limit` is 250000 steps, capped at 2000000. It
-covers graph rows, path visits, expression storage and scalar state copying
-after publication.
+covers graph rows, path visits, expression storage and copying facts
+after publication. Branches copy only known byte lengths. Inserting or
+removing a length charges for the entries shifted in the sorted table.
 There are separate limits for nesting, expression size and printed detail.
 Exhaustion or unrepresentable work produces no numeric ceiling. This option
 does not limit compilation or change a program's work budget.
