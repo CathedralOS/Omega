@@ -29,17 +29,19 @@ public data PlanOrderResult [copy] {
 
 machine zero_states(
     states: @mutable [u8],
+    node_count: u64,
     idx: u64
 )
-    requires idx <= states.length
-    terminates by states.length - idx
+    requires node_count <= states.length
+    requires idx <= node_count
+    terminates by node_count - idx
 {
-    match idx < states.length {
+    match idx < node_count {
         false -> {
         },
         true -> {
             states[idx] = STATE_UNSEEN;
-            zero_states(states, idx + 1u64)
+            zero_states(states, node_count, idx + 1u64)
         }
     }
 }
@@ -67,54 +69,6 @@ machine validate_csr(
     }
 }
 
-machine get_state(
-    states: @[u8],
-    idx: u64
-) -> u8 {
-    match idx < states.length {
-        false -> STATE_UNSEEN,
-        true -> states[idx]
-    }
-}
-
-machine set_state(
-    states: @mutable [u8],
-    idx: u64,
-    val: u8
-) {
-    match idx < states.length {
-        false -> {
-        },
-        true -> {
-            states[idx] = val;
-        }
-    }
-}
-
-machine get_offset(
-    dep_offsets: @[u64],
-    idx: u64
-) -> u64 {
-    match idx < dep_offsets.length {
-        false -> 0u64,
-        true -> dep_offsets[idx]
-    }
-}
-
-machine get_offset_next(
-    dep_offsets: @[u64],
-    idx: u64
-) -> u64 {
-    match dep_offsets.length < 2u64 {
-        true -> 0u64,
-        false ->
-            match idx < dep_offsets.length - 1u64 {
-                false -> 0u64,
-                true -> dep_offsets[idx + 1u64]
-            }
-    }
-}
-
 machine dfs_step(
     dep_offsets: @[u64],
     dep_targets: @[u64],
@@ -127,6 +81,8 @@ machine dfs_step(
     out_len: u64,
     budget: u64
 ) -> VisitResult
+    requires node_count < dep_offsets.length
+    requires node_count <= states.length
     requires depth <= stack_nodes.length
     requires depth <= stack_next.length
     requires out_len <= out_order.length
@@ -140,11 +96,11 @@ machine dfs_step(
                 false -> {
                     let top: u64 = depth - 1u64;
                     let node: u64 = stack_nodes[top];
-                    match node < node_count {
+                    match node < node_count && node < states.length && node + 1u64 < dep_offsets.length {
                         false -> VisitResult { code: ERR_OUTSIDE_ROSTER, count: out_len },
                         true -> {
                             let edge_pos: u64 = stack_next[top];
-                            let edge_end: u64 = get_offset_next(dep_offsets, node);
+                            let edge_end: u64 = dep_offsets[node + 1u64];
                             match edge_pos < edge_end {
                                 true ->
                                     match edge_pos < dep_targets.length {
@@ -152,10 +108,10 @@ machine dfs_step(
                                         true -> {
                                             stack_next[top] = edge_pos + 1u64;
                                             let child: u64 = dep_targets[edge_pos];
-                                            match child < node_count {
+                                            match child < node_count && child < states.length && child < dep_offsets.length && child + 1u64 < dep_offsets.length {
                                                 false -> VisitResult { code: ERR_OUTSIDE_ROSTER, count: out_len },
                                                 true -> {
-                                                    let st: u8 = get_state(@states[..], child);
+                                                    let st: u8 = states[child];
                                                     match st == STATE_VISITING {
                                                         true -> VisitResult { code: ERR_CYCLIC_DEPENDENCY, count: out_len },
                                                         false ->
@@ -174,12 +130,12 @@ machine dfs_step(
                                                                         budget - 1u64
                                                                     ),
                                                                 false -> {
-                                                                    let c_start: u64 = get_offset(dep_offsets, child);
-                                                                    let c_end: u64 = get_offset_next(dep_offsets, child);
+                                                                    let c_start: u64 = dep_offsets[child];
+                                                                    let c_end: u64 = dep_offsets[child + 1u64];
                                                                     match c_start >= c_end {
                                                                         true -> {
                                                                             // Leaf fast path: finish without touching stack.
-                                                                            set_state(states, child, STATE_FINISHED);
+                                                                            states[child] = STATE_FINISHED;
                                                                             match out_len < out_order.length {
                                                                                 false -> VisitResult { code: ERR_SCRATCH_TOO_SMALL, count: out_len },
                                                                                 true -> {
@@ -200,29 +156,25 @@ machine dfs_step(
                                                                             }
                                                                         },
                                                                         false ->
-                                                                            match depth < stack_nodes.length {
+                                                                            match depth < stack_nodes.length && depth < stack_next.length {
                                                                                 false -> VisitResult { code: ERR_CYCLIC_DEPENDENCY, count: out_len },
-                                                                                true ->
-                                                                                    match depth < stack_next.length {
-                                                                                        false -> VisitResult { code: ERR_CYCLIC_DEPENDENCY, count: out_len },
-                                                                                        true -> {
-                                                                                            set_state(states, child, STATE_VISITING);
-                                                                                            stack_nodes[depth] = child;
-                                                                                            stack_next[depth] = c_start;
-                                                                                            dfs_step(
-                                                                                                dep_offsets,
-                                                                                                dep_targets,
-                                                                                                node_count,
-                                                                                                states,
-                                                                                                stack_nodes,
-                                                                                                stack_next,
-                                                                                                out_order,
-                                                                                                depth + 1u64,
-                                                                                                out_len,
-                                                                                                budget - 1u64
-                                                                                            )
-                                                                                        }
-                                                                                    }
+                                                                                true -> {
+                                                                                    states[child] = STATE_VISITING;
+                                                                                    stack_nodes[depth] = child;
+                                                                                    stack_next[depth] = c_start;
+                                                                                    dfs_step(
+                                                                                        dep_offsets,
+                                                                                        dep_targets,
+                                                                                        node_count,
+                                                                                        states,
+                                                                                        stack_nodes,
+                                                                                        stack_next,
+                                                                                        out_order,
+                                                                                        depth + 1u64,
+                                                                                        out_len,
+                                                                                        budget - 1u64
+                                                                                    )
+                                                                                }
                                                                             }
                                                                     }
                                                                 }
@@ -233,7 +185,7 @@ machine dfs_step(
                                         }
                                     },
                                 false -> {
-                                    set_state(states, node, STATE_FINISHED);
+                                    states[node] = STATE_FINISHED;
                                     match out_len < out_order.length {
                                         false -> VisitResult { code: ERR_SCRATCH_TOO_SMALL, count: out_len },
                                         true -> {
@@ -274,6 +226,8 @@ machine visit_roots(
     out_len: u64,
     step_budget: u64
 ) -> VisitResult
+    requires node_count < dep_offsets.length
+    requires node_count <= states.length
     requires root_idx <= roots.length
     requires out_len <= out_order.length
     terminates by roots.length - root_idx
@@ -282,10 +236,10 @@ machine visit_roots(
         false -> VisitResult { code: OK, count: out_len },
         true -> {
             let root: u64 = roots[root_idx];
-            match root < node_count {
+            match root < node_count && root < states.length && root < dep_offsets.length && root + 1u64 < dep_offsets.length {
                 false -> VisitResult { code: ERR_OUTSIDE_ROSTER, count: out_len },
                 true -> {
-                    let st: u8 = get_state(@states[..], root);
+                    let st: u8 = states[root];
                     match st == STATE_FINISHED {
                         true ->
                             visit_roots(
@@ -302,12 +256,12 @@ machine visit_roots(
                                 step_budget
                             ),
                         false -> {
-                            let r_start: u64 = get_offset(dep_offsets, root);
-                            let r_end: u64 = get_offset_next(dep_offsets, root);
+                            let r_start: u64 = dep_offsets[root];
+                            let r_end: u64 = dep_offsets[root + 1u64];
                             match r_start >= r_end {
                                 true -> {
                                     // Leaf root fast path.
-                                    set_state(states, root, STATE_FINISHED);
+                                    states[root] = STATE_FINISHED;
                                     match out_len < out_order.length {
                                         false -> VisitResult { code: ERR_SCRATCH_TOO_SMALL, count: out_len },
                                         true -> {
@@ -329,51 +283,47 @@ machine visit_roots(
                                     }
                                 },
                                 false ->
-                                    match stack_nodes.length >= 1u64 {
+                                    match stack_nodes.length >= 1u64 && stack_next.length >= 1u64 {
                                         false -> VisitResult { code: ERR_SCRATCH_TOO_SMALL, count: out_len },
-                                        true ->
-                                            match stack_next.length >= 1u64 {
-                                                false -> VisitResult { code: ERR_SCRATCH_TOO_SMALL, count: out_len },
-                                                true -> {
-                                                    set_state(states, root, STATE_VISITING);
-                                                    stack_nodes[0] = root;
-                                                    stack_next[0] = r_start;
-                                                    let res: VisitResult = dfs_step(
-                                                        dep_offsets,
-                                                        dep_targets,
-                                                        node_count,
-                                                        states,
-                                                        stack_nodes,
-                                                        stack_next,
-                                                        out_order,
-                                                        1u64,
-                                                        out_len,
-                                                        step_budget
-                                                    );
-                                                    let next_len: u64 = res.count;
-                                                    match res.code != OK {
-                                                        true -> res,
-                                                        false ->
-                                                            match next_len <= out_order.length {
-                                                                false -> VisitResult { code: ERR_SCRATCH_TOO_SMALL, count: out_len },
-                                                                true ->
-                                                                    visit_roots(
-                                                                        dep_offsets,
-                                                                        dep_targets,
-                                                                        node_count,
-                                                                        roots,
-                                                                        root_idx + 1u64,
-                                                                        states,
-                                                                        stack_nodes,
-                                                                        stack_next,
-                                                                        out_order,
-                                                                        next_len,
-                                                                        step_budget
-                                                                    )
-                                                            }
+                                        true -> {
+                                            states[root] = STATE_VISITING;
+                                            stack_nodes[0] = root;
+                                            stack_next[0] = r_start;
+                                            let res: VisitResult = dfs_step(
+                                                dep_offsets,
+                                                dep_targets,
+                                                node_count,
+                                                states,
+                                                stack_nodes,
+                                                stack_next,
+                                                out_order,
+                                                1u64,
+                                                out_len,
+                                                step_budget
+                                            );
+                                            let next_len: u64 = res.count;
+                                            match res.code != OK {
+                                                true -> res,
+                                                false ->
+                                                    match next_len <= out_order.length {
+                                                        false -> VisitResult { code: ERR_SCRATCH_TOO_SMALL, count: out_len },
+                                                        true ->
+                                                            visit_roots(
+                                                                dep_offsets,
+                                                                dep_targets,
+                                                                node_count,
+                                                                roots,
+                                                                root_idx + 1u64,
+                                                                states,
+                                                                stack_nodes,
+                                                                stack_next,
+                                                                out_order,
+                                                                next_len,
+                                                                step_budget
+                                                            )
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                             }
                         }
@@ -402,92 +352,67 @@ public machine handler_planning_order(
             match node_count < dep_offsets.length {
                 false -> PlanOrderResult { code: ERR_INVALID_GRAPH, before_len: 0u64, after_len: 0u64 },
                 true ->
-                    match node_count <= states.length {
+                    match node_count <= states.length && node_count <= stack_nodes.length && node_count <= stack_next.length && node_count <= before_root.length
+                            && node_count <= after_root.length {
                         false -> PlanOrderResult {
                                 code: ERR_SCRATCH_TOO_SMALL,
                                 before_len: 0u64,
                                 after_len: 0u64
                             },
                         true ->
-                            match node_count <= stack_nodes.length {
-                                false -> PlanOrderResult {
-                                        code: ERR_SCRATCH_TOO_SMALL,
-                                        before_len: 0u64,
-                                        after_len: 0u64
-                                    },
-                                true ->
-                                    match node_count <= stack_next.length {
-                                        false -> PlanOrderResult {
-                                                code: ERR_SCRATCH_TOO_SMALL,
-                                                before_len: 0u64,
-                                                after_len: 0u64
-                                            },
-                                        true ->
-                                            match node_count <= before_root.length {
+                            match !validate_csr(dep_offsets, dep_targets, node_count, 0u64) {
+                                true -> PlanOrderResult { code: ERR_INVALID_GRAPH, before_len: 0u64, after_len: 0u64 },
+                                false -> {
+                                    zero_states(states, node_count, 0u64);
+                                    let budget: u64 = node_count +% dep_targets.length +% 2u64;
+                                    let r_before: VisitResult = match root_handlers.length == 0u64 {
+                                        true -> VisitResult { code: OK, count: 0u64 },
+                                        false ->
+                                            visit_roots(
+                                                dep_offsets,
+                                                dep_targets,
+                                                node_count,
+                                                root_handlers,
+                                                0u64,
+                                                states,
+                                                stack_nodes,
+                                                stack_next,
+                                                before_root,
+                                                0u64,
+                                                budget
+                                            )
+                                    };
+                                    match r_before.code != OK {
+                                        true -> PlanOrderResult { code: r_before.code, before_len: 0u64, after_len: 0u64 },
+                                        false -> {
+                                            let r_after: VisitResult = match retained.length == 0u64 {
+                                                true -> VisitResult { code: OK, count: 0u64 },
+                                                false ->
+                                                    visit_roots(
+                                                        dep_offsets,
+                                                        dep_targets,
+                                                        node_count,
+                                                        retained,
+                                                        0u64,
+                                                        states,
+                                                        stack_nodes,
+                                                        stack_next,
+                                                        after_root,
+                                                        0u64,
+                                                        budget
+                                                    )
+                                            };
+                                            match r_after.code != OK {
+                                                true -> PlanOrderResult { code: r_after.code, before_len: 0u64, after_len: 0u64 },
                                                 false -> PlanOrderResult {
-                                                        code: ERR_SCRATCH_TOO_SMALL,
-                                                        before_len: 0u64,
-                                                        after_len: 0u64
-                                                    },
-                                                true ->
-                                                    match node_count <= after_root.length {
-                                                        false -> PlanOrderResult {
-                                                                code: ERR_SCRATCH_TOO_SMALL,
-                                                                before_len: 0u64,
-                                                                after_len: 0u64
-                                                            },
-                                                        true ->
-                                                            match !validate_csr(dep_offsets, dep_targets, node_count, 0u64) {
-                                                                true -> PlanOrderResult { code: ERR_INVALID_GRAPH, before_len: 0u64, after_len: 0u64 },
-                                                                false -> {
-                                                                    zero_states(states, 0u64);
-                                                                    let budget: u64 = node_count +% dep_targets.length +% 2u64;
-                                                                    let r_before: VisitResult = visit_roots(
-                                                                        dep_offsets,
-                                                                        dep_targets,
-                                                                        node_count,
-                                                                        root_handlers,
-                                                                        0u64,
-                                                                        states,
-                                                                        stack_nodes,
-                                                                        stack_next,
-                                                                        before_root,
-                                                                        0u64,
-                                                                        budget
-                                                                    );
-                                                                    match r_before.code != OK {
-                                                                        true -> PlanOrderResult { code: r_before.code, before_len: 0u64, after_len: 0u64 },
-                                                                        false -> {
-                                                                            let r_after: VisitResult = visit_roots(
-                                                                                dep_offsets,
-                                                                                dep_targets,
-                                                                                node_count,
-                                                                                retained,
-                                                                                0u64,
-                                                                                states,
-                                                                                stack_nodes,
-                                                                                stack_next,
-                                                                                after_root,
-                                                                                0u64,
-                                                                                budget
-                                                                            );
-                                                                            match r_after.code != OK {
-                                                                                true ->
-                                                                                    PlanOrderResult { code: r_after.code, before_len: 0u64, after_len: 0u64 },
-                                                                                false ->
-                                                                                    PlanOrderResult {
-                                                                                        code: OK,
-                                                                                        before_len: r_before.count,
-                                                                                        after_len: r_after.count
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
+                                                        code: OK,
+                                                        before_len: r_before.count,
+                                                        after_len: r_after.count
                                                     }
                                             }
+                                        }
                                     }
+                                }
                             }
                     }
             }
