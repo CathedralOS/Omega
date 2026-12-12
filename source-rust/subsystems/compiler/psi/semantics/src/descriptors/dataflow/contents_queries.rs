@@ -1,5 +1,6 @@
 use super::engine::{DescriptorReadDepth, Origin, OriginSet, State, StorageResolution, Value};
 use super::*;
+use std::borrow::Cow;
 
 impl DescriptorDataflow<'_> {
     pub(crate) fn location_capture(
@@ -687,62 +688,106 @@ fn extend_sorted_targets(destination: &mut PayloadTargetSet, mut incoming: Paylo
     *destination = merged;
 }
 
-pub(crate) fn insert_replacement(
-    map: &mut PayloadReplacementMap,
-    target: DescriptorPayloadTarget,
-    value: Value,
-) {
-    if map.last().is_none_or(|(last, _)| *last < target) {
-        map.push((target, value));
-        return;
-    }
-    match map.binary_search_by(|(existing, _)| existing.cmp(&target)) {
-        Ok(pos) => map[pos].1 = value,
-        Err(pos) => map.insert(pos, (target, value)),
+// Keep the usual ascending writes and repeated updates to the last target
+// constant time. The insertion point is also valid for an empty table.
+fn replacement_position(
+    replacements: &[(DescriptorPayloadTarget, Value)],
+    target: &DescriptorPayloadTarget,
+) -> Result<usize, usize> {
+    let Some(((last, _), earlier)) = replacements.split_last() else {
+        return Err(0);
+    };
+    match last.cmp(target) {
+        std::cmp::Ordering::Less => Err(replacements.len()),
+        std::cmp::Ordering::Equal => Ok(earlier.len()),
+        std::cmp::Ordering::Greater => {
+            earlier.binary_search_by(|(existing, _)| existing.cmp(target))
+        }
     }
 }
 
-pub(crate) fn merge_replacement(
-    map: &mut PayloadReplacementMap,
-    target: &DescriptorPayloadTarget,
+pub(crate) fn insert_replacement(
+    replacements: &mut PayloadReplacementMap,
+    target: DescriptorPayloadTarget,
     value: Value,
 ) {
-    match map.binary_search_by(|(existing, _)| existing.cmp(target)) {
-        Err(pos) => map.insert(pos, (target.clone(), value)),
-        Ok(pos) => match (map[pos].1.as_mut(), value) {
-            (Some(existing), Some(value)) => existing.extend(value),
-            _ => map[pos].1 = None,
-        },
+    match replacement_position(replacements, &target) {
+        Ok(position) => replacements[position].1 = value,
+        Err(position) => replacements.insert(position, (target, value)),
+    }
+}
+
+fn merge_replacement(
+    replacements: &mut PayloadReplacementMap,
+    target: Cow<'_, DescriptorPayloadTarget>,
+    value: Value,
+) {
+    match replacement_position(replacements, &target) {
+        Err(position) => replacements.insert(position, (target.into_owned(), value)),
+        Ok(position) => {
+            let previous = &mut replacements[position].1;
+            *previous = previous
+                .take()
+                .zip(value)
+                .map(|(left, right)| left.into_union(right));
+        }
     }
 }
 
 pub(crate) fn merge_replacement_owned(
-    map: &mut PayloadReplacementMap,
+    replacements: &mut PayloadReplacementMap,
     target: DescriptorPayloadTarget,
     value: Value,
 ) {
-    match map.binary_search_by(|(existing, _)| existing.cmp(&target)) {
-        Err(pos) => map.insert(pos, (target, value)),
-        Ok(pos) => match (map[pos].1.as_mut(), value) {
-            (Some(existing), Some(value)) => existing.extend(value),
-            _ => map[pos].1 = None,
-        },
+    merge_replacement(replacements, Cow::Owned(target), value);
+}
+
+// A matching value transfer already installed the root and its descendants.
+// Reinstalling the root would erase those facts. Only a known, nonempty
+// replacement equal to the installed value can be omitted.
+fn omit_redundant_replacements(
+    replacements: &mut PayloadReplacementMap,
+    after: &State,
+    transfers: &[DescriptorContentsTransfer],
+    derivations: &[(DescriptorLocation, DescriptorLocation)],
+) {
+    if replacements.is_empty() || derivations.is_empty() {
+        return;
     }
-}
-
-fn get_replacement<'a>(
-    map: &'a PayloadReplacementMap,
-    target: &DescriptorPayloadTarget,
-) -> Option<&'a Value> {
-    let pos = map
-        .binary_search_by(|(existing, _)| existing.cmp(target))
-        .ok()?;
-    Some(&map[pos].1)
-}
-
-fn remove_replacement(map: &mut PayloadReplacementMap, target: &DescriptorPayloadTarget) {
-    if let Ok(pos) = map.binary_search_by(|(existing, _)| existing.cmp(target)) {
-        map.remove(pos);
+    let sorted_references = (!derivations.is_sorted()).then(|| {
+        let mut ordered = derivations.iter().collect::<Vec<_>>();
+        ordered.sort_unstable();
+        ordered
+    });
+    for transfer in transfers {
+        let (Some(source), Some(destination)) = (
+            transfer.source.exact_location(),
+            transfer.destination.exact_location(),
+        ) else {
+            continue;
+        };
+        let pair = (source, destination);
+        let derived = match &sorted_references {
+            Some(ordered) => ordered.binary_search(&&pair).is_ok(),
+            None => derivations.binary_search(&pair).is_ok(),
+        };
+        if !derived {
+            continue;
+        }
+        let target = DescriptorPayloadTarget::current(pair.1);
+        let Ok(position) = replacement_position(replacements, &target) else {
+            continue;
+        };
+        let (DescriptorPayloadTarget::Storage { location, .. }, Some(incoming)) =
+            &replacements[position]
+        else {
+            continue;
+        };
+        if !incoming.is_empty()
+            && after.slots.get(location).and_then(Option::as_ref) == Some(incoming)
+        {
+            replacements.remove(position);
+        }
     }
 }
 
@@ -1764,44 +1809,7 @@ impl DescriptorDataflow<'_> {
                 after.contents_invalidated = true;
             }
         }
-        // A matching value transfer already installed the root and its
-        // descendant facts. Installing that same root again would erase
-        // those facts. Omit only proven redundant replacements; other
-        // writes retain the ordinary descendant-clearing behavior.
-        if !replacements.is_empty() && !derivations.is_empty() {
-            let mut derivations = derivations.iter().collect::<Vec<_>>();
-            if derivations.len() > 1 && !derivations.is_sorted() {
-                derivations.sort_unstable();
-            }
-            for transfer in transfers {
-                let (Some(source), Some(destination)) = (
-                    transfer.source.exact_location(),
-                    transfer.destination.exact_location(),
-                ) else {
-                    continue;
-                };
-                if derivations
-                    .binary_search_by(|actual| {
-                        actual
-                            .0
-                            .cmp(&source)
-                            .then_with(|| actual.1.cmp(&destination))
-                    })
-                    .is_err()
-                {
-                    continue;
-                }
-                let target = DescriptorPayloadTarget::current(destination.clone());
-                let Some(Some(incoming)) = get_replacement(&replacements, &target) else {
-                    continue;
-                };
-                if !incoming.is_empty()
-                    && after.slots.get(&destination).and_then(Option::as_ref) == Some(incoming)
-                {
-                    remove_replacement(&mut replacements, &target);
-                }
-            }
-        }
+        omit_redundant_replacements(&mut replacements, after, transfers, derivations);
         Self::install_contents(after, replacements);
     }
 
@@ -2011,7 +2019,7 @@ impl DescriptorDataflow<'_> {
                     _ => None,
                 }
             };
-            merge_replacement(replacements, target, value);
+            merge_replacement(replacements, Cow::Borrowed(target), value);
         }
         Some(())
     }
@@ -2144,6 +2152,97 @@ impl DescriptorDataflow<'_> {
 mod tests {
     use super::*;
     use semantic_vocabulary::{BlockId, PlaceId};
+
+    #[test]
+    fn replacements_unite_known_origins_and_keep_unknown_until_overwritten() {
+        let location = |root| DescriptorLocation::whole(PlaceId::new(root).unwrap());
+        let origin = |root| Origin::Storage(location(root));
+        let live = DescriptorPayloadTarget::current(location(1));
+        let incoming =
+            DescriptorPayloadTarget::Incoming(DescriptorContentsQuery::from_location(&location(1)));
+        let mut replacements = PayloadReplacementMap::new();
+        merge_replacement_owned(&mut replacements, incoming.clone(), Some(OriginSet::new()));
+        merge_replacement(
+            &mut replacements,
+            Cow::Borrowed(&live),
+            Some(OriginSet::from([origin(1), origin(3)])),
+        );
+        merge_replacement_owned(
+            &mut replacements,
+            live.clone(),
+            Some(OriginSet::from([origin(2), origin(3)])),
+        );
+        assert_eq!(
+            replacements[0].1,
+            Some(OriginSet::from([origin(1), origin(2), origin(3)]))
+        );
+        merge_replacement(&mut replacements, Cow::Borrowed(&live), None);
+        merge_replacement_owned(
+            &mut replacements,
+            live.clone(),
+            Some(OriginSet::singleton(origin(4))),
+        );
+        assert_eq!(replacements[0].1, None);
+        let replacement = Some(OriginSet::singleton(origin(5)));
+        insert_replacement(&mut replacements, live.clone(), replacement.clone());
+        assert_eq!(
+            replacements,
+            [(live, replacement), (incoming, Some(OriginSet::new()))]
+        );
+    }
+
+    #[test]
+    fn only_matching_nonempty_derived_replacements_are_redundant() {
+        let source = DescriptorLocation::whole(PlaceId::new(1).unwrap());
+        let destination = DescriptorLocation {
+            root: PlaceId::new(2).unwrap(),
+            path: vec![DescriptorPathSegment::FixedIndex(3)],
+        };
+        let transfer = DescriptorContentsTransfer {
+            source: DescriptorContentsQuery::from_location(&source),
+            destination: DescriptorContentsQuery::from_location(&destination),
+            removes_source: false,
+        };
+        let transfers = [transfer];
+        let matching = (source.clone(), destination.clone());
+        let other = (destination.clone(), source.clone());
+        let installed = Some(OriginSet::singleton(Origin::Storage(source)));
+        let mut after = State::default();
+        after
+            .slots_mut()
+            .insert(destination.clone(), installed.clone());
+        let target = DescriptorPayloadTarget::current(destination.clone());
+        for derivations in [
+            vec![matching.clone()],
+            vec![other.clone(), matching.clone()],
+        ] {
+            let mut replacements = vec![(target.clone(), installed.clone())];
+            omit_redundant_replacements(
+                &mut replacements,
+                &after,
+                &transfers,
+                std::slice::from_ref(&other),
+            );
+            assert_eq!(replacements.len(), 1);
+            omit_redundant_replacements(&mut replacements, &after, &transfers, &derivations);
+            assert!(replacements.is_empty());
+            for value in [
+                None,
+                Some(OriginSet::new()),
+                Some(OriginSet::singleton(Origin::Storage(other.0.clone()))),
+            ] {
+                let mut replacements = vec![(target.clone(), value.clone())];
+                omit_redundant_replacements(&mut replacements, &after, &transfers, &derivations);
+                assert_eq!(replacements, [(target.clone(), value)]);
+            }
+        }
+        after
+            .slots_mut()
+            .insert(destination, Some(OriginSet::new()));
+        let mut empty = vec![(target, Some(OriginSet::new()))];
+        omit_redundant_replacements(&mut empty, &after, &transfers, &[matching]);
+        assert_eq!(empty.len(), 1);
+    }
 
     #[test]
     fn payload_target_unions_preserve_order_and_distinguish_capture_cuts() {
