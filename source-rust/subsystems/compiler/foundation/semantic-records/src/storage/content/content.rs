@@ -35,6 +35,8 @@ pub enum ContentProjectionExpression {
     CountedQuantity(ContentProjectionScalar),
 }
 
+const INLINE_DEPTH: u8 = 32;
+
 const fn content_projection_scalar_rank(scalar: &ContentProjectionScalar) -> u8 {
     match scalar {
         ContentProjectionScalar::SubjectField(_) => 0,
@@ -109,59 +111,122 @@ fn clone_nested_content_projection_scalar(
     }
 }
 
+fn clone_content_projection_scalar_bounded(
+    scalar: &ContentProjectionScalar,
+    depth: u8,
+) -> ContentProjectionScalar {
+    use ContentProjectionScalar::*;
+    if depth == 0 {
+        return clone_nested_content_projection_scalar(scalar);
+    }
+    let next_depth = depth - 1;
+    match scalar {
+        SubjectField(path) => SubjectField(path.clone()),
+        RuntimeScalarEmbedding(path) => RuntimeScalarEmbedding(path.clone()),
+        Natural(value) => Natural(value.clone()),
+        Successor(inner) => Successor(Box::new(clone_content_projection_scalar_bounded(
+            inner, next_depth,
+        ))),
+        Add(left, right) => Add(
+            Box::new(clone_content_projection_scalar_bounded(left, next_depth)),
+            Box::new(clone_content_projection_scalar_bounded(right, next_depth)),
+        ),
+        Subtract(left, right) => Subtract(
+            Box::new(clone_content_projection_scalar_bounded(left, next_depth)),
+            Box::new(clone_content_projection_scalar_bounded(right, next_depth)),
+        ),
+        Multiply(left, right) => Multiply(
+            Box::new(clone_content_projection_scalar_bounded(left, next_depth)),
+            Box::new(clone_content_projection_scalar_bounded(right, next_depth)),
+        ),
+    }
+}
+
 impl Clone for ContentProjectionScalar {
     #[inline]
     fn clone(&self) -> Self {
-        match self {
-            Self::SubjectField(path) => Self::SubjectField(path.clone()),
-            Self::RuntimeScalarEmbedding(path) => Self::RuntimeScalarEmbedding(path.clone()),
-            Self::Natural(value) => Self::Natural(value.clone()),
-            _ => clone_nested_content_projection_scalar(self),
+        clone_content_projection_scalar_bounded(self, INLINE_DEPTH)
+    }
+}
+
+#[cold]
+fn eq_content_projection_scalar_iterative(
+    left: &ContentProjectionScalar,
+    right: &ContentProjectionScalar,
+) -> bool {
+    use ContentProjectionScalar::*;
+    let mut pending = Vec::new();
+    let mut current = (left, right);
+    loop {
+        let (left, right) = current;
+        if std::ptr::eq(left, right) {
+            match pending.pop() {
+                Some(pair) => {
+                    current = pair;
+                    continue;
+                }
+                None => return true,
+            }
+        }
+        let equal = match (left, right) {
+            (SubjectField(a), SubjectField(b))
+            | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a == b,
+            (Natural(a), Natural(b)) => a == b,
+            (Successor(a), Successor(b)) => {
+                current = (a.as_ref(), b.as_ref());
+                continue;
+            }
+            (Add(l1, r1), Add(l2, r2))
+            | (Subtract(l1, r1), Subtract(l2, r2))
+            | (Multiply(l1, r1), Multiply(l2, r2)) => {
+                pending.push((r1.as_ref(), r2.as_ref()));
+                current = (l1.as_ref(), l2.as_ref());
+                continue;
+            }
+            _ => false,
+        };
+        if !equal {
+            return false;
+        }
+        match pending.pop() {
+            Some(pair) => current = pair,
+            None => return true,
         }
     }
 }
 
-impl PartialEq for ContentProjectionScalar {
-    fn eq(&self, other: &Self) -> bool {
-        use ContentProjectionScalar::*;
-        let mut pending = Vec::new();
-        let mut current = (self, other);
-        loop {
-            let (left, right) = current;
-            if std::ptr::eq(left, right) {
-                match pending.pop() {
-                    Some(pair) => {
-                        current = pair;
-                        continue;
-                    }
-                    None => return true,
-                }
-            }
-            let equal = match (left, right) {
-                (SubjectField(a), SubjectField(b))
-                | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a == b,
-                (Natural(a), Natural(b)) => a == b,
-                (Successor(a), Successor(b)) => {
-                    current = (a.as_ref(), b.as_ref());
-                    continue;
-                }
-                (Add(l1, r1), Add(l2, r2))
-                | (Subtract(l1, r1), Subtract(l2, r2))
-                | (Multiply(l1, r1), Multiply(l2, r2)) => {
-                    pending.push((r1.as_ref(), r2.as_ref()));
-                    current = (l1.as_ref(), l2.as_ref());
-                    continue;
-                }
-                _ => false,
-            };
-            if !equal {
-                return false;
-            }
-            match pending.pop() {
-                Some(pair) => current = pair,
-                None => return true,
-            }
+fn eq_content_projection_scalar_bounded(
+    left: &ContentProjectionScalar,
+    right: &ContentProjectionScalar,
+    depth: u8,
+) -> bool {
+    use ContentProjectionScalar::*;
+    if std::ptr::eq(left, right) {
+        return true;
+    }
+    if depth == 0 {
+        return eq_content_projection_scalar_iterative(left, right);
+    }
+    let next_depth = depth - 1;
+    match (left, right) {
+        (SubjectField(a), SubjectField(b))
+        | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a == b,
+        (Natural(a), Natural(b)) => a == b,
+        (Successor(a), Successor(b)) => eq_content_projection_scalar_bounded(a, b, next_depth),
+        (Add(l1, r1), Add(l2, r2))
+        | (Subtract(l1, r1), Subtract(l2, r2))
+        | (Multiply(l1, r1), Multiply(l2, r2)) => {
+            eq_content_projection_scalar_bounded(l1, l2, next_depth)
+                && eq_content_projection_scalar_bounded(r1, r2, next_depth)
         }
+        _ => false,
+    }
+}
+
+impl PartialEq for ContentProjectionScalar {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        eq_content_projection_scalar_bounded(self, other, INLINE_DEPTH)
     }
 }
 
@@ -173,81 +238,156 @@ impl PartialOrd for ContentProjectionScalar {
     }
 }
 
-impl Ord for ContentProjectionScalar {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        use ContentProjectionScalar::*;
-        use std::cmp::Ordering;
-        let mut pending = Vec::new();
-        let mut current = (self, other);
-        loop {
-            let (left, right) = current;
-            if std::ptr::eq(left, right) {
-                match pending.pop() {
-                    Some(pair) => {
-                        current = pair;
-                        continue;
-                    }
-                    None => return Ordering::Equal,
-                }
-            }
-            let rank =
-                content_projection_scalar_rank(left).cmp(&content_projection_scalar_rank(right));
-            if rank != Ordering::Equal {
-                return rank;
-            }
-            let order = match (left, right) {
-                (SubjectField(a), SubjectField(b))
-                | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a.cmp(b),
-                (Natural(a), Natural(b)) => a.cmp(b),
-                (Successor(a), Successor(b)) => {
-                    current = (a.as_ref(), b.as_ref());
-                    continue;
-                }
-                (Add(l1, r1), Add(l2, r2))
-                | (Subtract(l1, r1), Subtract(l2, r2))
-                | (Multiply(l1, r1), Multiply(l2, r2)) => {
-                    pending.push((r1.as_ref(), r2.as_ref()));
-                    current = (l1.as_ref(), l2.as_ref());
-                    continue;
-                }
-                _ => unreachable!("matching ranks have identical variants"),
-            };
-            if order != Ordering::Equal {
-                return order;
-            }
+#[cold]
+fn cmp_content_projection_scalar_iterative(
+    left: &ContentProjectionScalar,
+    right: &ContentProjectionScalar,
+) -> std::cmp::Ordering {
+    use ContentProjectionScalar::*;
+    use std::cmp::Ordering;
+    let mut pending = Vec::new();
+    let mut current = (left, right);
+    loop {
+        let (left, right) = current;
+        if std::ptr::eq(left, right) {
             match pending.pop() {
-                Some(pair) => current = pair,
+                Some(pair) => {
+                    current = pair;
+                    continue;
+                }
                 None => return Ordering::Equal,
             }
+        }
+        let rank = content_projection_scalar_rank(left).cmp(&content_projection_scalar_rank(right));
+        if rank != Ordering::Equal {
+            return rank;
+        }
+        let order = match (left, right) {
+            (SubjectField(a), SubjectField(b))
+            | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a.cmp(b),
+            (Natural(a), Natural(b)) => a.cmp(b),
+            (Successor(a), Successor(b)) => {
+                current = (a.as_ref(), b.as_ref());
+                continue;
+            }
+            (Add(l1, r1), Add(l2, r2))
+            | (Subtract(l1, r1), Subtract(l2, r2))
+            | (Multiply(l1, r1), Multiply(l2, r2)) => {
+                pending.push((r1.as_ref(), r2.as_ref()));
+                current = (l1.as_ref(), l2.as_ref());
+                continue;
+            }
+            _ => unreachable!("matching ranks have identical variants"),
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+        match pending.pop() {
+            Some(pair) => current = pair,
+            None => return Ordering::Equal,
+        }
+    }
+}
+
+fn cmp_content_projection_scalar_bounded(
+    left: &ContentProjectionScalar,
+    right: &ContentProjectionScalar,
+    depth: u8,
+) -> std::cmp::Ordering {
+    use ContentProjectionScalar::*;
+    use std::cmp::Ordering;
+    if std::ptr::eq(left, right) {
+        return Ordering::Equal;
+    }
+    if depth == 0 {
+        return cmp_content_projection_scalar_iterative(left, right);
+    }
+    let rank = content_projection_scalar_rank(left).cmp(&content_projection_scalar_rank(right));
+    if rank != Ordering::Equal {
+        return rank;
+    }
+    let next_depth = depth - 1;
+    match (left, right) {
+        (SubjectField(a), SubjectField(b))
+        | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a.cmp(b),
+        (Natural(a), Natural(b)) => a.cmp(b),
+        (Successor(a), Successor(b)) => cmp_content_projection_scalar_bounded(a, b, next_depth),
+        (Add(l1, r1), Add(l2, r2))
+        | (Subtract(l1, r1), Subtract(l2, r2))
+        | (Multiply(l1, r1), Multiply(l2, r2)) => {
+            cmp_content_projection_scalar_bounded(l1, l2, next_depth)
+                .then_with(|| cmp_content_projection_scalar_bounded(r1, r2, next_depth))
+        }
+        _ => unreachable!("matching ranks have identical variants"),
+    }
+}
+
+impl Ord for ContentProjectionScalar {
+    #[inline]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        cmp_content_projection_scalar_bounded(self, other, INLINE_DEPTH)
+    }
+}
+
+#[cold]
+fn hash_content_projection_scalar_iterative<H: std::hash::Hasher>(
+    root: &ContentProjectionScalar,
+    state: &mut H,
+) {
+    use ContentProjectionScalar::*;
+    use std::hash::Hash;
+    let mut pending = Vec::new();
+    let mut current = root;
+    loop {
+        std::mem::discriminant(current).hash(state);
+        match current {
+            SubjectField(path) | RuntimeScalarEmbedding(path) => path.hash(state),
+            Natural(value) => value.hash(state),
+            Successor(inner) => {
+                current = inner.as_ref();
+                continue;
+            }
+            Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
+                pending.push(right.as_ref());
+                current = left.as_ref();
+                continue;
+            }
+        }
+        match pending.pop() {
+            Some(next) => current = next,
+            None => return,
+        }
+    }
+}
+
+fn hash_content_projection_scalar_bounded<H: std::hash::Hasher>(
+    scalar: &ContentProjectionScalar,
+    state: &mut H,
+    depth: u8,
+) {
+    use ContentProjectionScalar::*;
+    use std::hash::Hash;
+    if depth == 0 {
+        hash_content_projection_scalar_iterative(scalar, state);
+        return;
+    }
+    std::mem::discriminant(scalar).hash(state);
+    let next_depth = depth - 1;
+    match scalar {
+        SubjectField(path) | RuntimeScalarEmbedding(path) => path.hash(state),
+        Natural(value) => value.hash(state),
+        Successor(inner) => hash_content_projection_scalar_bounded(inner, state, next_depth),
+        Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
+            hash_content_projection_scalar_bounded(left, state, next_depth);
+            hash_content_projection_scalar_bounded(right, state, next_depth);
         }
     }
 }
 
 impl std::hash::Hash for ContentProjectionScalar {
+    #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        use ContentProjectionScalar::*;
-        let mut pending = Vec::new();
-        let mut current = self;
-        loop {
-            std::mem::discriminant(current).hash(state);
-            match current {
-                SubjectField(path) | RuntimeScalarEmbedding(path) => path.hash(state),
-                Natural(value) => value.hash(state),
-                Successor(inner) => {
-                    current = inner.as_ref();
-                    continue;
-                }
-                Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
-                    pending.push(right.as_ref());
-                    current = left.as_ref();
-                    continue;
-                }
-            }
-            match pending.pop() {
-                Some(next) => current = next,
-                None => return,
-            }
-        }
+        hash_content_projection_scalar_bounded(self, state, INLINE_DEPTH);
     }
 }
 
@@ -295,7 +435,8 @@ impl Drop for ContentProjectionScalar {
 }
 
 impl ContentProjectionScalar {
-    fn hash_report(&self, hash: &mut wire::fnv1a::Fnv1a) {
+    #[cold]
+    fn hash_report_iterative(&self, hash: &mut wire::fnv1a::Fnv1a) {
         let mut pending = Vec::new();
         let mut current = self;
         loop {
@@ -340,6 +481,51 @@ impl ContentProjectionScalar {
                 None => return,
             }
         }
+    }
+
+    fn hash_report_bounded(&self, hash: &mut wire::fnv1a::Fnv1a, depth: u8) {
+        if depth == 0 {
+            self.hash_report_iterative(hash);
+            return;
+        }
+        let next_depth = depth - 1;
+        match self {
+            Self::SubjectField(path) | Self::RuntimeScalarEmbedding(path) => {
+                hash.byte(if matches!(self, Self::SubjectField(_)) {
+                    1
+                } else {
+                    2
+                });
+                hash.u64(path.len() as u64);
+                for segment in path {
+                    hash.string_framed(segment);
+                }
+            }
+            Self::Natural(value) => {
+                hash.byte(3);
+                hash.string_framed(value);
+            }
+            Self::Successor(value) => {
+                hash.byte(4);
+                value.hash_report_bounded(hash, next_depth);
+            }
+            Self::Add(left, right) | Self::Subtract(left, right) | Self::Multiply(left, right) => {
+                hash.byte(5);
+                hash.byte(match self {
+                    Self::Add(_, _) => 1,
+                    Self::Subtract(_, _) => 2,
+                    Self::Multiply(_, _) => 3,
+                    _ => unreachable!(),
+                });
+                left.hash_report_bounded(hash, next_depth);
+                right.hash_report_bounded(hash, next_depth);
+            }
+        }
+    }
+
+    #[inline]
+    fn hash_report(&self, hash: &mut wire::fnv1a::Fnv1a) {
+        self.hash_report_bounded(hash, INLINE_DEPTH);
     }
 }
 
@@ -484,11 +670,13 @@ impl ContentTerm {
                 other => flattened.push(other),
             }
         }
-        flattened.sort_unstable();
         if flattened.len() < 2 {
             return Err(PropositionError::NonCanonicalContentSeparationArity(
                 flattened.len(),
             ));
+        }
+        if !flattened.is_sorted() {
+            flattened.sort_unstable();
         }
         if flattened.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(PropositionError::NonCanonicalContentSeparationOrder);

@@ -158,3 +158,215 @@ public machine content_conservation_fingerprint_pair(
         _ -> OptFingerprint { some: false, fingerprint: 0u64 }
     }
 }
+
+// ContentProjectionScalar canonical variant ranks (`content_projection_scalar_rank`).
+public const CONTENT_SCALAR_SUBJECT_FIELD: u8 = 0u8;
+public const CONTENT_SCALAR_RUNTIME_EMBEDDING: u8 = 1u8;
+public const CONTENT_SCALAR_NATURAL: u8 = 2u8;
+public const CONTENT_SCALAR_SUCCESSOR: u8 = 3u8;
+public const CONTENT_SCALAR_ADD: u8 = 4u8;
+public const CONTENT_SCALAR_SUBTRACT: u8 = 5u8;
+public const CONTENT_SCALAR_MULTIPLY: u8 = 6u8;
+
+// Content validation status codes mirroring `content.rs::validate_projection_leaf` & `validate_term`.
+public const CONTENT_VALID_OK: u8 = 0u8;
+public const CONTENT_ERR_ZERO_FINGERPRINT: u8 = 1u8;
+public const CONTENT_ERR_EMPTY_CASE_NAME: u8 = 2u8;
+public const CONTENT_ERR_EMPTY_FIELD_NAME: u8 = 3u8;
+public const CONTENT_ERR_SEPARATION_ARITY: u8 = 4u8;
+public const CONTENT_ERR_NESTED_SEPARATION: u8 = 5u8;
+public const CONTENT_ERR_SEPARATION_ORDER: u8 = 6u8;
+
+public machine content_projection_scalar_is_leaf(
+    scalar_kind: u8
+) -> bool {
+    scalar_kind == CONTENT_SCALAR_SUBJECT_FIELD || scalar_kind == CONTENT_SCALAR_RUNTIME_EMBEDDING || scalar_kind == CONTENT_SCALAR_NATURAL
+}
+
+machine segments_equal(
+    left: ContentPlaceSegmentView,
+    right: ContentPlaceSegmentView,
+    names: @[u8]
+) -> bool {
+    match left.kind != right.kind {
+        true -> false,
+        false ->
+            match left.kind == CONTENT_SEG_FIXED_INDEX {
+                true -> left.fixed_index == right.fixed_index,
+                false ->
+                    match left.name_len != right.name_len {
+                        true -> false,
+                        false ->
+                            match left.name_start <= names.length && left.name_len <= names.length - left.name_start && right.name_start <= names.length
+                                    && right.name_len <= names.length - right.name_start {
+                                false -> false,
+                                true -> bytes_slice_equal(names, left.name_start, right.name_start, left.name_len, 0u64)
+                            }
+                    }
+            }
+    }
+
+    machine bytes_slice_equal(
+        bytes: @[u8],
+        left_start: u64,
+        right_start: u64,
+        length: u64,
+        offset: u64
+    ) -> bool
+        requires left_start <= bytes.length && length <= bytes.length - left_start
+        requires right_start <= bytes.length && length <= bytes.length - right_start
+        requires offset <= length
+        terminates by length - offset
+    {
+        transition offset < length {
+            false -> true,
+            true ->
+                match bytes[left_start + offset] == bytes[right_start + offset] {
+                    false -> false,
+                    true -> bytes_slice_equal(bytes, left_start, right_start, length, offset + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `ContentStructuralPlace::is_case_alternative`: matching root and
+// version, and the first differing segment pair is `(Case, Case)`.
+public machine content_places_are_case_alternatives(
+    left_root: u64,
+    left_version: u8,
+    left_segments: @[ContentPlaceSegmentView],
+    right_root: u64,
+    right_version: u8,
+    right_segments: @[ContentPlaceSegmentView],
+    names: @[u8]
+) -> bool {
+    match left_root == right_root && left_version == right_version {
+        false -> false,
+        true -> {
+            let common_length: u64 = match left_segments.length < right_segments.length {
+                true -> left_segments.length,
+                false -> right_segments.length
+            };
+            find_first_difference(left_segments, right_segments, names, common_length, 0u64)
+        }
+    }
+
+    machine find_first_difference(
+        left_segments: @[ContentPlaceSegmentView],
+        right_segments: @[ContentPlaceSegmentView],
+        names: @[u8],
+        common_length: u64,
+        segment_index: u64
+    ) -> bool
+        requires common_length <= left_segments.length && common_length <= right_segments.length
+        requires segment_index <= common_length
+        terminates by common_length - segment_index
+    {
+        transition segment_index < common_length {
+            false -> false,
+            true -> {
+                let left_seg: ContentPlaceSegmentView = left_segments[segment_index];
+                let right_seg: ContentPlaceSegmentView = right_segments[segment_index];
+                match segments_equal(left_seg, right_seg, names) {
+                    true -> find_first_difference(left_segments, right_segments, names, common_length, segment_index + 1u64),
+                    false -> left_seg.kind == CONTENT_SEG_CASE && right_seg.kind == CONTENT_SEG_CASE
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_projection_leaf`: checks nonzero fingerprint, then scans
+// segments prioritizing `EmptyContentCaseName` over `EmptyContentFieldName`.
+public machine content_validate_projection_leaf(
+    projection_fingerprint: u64,
+    segments: @[ContentPlaceSegmentView]
+) -> u8 {
+    match projection_fingerprint == 0u64 {
+        true -> CONTENT_ERR_ZERO_FINGERPRINT,
+        false -> scan_segments(segments, 0u64, false)
+    }
+
+    machine scan_segments(
+        segments: @[ContentPlaceSegmentView],
+        segment_index: u64,
+        saw_empty_field: bool
+    ) -> u8
+        requires segment_index <= segments.length
+        terminates by segments.length - segment_index
+    {
+        transition segment_index < segments.length {
+            false ->
+                match saw_empty_field {
+                    true -> CONTENT_ERR_EMPTY_FIELD_NAME,
+                    false -> CONTENT_VALID_OK
+                },
+            true -> {
+                let seg: ContentPlaceSegmentView = segments[segment_index];
+                match seg.kind == CONTENT_SEG_CASE && seg.name_len == 0u64 {
+                    true -> CONTENT_ERR_EMPTY_CASE_NAME,
+                    false -> {
+                        let next_empty_field: bool = saw_empty_field || (seg.kind == CONTENT_SEG_FIELD && seg.name_len == 0u64);
+                        scan_segments(segments, segment_index + 1u64, next_empty_field)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_term` on `ContentTerm::Separate`: arity >= 2, no nested
+// separation, and strictly ascending canonical member order.
+public machine content_validate_separation_members(
+    member_ranks: @[u64],
+    member_is_separate: @[bool]
+) -> u8
+    requires member_ranks.length == member_is_separate.length
+{
+    match member_ranks.length < 2u64 {
+        true -> CONTENT_ERR_SEPARATION_ARITY,
+        false ->
+            match any_nested(member_is_separate, 0u64) {
+                true -> CONTENT_ERR_NESTED_SEPARATION,
+                false ->
+                    match strictly_ascending(member_ranks, 1u64) {
+                        true -> CONTENT_VALID_OK,
+                        false -> CONTENT_ERR_SEPARATION_ORDER
+                    }
+            }
+    }
+
+    machine any_nested(
+        flags: @[bool],
+        member_index: u64
+    ) -> bool
+        requires member_index <= flags.length
+        terminates by flags.length - member_index
+    {
+        transition member_index < flags.length {
+            false -> false,
+            true ->
+                match flags[member_index] {
+                    true -> true,
+                    false -> any_nested(flags, member_index + 1u64)
+                }
+        }
+    }
+
+    machine strictly_ascending(
+        ranks: @[u64],
+        member_index: u64
+    ) -> bool
+        requires ranks.length >= 2u64 && member_index >= 1u64 && member_index <= ranks.length
+        terminates by ranks.length - member_index
+    {
+        transition member_index < ranks.length {
+            false -> true,
+            true ->
+                match ranks[member_index - 1u64] < ranks[member_index] {
+                    false -> false,
+                    true -> strictly_ascending(ranks, member_index + 1u64)
+                }
+        }
+    }
+}
