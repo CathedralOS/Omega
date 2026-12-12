@@ -480,16 +480,82 @@ machine propagate_view_mutated_loop(
     }
 }
 
-// 1:1 port of Step 2 fixed-point propagation of `entry_view_mutated_at_8`.
+machine has_any_nonzero_mask(
+    mutated_view_masks: @[u64],
+    mask_index: u64
+) -> bool
+    requires mask_index <= mutated_view_masks.length
+    terminates by mutated_view_masks.length - mask_index
+{
+    transition (mask_index < mutated_view_masks.length) {
+        false -> false,
+        true ->
+            match mutated_view_masks[mask_index] != 0u64 {
+                true -> true,
+                false -> has_any_nonzero_mask(mutated_view_masks, mask_index + 1u64)
+            }
+    }
+}
+
+// 1:1 port of Step 2 fixed-point propagation of `entry_view_mutated_at_8`
+// (with zero-mutation fast path skipping edge scans when no view is mutated).
 public machine propagate_view_mutated_at_8(
     edges: @[ForwardedViewEdge],
     mutated_view_masks: @mutable [u64]
 ) {
-    let max_rounds: u64 = match edges.length < 18446744073709551615u64 {
-        true -> edges.length + 1u64,
-        false -> edges.length
-    };
-    propagate_view_mutated_loop(edges, mutated_view_masks, max_rounds);
+    match edges.length > 0u64 && has_any_nonzero_mask(mutated_view_masks, 0u64) {
+        false -> {
+        },
+        true -> {
+            let max_rounds: u64 = match edges.length < 18446744073709551615u64 {
+                true -> edges.length + 1u64,
+                false -> edges.length
+            };
+            propagate_view_mutated_loop(edges, mutated_view_masks, max_rounds);
+        }
+    }
+}
+
+// Mirrors `FlatMap::range_from` binary search for sorted outgoing transfers keyed by `caller_function`.
+public machine find_outgoing_transfer_start_for_caller(
+    transfers: @[OutgoingArgTransfer],
+    caller_function: u32
+) -> u64 {
+    search_lower_bound(transfers, caller_function, 0u64, transfers.length)
+
+    machine search_lower_bound(
+        rows: @[OutgoingArgTransfer],
+        target_caller: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires low_index <= rows.length && span_length <= rows.length - low_index
+        ensures result <= rows.length
+        terminates by span_length
+    {
+        transition (span_length > 0u64) {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= rows.length - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match rows[mid_index].caller_function < target_caller {
+                                    true -> search_lower_bound(rows, target_caller, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_lower_bound(rows, target_caller, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine slot_mutated_by_any_callee(

@@ -968,28 +968,48 @@ pub(super) fn specialize_encoded_scalar_codecs(
     }
 
     // 2. Fixed-point propagation of `entry_view_mutated_at_8` across direct calls.
-    let mut view_mutated_at_8: Vec<FlatSet<RegisterViewId>> = analyses
+    // Skip cloning and iterating entirely when no function mutates any entry view at offset 8.
+    let has_any_mutated_view = analyses
         .iter()
-        .map(|a| a.entry_view_mutated_at_8.clone())
-        .collect();
-    if analyses.iter().any(|a| !a.entry_view_forwarded.is_empty()) {
-        loop {
-            let mut changed = false;
-            for i in 0..n {
-                for (&caller_view, targets) in analyses[i].entry_view_forwarded.iter() {
-                    if view_mutated_at_8[i].contains(&caller_view) {
-                        continue;
-                    }
-                    if targets.iter().any(|&(callee_idx, callee_view)| {
-                        view_mutated_at_8[callee_idx].contains(&callee_view)
-                    }) {
-                        view_mutated_at_8[i].insert(caller_view);
+        .any(|analysis| !analysis.entry_view_mutated_at_8.is_empty());
+    let mut view_mutated_at_8: Vec<FlatSet<RegisterViewId>> = if has_any_mutated_view {
+        analyses
+            .iter()
+            .map(|analysis| analysis.entry_view_mutated_at_8.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if has_any_mutated_view {
+        let mut forwarded_view_edges: Vec<(usize, RegisterViewId, usize, RegisterViewId)> =
+            Vec::new();
+        for (caller_index, analysis) in analyses.iter().enumerate() {
+            for (&caller_view, targets) in analysis.entry_view_forwarded.iter() {
+                for &(callee_index, callee_view) in targets {
+                    forwarded_view_edges.push((
+                        caller_index,
+                        caller_view,
+                        callee_index,
+                        callee_view,
+                    ));
+                }
+            }
+        }
+        if !forwarded_view_edges.is_empty() {
+            loop {
+                let mut changed = false;
+                for &(caller_index, caller_view, callee_index, callee_view) in &forwarded_view_edges
+                {
+                    if !view_mutated_at_8[caller_index].contains(&caller_view)
+                        && view_mutated_at_8[callee_index].contains(&callee_view)
+                    {
+                        view_mutated_at_8[caller_index].insert(caller_view);
                         changed = true;
                     }
                 }
-            }
-            if !changed {
-                break;
+                if !changed {
+                    break;
+                }
             }
         }
     }
@@ -1002,14 +1022,15 @@ pub(super) fn specialize_encoded_scalar_codecs(
             if analysis.local_escaped_mutably.contains(&slot) {
                 continue;
             }
-            let mutated_by_callee = analysis
-                .local_passed_to_call
-                .get(&slot)
-                .is_some_and(|calls| {
-                    calls.iter().any(|&(callee_idx, callee_view)| {
-                        view_mutated_at_8[callee_idx].contains(&callee_view)
-                    })
-                });
+            let mutated_by_callee = has_any_mutated_view
+                && analysis
+                    .local_passed_to_call
+                    .get(&slot)
+                    .is_some_and(|calls| {
+                        calls.iter().any(|&(callee_idx, callee_view)| {
+                            view_mutated_at_8[callee_idx].contains(&callee_view)
+                        })
+                    });
             if !mutated_by_callee {
                 safe.insert(slot);
             }
@@ -1018,10 +1039,23 @@ pub(super) fn specialize_encoded_scalar_codecs(
     }
 
     // 3. Inter-procedural fixed-point for uniform constant codecs on internal function parameters.
-    let mut param_direct: Vec<FlatMap<RegisterViewId, ConstLattice>> = vec![FlatMap::new(); n];
-    let mut param_deref8: Vec<FlatMap<RegisterViewId, ConstLattice>> = vec![FlatMap::new(); n];
-    let mut incoming_direct8: Vec<FlatMap<u32, ConstLattice>> = vec![FlatMap::new(); n];
-    let mut incoming_deref8: Vec<FlatMap<u32, ConstLattice>> = vec![FlatMap::new(); n];
+    let has_internal_callee = externally_callable.iter().any(|&ext| !ext)
+        && analyses.iter().any(|a| !a.direct_calls.is_empty());
+    let (mut param_direct, mut param_deref8, mut incoming_direct8, mut incoming_deref8): (
+        Vec<FlatMap<RegisterViewId, ConstLattice>>,
+        Vec<FlatMap<RegisterViewId, ConstLattice>>,
+        Vec<FlatMap<u32, ConstLattice>>,
+        Vec<FlatMap<u32, ConstLattice>>,
+    ) = if has_internal_callee {
+        (
+            vec![FlatMap::new(); n],
+            vec![FlatMap::new(); n],
+            vec![FlatMap::new(); n],
+            vec![FlatMap::new(); n],
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+    };
 
     let resolve_qword = |f_idx: usize,
                          src: QwordSource,
@@ -1040,8 +1074,9 @@ pub(super) fn specialize_encoded_scalar_codecs(
                     return if externally_callable[f_idx] {
                         ConstLattice::Top
                     } else {
-                        param_direct[f_idx]
-                            .get(&view)
+                        param_direct
+                            .get(f_idx)
+                            .and_then(|table| table.get(&view))
                             .copied()
                             .unwrap_or(ConstLattice::Bottom)
                     };
@@ -1050,8 +1085,9 @@ pub(super) fn specialize_encoded_scalar_codecs(
                     return if externally_callable[f_idx] {
                         ConstLattice::Top
                     } else {
-                        param_deref8[f_idx]
-                            .get(&view)
+                        param_deref8
+                            .get(f_idx)
+                            .and_then(|table| table.get(&view))
                             .copied()
                             .unwrap_or(ConstLattice::Bottom)
                     };
@@ -1060,8 +1096,9 @@ pub(super) fn specialize_encoded_scalar_codecs(
                     return if externally_callable[f_idx] {
                         ConstLattice::Top
                     } else {
-                        incoming_direct8[f_idx]
-                            .get(&param_idx)
+                        incoming_direct8
+                            .get(f_idx)
+                            .and_then(|table| table.get(&param_idx))
                             .copied()
                             .unwrap_or(ConstLattice::Bottom)
                     };
@@ -1070,8 +1107,9 @@ pub(super) fn specialize_encoded_scalar_codecs(
                     return if externally_callable[f_idx] {
                         ConstLattice::Top
                     } else {
-                        incoming_deref8[f_idx]
-                            .get(&param_idx)
+                        incoming_deref8
+                            .get(f_idx)
+                            .and_then(|table| table.get(&param_idx))
                             .copied()
                             .unwrap_or(ConstLattice::Bottom)
                     };
@@ -1151,8 +1189,6 @@ pub(super) fn specialize_encoded_scalar_codecs(
         }
     };
 
-    let has_internal_callee = externally_callable.iter().any(|&ext| !ext)
-        && analyses.iter().any(|a| !a.direct_calls.is_empty());
     if has_internal_callee {
         for _ in 0..8 {
             let mut changed = false;
@@ -1215,10 +1251,14 @@ pub(super) fn specialize_encoded_scalar_codecs(
                     if has_out_qwords || has_out_ptrs {
                         for &site in &call.invocation_sites {
                             if has_out_qwords {
-                                for (&(s, arg_idx, off), &lat) in
-                                    caller_analysis.outgoing_qwords.iter()
+                                for &((row_site, arg_idx, off), lat) in caller_analysis
+                                    .outgoing_qwords
+                                    .range_from(|(row_site, _, _)| *row_site < site)
                                 {
-                                    if s == site && off == 8 {
+                                    if row_site != site {
+                                        break;
+                                    }
+                                    if off == 8 {
                                         let val = match lat {
                                             QwordLattice::Known(src) => resolve_qword(
                                                 caller_idx,
@@ -1246,29 +1286,31 @@ pub(super) fn specialize_encoded_scalar_codecs(
                                 }
                             }
                             if has_out_ptrs {
-                                for (&(s, arg_idx), &maybe_orig) in
-                                    caller_analysis.outgoing_ptrs.iter()
+                                for &((row_site, arg_idx), maybe_orig) in caller_analysis
+                                    .outgoing_ptrs
+                                    .range_from(|(row_site, _)| *row_site < site)
                                 {
-                                    if s == site {
-                                        let val = maybe_orig.map_or(ConstLattice::Top, |orig| {
-                                            resolve_ptr_deref8(
-                                                caller_idx,
-                                                orig,
-                                                &param_direct,
-                                                &param_deref8,
-                                                &incoming_direct8,
-                                                &incoming_deref8,
-                                            )
-                                        });
-                                        let cur = incoming_deref8[callee]
-                                            .get(&arg_idx)
-                                            .copied()
-                                            .unwrap_or(ConstLattice::Bottom);
-                                        let next = cur.join(val);
-                                        if next != cur {
-                                            incoming_deref8[callee].insert(arg_idx, next);
-                                            changed = true;
-                                        }
+                                    if row_site != site {
+                                        break;
+                                    }
+                                    let val = maybe_orig.map_or(ConstLattice::Top, |orig| {
+                                        resolve_ptr_deref8(
+                                            caller_idx,
+                                            orig,
+                                            &param_direct,
+                                            &param_deref8,
+                                            &incoming_direct8,
+                                            &incoming_deref8,
+                                        )
+                                    });
+                                    let cur = incoming_deref8[callee]
+                                        .get(&arg_idx)
+                                        .copied()
+                                        .unwrap_or(ConstLattice::Bottom);
+                                    let next = cur.join(val);
+                                    if next != cur {
+                                        incoming_deref8[callee].insert(arg_idx, next);
+                                        changed = true;
                                     }
                                 }
                             }

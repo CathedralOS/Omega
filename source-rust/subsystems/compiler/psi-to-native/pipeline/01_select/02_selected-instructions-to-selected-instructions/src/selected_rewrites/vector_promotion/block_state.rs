@@ -334,6 +334,12 @@ impl<K: Ord, V> FlatMap<K, V> {
         self.entries.iter().map(|(k, v)| (k, v))
     }
 
+    #[inline]
+    pub(super) fn range_from(&self, mut before: impl FnMut(&K) -> bool) -> &[(K, V)] {
+        let start_index = self.entries.partition_point(|(k, _)| before(k));
+        &self.entries[start_index..]
+    }
+
     pub(super) fn keys(&self) -> impl Iterator<Item = K> + '_
     where
         K: Copy,
