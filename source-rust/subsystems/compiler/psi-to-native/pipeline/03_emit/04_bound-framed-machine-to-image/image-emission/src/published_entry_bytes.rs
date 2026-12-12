@@ -12,19 +12,19 @@ pub fn verify_entry_bridge_bytes(
     bridge: &NativeEntryBridgeCode,
     bytes: &[u8],
 ) -> Result<(), Error> {
+    let expected_bytes = bridge.bytes();
     let field = bridge.call_field_offset();
     let end = field.checked_add(4).ok_or(Error::ReplayMismatch)?;
-    if bytes.len() != bridge.bytes().len()
-        || bytes.get(..field) != bridge.bytes().get(..field)
-        || bytes.get(end..) != bridge.bytes().get(end..)
+    if bytes.len() != expected_bytes.len()
+        || end > bytes.len()
+        || bytes[..field] != expected_bytes[..field]
+        || bytes[end..] != expected_bytes[end..]
     {
         return Err(Error::ReplayMismatch);
     }
     if bridge.request().target.architecture == Architecture::Aarch64 {
         let word = u32::from_le_bytes(
-            bytes
-                .get(field..end)
-                .ok_or(Error::ReplayMismatch)?
+            bytes[field..end]
                 .try_into()
                 .map_err(|_| Error::ReplayMismatch)?,
         );
@@ -62,23 +62,29 @@ pub(crate) fn verify_stack_switch_bytes(
     if bytes.len() != switch.bytes.len() {
         return Err(changed());
     }
-    let mut cursor = 0;
     let mut any_fixup_changed = false;
-    for (_, fixup) in switch.fixups.iter() {
-        let end = fixup.field.checked_add(4).ok_or_else(changed)?;
-        if cursor > fixup.field
-            || end > bytes.len()
-            || bytes[cursor..fixup.field] != switch.bytes[cursor..fixup.field]
-        {
+    if switch.fixups.is_empty() {
+        if bytes != switch.bytes.as_slice() {
             return Err(changed());
         }
-        if !any_fixup_changed && bytes[fixup.field..end] != switch.bytes[fixup.field..end] {
-            any_fixup_changed = true;
+    } else {
+        let mut cursor = 0;
+        for (_, fixup) in switch.fixups.iter() {
+            let end = fixup.field.checked_add(4).ok_or_else(changed)?;
+            if cursor > fixup.field
+                || end > bytes.len()
+                || bytes[cursor..fixup.field] != switch.bytes[cursor..fixup.field]
+            {
+                return Err(changed());
+            }
+            if !any_fixup_changed && bytes[fixup.field..end] != switch.bytes[fixup.field..end] {
+                any_fixup_changed = true;
+            }
+            cursor = end;
         }
-        cursor = end;
-    }
-    if switch.bytes[cursor..] != bytes[cursor..] {
-        return Err(changed());
+        if switch.bytes[cursor..] != bytes[cursor..] {
+            return Err(changed());
+        }
     }
     // Compare decoded control flow as well as the planned state effects.
     // Relocation may change an address while preserving both.

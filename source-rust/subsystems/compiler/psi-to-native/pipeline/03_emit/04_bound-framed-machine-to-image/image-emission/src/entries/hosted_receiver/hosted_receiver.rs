@@ -15,6 +15,7 @@ pub(crate) fn validate_binding(
     binding: &AdmittedHostedReceiver,
 ) -> Result<(), Diagnostic> {
     let invalid = || invalid(artifact.target);
+    let hosted_entry = artifact.hosted_entry.as_ref().ok_or_else(invalid)?;
     if !physical_contract_matches(binding.physical_contract(), artifact.target)
         || artifact.profile != Some(binding.physical_contract().target_slot().owner)
         || binding.physical_contract().target_slot() != binding.source().target_slot()
@@ -25,12 +26,7 @@ pub(crate) fn validate_binding(
             .native_target()
             != artifact.target
         || crate::derive_stack_demand(artifact, artifact.entry).map_err(|_| invalid())?
-            != artifact
-                .hosted_entry
-                .as_ref()
-                .ok_or_else(invalid)?
-                .context()
-                .demand
+            != hosted_entry.context().demand
     {
         return Err(invalid());
     }
@@ -80,10 +76,10 @@ pub(crate) fn validate_image(
         return Err(invalid());
     }
     let base_text_len = artifact.text_bytes.len();
-    if expected.object != *object
-        || text.len() != base_text_len + expected.shim_bytes.len()
-        || text.get(..base_text_len) != Some(artifact.text_bytes.as_slice())
-        || text.get(base_text_len..) != Some(expected.shim_bytes.as_slice())
+    if text.len() != base_text_len + expected.shim_bytes.len()
+        || text[..base_text_len] != *artifact.text_bytes.as_slice()
+        || text[base_text_len..] != *expected.shim_bytes.as_slice()
+        || expected.object != *object
         || expected.relocations != *relocations
     {
         return Err(invalid());
