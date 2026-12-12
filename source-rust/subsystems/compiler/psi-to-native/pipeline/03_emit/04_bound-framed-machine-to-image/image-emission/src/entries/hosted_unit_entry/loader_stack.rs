@@ -37,12 +37,15 @@ pub(super) fn validate(
     let bytes = text
         .get(start..)
         .ok_or_else(|| invalid("entry span is outside its text"))?;
-    if !crate::hosted_loader::matches_entry(
-        artifact.target,
-        start,
-        artifact.entry_function().text_offset,
-        bytes,
-    ) {
+    if text.get(..start) != Some(artifact.text_bytes.as_slice())
+        || *relocations != artifact.relocations
+        || !crate::hosted_loader::matches_entry(
+            artifact.target,
+            start,
+            artifact.entry_function().text_offset,
+            bytes,
+        )
+    {
         return Err(invalid("loader stack, call, return or image entry changed"));
     }
     let mut expected_object = artifact.object.clone();
@@ -54,11 +57,9 @@ pub(super) fn validate(
         &|| invalid("entry text section is missing"),
     )?;
     if *shim != form.surface.shim(symbol, offset)
-        || *object != expected_object
-        || text.get(..start) != Some(artifact.text_bytes.as_slice())
-        || *relocations != artifact.relocations
-        || !super::unique_region(object, symbol, offset, bytes.len(), output)
         || output.final_text_bytes.get(offset..text.len()) != Some(bytes)
+        || *object != expected_object
+        || !super::unique_region(object, symbol, offset, bytes.len(), output)
         || !(form.header_check)(output, offset, bytes)
     {
         return Err(invalid("loader stack, call, return or image entry changed"));

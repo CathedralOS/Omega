@@ -41,10 +41,15 @@ pub(crate) fn matches_entry(
         };
         // Sign-extend imm26 before scaling to bytes.
         let displacement = i64::from(((word << 6) as i32) >> 6) * 4;
-        return words_match(opening, prefix)
-            && words_match(closing, suffix)
-            && word >> 26 == 0b100101
-            && start as i128 + opening.len() as i128 + i128::from(displacement) == entry as i128;
+        return word >> 26 == 0b100101
+            && isize::try_from(displacement).ok().is_some_and(|delta| {
+                start
+                    .checked_add(opening.len())
+                    .and_then(|pc| pc.checked_add_signed(delta))
+                    == Some(entry)
+            })
+            && words_match(opening, prefix)
+            && words_match(closing, suffix);
     }
 
     let (prefix, suffix): (&[u8], &[u8]) = if target == NativeTarget::linux_x64() {
@@ -72,5 +77,10 @@ pub(crate) fn matches_entry(
         return false;
     };
     let displacement = i32::from_le_bytes([a, b, c, d]);
-    start as i128 + prefix.len() as i128 + 5 + i128::from(displacement) == entry as i128
+    isize::try_from(displacement).ok().is_some_and(|delta| {
+        start
+            .checked_add(prefix.len() + 5)
+            .and_then(|pc| pc.checked_add_signed(delta))
+            == Some(entry)
+    })
 }
