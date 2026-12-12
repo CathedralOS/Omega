@@ -244,7 +244,7 @@ public machine test_predicates_and_masked_cycles()
         make_masked_edge(1u64, 1u64, false, true),
         make_masked_edge(2u64, 1u64, true, false)
     ];
-    require_true(|sm|::masked_subgraph_is_acyclic(3u64, @r3[..], @valid_wait[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..], 64u64));
+    require_true(|sm|::masked_subgraph_is_acyclic(3u64, @r3[..], @valid_wait[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
 
     let r5: [bool; 5] = [true, true, true, true, true];
     let r11_02: [|sm|::MaskedCfgEdgeRow; 6] = [
@@ -255,14 +255,14 @@ public machine test_predicates_and_masked_cycles()
         make_masked_edge(2u64, 4u64, false, false),
         make_masked_edge(4u64, 1u64, false, false)
     ];
-    require_true(!|sm|::masked_subgraph_is_acyclic(5u64, @r5[..], @r11_02[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..], 64u64));
+    require_true(!|sm|::masked_subgraph_is_acyclic(5u64, @r5[..], @r11_02[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
 
     let r2: [bool; 2] = [true, true];
     let self_loop: [|sm|::MaskedCfgEdgeRow; 2] = [
         make_masked_edge(0u64, 1u64, false, false),
         make_masked_edge(1u64, 1u64, false, false)
     ];
-    require_true(!|sm|::masked_subgraph_is_acyclic(2u64, @r2[..], @self_loop[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..], 64u64));
+    require_true(!|sm|::masked_subgraph_is_acyclic(2u64, @r2[..], @self_loop[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
 
     let multi_hop: [|sm|::MaskedCfgEdgeRow; 6] = [
         make_masked_edge(0u64, 1u64, false, false),
@@ -272,7 +272,7 @@ public machine test_predicates_and_masked_cycles()
         make_masked_edge(1u64, 4u64, false, false),
         make_masked_edge(4u64, 1u64, true, false)
     ];
-    require_true(!|sm|::masked_subgraph_is_acyclic(5u64, @r5[..], @multi_hop[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..], 64u64));
+    require_true(!|sm|::masked_subgraph_is_acyclic(5u64, @r5[..], @multi_hop[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]));
 
     let r4_partial: [bool; 4] = [true, true, false, false];
     let unreach_cycle: [|sm|::MaskedCfgEdgeRow; 4] = [
@@ -287,8 +287,7 @@ public machine test_predicates_and_masked_cycles()
         @unreach_cycle[..],
         @mutable color[..],
         @mutable stack_node[..],
-        @mutable stack_edge[..],
-        64u64
+        @mutable stack_edge[..]
     ));
 }
 
@@ -363,8 +362,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable color[..],
         @mutable snode[..],
         @mutable sedge[..],
-        @mutable salias[..],
-        64u64
+        @mutable salias[..]
     );
     require_true(r_ok.cause == |sm|::CAUSE_OK);
 
@@ -377,8 +375,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable color[..],
         @mutable snode[..],
         @mutable sedge[..],
-        @mutable salias[..],
-        64u64
+        @mutable salias[..]
     );
     require_true(r_dead.cause == |sm|::CAUSE_DEADLOCK && r_dead.operation_id == 20u64);
 
@@ -404,8 +401,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @mutable color[..],
         @mutable snode[..],
         @mutable sedge[..],
-        @mutable salias[..],
-        64u64
+        @mutable salias[..]
     );
     require_true(r_cyc.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE);
 
@@ -469,7 +465,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
         }
     ];
     mutable unblocked: [bool; 4] = [false, false, false, false];
-    let wd_ok: |sm|::SyncFailure = |sm|::check_wait_discharge(@no_init[..], @parts_ok[..], @waits_ok[..], @writes_ok[..], @mutable unblocked[..], 8u64);
+    let wd_ok: |sm|::SyncFailure = |sm|::check_wait_discharge(@no_init[..], @parts_ok[..], @waits_ok[..], @writes_ok[..], @mutable unblocked[..]);
     require_true(wd_ok.cause == |sm|::CAUSE_OK);
 
     // If P0 may_crash, P1's wait is never discharged -> Unproved at op 200.
@@ -485,7 +481,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
         },
         parts_ok[1u64]
     ];
-    let wd_fail: |sm|::SyncFailure = |sm|::check_wait_discharge(@no_init[..], @parts_crash[..], @waits_ok[..], @writes_ok[..], @mutable unblocked[..], 8u64);
+    let wd_fail: |sm|::SyncFailure = |sm|::check_wait_discharge(@no_init[..], @parts_crash[..], @waits_ok[..], @writes_ok[..], @mutable unblocked[..]);
     require_true(wd_fail.cause == |sm|::CAUSE_UNPROVED && wd_fail.operation_id == 200u64);
 
     // Protocol composition: P0 acquires pool 0 (1), enables signal 0, releases pool 0 (1); P1 waits signal 0, acquires pool 0 (1).
@@ -564,8 +560,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @no_alt[..],
         @mutable pc[..],
         @mutable enabled[..],
-        @mutable avail[..],
-        16u64
+        @mutable avail[..]
     );
     require_true(pr_ok.cause == |sm|::CAUSE_OK);
 
@@ -579,8 +574,7 @@ public machine test_lock_order_wait_discharge_and_protocol()
         @no_alt[..],
         @mutable pc[..],
         @mutable enabled[..],
-        @mutable avail[..],
-        16u64
+        @mutable avail[..]
     );
     require_true(pr_cap.cause == |sm|::CAUSE_CAPACITY_EXHAUSTED && pr_cap.operation_id == 1u64);
 }

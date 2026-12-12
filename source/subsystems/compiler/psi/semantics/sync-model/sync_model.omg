@@ -244,6 +244,7 @@ machine find_next_masked_edge(
     edge_idx: u64
 ) -> u64
     requires edge_idx <= edges.length
+    ensures edge_idx <= result && result <= edges.length
     terminates by edges.length - edge_idx
 {
     match edge_idx < edges.length {
@@ -268,15 +269,20 @@ machine masked_dfs_loop(
     stack_node: @mutable [u64],
     stack_edge: @mutable [u64],
     stack_len: u64,
-    fuel: u64
+    white_count: u64,
+    stack_rem: u64
 ) -> bool
-    requires stack_node.length == stack_edge.length && stack_len <= stack_node.length
-    terminates by fuel
+    requires stack_node.length == stack_edge.length
+        && stack_len <= stack_node.length
+        && edges.length <= 1000000u64
+        && white_count <= 1000000u64
+        && stack_rem <= 1000000000000u64
+    terminates by 1000001u64 * white_count + stack_rem
 {
     match stack_len == 0u64 {
         true -> true,
         false ->
-            match fuel == 0u64 {
+            match stack_rem == 0u64 {
                 true -> false,
                 false -> {
                     let top: u64 = stack_len - 1u64;
@@ -292,7 +298,7 @@ machine masked_dfs_loop(
                                         false -> false,
                                         true -> {
                                             color[u] = 2u64;
-                                            masked_dfs_loop(block_count, reachable, edges, color, stack_node, stack_edge, top, fuel - 1u64)
+                                            masked_dfs_loop(block_count, reachable, edges, color, stack_node, stack_edge, top, white_count, stack_rem - 1u64)
                                         }
                                     },
                                 true -> {
@@ -315,25 +321,34 @@ machine masked_dfs_loop(
                                                                 stack_node,
                                                                 stack_edge,
                                                                 stack_len,
-                                                                fuel - 1u64
+                                                                white_count,
+                                                                stack_rem - 1u64
                                                             ),
                                                         true ->
-                                                            match stack_len < stack_node.length {
+                                                            match stack_len < stack_node.length && white_count > 0u64 && stack_rem + edges.length <= 1000000000000u64 {
                                                                 false -> false,
                                                                 true -> {
-                                                                    color[v] = 1u64;
-                                                                    stack_node[stack_len] = v;
-                                                                    stack_edge[stack_len] = 0u64;
-                                                                    masked_dfs_loop(
-                                                                        block_count,
-                                                                        reachable,
-                                                                        edges,
-                                                                        color,
-                                                                        stack_node,
-                                                                        stack_edge,
-                                                                        stack_len + 1u64,
-                                                                        fuel - 1u64
-                                                                    )
+                                                                    let next_w: u64 = white_count - 1u64;
+                                                                    let next_s: u64 = stack_rem + edges.length;
+                                                                    match 1000001u64 * next_w + next_s < 1000001u64 * white_count + stack_rem {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            color[v] = 1u64;
+                                                                            stack_node[stack_len] = v;
+                                                                            stack_edge[stack_len] = 0u64;
+                                                                            masked_dfs_loop(
+                                                                                block_count,
+                                                                                reachable,
+                                                                                edges,
+                                                                                color,
+                                                                                stack_node,
+                                                                                stack_edge,
+                                                                                stack_len + 1u64,
+                                                                                next_w,
+                                                                                next_s
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                     }
@@ -356,10 +371,9 @@ machine masked_roots_loop(
     color: @mutable [u64],
     stack_node: @mutable [u64],
     stack_edge: @mutable [u64],
-    start: u64,
-    fuel: u64
+    start: u64
 ) -> bool
-    requires start <= block_count && stack_node.length == stack_edge.length
+    requires start <= block_count && stack_node.length == stack_edge.length && block_count <= 1000000u64 && edges.length <= 1000000u64
     terminates by block_count - start
 {
     match start < block_count {
@@ -369,14 +383,14 @@ machine masked_roots_loop(
                 false -> false,
                 true ->
                     match !reachable[start] || color[start] != 0u64 {
-                        true -> masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, start + 1u64, fuel),
+                        true -> masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, start + 1u64),
                         false -> {
                             color[start] = 1u64;
                             stack_node[0u64] = start;
                             stack_edge[0u64] = 0u64;
-                            match masked_dfs_loop(block_count, reachable, edges, color, stack_node, stack_edge, 1u64, fuel) {
+                            match masked_dfs_loop(block_count, reachable, edges, color, stack_node, stack_edge, 1u64, block_count, edges.length + 1u64) {
                                 false -> false,
-                                true -> masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, start + 1u64, fuel)
+                                true -> masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, start + 1u64)
                             }
                         }
                     }
@@ -390,17 +404,20 @@ public machine masked_subgraph_is_acyclic(
     edges: @[MaskedCfgEdgeRow],
     color: @mutable [u64],
     stack_node: @mutable [u64],
-    stack_edge: @mutable [u64],
-    fuel: u64
+    stack_edge: @mutable [u64]
 ) -> bool
     requires stack_node.length == stack_edge.length
 {
     match block_count == 0u64 || edges.length == 0u64 {
         true -> true,
-        false -> {
-            clear_u64_loop(color, 0u64);
-            masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, 0u64, fuel)
-        }
+        false ->
+            match block_count <= 1000000u64 && edges.length <= 1000000u64 {
+                false -> false,
+                true -> {
+                    clear_u64_loop(color, 0u64);
+                    masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, 0u64)
+                }
+            }
     }
 }
 
@@ -472,13 +489,13 @@ machine find_lock_target_loop(
     edges: @[LockOrderEdgeRow],
     from_node: u64,
     edge_idx: u64,
-    alias_w: u64,
-    fuel: u64
+    alias_w: u64
 ) -> LockTargetStep
-    terminates by fuel
+    requires node_count <= 256u64 && edges.length <= 1000000u64 && edge_idx <= edges.length && alias_w <= node_count
+    terminates by 257u64 * (edges.length - edge_idx) + (node_count - alias_w)
 {
-    match fuel == 0u64 || edge_idx >= edges.length {
-        true -> LockTargetStep {
+    match edge_idx < edges.length {
+        false -> LockTargetStep {
                 found: false,
                 target_node: 0u64,
                 next_edge: edges.length,
@@ -486,10 +503,24 @@ machine find_lock_target_loop(
                 machine_id: 0u64,
                 operation_id: 0u64
             },
-        false -> {
+        true -> {
             let e: LockOrderEdgeRow = edges[edge_idx];
             match e.before_node != from_node || alias_w >= node_count {
-                true -> find_lock_target_loop(node_count, conflicts_flat, edges, from_node, edge_idx + 1u64, 0u64, fuel - 1u64),
+                true -> {
+                    let next_e: u64 = edge_idx + 1u64;
+                    match 257u64 * (edges.length - next_e) + (node_count - 0u64) < 257u64 * (edges.length - edge_idx) + (node_count - alias_w) {
+                        true -> find_lock_target_loop(node_count, conflicts_flat, edges, from_node, next_e, 0u64),
+                        false ->
+                            LockTargetStep {
+                                found: false,
+                                target_node: 0u64,
+                                next_edge: edges.length,
+                                next_alias: 0u64,
+                                machine_id: 0u64,
+                                operation_id: 0u64
+                            }
+                    }
+                },
                 false ->
                     match nodes_conflict(node_count, conflicts_flat, e.after_node, alias_w) {
                         true ->
@@ -501,7 +532,7 @@ machine find_lock_target_loop(
                                 machine_id: e.machine_id,
                                 operation_id: e.operation_id
                             },
-                        false -> find_lock_target_loop(node_count, conflicts_flat, edges, from_node, edge_idx, alias_w + 1u64, fuel - 1u64)
+                        false -> find_lock_target_loop(node_count, conflicts_flat, edges, from_node, edge_idx, alias_w + 1u64)
                     }
             }
         }
@@ -517,62 +548,110 @@ machine lock_dfs_loop(
     stack_edge: @mutable [u64],
     stack_alias: @mutable [u64],
     stack_len: u64,
-    fuel: u64
+    white_count: u64,
+    stack_rem: u64
 ) -> SyncFailure
-    requires stack_node.length == stack_edge.length && stack_node.length == stack_alias.length && stack_len <= stack_node.length
-    terminates by fuel
+    requires node_count <= 256u64
+        && edges.length <= 1000000u64
+        && white_count <= 256u64
+        && stack_rem <= 66000000000u64
+        && stack_node.length == stack_edge.length
+        && stack_node.length == stack_alias.length
+        && stack_len <= stack_node.length
+    terminates by 256000002u64 * white_count + stack_rem
 {
-    match stack_len == 0u64 || fuel == 0u64 {
+    match stack_len == 0u64 || stack_rem == 0u64 {
         true -> failure_ok(),
         false -> {
             let top: u64 = stack_len - 1u64;
             let u: u64 = stack_node[top];
-            let step: LockTargetStep = find_lock_target_loop(node_count, conflicts_flat, edges, u, stack_edge[top], stack_alias[top], 512u64);
-            match step.found {
-                false ->
-                    match u < color.length {
-                        false -> failure_ok(),
-                        true -> {
-                            color[u] = 2u64;
-                            lock_dfs_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, top, fuel - 1u64)
-                        }
-                    },
+            let cur_edge: u64 = stack_edge[top];
+            let cur_alias: u64 = stack_alias[top];
+            match cur_edge <= edges.length && cur_alias <= node_count {
+                false -> failure_ok(),
                 true -> {
-                    stack_edge[top] = step.next_edge;
-                    stack_alias[top] = step.next_alias;
-                    let v: u64 = step.target_node;
-                    match v < color.length {
-                        false -> failure_ok(),
+                    let step: LockTargetStep = find_lock_target_loop(node_count, conflicts_flat, edges, u, cur_edge, cur_alias);
+                    match step.found {
+                        false ->
+                            match u < color.length {
+                                false -> failure_ok(),
+                                true -> {
+                                    color[u] = 2u64;
+                                    lock_dfs_loop(
+                                        node_count,
+                                        conflicts_flat,
+                                        edges,
+                                        color,
+                                        stack_node,
+                                        stack_edge,
+                                        stack_alias,
+                                        top,
+                                        white_count,
+                                        stack_rem - 1u64
+                                    )
+                                }
+                            },
                         true -> {
-                            let cv: u64 = color[v];
-                            match cv == 1u64 {
-                                true -> SyncFailure {
-                                        cause: CAUSE_LOCK_ORDER_CYCLE,
-                                        machine_id: step.machine_id,
-                                        operation_id: step.operation_id
-                                    },
-                                false ->
-                                    match cv == 0u64 && stack_len < stack_node.length {
-                                        true -> {
-                                            color[v] = 1u64;
-                                            stack_node[stack_len] = v;
-                                            stack_edge[stack_len] = 0u64;
-                                            stack_alias[stack_len] = 0u64;
-                                            lock_dfs_loop(
-                                                node_count,
-                                                conflicts_flat,
-                                                edges,
-                                                color,
-                                                stack_node,
-                                                stack_edge,
-                                                stack_alias,
-                                                stack_len + 1u64,
-                                                fuel - 1u64
-                                            )
-                                        },
+                            stack_edge[top] = step.next_edge;
+                            stack_alias[top] = step.next_alias;
+                            let v: u64 = step.target_node;
+                            match v < color.length {
+                                false -> failure_ok(),
+                                true -> {
+                                    let cv: u64 = color[v];
+                                    match cv == 1u64 {
+                                        true -> SyncFailure {
+                                                cause: CAUSE_LOCK_ORDER_CYCLE,
+                                                machine_id: step.machine_id,
+                                                operation_id: step.operation_id
+                                            },
                                         false ->
-                                            lock_dfs_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, stack_len, fuel - 1u64)
+                                            match cv == 0u64 && stack_len < stack_node.length {
+                                                true ->
+                                                    match white_count > 0u64 && stack_rem + 256u64 * edges.length <= 66000000000u64 {
+                                                        false -> failure_ok(),
+                                                        true -> {
+                                                            let next_w: u64 = white_count - 1u64;
+                                                            let next_s: u64 = stack_rem + 256u64 * edges.length;
+                                                            match 256000002u64 * next_w + next_s < 256000002u64 * white_count + stack_rem {
+                                                                false -> failure_ok(),
+                                                                true -> {
+                                                                    color[v] = 1u64;
+                                                                    stack_node[stack_len] = v;
+                                                                    stack_edge[stack_len] = 0u64;
+                                                                    stack_alias[stack_len] = 0u64;
+                                                                    lock_dfs_loop(
+                                                                        node_count,
+                                                                        conflicts_flat,
+                                                                        edges,
+                                                                        color,
+                                                                        stack_node,
+                                                                        stack_edge,
+                                                                        stack_alias,
+                                                                        stack_len + 1u64,
+                                                                        next_w,
+                                                                        next_s
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    lock_dfs_loop(
+                                                        node_count,
+                                                        conflicts_flat,
+                                                        edges,
+                                                        color,
+                                                        stack_node,
+                                                        stack_edge,
+                                                        stack_alias,
+                                                        stack_len,
+                                                        white_count,
+                                                        stack_rem - 1u64
+                                                    )
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -590,10 +669,13 @@ machine lock_roots_loop(
     stack_node: @mutable [u64],
     stack_edge: @mutable [u64],
     stack_alias: @mutable [u64],
-    start: u64,
-    fuel: u64
+    start: u64
 ) -> SyncFailure
-    requires start <= node_count && stack_node.length == stack_edge.length && stack_node.length == stack_alias.length
+    requires start <= node_count
+        && node_count <= 256u64
+        && edges.length <= 1000000u64
+        && stack_node.length == stack_edge.length
+        && stack_node.length == stack_alias.length
     terminates by node_count - start
 {
     match start < node_count {
@@ -603,16 +685,27 @@ machine lock_roots_loop(
                 false -> failure_ok(),
                 true ->
                     match color[start] != 0u64 {
-                        true -> lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, start + 1u64, fuel),
+                        true -> lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, start + 1u64),
                         false -> {
                             color[start] = 1u64;
                             stack_node[0u64] = start;
                             stack_edge[0u64] = 0u64;
                             stack_alias[0u64] = 0u64;
-                            let res: SyncFailure = lock_dfs_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, 1u64, fuel);
+                            let res: SyncFailure = lock_dfs_loop(
+                                node_count,
+                                conflicts_flat,
+                                edges,
+                                color,
+                                stack_node,
+                                stack_edge,
+                                stack_alias,
+                                1u64,
+                                node_count,
+                                256u64 * edges.length + 1u64
+                            );
                             match res.cause != CAUSE_OK {
                                 true -> res,
-                                false -> lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, start + 1u64, fuel)
+                                false -> lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, start + 1u64)
                             }
                         }
                     }
@@ -627,8 +720,7 @@ public machine check_lock_order_acyclic(
     color: @mutable [u64],
     stack_node: @mutable [u64],
     stack_edge: @mutable [u64],
-    stack_alias: @mutable [u64],
-    fuel: u64
+    stack_alias: @mutable [u64]
 ) -> SyncFailure
     requires stack_node.length == stack_edge.length && stack_node.length == stack_alias.length
 {
@@ -638,10 +730,14 @@ public machine check_lock_order_acyclic(
         false ->
             match edges.length < 2u64 {
                 true -> failure_ok(),
-                false -> {
-                    clear_u64_loop(color, 0u64);
-                    lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, 0u64, fuel)
-                }
+                false ->
+                    match node_count <= 256u64 && edges.length <= 1000000u64 {
+                        false -> failure_ok(),
+                        true -> {
+                            clear_u64_loop(color, 0u64);
+                            lock_roots_loop(node_count, conflicts_flat, edges, color, stack_node, stack_edge, stack_alias, 0u64)
+                        }
+                    }
             }
     }
 }
@@ -780,25 +876,47 @@ machine wait_discharge_pass_loop(
     }
 }
 
+machine count_false_bool_loop(
+    buf: @[bool],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> acc,
+        true -> {
+            let inc: u64 = match buf[idx] {
+                true -> 0u64,
+                false -> 1u64
+            };
+            count_false_bool_loop(buf, idx + 1u64, saturating_add(acc, inc))
+        }
+    }
+}
+
 machine wait_discharge_fixpoint_loop(
     initial_writes: @[MustWriteRow],
     participants: @[WaitParticipantRow],
     waits: @[WaitObligationRow],
     participant_writes: @[MustWriteRow],
     unblocked: @mutable [bool],
-    fuel: u64
+    remaining_blocked: u64
 )
-    terminates by fuel
+    terminates by remaining_blocked
 {
-    match fuel == 0u64 {
-        true -> {
+    match wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, 0u64, false) {
+        false -> {
         },
-        false ->
-            match wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, 0u64, false) {
+        true -> {
+            let next_blocked: u64 = count_false_bool_loop(@unblocked[..], 0u64, 0u64);
+            match next_blocked < remaining_blocked {
+                true -> wait_discharge_fixpoint_loop(initial_writes, participants, waits, participant_writes, unblocked, next_blocked),
                 false -> {
-                },
-                true -> wait_discharge_fixpoint_loop(initial_writes, participants, waits, participant_writes, unblocked, fuel - 1u64)
+                }
             }
+        }
     }
 }
 
@@ -875,11 +993,11 @@ public machine check_wait_discharge(
     participants: @[WaitParticipantRow],
     waits: @[WaitObligationRow],
     participant_writes: @[MustWriteRow],
-    unblocked: @mutable [bool],
-    fuel: u64
+    unblocked: @mutable [bool]
 ) -> SyncFailure {
     clear_bool_loop(unblocked, 0u64);
-    wait_discharge_fixpoint_loop(initial_writes, participants, waits, participant_writes, unblocked, fuel);
+    let initial_blocked: u64 = count_false_bool_loop(@unblocked[..], 0u64, 0u64);
+    wait_discharge_fixpoint_loop(initial_writes, participants, waits, participant_writes, unblocked, initial_blocked);
     verify_all_waits_loop(initial_writes, participants, waits, participant_writes, @unblocked[..], 0u64)
 }
 
@@ -961,14 +1079,14 @@ machine advance_participant_loop(
     cur_pc: u64,
     enabled: @mutable [bool],
     available: @mutable [u64],
-    progressed: bool,
-    fuel: u64
+    progressed: bool
 ) -> AdvanceResult
-    terminates by fuel
+    requires cur_pc <= step_len
+    terminates by step_len - cur_pc
 {
-    match fuel == 0u64 || cur_pc >= step_len {
-        true -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
-        false ->
+    match cur_pc < step_len {
+        false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
+        true ->
             match step_start <= steps.length && cur_pc < steps.length - step_start {
                 false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
                 true -> {
@@ -978,10 +1096,9 @@ machine advance_participant_loop(
                             match st.target_id < enabled.length {
                                 true -> {
                                     enabled[st.target_id] = true;
-                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64)
+                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
                                 },
-                                false ->
-                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64)
+                                false -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
                             }
                         },
                         1u64 -> {
@@ -989,10 +1106,9 @@ machine advance_participant_loop(
                                 true -> {
                                     let cur_av: u64 = available[st.target_id];
                                     available[st.target_id] = saturating_add(cur_av, st.permits);
-                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64)
+                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
                                 },
-                                false ->
-                                    advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64)
+                                false -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
                             }
                         },
                         2u64 ->
@@ -1004,24 +1120,14 @@ machine advance_participant_loop(
                                         false -> AdvanceResult { next_pc: cur_pc, progressed: progressed },
                                         true -> {
                                             available[st.target_id] = cur_av - st.permits;
-                                            advance_participant_loop(
-                                                steps,
-                                                alt_signals,
-                                                step_start,
-                                                step_len,
-                                                cur_pc + 1u64,
-                                                enabled,
-                                                available,
-                                                true,
-                                                fuel - 1u64
-                                            )
+                                            advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true)
                                         }
                                     }
                                 }
                             },
                         3u64 ->
                             match st.target_id < enabled.length && enabled[st.target_id] {
-                                true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64),
+                                true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true),
                                 false -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
                             },
                         4u64 -> {
@@ -1031,7 +1137,7 @@ machine advance_participant_loop(
                             };
                             let timeout_ready: bool = st.has_timeout_pool && st.timeout_pool_id < available.length && available[st.timeout_pool_id] > 0u64;
                             match sig_ready || timeout_ready {
-                                true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true, fuel - 1u64),
+                                true -> advance_participant_loop(steps, alt_signals, step_start, step_len, cur_pc + 1u64, enabled, available, true),
                                 false -> AdvanceResult { next_pc: cur_pc, progressed: progressed }
                             }
                         },
@@ -1059,9 +1165,38 @@ machine protocol_pass_loop(
         false -> progressed,
         true -> {
             let part: ParticipantProtocolRow = participants[p_idx];
-            let res: AdvanceResult = advance_participant_loop(steps, alt_signals, part.step_start, part.step_len, pc[p_idx], enabled, available, false, 64u64);
-            pc[p_idx] = res.next_pc;
-            protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, p_idx + 1u64, progressed || res.progressed)
+            let cur_pc: u64 = pc[p_idx];
+            match cur_pc <= part.step_len {
+                false -> protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, p_idx + 1u64, progressed),
+                true -> {
+                    let res: AdvanceResult = advance_participant_loop(steps, alt_signals, part.step_start, part.step_len, cur_pc, enabled, available, false);
+                    pc[p_idx] = res.next_pc;
+                    protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, p_idx + 1u64, progressed || res.progressed)
+                }
+            }
+        }
+    }
+}
+
+machine sum_remaining_protocol_steps(
+    participants: @[ParticipantProtocolRow],
+    pc: @[u64],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= participants.length
+    terminates by participants.length - idx
+{
+    match idx < participants.length && idx < pc.length {
+        false -> acc,
+        true -> {
+            let slen: u64 = participants[idx].step_len;
+            let cur: u64 = pc[idx];
+            let rem: u64 = match cur < slen {
+                true -> slen - cur,
+                false -> 0u64
+            };
+            sum_remaining_protocol_steps(participants, pc, idx + 1u64, saturating_add(acc, rem))
         }
     }
 }
@@ -1073,19 +1208,21 @@ machine protocol_fixpoint_loop(
     pc: @mutable [u64],
     enabled: @mutable [bool],
     available: @mutable [u64],
-    fuel: u64
+    remaining_steps: u64
 )
-    terminates by fuel
+    terminates by remaining_steps
 {
-    match fuel == 0u64 {
-        true -> {
+    match protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, 0u64, false) {
+        false -> {
         },
-        false ->
-            match protocol_pass_loop(participants, steps, alt_signals, pc, enabled, available, 0u64, false) {
+        true -> {
+            let next_rem: u64 = sum_remaining_protocol_steps(participants, @pc[..], 0u64, 0u64);
+            match next_rem < remaining_steps {
+                true -> protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, available, next_rem),
                 false -> {
-                },
-                true -> protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, available, fuel - 1u64)
+                }
             }
+        }
     }
 }
 
@@ -1169,15 +1306,15 @@ public machine check_protocol_composition(
     alt_signals: @[u64],
     pc: @mutable [u64],
     enabled: @mutable [bool],
-    available: @mutable [u64],
-    fuel: u64
+    available: @mutable [u64]
 ) -> SyncFailure {
     clear_u64_loop(pc, 0u64);
     clear_bool_loop(enabled, 0u64);
     clear_u64_loop(available, 0u64);
     init_signals_loop(initial_signals, enabled, 0u64);
     copy_u64_loop(pool_caps, available, 0u64);
-    protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, available, fuel);
+    let initial_rem: u64 = sum_remaining_protocol_steps(participants, @pc[..], 0u64, 0u64);
+    protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, available, initial_rem);
     let stuck: StuckBuckets = classify_stuck_loop(participants, steps, @pc[..], 0u64, StuckBuckets { cap: failure_ok(), circ: failure_ok(), unk: failure_ok() });
     match stuck.cap.cause != CAUSE_OK {
         true -> stuck.cap,
