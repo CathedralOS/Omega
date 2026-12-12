@@ -669,7 +669,10 @@ machine propagate_fixpoint(
     terminates by rounds_left
 {
     match rounds_left == 0u64 {
-        true -> true,
+        true -> {
+            eval_all_nodes(0u64, node_count, nodes, values, node_bits);
+            true
+        },
         false -> {
             eval_all_nodes(0u64, node_count, nodes, values, node_bits);
             clear_node_targets(0u64, node_count, nodes, node_targets);
@@ -681,10 +684,7 @@ machine propagate_fixpoint(
                         true -> false,
                         false ->
                             match !step.changed {
-                                true -> {
-                                    eval_all_nodes(0u64, node_count, nodes, values, node_bits);
-                                    true
-                                },
+                                true -> true,
                                 false -> propagate_fixpoint(rounds_left - 1u64, eq_count, node_count, eqs, nodes, values, node_bits, node_targets)
                             }
                     }
@@ -710,7 +710,13 @@ public machine propagate_equalities(
     requires node_count <= node_bits.length
     requires node_count <= node_targets.length
 {
-    propagate_fixpoint(32u64, eq_count, node_count, eqs, nodes, values, node_bits, node_targets)
+    match eq_count == 0u64 {
+        true -> {
+            eval_all_nodes(0u64, node_count, nodes, values, node_bits);
+            true
+        },
+        false -> propagate_fixpoint(32u64, eq_count, node_count, eqs, nodes, values, node_bits, node_targets)
+    }
 }
 
 // Check whether a required equality `goal` is refuted by propagated `node_bits`.

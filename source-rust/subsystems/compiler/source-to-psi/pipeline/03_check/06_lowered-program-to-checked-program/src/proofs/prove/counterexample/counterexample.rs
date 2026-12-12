@@ -290,8 +290,22 @@ impl Prover<'_> {
         unreached: &[ValueId],
     ) -> bool {
         let mut determined = self.definitions.like(false);
+        let unreached_mask = (!unreached.is_empty()).then(|| {
+            let mut mask = self.definitions.like(false);
+            for &id in unreached {
+                if let Some(slot) = mask.get_mut(id) {
+                    *slot = true;
+                }
+            }
+            mask
+        });
+        let is_unreached = |id: ValueId| {
+            unreached_mask
+                .as_ref()
+                .is_some_and(|mask| mask.get(id).copied().unwrap_or(false))
+        };
         let is_determined = |rows: &ValueRows<bool>, id| {
-            !unreached.contains(&id)
+            !is_unreached(id)
                 && (rows.get(id) == Some(&true)
                     || self.values.is_scalar_input(id)
                     || self.values.is_entry_storage_content(id))
@@ -311,7 +325,7 @@ impl Prover<'_> {
                     let ScalarTerm::Value { id, .. } = subject else {
                         continue;
                     };
-                    if unreached.contains(id) || determined.get(*id) == Some(&true) {
+                    if is_unreached(*id) || determined.get(*id) == Some(&true) {
                         continue;
                     }
                     // A checked equality fixes its subject whatever produced
@@ -406,20 +420,34 @@ impl Prover<'_> {
         if call_witnesses.is_empty() {
             return false;
         }
-        let mut mentioned = Vec::new();
+        let mut mentioned = self.definitions.like(false);
         for p in self.assumptions.iter().chain(self.axioms).chain([goal]) {
             p.visit_value_ids(|id| {
-                if !mentioned.contains(&id) {
-                    mentioned.push(id);
+                if let Some(slot) = mentioned.get_mut(id) {
+                    *slot = true;
                 }
             });
         }
-        let bounds = self.integer_seeds();
+        let unreached_mask = (!unreached.is_empty()).then(|| {
+            let mut mask = self.definitions.like(false);
+            for &id in unreached {
+                if let Some(slot) = mask.get_mut(id) {
+                    *slot = true;
+                }
+            }
+            mask
+        });
+        let is_unreached = |id: ValueId| {
+            unreached_mask
+                .as_ref()
+                .is_some_and(|mask| mask.get(id).copied().unwrap_or(false))
+        };
+        let mut seed_bounds: Option<Vec<Seed>> = None;
         let falsifies = |assigned: &dyn Fn(ValueId) -> Option<ScalarTerm>| {
             (known_predicate_with_literals(goal, assigned) == Some(false)).then_some(())
         };
         for call in call_witnesses {
-            if !mentioned.contains(&call.result) {
+            if !mentioned.get(call.result).copied().unwrap_or(false) {
                 continue;
             }
             let mut determined = self.definitions.like(false);
@@ -427,7 +455,7 @@ impl Prover<'_> {
                 *slot = true;
             }
             let is_determined = |rows: &ValueRows<bool>, id| {
-                (id == call.result || !unreached.contains(&id))
+                (id == call.result || !is_unreached(id))
                     && (rows.get(id) == Some(&true)
                         || self.values.is_scalar_input(id)
                         || self.values.is_entry_storage_content(id))
@@ -444,7 +472,7 @@ impl Prover<'_> {
                         let ScalarTerm::Value { id, .. } = subject else {
                             continue;
                         };
-                        if (*id != call.result && unreached.contains(id))
+                        if (*id != call.result && is_unreached(*id))
                             || determined.get(*id) == Some(&true)
                         {
                             continue;
@@ -470,6 +498,7 @@ impl Prover<'_> {
             {
                 continue;
             }
+            let bounds: &[Seed] = seed_bounds.get_or_insert_with(|| self.integer_seeds());
             for witness in &call.witnesses {
                 if call.actuals.len() != witness.arguments.len() {
                     continue;
@@ -491,7 +520,7 @@ impl Prover<'_> {
                     continue;
                 }
                 if [false, true].into_iter().any(|upper| {
-                    self.observe_scalar_assignment(upper, &bounds, &forced, falsifies)
+                    self.observe_scalar_assignment(upper, bounds, &forced, falsifies)
                         .is_some()
                 }) {
                     return true;

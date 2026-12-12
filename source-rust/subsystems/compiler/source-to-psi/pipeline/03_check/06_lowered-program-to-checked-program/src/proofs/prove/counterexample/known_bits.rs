@@ -666,12 +666,12 @@ impl Prover<'_> {
         // Boolean scalar input: if one arm is reachable for that input and its
         // equalities refute `goal` under known bits, the joined value violates
         // `goal` on that arm.
+        let mut arm_only_equalities = Vec::new();
         let mut arm_equalities = Vec::new();
         let mut stack = Vec::new();
         for (disj_prop, arms) in disjunctions {
             for arm in arms {
-                arm_equalities.clear();
-                arm_equalities.extend_from_slice(&equalities);
+                arm_only_equalities.clear();
                 let mut arm_guard: Option<ValueId> = None;
                 let mut supported_arm = true;
                 stack.clear();
@@ -688,7 +688,7 @@ impl Prover<'_> {
                                 }
                                 arm_guard = Some(id);
                             }
-                            arm_equalities.push((left, right));
+                            arm_only_equalities.push((left, right));
                         }
                         Proposition::Truth => {}
                         _ => {
@@ -712,6 +712,9 @@ impl Prover<'_> {
                 if guard_constrained_elsewhere {
                     continue;
                 }
+                arm_equalities.clear();
+                arm_equalities.extend_from_slice(&equalities);
+                arm_equalities.extend_from_slice(&arm_only_equalities);
                 let mut arm_table = table.clone();
                 if propagate_equalities(&arm_equalities, &mut arm_table).is_ok()
                     && let Some(conflict) = conflicting_bit(goal, &arm_table)

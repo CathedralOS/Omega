@@ -1821,8 +1821,12 @@ impl<'a> Prover<'a> {
             values.push(id);
             true
         });
-        values.sort_unstable();
-        values.dedup();
+        if values.len() > 1 {
+            if !values.is_sorted() {
+                values.sort_unstable();
+            }
+            values.dedup();
+        }
         let mut bindings = Vec::with_capacity(values.len());
         for id in values {
             let ty = self.values.scalar_type(id)?.as_integer()?;
