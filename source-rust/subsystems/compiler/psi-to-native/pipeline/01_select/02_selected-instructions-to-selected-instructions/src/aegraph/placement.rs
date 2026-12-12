@@ -284,10 +284,9 @@ pub(super) fn schedule(
         actions[slot_of(root)?].destination.get_or_insert(position);
     }
 
-    // Existing and substituted nodes obey the same ordering and
-    // read-before-write constraints. An unavailable child would require
-    // another computation, so it cannot enter this placement.
-    let operands = |action: Action, node: ENode, actions: &[Action]| {
+    // Original nodes, alternatives and their newly priced producers
+    // obey the same dependencies and read-before-write constraints.
+    let operands = |action: Action, node: ENode, actions: &[Action], slots: &[Option<usize>]| {
         let mut updated = Action {
             dependencies: 0,
             rooted_inputs: 0,
@@ -296,7 +295,7 @@ pub(super) fn schedule(
         };
         let (children, count) = node.children();
         for &child in &children[..count] {
-            let dependency = slot_of(child)?;
+            let dependency = slots[graph.find_const(child).0 as usize]?;
             if actions[dependency].input_last_use.is_none() {
                 updated.dependencies |= 1 << dependency;
             } else if actions[dependency].destination.is_some() {
@@ -324,6 +323,7 @@ pub(super) fn schedule(
             action,
             graph.node(dp.class_cost(graph, class)?.best_node),
             &actions,
+            &slots,
         )?;
         if let Some(destination) = action.destination {
             let mut threatened = 0;
@@ -359,8 +359,9 @@ pub(super) fn schedule(
     };
     let mut best = place(&actions, pending)?;
     let mut replacements = vec![None::<Replacement>; graph.class_count()];
-    // A legal alternative can avoid a save by consuming an already
-    // available result. Keep all live roots and shared dependencies.
+    let mut order = std::borrow::Cow::Borrowed(order);
+    // A legal alternative can avoid a save by reusing a result or by
+    // reading an input early. Keep all live roots and shared dependencies.
     for index in indices(pending) {
         if best.deferred == 0 && best.literals == 0 {
             break;
@@ -378,14 +379,59 @@ pub(super) fn schedule(
             {
                 continue;
             }
-            let operation = actions[index];
-            let Some(candidate) = operands(operation, node, &actions) else {
+            let Some(candidate_bytes) = price(node) else {
                 continue;
             };
-            if candidate.dependencies & !pending != 0 {
-                continue;
+            // A different encoding can free a threatened input earlier
+            // by first computing an intermediate absent from this cover.
+            // Only use original inputs whose lifetimes are already known.
+            let (children, count) = node.children();
+            let children = &children[..count];
+            let initial_len = order.len();
+            if children
+                .iter()
+                .any(|&child| slots[graph.find_const(child).0 as usize].is_none())
+            {
+                for producer in dp.schedule_roots(graph, children) {
+                    let slot = graph.find_const(producer).0 as usize;
+                    if slots[slot].is_some() {
+                        continue;
+                    }
+                    let Some(cost) = dp.class_cost(graph, producer) else {
+                        break;
+                    };
+                    let selected = graph.node(cost.best_node);
+                    if order.len() == u64::BITS as usize
+                        || matches!(selected, ENode::External(_) | ENode::ExternalVec(_))
+                        || price(selected).is_none()
+                    {
+                        break;
+                    }
+                    let Some(action) = operands(Action::default(), selected, &actions, &slots)
+                    else {
+                        break;
+                    };
+                    slots[slot] = Some(order.len());
+                    order.to_mut().push(producer);
+                    actions.push(action);
+                }
             }
-            let Some(candidate_bytes) = price(node) else {
+            // A rejected alternative must leave all unused slots available
+            // for later candidates, even if only some producers fit.
+            let discard_producers =
+                |order: &mut std::borrow::Cow<'_, [EClassId]>,
+                 actions: &mut Vec<Action>,
+                 slots: &mut [Option<usize>]| {
+                    if actions.len() > initial_len {
+                        for producer in order.to_mut().drain(initial_len..) {
+                            slots[graph.find_const(producer).0 as usize] = None;
+                        }
+                        actions.truncate(initial_len);
+                    }
+                };
+            let operation = actions[index];
+            let Some(candidate) = operands(operation, node, &actions, &slots) else {
+                discard_producers(&mut order, &mut actions, &mut slots);
                 continue;
             };
             actions[index] = candidate;
@@ -393,25 +439,28 @@ pub(super) fn schedule(
             let removed = (pending & !required) | (1 << index);
             // Only changed computations and placement premiums differ.
             // Missing encoder prices leave the previous schedule intact.
-            let old_bytes =
-                indices(removed).try_fold(best.cost(architecture, vectors).0, |sum, slot| {
+            let charge = |set: u64, base: u32| {
+                indices(set).try_fold(base, |sum, slot| {
                     let prior_class = graph.find_const(order[slot]);
                     let previous = match replacements[prior_class.0 as usize] {
                         Some(choice) => choice.node(graph),
                         None => graph.node(dp.class_cost(graph, prior_class)?.best_node),
                     };
                     sum.checked_add(price(previous)?)
-                });
-            if let Some(old_bytes) = old_bytes
-                && candidate_bytes < old_bytes
+                })
+            };
+            if let Some(old_bytes) = charge(removed, best.cost(architecture, vectors).0)
+                && let Some(new_bytes) = charge(required & !pending, candidate_bytes)
+                && new_bytes < old_bytes
                 && let Some(next) = place(&actions, required)
-                && candidate_bytes + next.cost(architecture, vectors).0 < old_bytes
+                && next.cost(architecture, vectors).0 < old_bytes - new_bytes
             {
                 best = next;
                 pending = required;
                 replacements[class.0 as usize] = Some(Replacement::Equivalent(alternative));
             } else {
                 actions[index] = operation;
+                discard_producers(&mut order, &mut actions, &mut slots);
             }
         }
     }
@@ -1208,6 +1257,119 @@ mod tests {
                         VirtualRegisterId(source)
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_private_shift_can_end_a_raw_read_before_the_first_output() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let model = TargetCostModel::for_architecture(target.architecture);
+        // Both graphs choose a four-byte scaled address with a five-byte
+        // constant base. The raw index dies at the first output. A shift
+        // and immediate add cost eleven bytes but avoid a three-byte save.
+        for (shift, offset, cutoffs, expected) in [
+            (1, 1, &[0, 1, 0][..], 30),
+            (3, 104, &[0, 1, 2, 4, 5, 0][..], 26),
+        ] {
+            let mut graph = AeGraph::with_capacity(12);
+            let inputs = (0..cutoffs.len())
+                .map(|index| graph.add(ENode::External(VirtualRegisterId(index as u32))))
+                .collect::<Vec<_>>();
+            let index = *inputs.last().unwrap();
+            let shifted = graph.add(ENode::ShlImm(index, shift));
+            let base = graph.add(ENode::Const(offset as u64));
+            let scaled = ENode::AddShiftedLeft { base, index, shift };
+            let result = graph.add(scaled);
+            let immediate = ENode::AddImm(shifted, offset);
+            graph.add_equivalent(result, immediate);
+            graph.add_equivalent(result, ENode::Add(shifted, base));
+            let roots = if shift == 1 {
+                graph.add_equivalent(result, ENode::Or(shifted, base));
+                [
+                    inputs[0],
+                    inputs[1],
+                    graph.add(ENode::Const(0)),
+                    result,
+                    inputs[0],
+                    graph.add(ENode::Const(102)),
+                ]
+            } else {
+                [
+                    inputs[0], inputs[1], inputs[2], result, inputs[3], inputs[4],
+                ]
+            };
+            let outputs = [0, 1, 2, 3, 4, 5]
+                .map(|position| (VirtualRegisterId(10 + position), position as usize));
+            let price = |node| byte_cost::node_bytes(&graph, &rows, node);
+            let extraction =
+                DpExtraction::solve_legal_roots(&graph, &model, &roots, |_| true, price).unwrap();
+            let order = extraction.schedule_roots(&graph, &roots);
+            assert_eq!(
+                graph.node(extraction.class_cost(&graph, result).unwrap().best_node),
+                scaled
+            );
+            assert!(!order.contains(&shifted));
+            for priced in [false, true] {
+                let plan = schedule(
+                    &graph,
+                    &extraction,
+                    &order,
+                    &outputs,
+                    &roots,
+                    model.arch,
+                    |node| {
+                        if !priced && matches!(node, ENode::ShlImm(..)) {
+                            None
+                        } else {
+                            price(node)
+                        }
+                    },
+                    |_, source| Some((cutoffs[source.0 as usize], None)),
+                )
+                .unwrap();
+                if !priced {
+                    assert!(!plan.order.contains(&shifted));
+                    assert!(plan.order.contains(&base));
+                    assert!(plan.deferred.contains(&true));
+                    continue;
+                }
+                assert_eq!(plan.replacement(&graph, result), Some(immediate));
+                assert!(!plan.order.contains(&base));
+                assert!(!plan.deferred.contains(&true));
+                assert!(
+                    plan.order
+                        .iter()
+                        .position(|&class| class == shifted)
+                        .unwrap()
+                        < plan
+                            .order
+                            .iter()
+                            .position(|&class| class == inputs[0])
+                            .unwrap()
+                );
+                let mut bytes = 0;
+                for &class in &plan.order {
+                    let original =
+                        graph.node(extraction.class_cost(&graph, class).unwrap().best_node);
+                    let node = plan.replacement(&graph, class).unwrap_or(original);
+                    if matches!(node, ENode::External(_)) {
+                        bytes += 3 * roots.iter().filter(|&&root| root == class).count() as u32;
+                    } else {
+                        bytes += price(node).unwrap();
+                    }
+                }
+                assert_eq!(bytes, expected);
             }
         }
     }
