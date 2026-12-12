@@ -728,6 +728,28 @@ public machine test_transparent_refinement_axes(
     named_allowed_ok && wildcard_allowed_ok && named_block_widens_ok && named_suspend_widens_ok && wildcard_widens_ok
 }
 
+machine index_cleanup_parameter(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let alias: @[u8] = "data G [linear] dropped by release {id:u64;} data Owner = G; machine release(g:Owner){let G{id}=g;}";
+    let qualified: @[u8] = "data G {id:u64;} domain G::Held dropped by release; machine release(g:G in Held){let G{id}=g;}";
+    require_true(|index|::scan_file(alias, ts, prog) && prog.decls[1].const_val == 3);
+    require_true(|index|::scan_file(qualified, ts, prog) && prog.domains[4].cleanup_decl == 3);
+    let borrowed: @[u8] = "data G [linear] dropped by release {id:u64;} machine release(g:@G){}";
+    let scalar: @[u8] = "data G [linear] dropped by release {id:u64;} machine release(g:u64){}";
+    let other: @[u8] = "data G [linear] dropped by release {id:u64;} data H {id:u64;} machine release(g:H){let H{id}=g;}";
+    let domain: @[u8] = "data G {id:u64;} domain G::Held dropped by release; machine release(g:@mutable G){}";
+    require_true(!|index|::scan_file(borrowed, ts, prog) && prog.err_kind == |arena|::CHK_DOMAIN_CLEANUP_FAIL);
+    require_true(!|index|::scan_file(scalar, ts, prog) && prog.err_kind == |arena|::CHK_DOMAIN_CLEANUP_FAIL);
+    require_true(!|index|::scan_file(other, ts, prog) && prog.err_kind == |arena|::CHK_DOMAIN_CLEANUP_FAIL);
+    require_true(!|index|::scan_file(domain, ts, prog) && prog.err_kind == |arena|::CHK_DOMAIN_CLEANUP_FAIL);
+}
+
 machine index_transparent_refinement_axes(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena
