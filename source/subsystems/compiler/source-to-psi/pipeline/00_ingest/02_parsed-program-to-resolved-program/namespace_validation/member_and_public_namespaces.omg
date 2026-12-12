@@ -284,6 +284,23 @@ public machine reject_private_types_in_public_signatures(
         }
     }
 
+    machine zero_bitmap_16(
+        bm: @mutable [u64; 16],
+        idx: u64
+    )
+        requires idx <= 16u64
+        terminates by 16u64 - idx
+    {
+        transition idx == 16u64 {
+            true -> {
+            },
+            false -> {
+                bm[idx] = 0u64;
+                zero_bitmap_16(bm, idx + 1u64)
+            }
+        }
+    }
+
     machine walk_type_stack(
         private_bitmap: @[u64],
         custody_table: @[PublicInterfaceSymbolCustody],
@@ -293,22 +310,47 @@ public machine reject_private_types_in_public_signatures(
         owner_package_id: u32,
         stack: @mutable [u32],
         stack_depth: u64,
+        visited: @mutable [u64; 16],
+        rem_unvisited: u64,
         output: @mutable [PrivateExposureDiagnostic],
-        exposure_count: u64,
-        fuel: u64
+        exposure_count: u64
     ) -> u64
-        terminates by fuel
+        requires stack.length <= 1048576u64
+        requires stack_depth <= stack.length
+        requires rem_unvisited <= 1024u64
+        terminates by 1048577u64 * rem_unvisited + stack_depth
     {
-        transition stack_depth == 0u64 || fuel == 0u64 {
+        transition stack_depth == 0u64 {
             true -> exposure_count,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
-                transition top_slot >= stack.length {
-                    true -> exposure_count,
+                let node_index: u32 = stack[top_slot];
+                let node_slot: u64 = node_index as u64;
+                transition node_index == NAMESPACE_ABSENT || node_slot >= nodes.length || node_slot >= 1024u64 {
+                    true ->
+                        walk_type_stack(
+                            private_bitmap,
+                            custody_table,
+                            nodes,
+                            arguments,
+                            owner_symbol,
+                            owner_package_id,
+                            stack,
+                            top_slot,
+                            visited,
+                            rem_unvisited,
+                            output,
+                            exposure_count
+                        ),
                     false -> {
-                        let node_index: u32 = stack[top_slot];
-                        let node_slot: u64 = node_index as u64;
-                        transition node_index == NAMESPACE_ABSENT || node_slot >= nodes.length {
+                        let raw_word_idx: u64 = node_slot >> 6u64;
+                        let word_idx: u64 = match raw_word_idx < 16u64 {
+                            true -> raw_word_idx,
+                            false -> 0u64
+                        };
+                        let bit_mask: u64 = 1u64 << (node_slot & 63u64);
+                        let already_seen: bool = (visited[word_idx] & bit_mask) != 0u64;
+                        transition already_seen {
                             true ->
                                 walk_type_stack(
                                     private_bitmap,
@@ -319,11 +361,13 @@ public machine reject_private_types_in_public_signatures(
                                     owner_package_id,
                                     stack,
                                     top_slot,
+                                    visited,
+                                    rem_unvisited,
                                     output,
-                                    exposure_count,
-                                    fuel - 1u64
+                                    exposure_count
                                 ),
                             false -> {
+                                visited[word_idx] = visited[word_idx] | bit_mask;
                                 let node: PublicInterfaceTypeNode = nodes[node_slot];
                                 let next_exposures: u64 = match node.node_kind == INTERFACE_TYPE_NAMED || node.node_kind == INTERFACE_TYPE_GENERIC {
                                     true ->
@@ -352,19 +396,24 @@ public machine reject_private_types_in_public_signatures(
                                         }
                                     }
                                 };
-                                walk_type_stack(
-                                    private_bitmap,
-                                    custody_table,
-                                    nodes,
-                                    arguments,
-                                    owner_symbol,
-                                    owner_package_id,
-                                    stack,
-                                    next_depth,
-                                    output,
-                                    next_exposures,
-                                    fuel - 1u64
-                                )
+                                transition rem_unvisited > 0u64 && next_depth <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
+                                    true ->
+                                        walk_type_stack(
+                                            private_bitmap,
+                                            custody_table,
+                                            nodes,
+                                            arguments,
+                                            owner_symbol,
+                                            owner_package_id,
+                                            stack,
+                                            next_depth,
+                                            visited,
+                                            rem_unvisited - 1u64,
+                                            output,
+                                            next_exposures
+                                        ),
+                                    false -> next_exposures
+                                }
                             }
                         }
                     }
@@ -391,9 +440,11 @@ public machine reject_private_types_in_public_signatures(
             true -> clamp_u64_to_u32(exposure_count),
             false -> {
                 let root: PublicInterfaceRootRow = roots[root_index];
-                let next_exposures: u64 = match root.root_type_node == NAMESPACE_ABSENT || stack.length == 0u64 {
+                let next_exposures: u64 = match root.root_type_node == NAMESPACE_ABSENT || stack.length == 0u64 || stack.length > 1048576u64 {
                     true -> exposure_count,
                     false -> {
+                        mutable visited: [u64; 16];
+                        zero_bitmap_16(@mutable visited, 0u64);
                         stack[0u64] = root.root_type_node;
                         walk_type_stack(
                             private_bitmap,
@@ -404,9 +455,10 @@ public machine reject_private_types_in_public_signatures(
                             root.owner_package_id,
                             stack,
                             1u64,
+                            @mutable visited,
+                            1024u64,
                             output,
-                            exposure_count,
-                            65536u64
+                            exposure_count
                         )
                     }
                 };

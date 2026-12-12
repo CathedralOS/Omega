@@ -105,11 +105,30 @@ public machine is_scalar_literal_expression_tree(
     root_expression: u32,
     work_stack: @mutable [u32]
 ) -> bool {
-    transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 {
+    transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 {
         true -> false,
         false -> {
+            mutable visited: [u64; 16];
+            zero_bitmap_16(@mutable visited, 0u64);
             work_stack[0u64] = root_expression;
-            drain_literal_stack(expressions, child_indices, work_stack, 1u64, 65536u64)
+            drain_literal_stack(expressions, child_indices, work_stack, 1u64, @mutable visited, 1024u64)
+        }
+    }
+
+    machine zero_bitmap_16(
+        bm: @mutable [u64; 16],
+        idx: u64
+    )
+        requires idx <= 16u64
+        terminates by 16u64 - idx
+    {
+        transition idx == 16u64 {
+            true -> {
+            },
+            false -> {
+                bm[idx] = 0u64;
+                zero_bitmap_16(bm, idx + 1u64)
+            }
         }
     }
 
@@ -136,40 +155,51 @@ public machine is_scalar_literal_expression_tree(
         child_indices: @[u32],
         work_stack: @mutable [u32],
         stack_depth: u64,
-        fuel: u64
+        visited: @mutable [u64; 16],
+        rem_unvisited: u64
     ) -> bool
-        terminates by fuel
+        requires work_stack.length <= 1048576u64
+        requires stack_depth <= work_stack.length
+        requires rem_unvisited <= 1024u64
+        terminates by 1048577u64 * rem_unvisited + stack_depth
     {
         transition stack_depth == 0u64 {
             true -> true,
             false -> {
-                transition fuel == 0u64 {
+                let popped_depth: u64 = stack_depth - 1u64;
+                let expression_index: u32 = work_stack[popped_depth];
+                let expression_slot: u64 = expression_index as u64;
+                transition expression_slot >= expressions.length || expression_slot >= 1024u64 {
                     true -> false,
                     false -> {
-                        let popped_depth: u64 = stack_depth - 1u64;
-                        transition popped_depth >= work_stack.length {
-                            true -> false,
+                        let raw_word_idx: u64 = expression_slot >> 6u64;
+                        let word_idx: u64 = match raw_word_idx < 16u64 {
+                            true -> raw_word_idx,
+                            false -> 0u64
+                        };
+                        let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
+                        let already_seen: bool = (visited[word_idx] & bit_mask) != 0u64;
+                        transition already_seen {
+                            true -> drain_literal_stack(expressions, child_indices, work_stack, popped_depth, visited, rem_unvisited),
                             false -> {
-                                let expression_index: u32 = work_stack[popped_depth];
-                                transition (expression_index as u64) >= expressions.length {
-                                    true -> false,
-                                    false -> {
-                                        let node: LiteralExpressionNode = expressions[expression_index as u64];
-                                        match node.node_kind {
-                                            0u32 -> drain_literal_stack(expressions, child_indices, work_stack, popped_depth, fuel - 1u64),
-                                            1u32 -> {
-                                                let next_depth: u64 = push_children(
-                                                    child_indices,
-                                                    node.child_start as u64,
-                                                    node.child_count as u64,
-                                                    work_stack,
-                                                    popped_depth
-                                                );
-                                                drain_literal_stack(expressions, child_indices, work_stack, next_depth, fuel - 1u64)
-                                            },
-                                            _ -> false
+                                visited[word_idx] = visited[word_idx] | bit_mask;
+                                let node: LiteralExpressionNode = expressions[expression_slot];
+                                match node.node_kind {
+                                    0u32 -> drain_literal_stack(expressions, child_indices, work_stack, popped_depth, visited, rem_unvisited),
+                                    1u32 -> {
+                                        let next_depth: u64 = push_children(
+                                            child_indices,
+                                            node.child_start as u64,
+                                            node.child_count as u64,
+                                            work_stack,
+                                            popped_depth
+                                        );
+                                        transition rem_unvisited > 0u64 && next_depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
+                                            true -> drain_literal_stack(expressions, child_indices, work_stack, next_depth, visited, rem_unvisited - 1u64),
+                                            false -> false
                                         }
-                                    }
+                                    },
+                                    _ -> false
                                 }
                             }
                         }

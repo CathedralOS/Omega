@@ -109,11 +109,11 @@ public machine collect_evidence_requirements(
     ordered_out: @mutable [EvidenceRequirementRow]
 ) -> u32 {
     clear_bitmap(visited_traits, 0u64);
-    transition work_stack.length == 0u64 {
+    transition work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
         true -> 0u32,
         false -> {
             work_stack[0u64] = root_trait_index;
-            let count: u64 = depth_first_collect(traits, requirements, parent_trait_indices, visited_traits, work_stack, 1u64, ordered_out, 0u64, 65536u64);
+            let count: u64 = depth_first_collect(traits, requirements, parent_trait_indices, visited_traits, work_stack, 1u64, traits.length, ordered_out, 0u64);
             clamp_u64_to_u32(count)
         }
     }
@@ -192,32 +192,69 @@ public machine collect_evidence_requirements(
         visited: @mutable [u64],
         stack: @mutable [u32],
         stack_depth: u64,
+        rem_unvisited: u64,
         output: @mutable [EvidenceRequirementRow],
-        written_count: u64,
-        fuel: u64
+        written_count: u64
     ) -> u64
-        terminates by fuel
+        requires stack.length <= 1048576u64
+        requires stack_depth <= stack.length
+        requires rem_unvisited <= 1048576u64
+        terminates by 1048577u64 * rem_unvisited + stack_depth
     {
-        transition stack_depth == 0u64 || fuel == 0u64 {
+        transition stack_depth == 0u64 {
             true -> written_count,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
-                transition top_slot >= stack.length {
-                    true -> written_count,
+                let trait_index: u32 = stack[top_slot];
+                let trait_slot: u64 = trait_index as u64;
+                transition trait_index == EVIDENCE_ABSENT || trait_slot >= trait_table.length {
+                    true -> depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, top_slot, rem_unvisited, output, written_count),
                     false -> {
-                        let trait_index: u32 = stack[top_slot];
-                        let trait_slot: u64 = trait_index as u64;
-                        transition trait_index == EVIDENCE_ABSENT || trait_slot >= trait_table.length {
+                        let word_index: u64 = trait_slot >> 6u64;
+                        let bit_mask: u64 = 1u64 << (trait_slot & 63u64);
+                        let already_visited: bool = match word_index >= visited.length {
+                            true -> true,
+                            false -> (visited[word_index] & bit_mask) != 0u64
+                        };
+                        transition already_visited {
                             true ->
-                                depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, top_slot, output, written_count, fuel - 1u64),
+                                depth_first_collect(
+                                    trait_table,
+                                    requirement_table,
+                                    parent_edges,
+                                    visited,
+                                    stack,
+                                    top_slot,
+                                    rem_unvisited,
+                                    output,
+                                    written_count
+                                ),
                             false -> {
-                                let word_index: u64 = trait_slot >> 6u64;
-                                let bit_mask: u64 = 1u64 << (trait_slot & 63u64);
-                                let already_visited: bool = match word_index >= visited.length {
-                                    true -> true,
-                                    false -> (visited[word_index] & bit_mask) != 0u64
+                                visited[word_index] = visited[word_index] | bit_mask;
+                                let node: EvidenceTraitNode = trait_table[trait_slot];
+                                let next_written: u64 = append_requirements(
+                                    requirement_table,
+                                    node.requirement_start as u64,
+                                    node.requirement_count as u64,
+                                    output,
+                                    written_count
+                                );
+                                // Push requires in reverse, then refines last so refines pops first (exact pre-order).
+                                let after_requires: u64 = push_parents_reverse(
+                                    parent_edges,
+                                    node.parent_edge_start as u64,
+                                    node.parent_edge_count as u64,
+                                    stack,
+                                    top_slot
+                                );
+                                let next_depth: u64 = match node.refines_trait_index != EVIDENCE_ABSENT && after_requires < stack.length {
+                                    true -> {
+                                        stack[after_requires] = node.refines_trait_index;
+                                        after_requires + 1u64
+                                    },
+                                    false -> after_requires
                                 };
-                                transition already_visited {
+                                transition rem_unvisited > 0u64 && next_depth <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
                                     true ->
                                         depth_first_collect(
                                             trait_table,
@@ -225,48 +262,12 @@ public machine collect_evidence_requirements(
                                             parent_edges,
                                             visited,
                                             stack,
-                                            top_slot,
-                                            output,
-                                            written_count,
-                                            fuel - 1u64
-                                        ),
-                                    false -> {
-                                        visited[word_index] = visited[word_index] | bit_mask;
-                                        let node: EvidenceTraitNode = trait_table[trait_slot];
-                                        let next_written: u64 = append_requirements(
-                                            requirement_table,
-                                            node.requirement_start as u64,
-                                            node.requirement_count as u64,
-                                            output,
-                                            written_count
-                                        );
-                                        // Push requires in reverse, then refines last so refines pops first (exact pre-order).
-                                        let after_requires: u64 = push_parents_reverse(
-                                            parent_edges,
-                                            node.parent_edge_start as u64,
-                                            node.parent_edge_count as u64,
-                                            stack,
-                                            top_slot
-                                        );
-                                        let next_depth: u64 = match node.refines_trait_index != EVIDENCE_ABSENT && after_requires < stack.length {
-                                            true -> {
-                                                stack[after_requires] = node.refines_trait_index;
-                                                after_requires + 1u64
-                                            },
-                                            false -> after_requires
-                                        };
-                                        depth_first_collect(
-                                            trait_table,
-                                            requirement_table,
-                                            parent_edges,
-                                            visited,
-                                            stack,
                                             next_depth,
+                                            rem_unvisited - 1u64,
                                             output,
-                                            next_written,
-                                            fuel - 1u64
-                                        )
-                                    }
+                                            next_written
+                                        ),
+                                    false -> next_written
                                 }
                             }
                         }

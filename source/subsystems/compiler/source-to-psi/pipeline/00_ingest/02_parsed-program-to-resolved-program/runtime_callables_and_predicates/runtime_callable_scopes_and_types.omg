@@ -233,11 +233,16 @@ public machine collect_callable_inherited_parameters(
                 output_parameters,
                 0u64
             );
-            let walk_fuel: u64 = match declarations.length < 18446744073709551615u64 {
-                true -> declarations.length + 1u64,
-                false -> declarations.length
-            };
-            walk_owners(contracts, declarations, parameter_pool, contract.lexical_owner_symbol, visited_bitmap, output_parameters, initial_count, walk_fuel)
+            walk_owners(
+                contracts,
+                declarations,
+                parameter_pool,
+                contract.lexical_owner_symbol,
+                visited_bitmap,
+                output_parameters,
+                initial_count,
+                declarations.length
+            )
         }
     }
 
@@ -266,9 +271,9 @@ public machine collect_callable_inherited_parameters(
         visited: @mutable [u64],
         output: @mutable [u32],
         collected_count: u64,
-        fuel: u64
+        rem_unvisited: u64
     ) -> OwnerParameterWalkResult
-        terminates by fuel
+        terminates by rem_unvisited
     {
         transition owner_symbol == CALLABLE_SCOPE_ABSENT {
             true -> OwnerParameterWalkResult {
@@ -276,22 +281,22 @@ public machine collect_callable_inherited_parameters(
                     collected_parameter_count: 0u32
                 },
             false -> {
-                transition fuel == 0u64 {
-                    true -> OwnerParameterWalkResult { status: OWNER_WALK_CYCLE, collected_parameter_count: 0u32 },
+                let owner_slot: u64 = owner_symbol as u64;
+                transition owner_slot >= declaration_table.length {
+                    true -> OwnerParameterWalkResult {
+                            status: OWNER_WALK_LOST_SCOPE,
+                            collected_parameter_count: 0u32
+                        },
                     false -> {
-                        let owner_slot: u64 = owner_symbol as u64;
-                        transition owner_slot >= declaration_table.length {
+                        let node: DeclarationScopeNode = declaration_table[owner_slot];
+                        transition node.declaration_kind == DECL_KIND_ROOT {
                             true -> OwnerParameterWalkResult {
-                                    status: OWNER_WALK_LOST_SCOPE,
-                                    collected_parameter_count: 0u32
+                                    status: OWNER_WALK_OK,
+                                    collected_parameter_count: clamp_u64_to_u32(collected_count)
                                 },
                             false -> {
-                                let node: DeclarationScopeNode = declaration_table[owner_slot];
-                                transition node.declaration_kind == DECL_KIND_ROOT {
-                                    true -> OwnerParameterWalkResult {
-                                            status: OWNER_WALK_OK,
-                                            collected_parameter_count: clamp_u64_to_u32(collected_count)
-                                        },
+                                transition rem_unvisited == 0u64 {
+                                    true -> OwnerParameterWalkResult { status: OWNER_WALK_CYCLE, collected_parameter_count: 0u32 },
                                     false -> {
                                         let word_index: u64 = owner_slot >> 6u64;
                                         let bit_mask: u64 = 1u64 << (owner_slot & 63u64);
@@ -341,7 +346,7 @@ public machine collect_callable_inherited_parameters(
                                                                     visited,
                                                                     output,
                                                                     after_open,
-                                                                    fuel - 1u64
+                                                                    rem_unvisited - 1u64
                                                                 )
                                                             }
                                                         }
@@ -431,7 +436,7 @@ public machine collect_callable_inherited_parameters(
                                                                                             visited,
                                                                                             output,
                                                                                             next_count,
-                                                                                            fuel - 1u64
+                                                                                            rem_unvisited - 1u64
                                                                                         )
                                                                                     }
                                                                                 }
