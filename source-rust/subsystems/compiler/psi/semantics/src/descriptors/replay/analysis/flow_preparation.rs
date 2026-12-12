@@ -327,7 +327,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 }
             }
         }
-        if residences.len() > 1 {
+        if residences.len() > 1 && residences.windows(2).any(|pair| pair[0] >= pair[1]) {
             residences.sort();
             residences.dedup();
         }
@@ -452,7 +452,9 @@ impl<'a> DescriptorAnalysis<'a> {
                         .aliases(&step.definitions, |location| canonical(location).ok());
                     step.definitions.extend(aliases);
                 }
-                if step.definitions.len() > 1 {
+                if step.definitions.len() > 1
+                    && step.definitions.windows(2).any(|pair| pair[0] >= pair[1])
+                {
                     step.definitions.sort_unstable();
                     step.definitions.dedup();
                 }
@@ -498,7 +500,7 @@ impl<'a> DescriptorAnalysis<'a> {
                             }));
                         }
                     }
-                    if inputs.len() > 1 {
+                    if inputs.len() > 1 && inputs.windows(2).any(|pair| pair[0] >= pair[1]) {
                         inputs.sort_unstable();
                         inputs.dedup();
                     }
@@ -620,7 +622,7 @@ impl<'a> DescriptorAnalysis<'a> {
             }
             if appended_call_flow {
                 let mut inputs: Vec<_> = step.observed_inputs().cloned().collect();
-                if inputs.len() > 1 {
+                if inputs.len() > 1 && inputs.windows(2).any(|pair| pair[0] >= pair[1]) {
                     inputs.sort_unstable();
                     inputs.dedup();
                 }

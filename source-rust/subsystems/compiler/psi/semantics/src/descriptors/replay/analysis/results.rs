@@ -356,7 +356,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 } => return None,
             }
         }
-        if destinations.len() > 1 {
+        if destinations.len() > 1 && destinations.windows(2).any(|pair| pair[0] >= pair[1]) {
             destinations.sort();
             destinations.dedup();
         }

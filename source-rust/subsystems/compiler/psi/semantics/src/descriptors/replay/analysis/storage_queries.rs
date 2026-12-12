@@ -18,17 +18,19 @@ fn normalize_write_targets(targets: &mut Vec<StorageWriteTarget>) {
     if targets.len() <= 1 {
         return;
     }
-    targets.sort_unstable();
-    let mut normalized: Vec<StorageWriteTarget> = Vec::with_capacity(targets.len());
-    for write in targets.drain(..) {
-        if normalized
-            .last()
-            .is_none_or(|prior| !prior.contains(&write))
-        {
-            normalized.push(write);
+    if !targets.is_sorted() {
+        targets.sort_unstable();
+    }
+    let mut write_cursor = 1usize;
+    for read_cursor in 1..targets.len() {
+        if !targets[write_cursor - 1].contains(&targets[read_cursor]) {
+            if write_cursor != read_cursor {
+                targets.swap(write_cursor, read_cursor);
+            }
+            write_cursor += 1;
         }
     }
-    *targets = normalized;
+    targets.truncate(write_cursor);
 }
 
 impl<'a> DescriptorAnalysis<'a> {
