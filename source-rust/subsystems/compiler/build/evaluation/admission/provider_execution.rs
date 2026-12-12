@@ -498,14 +498,18 @@ fn contains_sorted_boundary(
     if target == first {
         return true;
     }
-    let last = sorted[sorted.len() - 1];
+    let last_index = sorted.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    let last = sorted[last_index];
     if target > last {
         return false;
     }
     if target == last {
         return true;
     }
-    sorted.binary_search(&target).is_ok()
+    last_index > 1 && sorted[1..last_index].binary_search(&target).is_ok()
 }
 
 #[inline]
@@ -520,17 +524,24 @@ fn lookup_sorted_host_binding(
     if target == first {
         return Some(first_kind);
     }
-    let &(last, last_kind) = sorted.last()?;
+    let last_index = sorted.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let (last, last_kind) = sorted[last_index];
     if target > last {
         return None;
     }
     if target == last {
         return Some(last_kind);
     }
-    let index = sorted
+    if last_index <= 1 {
+        return None;
+    }
+    let offset = sorted[1..last_index]
         .binary_search_by_key(&target, |(boundary, _)| *boundary)
         .ok()?;
-    Some(sorted[index].1)
+    Some(sorted[1 + offset].1)
 }
 
 fn dedup_and_check_host_bindings(

@@ -463,32 +463,28 @@ fn validate_native_exports(
             let target_name = export.target.canonical_name();
             if let Some(name) = current_name {
                 let key = (target_name, name);
-                if seen_names.last().is_none_or(|last| *last < key) {
-                    seen_names.push(key);
-                } else {
-                    match seen_names.binary_search(&key) {
-                        Ok(_) => {
-                            return Err(format!(
-                                "Build::export_native repeats export symbol name on target `{target_name}`"
-                            ));
-                        }
-                        Err(insert_index) => seen_names.insert(insert_index, key),
+                match lookup_sorted_tail_first(&seen_names, &key) {
+                    Ok(_) => {
+                        return Err(format!(
+                            "Build::export_native repeats export symbol name on target `{target_name}`"
+                        ));
                     }
+                    Err(insert_index) if insert_index == seen_names.len() => seen_names.push(key),
+                    Err(insert_index) => seen_names.insert(insert_index, key),
                 }
             }
             if let Some(ordinal) = current_ordinal {
                 let key = (target_name, ordinal);
-                if seen_ordinals.last().is_none_or(|last| *last < key) {
-                    seen_ordinals.push(key);
-                } else {
-                    match seen_ordinals.binary_search(&key) {
-                        Ok(_) => {
-                            return Err(format!(
-                                "Build::export_native repeats PE export ordinal {ordinal} on target `{target_name}`"
-                            ));
-                        }
-                        Err(insert_index) => seen_ordinals.insert(insert_index, key),
+                match lookup_sorted_tail_first(&seen_ordinals, &key) {
+                    Ok(_) => {
+                        return Err(format!(
+                            "Build::export_native repeats PE export ordinal {ordinal} on target `{target_name}`"
+                        ));
                     }
+                    Err(insert_index) if insert_index == seen_ordinals.len() => {
+                        seen_ordinals.push(key);
+                    }
+                    Err(insert_index) => seen_ordinals.insert(insert_index, key),
                 }
             }
         } else {
@@ -516,6 +512,35 @@ fn validate_native_exports(
         }
     }
     Ok(())
+}
+
+fn lookup_sorted_tail_first<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
+    let Some(last) = slice.last() else {
+        return Err(0);
+    };
+    let last_index = slice.len() - 1;
+    match last.cmp(target) {
+        std::cmp::Ordering::Less => return Err(slice.len()),
+        std::cmp::Ordering::Equal => return Ok(last_index),
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
+        return Err(0);
+    }
+    match slice[0].cmp(target) {
+        std::cmp::Ordering::Greater => Err(0),
+        std::cmp::Ordering::Equal => Ok(0),
+        std::cmp::Ordering::Less => {
+            if last_index == 1 {
+                Err(1)
+            } else {
+                match slice[1..last_index].binary_search(target) {
+                    Ok(offset) => Ok(1 + offset),
+                    Err(offset) => Err(1 + offset),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
