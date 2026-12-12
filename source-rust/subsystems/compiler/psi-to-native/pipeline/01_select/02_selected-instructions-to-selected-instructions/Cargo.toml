@@ -8,13 +8,13 @@ version.workspace = true
 path = "optimize_selected_instructions.rs"
 
 [features]
-dag-bytes = ["dep:isa-x86_64", "dep:isa-aarch64"]
+dag-bytes = []
 dag-profile = []
 region-lookback = []
 
 [dependencies]
-isa-x86_64 = { path = "../../../targets/isa-x86_64", optional = true }
-isa-aarch64 = { path = "../../../targets/isa-aarch64", optional = true }
+isa-x86_64 = { path = "../../../targets/isa-x86_64" }
+isa-aarch64 = { path = "../../../targets/isa-aarch64" }
 worker-budget = { path = "../../../../foundation/worker-budget" }
 selected-body = { path = "../../../representations/selected-instructions/published" }
 operation-evidence = { path = "../../../representations/operation-evidence" }

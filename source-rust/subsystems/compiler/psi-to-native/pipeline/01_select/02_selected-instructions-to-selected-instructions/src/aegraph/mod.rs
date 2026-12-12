@@ -18,14 +18,13 @@
     strength-reduction saturation (`rewrites.rs`), and compares single- and multi-root
     schedules using sharing-aware, register-pressure-aware extraction
     (`dp_extract.rs`).
-  - Re-emits a pure region only when the extracted plan strictly lowers summed
-    latency, instruction count, peak register pressure or a known encoding cost,
+  - Compares complete placements using target-encoded bytes, with summed
+    latency, instruction count and peak register pressure as tie breakers,
     preserving provenance and all `SelectedInstructionPlan` invariants.
 */
 
 #[cfg(feature = "dag-bytes")]
 mod byte_capture;
-#[cfg(feature = "dag-bytes")]
 mod byte_cost;
 #[cfg(all(test, feature = "dag-bytes"))]
 mod byte_matrix;
@@ -47,6 +46,8 @@ mod dag_profile;
 mod dag_tests;
 pub(crate) mod dp_extract;
 pub(crate) mod egraph;
+#[cfg(test)]
+mod encoded_cost_tests;
 mod known_bits;
 mod placement;
 #[cfg(test)]
@@ -1842,9 +1843,13 @@ fn optimize_pure_region(
             eg.find_const(scratch.vreg_to_class[v.0 as usize].expect("root defined"))
         }),
     );
-    let dp = DpExtraction::solve_legal_roots(&eg, model, &scratch.root_classes, |node| {
-        emit_rows.can_emit_node(node, &scratch.region_live_units)
-    })?;
+    let dp = DpExtraction::solve_legal_roots(
+        &eg,
+        model,
+        &scratch.root_classes,
+        |node| emit_rows.can_emit_node(node, &scratch.region_live_units),
+        |node| byte_cost::node_bytes(&eg, emit_rows, node),
+    )?;
     let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
     #[cfg(feature = "dag-profile")]
     if let Some(profile) = profile
@@ -1853,8 +1858,7 @@ fn optimize_pure_region(
         return None;
     }
 
-    // Check whether the extracted schedule is strictly better than the original
-    // region (fewer cycles, fewer instructions, or lower peak live pressure).
+    // Account for compute work first. Placement below adds the cost of copies.
     let mut new_cycles: u32 = 0;
     let mut new_inst_count: usize = 0;
     for &c in &schedule {
@@ -2041,127 +2045,11 @@ fn optimize_pure_region(
     let total_new_insts = new_inst_count + extra_copies;
     let new_cycles = new_cycles.saturating_add(extra_copies as u32);
 
-    // Forward repeated literals and subtraction identities as copies.
-    // With all results live and no temporaries, output pressure cannot
-    // increase. Under distinct low-register bindings the original x86
-    // immediates and subtractions cost at least five bytes. Only small
-    // five-byte literals and three-byte copies are allowed in the tie.
-    let shorter_output_moves = || {
-        if model.arch != Architecture::X86_64
-            || !preserved.is_empty()
-            || direct.as_ref().is_some_and(|plan| {
-                plan.deferred.contains(&true) || plan.literals.iter().any(Option::is_some)
-            })
-            || scratch.live_out_vregs.len() != region.len()
-        {
-            return false;
-        }
-        let mut original_non_copies = 0;
-        for row in region {
-            if matches!(
-                row.kind,
-                SelectedInstructionKind::MaterializeI64 { .. }
-                    | SelectedInstructionKind::WrappingSubtractI64
-                    | SelectedInstructionKind::ExactSubtractI64 { .. }
-            ) {
-                original_non_copies += 1;
-            } else if !matches!(row.kind, SelectedInstructionKind::CopyI64) {
-                return false;
-            }
-        }
-        original_non_copies > new_inst_count
-            && schedule.iter().all(|&class| {
-                dp.class_cost(&eg, class).is_some_and(|cost| {
-                    let node = eg.node(cost.best_node);
-                    matches!(node, ENode::External(_))
-                        || matches!(node, ENode::Const(value) if primary_root_for_class[class.0 as usize].is_some() && u16::try_from(value).is_ok())
-                })
-            })
-    };
-
-    // Lazily evaluate peak live registers only when cycles and instruction count tie.
-    let strictly_better = if new_cycles < baseline_cycles
-        || (new_cycles == baseline_cycles
-            && (total_new_insts < region.len()
-                || (total_new_insts == region.len() && shorter_output_moves())))
-    {
-        true
-    } else if new_cycles == baseline_cycles
-        && total_new_insts == region.len()
-        && preserved.is_empty()
-        && direct.is_none()
-    {
-        // The graph peak does not account for scratch lifetimes.
-        let old_peak = region_peak_live_regs(
-            region,
-            vreg_cap,
-            &scratch.defined_in_region,
-            &scratch.live_out_vregs,
-            &mut scratch.peak_rem_uses,
-            &mut scratch.peak_live,
-        );
-        let new_peak = schedule_peak_live_regs(&eg, &dp, &schedule, &scratch.root_classes);
-        // With a distinct result, a small x86 displacement uses one LEA
-        // instead of copying the input before SUB. Accept the tie only
-        // when every other result keeps its original instruction kind.
-        let shorter = || {
-            let mut changed = false;
-            // Match the original producers, including internal values
-            // that have no live-out destination. Each scheduled producer
-            // must match once, and no producer may disappear in this tie.
-            let mut matched = vec![false; eg.class_count()];
-            for original in region {
-                let destination = original.operands.last()?.virtual_register;
-                let class = eg.find_const(scratch.vreg_to_class[destination.0 as usize]?);
-                let index = class.0 as usize;
-                if class_sched_pos[index].is_none() || std::mem::replace(&mut matched[index], true)
-                {
-                    return None;
-                }
-                let node = eg.node(dp.class_cost(&eg, class)?.best_node);
-                if let (SelectedInstructionKind::MaterializeI64 { value }, ENode::Const(constant)) =
-                    (&original.kind, node)
-                    && integer_value_to_u64(*value) == Some(constant)
-                {
-                    continue;
-                }
-                if matches!(
-                    original.kind,
-                    SelectedInstructionKind::WrappingSubtractI64
-                        | SelectedInstructionKind::ExactSubtractI64 { .. }
-                ) && matches!(
-                    node,
-                    ENode::SubImm(_, 1..=128) | ENode::AddImm(_, -128..=127)
-                ) {
-                    changed = true;
-                } else if emit_rows
-                    .build_instruction(
-                        node,
-                        destination,
-                        original.id,
-                        SelectedInstructionProvenance::default(),
-                        |child| Some(VirtualRegisterId(child.0)),
-                    )?
-                    .kind
-                    != original.kind
-                {
-                    return None;
-                }
-            }
-            Some(changed)
-        };
-        new_peak < old_peak
-            || (new_peak == old_peak
-                && model.arch == Architecture::X86_64
-                && extra_copies == 0
-                && shorter() == Some(true))
-    } else {
-        false
-    };
-
-    if !strictly_better {
-        return None;
-    }
+    // Pricing the emitted rows includes deferred copies, rematerialized
+    // literals and temporary saves. Keep the proposal private until it wins.
+    let mut proposed_instruction = *next_inst_id;
+    let mut proposed_register = *next_vreg_id;
+    let mut proposed_registers = Vec::new();
 
     // Merge provenance from the region's original instructions onto the first
     // emitted instruction for each live-out root so work/obligation provenance
@@ -2203,15 +2091,20 @@ fn optimize_pure_region(
                 .as_ref()
                 .is_some_and(|placement| placement.deferred[root.0 as usize])
             {
-                let id = alloc_inst_id(next_inst_id);
+                let id = alloc_inst_id(&mut proposed_instruction);
                 let vector = is_vec128[v.0 as usize];
                 let register_class = if vector {
                     emit_rows.vec128_class?
                 } else {
                     gpr64_class
                 };
-                let temporary =
-                    alloc_scratch_vreg(next_vreg_id, register_class, vector, id, new_scratch_vregs);
+                let temporary = alloc_scratch_vreg(
+                    &mut proposed_register,
+                    register_class,
+                    vector,
+                    id,
+                    &mut proposed_registers,
+                );
                 let provenance = SelectedInstructionProvenance::default();
                 emitted.push(if vector {
                     emit_rows.build_vec_copy(v, temporary, id, provenance)?
@@ -2241,17 +2134,21 @@ fn optimize_pure_region(
                 let orig = &region[orig_pos];
                 (root_vreg, orig.id, orig.provenance.clone())
             } else {
-                let id = alloc_inst_id(next_inst_id);
+                let id = alloc_inst_id(&mut proposed_instruction);
                 let v = match node.reg_class() {
-                    RegFileClass::Gpr => {
-                        alloc_scratch_vreg(next_vreg_id, gpr64_class, false, id, new_scratch_vregs)
-                    }
+                    RegFileClass::Gpr => alloc_scratch_vreg(
+                        &mut proposed_register,
+                        gpr64_class,
+                        false,
+                        id,
+                        &mut proposed_registers,
+                    ),
                     RegFileClass::Vec128 => alloc_scratch_vreg(
-                        next_vreg_id,
+                        &mut proposed_register,
                         emit_rows.vec128_class?,
                         true,
                         id,
-                        new_scratch_vregs,
+                        &mut proposed_registers,
                     ),
                 };
                 (v, id, SelectedInstructionProvenance::default())
@@ -2282,17 +2179,23 @@ fn optimize_pure_region(
         if let Some((_, register)) = slot
             && actual_src.is_none()
         {
-            let id = alloc_inst_id(next_inst_id);
+            let id = alloc_inst_id(&mut proposed_instruction);
             let scratch = if is_vec128[dst_vreg.0 as usize] {
                 alloc_scratch_vreg(
-                    next_vreg_id,
+                    &mut proposed_register,
                     emit_rows.vec128_class?,
                     true,
                     id,
-                    new_scratch_vregs,
+                    &mut proposed_registers,
                 )
             } else {
-                alloc_scratch_vreg(next_vreg_id, gpr64_class, false, id, new_scratch_vregs)
+                alloc_scratch_vreg(
+                    &mut proposed_register,
+                    gpr64_class,
+                    false,
+                    id,
+                    &mut proposed_registers,
+                )
             };
             let scratch_copy = if is_vec128[dst_vreg.0 as usize] {
                 emit_rows.build_vec_copy(
@@ -2352,6 +2255,42 @@ fn optimize_pure_region(
     }
 
     debug_assert_eq!(emitted.len(), total_new_insts);
+    // Production compares complete sequences, independently of which
+    // alternatives the offline verifier may later discover. A missing price
+    // leaves the original cycle, count and register-pressure policy in force.
+    let mut wins_tie = || {
+        if new_cycles != baseline_cycles {
+            return new_cycles < baseline_cycles;
+        }
+        if total_new_insts != region.len() {
+            return total_new_insts < region.len();
+        }
+        if !preserved.is_empty() || direct.is_some() {
+            return false;
+        }
+        // The graph peak does not account for scratch lifetimes.
+        let old_peak = region_peak_live_regs(
+            region,
+            vreg_cap,
+            &scratch.defined_in_region,
+            &scratch.live_out_vregs,
+            &mut scratch.peak_rem_uses,
+            &mut scratch.peak_live,
+        );
+        schedule_peak_live_regs(&eg, &dp, &schedule, &scratch.root_classes) < old_peak
+    };
+    let improved = match byte_cost::sequence_bytes(model.arch, region)
+        .zip(byte_cost::sequence_bytes(model.arch, &emitted))
+    {
+        Some((before, after)) if before != after => after < before,
+        _ => wins_tie(),
+    };
+    if !improved {
+        return None;
+    }
+    *next_inst_id = proposed_instruction;
+    *next_vreg_id = proposed_register;
+    new_scratch_vregs.extend(proposed_registers);
     Some((emitted, i64::from(baseline_cycles) - i64::from(new_cycles)))
 }
 

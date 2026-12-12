@@ -4,7 +4,11 @@ The [placement and matrix results](placement_measurements.md) cover the complete
 
 A multiply used twice can be computed once or folded into two instructions. The best choice for a second value in the same block can be different. The extractor compares complete schedules even when all paths rejoin at a single output. The [stage entry](../../optimize_selected_instructions.rs) runs the surrounding rewrites. The [graph pass](mod.rs) builds, rewrites and extracts each eligible region.
 
-## Decision
+## Encoded size and latency
+
+Production selection now [compares target encodings](../../README.md#how-the-selector-compares-encoded-sizes). The older sum-of-latency experiments below remain separate. In the rejoined Arm64 diamond, two fused multiply-adds and an XOR use twelve bytes. Sharing one multiply between two adds and the XOR uses sixteen. The latter wins the latency sum by one cycle. The latency tests still measure this distinction. The production regression checks the shorter sequence and the corresponding x86-64 sharing case.
+
+## Earlier decision
 
 Keep local tree DP and the single sharing-aware proposal enabled. Keep `region-lookback` off by default. Defer independent per-producer search, exact production extraction and a larger set of alternatives per class.
 
