@@ -1,4 +1,5 @@
 use clobbers.omg as cs;
+use control_flow_and_exits.omg as cf;
 use instruction_contracts.omg as ic;
 
 public data Stage02AssemblyBufs [copy] {
@@ -175,5 +176,207 @@ public machine test_assembly_privilege_flags_and_packed_contracts(
 
     let ok: bool = iret_5 && !iret_3 && sysret_4 && !sysret_5 && place_name && !place_applied_name && place_deref && !place_other_unary && load_dst_first
         && !store_dst_first && packed_ok == |ic|::PACKED_OP_OK && packed_brack == |ic|::PACKED_OP_ERR_BRACKETED && packed_reg == |ic|::PACKED_OP_ERR_SCRATCH_REG;
+    require_true(ok);
+}
+
+public machine test_assembly_adjacent_and_machine_exit_validation(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    |cs|::clobber_reset(@mutable bufs.block_a);
+
+    // Adjacent transition from fallthrough into visible next block succeeds.
+    let adj_ok: u8 = |cf|::validate_asm_block_adjacent_and_exit(
+        true,
+        0u32,
+        |cf|::ASM_PARENT_NONE,
+        |cf|::ASM_EXIT_FALLTHROUGH,
+        true,
+        42u32,
+        true,
+        true,
+        42u32,
+        0u32
+    );
+    // Adjacent transition after a terminating return fails.
+    let adj_after_ret: u8 = |cf|::validate_asm_block_adjacent_and_exit(
+        true,
+        0u32,
+        |cf|::ASM_PARENT_NONE,
+        |cf|::ASM_EXIT_RETURN,
+        true,
+        42u32,
+        true,
+        true,
+        42u32,
+        0u32
+    );
+    // Adjacent transition to wrong label fails.
+    let adj_missing: u8 = |cf|::validate_asm_block_adjacent_and_exit(
+        true,
+        0u32,
+        |cf|::ASM_PARENT_NONE,
+        |cf|::ASM_EXIT_ZERO_FLAG,
+        true,
+        42u32,
+        true,
+        true,
+        99u32,
+        0u32
+    );
+    // Machine body block with fallthrough and no adjacent fails; return succeeds.
+    let mach_incomplete: u8 = |cf|::validate_asm_block_adjacent_and_exit(
+        true,
+        0u32,
+        |cf|::ASM_PARENT_NONE,
+        |cf|::ASM_EXIT_FALLTHROUGH,
+        false,
+        0u32,
+        false,
+        false,
+        0u32,
+        |cf|::ASM_PARENT_NONE
+    );
+    let mach_ret: u8 = |cf|::validate_asm_block_adjacent_and_exit(
+        true,
+        0u32,
+        |cf|::ASM_PARENT_NONE,
+        |cf|::ASM_EXIT_RETURN,
+        false,
+        0u32,
+        false,
+        false,
+        0u32,
+        |cf|::ASM_PARENT_NONE
+    );
+
+    let ok: bool = adj_ok == |cf|::ASM_CFG_OK && adj_after_ret == |cf|::ASM_CFG_ERR_TRANSITION_AFTER_TERMINATOR && adj_missing == |cf|::ASM_CFG_ERR_MISSING_ADJACENT_BLOCK
+        && mach_incomplete == |cf|::ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR && mach_ret == |cf|::ASM_CFG_OK;
+    require_true(ok);
+}
+
+public machine test_assembly_label_uniqueness_and_jump_targets(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    |cs|::clobber_reset(@mutable bufs.block_a);
+    mutable blocks: [|cf|::AsmBlockSummary; 2];
+    blocks[0u64] = |cf|::AsmBlockSummary {
+        label_id: 1u32,
+        parent_index: |cf|::ASM_PARENT_NONE,
+        exit_kind: |cf|::ASM_EXIT_JUMP,
+        jump_target_label_id: 2u32,
+        has_no_local_post_state: false,
+        has_ensures: false
+    };
+    blocks[1u64] = |cf|::AsmBlockSummary {
+        label_id: 2u32,
+        parent_index: 0u32,
+        exit_kind: |cf|::ASM_EXIT_RETURN,
+        jump_target_label_id: 0u32,
+        has_no_local_post_state: false,
+        has_ensures: false
+    };
+    let valid: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..], true);
+
+    // Jump to undeclared label 99 must refuse.
+    blocks[0u64] = |cf|::AsmBlockSummary {
+        label_id: 1u32,
+        parent_index: |cf|::ASM_PARENT_NONE,
+        exit_kind: |cf|::ASM_EXIT_JUMP,
+        jump_target_label_id: 99u32,
+        has_no_local_post_state: false,
+        has_ensures: false
+    };
+    let bad_jump: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..], true);
+
+    // Duplicate label across different parents is allowed in machine body, refused in inline asm.
+    blocks[0u64] = |cf|::AsmBlockSummary {
+        label_id: 1u32,
+        parent_index: |cf|::ASM_PARENT_NONE,
+        exit_kind: |cf|::ASM_EXIT_FALLTHROUGH,
+        jump_target_label_id: 0u32,
+        has_no_local_post_state: false,
+        has_ensures: false
+    };
+    blocks[1u64] = |cf|::AsmBlockSummary {
+        label_id: 1u32,
+        parent_index: 0u32,
+        exit_kind: |cf|::ASM_EXIT_RETURN,
+        jump_target_label_id: 0u32,
+        has_no_local_post_state: false,
+        has_ensures: false
+    };
+    let mach_diff_parent: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..], true);
+    let inline_dup: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..], false);
+
+    // Ensures on block with no local post-state must refuse.
+    blocks[1u64] = |cf|::AsmBlockSummary {
+        label_id: 2u32,
+        parent_index: 0u32,
+        exit_kind: |cf|::ASM_EXIT_PRIVILEGE_EXIT,
+        jump_target_label_id: 0u32,
+        has_no_local_post_state: true,
+        has_ensures: true
+    };
+    let bad_ensures: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..], true);
+
+    let ok: bool = valid == |cf|::ASM_CFG_OK && bad_jump == |cf|::ASM_CFG_ERR_UNDECLARED_JUMP_LABEL && mach_diff_parent == |cf|::ASM_CFG_OK && inline_dup == |cf|::ASM_CFG_ERR_DUPLICATE_LABEL
+        && bad_ensures == |cf|::ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE;
+    require_true(ok);
+}
+
+public machine test_assembly_flags_policy_and_inline_place_fast_path(
+    bufs: @mutable Stage02AssemblyBufs
+)
+    satisfies Stage02AssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    |cs|::clobber_reset(@mutable bufs.block_a);
+    let p_ok: u8 = |cf|::validate_asm_flags_and_scratch_policy(false, true, true, false);
+    let p_arm: u8 = |cf|::validate_asm_flags_and_scratch_policy(true, true, false, false);
+    let p_popfq: u8 = |cf|::validate_asm_flags_and_scratch_policy(false, false, true, true);
+
+    let body_ens_ok: u8 = |cf|::validate_asm_body_ensures_exit(true, |cf|::ASM_EXIT_FALLTHROUGH, false);
+    let body_ens_bad: u8 = |cf|::validate_asm_body_ensures_exit(true, |cf|::ASM_EXIT_RETURN, false);
+
+    let fast_ok: bool = |cf|::is_inline_place_fast_path(|cf|::InlinePlaceFastPathInput {
+        is_machine_body: false,
+        place_forms_only: true,
+        primitives_empty: true,
+        flags_observes: false,
+        flags_restores: false,
+        body_requires_empty: true,
+        block_count: 1u32,
+        first_block_has_label: false,
+        first_block_exit: |cf|::ASM_EXIT_FALLTHROUGH,
+        first_block_requires_empty: true,
+        first_block_ensures_empty: true,
+        first_block_ranking_empty: true
+    });
+    let fast_labeled: bool = |cf|::is_inline_place_fast_path(|cf|::InlinePlaceFastPathInput {
+        is_machine_body: false,
+        place_forms_only: true,
+        primitives_empty: true,
+        flags_observes: false,
+        flags_restores: false,
+        body_requires_empty: true,
+        block_count: 1u32,
+        first_block_has_label: true,
+        first_block_exit: |cf|::ASM_EXIT_FALLTHROUGH,
+        first_block_requires_empty: true,
+        first_block_ensures_empty: true,
+        first_block_ranking_empty: true
+    });
+
+    let ok: bool = p_ok == |cf|::ASM_CFG_OK && p_arm == |cf|::ASM_CFG_ERR_AARCH64_FLAGS_OBSERVE && p_popfq == |cf|::ASM_CFG_ERR_SCRATCH_WITH_POPFQ
+        && body_ens_ok == |cf|::ASM_CFG_OK && body_ens_bad == |cf|::ASM_CFG_ERR_BODY_ENSURES_EXIT && fast_ok && !fast_labeled;
     require_true(ok);
 }

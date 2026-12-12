@@ -40,9 +40,10 @@ pub(crate) fn prepare(syntax: &mut SyntaxTrees) -> Result<(), Vec<Diagnostic>> {
         })
         .collect();
     for (owner, body) in bodies {
-        let mut prepared = Vec::new();
+        let source_body = syntax.items.statements(body).to_vec();
+        let mut prepared = Vec::with_capacity(source_body.len());
         let mut target = *syntax.items.assembly_target_requirement_mut(owner);
-        for statement in syntax.items.statements(body).to_vec() {
+        for statement in source_body {
             if let StatementNode::AuthoredAssembly(handle) = syntax.statements.statement(statement)
             {
                 // Rebinding register names and synthesizing flags only touches this block's operands.
@@ -83,7 +84,7 @@ fn expand(
 ) -> Result<(Vec<StatementHandle>, AsmTargetApplicability), Diagnostic> {
     let span = contract.source_span;
     let mut target_requirement = AsmTargetApplicability::Any;
-    let mut blocks = Vec::new();
+    let mut blocks = Vec::with_capacity(contract.blocks.len());
     let mut primitives = Vec::new();
     let body_requires: Vec<_> = contract
         .requires
@@ -98,8 +99,8 @@ fn expand(
     let mut flags = flags::HardwareFlags::default();
     let mut realized_clobbers: Vec<&'static str> = Vec::new();
     let mut block_clobbers: Vec<&'static str> = Vec::new();
-    let mut entry_register_inits = Vec::new();
-    let mut entry_register_writes = Vec::new();
+    let mut entry_register_inits = Vec::with_capacity(contract.registers.len());
+    let mut entry_register_writes = Vec::with_capacity(contract.registers.len());
     if !contract.registers.is_empty() {
         if !contract.is_machine_body {
             return Err(error(
@@ -207,9 +208,13 @@ fn expand(
                     "an asm control transfer must be the final instruction in its block (including a labeled block)",
                 ));
             }
+            let catalog_entry = asm_catalog_entry(instruction.mnemonic.as_str(source));
             if contract.is_machine_body
-                && matches!(asm_catalog_entry(instruction.mnemonic.as_str(source)),
-                    Some(AsmCatalogEntry::Contract(entry)) if entry.shape == AsmInstructionShape::CheckedReturn)
+                && matches!(
+                    catalog_entry,
+                    Some(AsmCatalogEntry::Contract(entry))
+                        if entry.shape == AsmInstructionShape::CheckedReturn
+                )
             {
                 if !matches!(&instruction.operands, AssemblyOperands::Expressions(values) if values.is_empty())
                 {
@@ -222,8 +227,7 @@ fn expand(
                 block.exit = AssemblyExit::Return;
                 continue;
             }
-            if let Some(AsmCatalogEntry::Contract(entry)) =
-                asm_catalog_entry(instruction.mnemonic.as_str(source))
+            if let Some(AsmCatalogEntry::Contract(entry)) = catalog_entry
                 && matches!(
                     entry.shape,
                     AsmInstructionShape::JumpState | AsmInstructionShape::JumpZeroFlag { .. }
@@ -275,20 +279,6 @@ fn expand(
                 insert_sorted_unique(&mut block_clobbers, clobber);
             }
             flags.record(&instruction);
-            if let StatementNode::Assignment(assignment) =
-                syntax_trees.statements.statement(instruction.statement)
-                && let ExpressionNode::Name {
-                    members: path,
-                    application: path_application,
-                } = syntax_trees.expressions.expression(assignment.target)
-                && path_application.is_none()
-                && let [name] = syntax_trees
-                    .expressions
-                    .identifier_path_members(path.to_owned())
-                && let Some((_, _, clobber)) = scratch_register(name.as_str(syntax_trees))
-            {
-                insert_sorted_unique(&mut block_clobbers, clobber);
-            }
             block.has_no_local_post_state |= matches!(
                 instruction.contract.shape,
                 AsmInstructionShape::Halt
@@ -301,11 +291,25 @@ fn expand(
             ) {
                 block.exit = AssemblyExit::PrivilegeExit;
             }
-            if matches!(
-                syntax_trees.statements.statement(instruction.statement),
-                StatementNode::Transition(_)
-            ) {
-                block.exit = AssemblyExit::EnclosingTransition;
+            match syntax_trees.statements.statement(instruction.statement) {
+                StatementNode::Assignment(assignment) => {
+                    if let ExpressionNode::Name {
+                        members: path,
+                        application: path_application,
+                    } = syntax_trees.expressions.expression(assignment.target)
+                        && path_application.is_none()
+                        && let [name] = syntax_trees
+                            .expressions
+                            .identifier_path_members(path.to_owned())
+                        && let Some((_, _, clobber)) = scratch_register(name.as_str(syntax_trees))
+                    {
+                        insert_sorted_unique(&mut block_clobbers, clobber);
+                    }
+                }
+                StatementNode::Transition(_) => {
+                    block.exit = AssemblyExit::EnclosingTransition;
+                }
+                _ => {}
             }
             if instruction.contract.shape
                 != AsmInstructionShape::SchedulingHint(AsmSchedulingHintKind::Nop)
@@ -382,33 +386,30 @@ fn expand(
                 "asm `ensures` requires a falling-through block; this instruction has no local post-state",
             ));
         }
+        let block_label = block.label.as_str(syntax_trees);
         if blocks[..index].iter().enumerate().any(|(previous, prior)| {
-            prior.label.as_str(syntax_trees) == block.label.as_str(syntax_trees)
+            prior.label.as_str(syntax_trees) == block_label
                 && (!contract.is_machine_body
                     || contract.blocks[index].parent == contract.blocks[previous].parent)
         }) {
             return Err(error(
                 span,
                 ResolutionRefusalKind::InvalidAssemblyControlFlow,
-                format!(
-                    "assembly label `{}` is declared more than once",
-                    block.label.as_str(syntax_trees)
-                ),
+                format!("assembly label `{block_label}` is declared more than once"),
             ));
         }
-        if let AssemblyExit::Jump(label) | AssemblyExit::ZeroFlag(label, _) = &block.exit
-            && !blocks
+        if let AssemblyExit::Jump(label) | AssemblyExit::ZeroFlag(label, _) = &block.exit {
+            let target_label = label.as_str(syntax_trees);
+            if !blocks
                 .iter()
-                .any(|target| target.label.as_str(syntax_trees) == label.as_str(syntax_trees))
-        {
-            return Err(error(
-                span,
-                ResolutionRefusalKind::InvalidAssemblyControlFlow,
-                format!(
-                    "assembly jump names undeclared label `{}`",
-                    label.as_str(syntax_trees)
-                ),
-            ));
+                .any(|target| target.label.as_str(syntax_trees) == target_label)
+            {
+                return Err(error(
+                    span,
+                    ResolutionRefusalKind::InvalidAssemblyControlFlow,
+                    format!("assembly jump names undeclared label `{target_label}`"),
+                ));
+            }
         }
     }
     let mut uses_scratch = false;
@@ -505,12 +506,13 @@ fn expand(
         && block.ensures.is_empty()
         && block.ranking.is_empty()
     {
+        let block = blocks.pop().expect("single block");
         if uses_scratch {
             let (_, mut statements) = generated_statements::bind(syntax_trees, scope);
-            statements.extend_from_slice(&block.instructions);
+            statements.extend(block.instructions);
             return Ok((statements, target_requirement));
         }
-        return Ok((block.instructions.clone(), target_requirement));
+        return Ok((block.instructions, target_requirement));
     }
     flags.materialize(syntax_trees, &mut blocks, body_requires, &mut primitives);
     let (scratch, bindings) = generated_statements::bind(syntax_trees, scope);
