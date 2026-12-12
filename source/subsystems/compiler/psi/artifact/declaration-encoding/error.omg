@@ -25,6 +25,7 @@ public const CODEC_ERR_INTEGER_WIDTH_CLOSURE: u8 = 19u8;
 public const CODEC_ERR_OBLIGATION_LEDGER_MISMATCH: u8 = 20u8;
 public const CODEC_ERR_INPUT_TOO_LARGE: u8 = 21u8;
 public const CODEC_ERR_LOAD_WORK_EXHAUSTED: u8 = 22u8;
+public const CODEC_ERR_MALFORMED_PROPOSITION: u8 = 23u8;
 
 public machine codec_error_is_resource_refusal(
     code: u8
