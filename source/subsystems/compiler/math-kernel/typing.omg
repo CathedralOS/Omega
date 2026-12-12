@@ -1126,15 +1126,17 @@ machine drive_loop(
     inf: @mutable InferredTypes,
     budget: @mutable |lvl|::Budget,
     st: StepOut,
-    fuel: u64
+    step: u64,
+    max_steps: u64
 ) -> DriveRes
-    terminates by fuel
+    requires step <= max_steps
+    terminates by max_steps - step
 {
     transition st.kind == 6 {
         true -> DriveRes { val: st.p0, err: st.err },
         _ -> {
-            transition fuel > 0 {
-                true -> cont(la, ta, sa, rs, ws, ts, inf, budget, st, fuel - 1),
+            transition step < max_steps {
+                true -> cont(la, ta, sa, rs, ws, ts, inf, budget, st, step + 1, max_steps),
                 _ -> DriveRes { val: 0, err: |lvl|::ERR_STEP_CEILING }
             }
         }
@@ -1149,10 +1151,13 @@ machine drive_loop(
         inf: @mutable InferredTypes,
         budget: @mutable |lvl|::Budget,
         st: StepOut,
-        fuel: u64
-    ) -> DriveRes {
+        step: u64,
+        max_steps: u64
+    ) -> DriveRes
+        requires step <= max_steps
+    {
         let nxt: StepOut = drive_step(la, ta, sa, rs, ws, ts, inf, budget, st);
-        drive_loop(la, ta, sa, rs, ws, ts, inf, budget, nxt, fuel)
+        drive_loop(la, ta, sa, rs, ws, ts, inf, budget, nxt, step, max_steps)
     }
 }
 
@@ -1174,8 +1179,8 @@ machine drive(
     let saved_ctx: u32 = ts.ctx_len;
     ts.cp = 0;
     let init: StepOut = StepOut { kind: op, p0: p0, p1: p1, p2: p2, p3: p3, err: 0 };
-    let fuel: u64 = ((budget.remaining as u64) + 1) * 4096 + 1048576;
-    let r: DriveRes = drive_loop(la, ta, sa, rs, ws, ts, inf, budget, init, fuel);
+    let max_steps: u64 = ((budget.remaining as u64) + 1) * 4096 + 1048576;
+    let r: DriveRes = drive_loop(la, ta, sa, rs, ws, ts, inf, budget, init, 0, max_steps);
     ctx_restore_len(ts, saved_ctx);
     r
 }
