@@ -1,0 +1,1346 @@
+/*
+slp_vectorize.omg:
+1:1 Omega port of `instruction-selection/src/instruction_selection/selection/transport/slp_vectorize.rs`:
+store-rooted superword-level parallelism (SLP) pack matching, commutative operand
+orientation verification down to leaf loads, physical range disjointness for
+shared bases, closed-window closure & provenance/implicit-state barriers, and
+128-bit packed op selection.
+
+Zero `terminates?`: every tree traversal and window scan carries a proved
+`terminates by` bound.
+*/
+// Scalar / packed SLP operation tags (mirroring `slp_vectorize::Op`).
+public const SLP_OP_NONE: u8 = 0u8;
+public const SLP_OP_ADD: u8 = 1u8;
+public const SLP_OP_SUB: u8 = 2u8;
+public const SLP_OP_MUL: u8 = 3u8;
+public const SLP_OP_XOR: u8 = 4u8;
+public const SLP_OP_FLOAT_ADD: u8 = 5u8;
+public const SLP_OP_FLOAT_SUB: u8 = 6u8;
+public const SLP_OP_FLOAT_MUL: u8 = 7u8;
+
+// Selected instruction kind tags relevant to store-rooted SLP matching.
+public const INSN_OTHER: u8 = 0u8;
+public const INSN_LOAD: u8 = 1u8;
+public const INSN_STORE: u8 = 2u8;
+public const INSN_WRAP_ADD_I64: u8 = 3u8;
+public const INSN_WRAP_SUB_I64: u8 = 4u8;
+public const INSN_WRAP_MUL_I64: u8 = 5u8;
+public const INSN_BIT_XOR_I64: u8 = 6u8;
+public const INSN_FLOAT32_ADD: u8 = 7u8;
+public const INSN_FLOAT32_SUB: u8 = 8u8;
+public const INSN_FLOAT32_MUL: u8 = 9u8;
+public const INSN_FLOAT32_BITS_BRIDGE: u8 = 10u8;
+
+// Packed 128-bit instruction kind tags.
+public const PACKED_NONE: u8 = 0u8;
+public const PACKED_LOAD_128: u8 = 1u8;
+public const PACKED_STORE_128: u8 = 2u8;
+public const PACKED_ADD_I16X8: u8 = 3u8;
+public const PACKED_ADD_U32X4: u8 = 4u8;
+public const PACKED_ADD_U64X2: u8 = 5u8;
+public const PACKED_SUB_I16X8: u8 = 6u8;
+public const PACKED_SUB_I32X4: u8 = 7u8;
+public const PACKED_SUB_U64X2: u8 = 8u8;
+public const PACKED_MUL_I16X8: u8 = 9u8;
+public const PACKED_MUL_I32X4: u8 = 10u8;
+public const PACKED_BIT_XOR_U64X2: u8 = 11u8;
+public const PACKED_ADD_F32X4: u8 = 12u8;
+public const PACKED_SUB_F32X4: u8 = 13u8;
+public const PACKED_MUL_F32X4: u8 = 14u8;
+
+public const TREE_NODE_LOAD: u8 = 0u8;
+public const TREE_NODE_BINARY: u8 = 1u8;
+
+public const MAX_SLP_DEPTH: u64 = 8u64;
+public const MAX_WINDOW_LEN: u64 = 128u64;
+
+public data SlpInstructionRow [copy] {
+    instruction_id: u32;
+    kind: u8;
+    access_width: u32;
+    byte_offset: u32;
+    place_id: u32;
+    access_origin: u32;
+    is_write_place: bool;
+    is_read_place: bool;
+    operand_count: u8;
+    operand0: u32;
+    operand1: u32;
+    result_register: u32;
+    has_provenance_barrier: bool;
+    has_implicit_barrier: bool;
+    distinct_place_disjoint: bool;
+}
+
+public data SlpTreeNode [copy] {
+    node_kind: u8;
+    op: u8;
+    base_register: u32;
+    byte_offset: u32;
+    place_id: u32;
+    access_origin: u32;
+    left_node: u64;
+    right_node: u64;
+}
+
+public data SlpPackStep [copy] {
+    packed_kind: u8;
+    byte_offset: u32;
+    input0: u32;
+    input1: u32;
+    input_count: u8;
+    scalar_row_index: u64;
+    has_output: bool;
+    output_register: u32;
+}
+
+public data SlpTraceResult [copy] {
+    ok: bool;
+    root_node: u64;
+    next_node_count: u64;
+    next_pack_count: u64;
+}
+
+public data SlpCandidateResult [copy] {
+    matched: bool;
+    window_start: u64;
+    window_end: u64;
+    pack_count: u64;
+}
+
+// Mirrors `Op::commutative`: preserve IEEE float NaN operand selection order.
+public machine slp_op_is_commutative(
+    op: u8
+) -> bool {
+    op == SLP_OP_ADD || op == SLP_OP_MUL || op == SLP_OP_XOR
+}
+
+// Mirrors `Op::scalar`.
+public machine slp_scalar_op(
+    insn_kind: u8,
+    lane_width: u32
+) -> u8 {
+    match insn_kind == INSN_WRAP_ADD_I64 {
+        true -> SLP_OP_ADD,
+        _ ->
+            match insn_kind == INSN_WRAP_SUB_I64 {
+                true -> SLP_OP_SUB,
+                _ ->
+                    match insn_kind == INSN_WRAP_MUL_I64 {
+                        true -> SLP_OP_MUL,
+                        _ ->
+                            match insn_kind == INSN_BIT_XOR_I64 {
+                                true -> SLP_OP_XOR,
+                                _ ->
+                                    match lane_width == 4u32 && insn_kind == INSN_FLOAT32_ADD {
+                                        true -> SLP_OP_FLOAT_ADD,
+                                        _ ->
+                                            match lane_width == 4u32 && insn_kind == INSN_FLOAT32_SUB {
+                                                true -> SLP_OP_FLOAT_SUB,
+                                                _ ->
+                                                    match lane_width == 4u32 && insn_kind == INSN_FLOAT32_MUL {
+                                                        true -> SLP_OP_FLOAT_MUL,
+                                                        _ -> SLP_OP_NONE
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `Op::packed`.
+public machine slp_packed_kind(
+    op: u8,
+    lane_width: u32
+) -> u8 {
+    match op == SLP_OP_ADD {
+        true ->
+            match lane_width == 2u32 {
+                true -> PACKED_ADD_I16X8,
+                _ ->
+                    match lane_width == 4u32 {
+                        true -> PACKED_ADD_U32X4,
+                        _ ->
+                            match lane_width == 8u32 {
+                                true -> PACKED_ADD_U64X2,
+                                _ -> PACKED_NONE
+                            }
+                    }
+            },
+        _ ->
+            match op == SLP_OP_SUB {
+                true ->
+                    match lane_width == 2u32 {
+                        true -> PACKED_SUB_I16X8,
+                        _ ->
+                            match lane_width == 4u32 {
+                                true -> PACKED_SUB_I32X4,
+                                _ ->
+                                    match lane_width == 8u32 {
+                                        true -> PACKED_SUB_U64X2,
+                                        _ -> PACKED_NONE
+                                    }
+                            }
+                    },
+                _ ->
+                    match op == SLP_OP_MUL {
+                        true ->
+                            match lane_width == 2u32 {
+                                true -> PACKED_MUL_I16X8,
+                                _ ->
+                                    match lane_width == 4u32 {
+                                        true -> PACKED_MUL_I32X4,
+                                        _ -> PACKED_NONE
+                                    }
+                            },
+                        _ ->
+                            match op == SLP_OP_XOR {
+                                true -> PACKED_BIT_XOR_U64X2,
+                                _ ->
+                                    match lane_width == 4u32 && op == SLP_OP_FLOAT_ADD {
+                                        true -> PACKED_ADD_F32X4,
+                                        _ ->
+                                            match lane_width == 4u32 && op == SLP_OP_FLOAT_SUB {
+                                                true -> PACKED_SUB_F32X4,
+                                                _ ->
+                                                    match lane_width == 4u32 && op == SLP_OP_FLOAT_MUL {
+                                                        true -> PACKED_MUL_F32X4,
+                                                        _ -> PACKED_NONE
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `encodable_offset`: AArch64 unscaled <= 255 or 16-byte aligned 12-bit scaled.
+public machine slp_encodable_offset(
+    byte_offset: u32
+) -> bool {
+    byte_offset <= 255u32 || ((byte_offset % 16u32 == 0u32) && (byte_offset / 16u32 <= 4095u32))
+}
+
+data MatchPair [copy] {
+    pattern_node: u64;
+    candidate_node: u64;
+}
+
+data CommutativeCheckpoint [copy] {
+    saved_worklist_len: u64;
+    swap_a_pat: u64;
+    swap_a_cand: u64;
+    swap_b_pat: u64;
+    swap_b_cand: u64;
+}
+
+// Mirrors `Tree::matches_lane` with commutative operand orientation checked down to leaves,
+// using an explicit worklist and backtracking checkpoint stack (pure tail recursion).
+public machine slp_trees_match_lane(
+    pool: @[SlpTreeNode],
+    pattern_root: u64,
+    candidate_root: u64,
+    displacement: u32,
+    step_budget: u64
+) -> bool {
+    mutable worklist: [MatchPair; 64];
+    mutable checkpoints: [CommutativeCheckpoint; 32];
+    worklist[0u64] = MatchPair { pattern_node: pattern_root, candidate_node: candidate_root };
+    run_match(pool, displacement, @mutable worklist[..], 1u64, @mutable checkpoints[..], 0u64, false, step_budget)
+
+    machine run_match(
+        pool: @[SlpTreeNode],
+        displacement: u32,
+        worklist: @mutable [MatchPair],
+        work_len: u64,
+        checkpoints: @mutable [CommutativeCheckpoint],
+        cp_len: u64,
+        backtracking: bool,
+        remaining: u64
+    ) -> bool
+        requires work_len <= worklist.length
+        requires cp_len <= checkpoints.length
+        terminates by remaining
+    {
+        transition backtracking {
+            true -> {
+                transition cp_len > 0u64 && remaining > 0u64 {
+                    false -> false,
+                    true -> {
+                        let next_cp_len: u64 = cp_len - 1u64;
+                        let cp: CommutativeCheckpoint = checkpoints[next_cp_len];
+                        let saved_len: u64 = cp.saved_worklist_len;
+                        transition worklist.length >= 2u64 && saved_len <= worklist.length - 2u64 {
+                            false -> false,
+                            true -> {
+                                worklist[saved_len] = MatchPair { pattern_node: cp.swap_b_pat, candidate_node: cp.swap_b_cand };
+                                worklist[saved_len + 1u64] = MatchPair { pattern_node: cp.swap_a_pat, candidate_node: cp.swap_a_cand };
+                                run_match(pool, displacement, worklist, saved_len + 2u64, checkpoints, next_cp_len, false, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            },
+            false -> {
+                transition work_len == 0u64 {
+                    true -> true,
+                    false -> {
+                        transition remaining > 0u64 {
+                            false -> false,
+                            true -> {
+                                let next_work_len: u64 = work_len - 1u64;
+                                let pair: MatchPair = worklist[next_work_len];
+                                let pat_idx: u64 = pair.pattern_node;
+                                let cand_idx: u64 = pair.candidate_node;
+                                transition pat_idx < pool.length && cand_idx < pool.length {
+                                    false -> run_match(pool, displacement, worklist, next_work_len, checkpoints, cp_len, true, remaining - 1u64),
+                                    true -> {
+                                        let pat: SlpTreeNode = pool[pat_idx];
+                                        let cand: SlpTreeNode = pool[cand_idx];
+                                        match pat.node_kind == TREE_NODE_LOAD && cand.node_kind == TREE_NODE_LOAD {
+                                            true -> {
+                                                let leaf_ok: bool = pat.base_register == cand.base_register && pat.place_id == cand.place_id && pat.access_origin == cand.access_origin
+                                                    && pat.byte_offset <= 4294967295u32 - displacement && pat.byte_offset + displacement == cand.byte_offset;
+                                                match leaf_ok {
+                                                    true -> run_match(pool, displacement, worklist, next_work_len, checkpoints, cp_len, false, remaining - 1u64),
+                                                    false -> run_match(pool, displacement, worklist, next_work_len, checkpoints, cp_len, true, remaining - 1u64)
+                                                }
+                                            },
+                                            false ->
+                                                match pat.node_kind == TREE_NODE_BINARY && cand.node_kind == TREE_NODE_BINARY && pat.op == cand.op {
+                                                    false -> run_match(pool, displacement, worklist, next_work_len, checkpoints, cp_len, true, remaining - 1u64),
+                                                    true -> {
+                                                        transition worklist.length >= 2u64 && next_work_len <= worklist.length - 2u64 {
+                                                            false -> false,
+                                                            true -> {
+                                                                worklist[next_work_len] = MatchPair {
+                                                                    pattern_node: pat.right_node,
+                                                                    candidate_node: cand.right_node
+                                                                };
+                                                                worklist[next_work_len + 1u64] = MatchPair {
+                                                                    pattern_node: pat.left_node,
+                                                                    candidate_node: cand.left_node
+                                                                };
+                                                                transition slp_op_is_commutative(pat.op) && cp_len < checkpoints.length {
+                                                                    true -> {
+                                                                        checkpoints[cp_len] = CommutativeCheckpoint {
+                                                                            saved_worklist_len: next_work_len,
+                                                                            swap_a_pat: pat.left_node,
+                                                                            swap_a_cand: cand.right_node,
+                                                                            swap_b_pat: pat.right_node,
+                                                                            swap_b_cand: cand.left_node
+                                                                        };
+                                                                        run_match(
+                                                                            pool,
+                                                                            displacement,
+                                                                            worklist,
+                                                                            next_work_len + 2u64,
+                                                                            checkpoints,
+                                                                            cp_len + 1u64,
+                                                                            false,
+                                                                            remaining - 1u64
+                                                                        )
+                                                                    },
+                                                                    false ->
+                                                                        run_match(
+                                                                            pool,
+                                                                            displacement,
+                                                                            worklist,
+                                                                            next_work_len + 2u64,
+                                                                            checkpoints,
+                                                                            cp_len,
+                                                                            false,
+                                                                            remaining - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_defining_row_before(
+    rows: @[SlpInstructionRow],
+    before: u64,
+    target_register: u32
+) -> u64
+    requires before <= rows.length
+    terminates by before
+{
+    transition before > 0u64 {
+        false -> rows.length,
+        true -> {
+            let row_index: u64 = before - 1u64;
+            let row: SlpInstructionRow = rows[row_index];
+            match row.kind != INSN_STORE && row.result_register == target_register {
+                true -> row_index,
+                false -> find_defining_row_before(rows, row_index, target_register)
+            }
+        }
+    }
+}
+
+const FRAME_ENTER: u8 = 0u8;
+const FRAME_WAIT_BRIDGE: u8 = 1u8;
+const FRAME_WAIT_LEFT: u8 = 2u8;
+const FRAME_WAIT_RIGHT: u8 = 3u8;
+
+data TraceFrame [copy] {
+    stage: u8;
+    value_register: u32;
+    before: u64;
+    depth: u64;
+    def_index: u64;
+    op: u8;
+    packed_kind: u8;
+    operand0: u32;
+    operand1: u32;
+    left_root: u64;
+}
+
+machine trace_lane_tree(
+    window_rows: @[SlpInstructionRow],
+    occurrences: @[u32],
+    store_base: u32,
+    store_place: u32,
+    store_offset: u32,
+    lane_width: u32,
+    root_value_register: u32,
+    initial_before: u64,
+    emit_packs: bool,
+    used: @mutable [bool],
+    tree_pool: @mutable [SlpTreeNode],
+    initial_node_count: u64,
+    packs: @mutable [SlpPackStep],
+    initial_pack_count: u64
+) -> SlpTraceResult
+    requires initial_before <= window_rows.length
+    requires window_rows.length <= used.length
+    requires initial_node_count <= tree_pool.length
+    requires initial_pack_count <= packs.length
+{
+    mutable frames: [TraceFrame; 16];
+    frames[0u64] = TraceFrame {
+        stage: FRAME_ENTER,
+        value_register: root_value_register,
+        before: initial_before,
+        depth: 0u64,
+        def_index: 0u64,
+        op: SLP_OP_NONE,
+        packed_kind: PACKED_NONE,
+        operand0: 0u32,
+        operand1: 0u32,
+        left_root: 0u64
+    };
+    run_trace(
+        window_rows,
+        occurrences,
+        store_base,
+        store_place,
+        store_offset,
+        lane_width,
+        emit_packs,
+        used,
+        tree_pool,
+        initial_node_count,
+        packs,
+        initial_pack_count,
+        @mutable frames[..],
+        1u64,
+        false,
+        0u64,
+        512u64
+    )
+
+    machine run_trace(
+        window_rows: @[SlpInstructionRow],
+        occurrences: @[u32],
+        store_base: u32,
+        store_place: u32,
+        store_offset: u32,
+        lane_width: u32,
+        emit_packs: bool,
+        used: @mutable [bool],
+        tree_pool: @mutable [SlpTreeNode],
+        node_count: u64,
+        packs: @mutable [SlpPackStep],
+        pack_count: u64,
+        frames: @mutable [TraceFrame],
+        frame_count: u64,
+        has_child_result: bool,
+        child_root: u64,
+        step_budget: u64
+    ) -> SlpTraceResult
+        requires window_rows.length <= used.length
+        requires node_count <= tree_pool.length
+        requires pack_count <= packs.length
+        requires frame_count <= frames.length
+        terminates by step_budget
+    {
+        let fail: SlpTraceResult = SlpTraceResult {
+            ok: false,
+            root_node: 0u64,
+            next_node_count: node_count,
+            next_pack_count: pack_count
+        };
+        transition frame_count == 0u64 {
+            true ->
+                match has_child_result {
+                    true -> SlpTraceResult {
+                            ok: true,
+                            root_node: child_root,
+                            next_node_count: node_count,
+                            next_pack_count: pack_count
+                        },
+                    false -> fail
+                },
+            false -> {
+                transition step_budget > 0u64 {
+                    false -> fail,
+                    true -> {
+                        let top_index: u64 = frame_count - 1u64;
+                        let frame: TraceFrame = frames[top_index];
+                        let frame_depth: u64 = frame.depth;
+                        let frame_before: u64 = frame.before;
+                        match frame.stage == FRAME_ENTER {
+                            true -> {
+                                let reg_slot: u64 = frame.value_register as u64;
+                                transition frame_depth <= MAX_SLP_DEPTH && frame_before <= window_rows.length && reg_slot < occurrences.length
+                                        && occurrences[reg_slot] == 2u32 {
+                                    false -> fail,
+                                    true -> {
+                                        let def_index: u64 = find_defining_row_before(window_rows, frame_before, frame.value_register);
+                                        transition def_index < window_rows.length && !used[def_index] {
+                                            false -> fail,
+                                            true -> {
+                                                used[def_index] = true;
+                                                let row: SlpInstructionRow = window_rows[def_index];
+                                                match row.kind == INSN_LOAD {
+                                                    true -> {
+                                                        let shape_ok: bool = row.access_width == lane_width && row.operand_count == 2u8 && row.is_read_place;
+                                                        let disjoint_ok: bool = match row.operand0 == store_base {
+                                                            true ->
+                                                                row.place_id == store_place && ((row.byte_offset <= 4294967295u32 - lane_width
+                                                                    && row.byte_offset + lane_width <= store_offset) || (store_offset <= 4294967295u32 - 16u32
+                                                                    && store_offset + 16u32 <= row.byte_offset)),
+                                                            false -> row.distinct_place_disjoint
+                                                        };
+                                                        let enc_ok: bool = !emit_packs || slp_encodable_offset(row.byte_offset);
+                                                        transition shape_ok && disjoint_ok && enc_ok {
+                                                            false -> fail,
+                                                            true -> {
+                                                                transition node_count < tree_pool.length {
+                                                                    false -> fail,
+                                                                    true -> {
+                                                                        tree_pool[node_count] = SlpTreeNode {
+                                                                            node_kind: TREE_NODE_LOAD,
+                                                                            op: SLP_OP_NONE,
+                                                                            base_register: row.operand0,
+                                                                            byte_offset: row.byte_offset,
+                                                                            place_id: row.place_id,
+                                                                            access_origin: row.access_origin,
+                                                                            left_node: 0u64,
+                                                                            right_node: 0u64
+                                                                        };
+                                                                        transition emit_packs {
+                                                                            false ->
+                                                                                run_trace(
+                                                                                    window_rows,
+                                                                                    occurrences,
+                                                                                    store_base,
+                                                                                    store_place,
+                                                                                    store_offset,
+                                                                                    lane_width,
+                                                                                    emit_packs,
+                                                                                    used,
+                                                                                    tree_pool,
+                                                                                    node_count + 1u64,
+                                                                                    packs,
+                                                                                    pack_count,
+                                                                                    frames,
+                                                                                    top_index,
+                                                                                    true,
+                                                                                    node_count,
+                                                                                    step_budget - 1u64
+                                                                                ),
+                                                                            true -> {
+                                                                                transition pack_count < packs.length {
+                                                                                    false -> fail,
+                                                                                    true -> {
+                                                                                        packs[pack_count] = SlpPackStep {
+                                                                                            packed_kind: PACKED_LOAD_128,
+                                                                                            byte_offset: row.byte_offset,
+                                                                                            input0: row.operand0,
+                                                                                            input1: row.operand0,
+                                                                                            input_count: 1u8,
+                                                                                            scalar_row_index: def_index,
+                                                                                            has_output: true,
+                                                                                            output_register: frame.value_register
+                                                                                        };
+                                                                                        run_trace(
+                                                                                            window_rows,
+                                                                                            occurrences,
+                                                                                            store_base,
+                                                                                            store_place,
+                                                                                            store_offset,
+                                                                                            lane_width,
+                                                                                            emit_packs,
+                                                                                            used,
+                                                                                            tree_pool,
+                                                                                            node_count + 1u64,
+                                                                                            packs,
+                                                                                            pack_count + 1u64,
+                                                                                            frames,
+                                                                                            top_index,
+                                                                                            true,
+                                                                                            node_count,
+                                                                                            step_budget - 1u64
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match lane_width == 4u32 && row.kind == INSN_FLOAT32_BITS_BRIDGE && row.operand_count == 2u8 {
+                                                            true -> {
+                                                                transition frame_count < frames.length {
+                                                                    false -> fail,
+                                                                    true -> {
+                                                                        frames[top_index] = TraceFrame {
+                                                                            stage: FRAME_WAIT_BRIDGE,
+                                                                            value_register: frame.value_register,
+                                                                            before: frame_before,
+                                                                            depth: frame_depth,
+                                                                            def_index: def_index,
+                                                                            op: SLP_OP_NONE,
+                                                                            packed_kind: PACKED_NONE,
+                                                                            operand0: row.operand0,
+                                                                            operand1: 0u32,
+                                                                            left_root: 0u64
+                                                                        };
+                                                                        frames[frame_count] = TraceFrame {
+                                                                            stage: FRAME_ENTER,
+                                                                            value_register: row.operand0,
+                                                                            before: def_index,
+                                                                            depth: frame_depth + 1u64,
+                                                                            def_index: 0u64,
+                                                                            op: SLP_OP_NONE,
+                                                                            packed_kind: PACKED_NONE,
+                                                                            operand0: 0u32,
+                                                                            operand1: 0u32,
+                                                                            left_root: 0u64
+                                                                        };
+                                                                        run_trace(
+                                                                            window_rows,
+                                                                            occurrences,
+                                                                            store_base,
+                                                                            store_place,
+                                                                            store_offset,
+                                                                            lane_width,
+                                                                            emit_packs,
+                                                                            used,
+                                                                            tree_pool,
+                                                                            node_count,
+                                                                            packs,
+                                                                            pack_count,
+                                                                            frames,
+                                                                            frame_count + 1u64,
+                                                                            false,
+                                                                            0u64,
+                                                                            step_budget - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                            },
+                                                            false -> {
+                                                                let op: u8 = slp_scalar_op(row.kind, lane_width);
+                                                                let packed_kind: u8 = slp_packed_kind(op, lane_width);
+                                                                transition op != SLP_OP_NONE && packed_kind != PACKED_NONE && row.operand_count == 3u8
+                                                                        && frame_count < frames.length {
+                                                                    false -> fail,
+                                                                    true -> {
+                                                                        frames[top_index] = TraceFrame {
+                                                                            stage: FRAME_WAIT_LEFT,
+                                                                            value_register: frame.value_register,
+                                                                            before: frame_before,
+                                                                            depth: frame_depth,
+                                                                            def_index: def_index,
+                                                                            op: op,
+                                                                            packed_kind: packed_kind,
+                                                                            operand0: row.operand0,
+                                                                            operand1: row.operand1,
+                                                                            left_root: 0u64
+                                                                        };
+                                                                        frames[frame_count] = TraceFrame {
+                                                                            stage: FRAME_ENTER,
+                                                                            value_register: row.operand0,
+                                                                            before: def_index,
+                                                                            depth: frame_depth + 1u64,
+                                                                            def_index: 0u64,
+                                                                            op: SLP_OP_NONE,
+                                                                            packed_kind: PACKED_NONE,
+                                                                            operand0: 0u32,
+                                                                            operand1: 0u32,
+                                                                            left_root: 0u64
+                                                                        };
+                                                                        run_trace(
+                                                                            window_rows,
+                                                                            occurrences,
+                                                                            store_base,
+                                                                            store_place,
+                                                                            store_offset,
+                                                                            lane_width,
+                                                                            emit_packs,
+                                                                            used,
+                                                                            tree_pool,
+                                                                            node_count,
+                                                                            packs,
+                                                                            pack_count,
+                                                                            frames,
+                                                                            frame_count + 1u64,
+                                                                            false,
+                                                                            0u64,
+                                                                            step_budget - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            false ->
+                                match frame.stage == FRAME_WAIT_BRIDGE {
+                                    true -> {
+                                        transition pack_count > 0u64 {
+                                            true -> {
+                                                let last_index: u64 = pack_count - 1u64;
+                                                match emit_packs {
+                                                    true -> {
+                                                        let prev_step: SlpPackStep = packs[last_index];
+                                                        packs[last_index] = SlpPackStep {
+                                                            packed_kind: prev_step.packed_kind,
+                                                            byte_offset: prev_step.byte_offset,
+                                                            input0: prev_step.input0,
+                                                            input1: prev_step.input1,
+                                                            input_count: prev_step.input_count,
+                                                            scalar_row_index: prev_step.scalar_row_index,
+                                                            has_output: true,
+                                                            output_register: frame.value_register
+                                                        };
+                                                    },
+                                                    false -> {
+                                                    }
+                                                };
+                                                run_trace(
+                                                    window_rows,
+                                                    occurrences,
+                                                    store_base,
+                                                    store_place,
+                                                    store_offset,
+                                                    lane_width,
+                                                    emit_packs,
+                                                    used,
+                                                    tree_pool,
+                                                    node_count,
+                                                    packs,
+                                                    pack_count,
+                                                    frames,
+                                                    top_index,
+                                                    true,
+                                                    child_root,
+                                                    step_budget - 1u64
+                                                )
+                                            },
+                                            false ->
+                                                run_trace(
+                                                    window_rows,
+                                                    occurrences,
+                                                    store_base,
+                                                    store_place,
+                                                    store_offset,
+                                                    lane_width,
+                                                    emit_packs,
+                                                    used,
+                                                    tree_pool,
+                                                    node_count,
+                                                    packs,
+                                                    pack_count,
+                                                    frames,
+                                                    top_index,
+                                                    true,
+                                                    child_root,
+                                                    step_budget - 1u64
+                                                )
+                                        }
+                                    },
+                                    false ->
+                                        match frame.stage == FRAME_WAIT_LEFT {
+                                            true -> {
+                                                transition frame_count < frames.length && frame_depth <= MAX_SLP_DEPTH {
+                                                    false -> fail,
+                                                    true -> {
+                                                        frames[top_index] = TraceFrame {
+                                                            stage: FRAME_WAIT_RIGHT,
+                                                            value_register: frame.value_register,
+                                                            before: frame_before,
+                                                            depth: frame_depth,
+                                                            def_index: frame.def_index,
+                                                            op: frame.op,
+                                                            packed_kind: frame.packed_kind,
+                                                            operand0: frame.operand0,
+                                                            operand1: frame.operand1,
+                                                            left_root: child_root
+                                                        };
+                                                        frames[frame_count] = TraceFrame {
+                                                            stage: FRAME_ENTER,
+                                                            value_register: frame.operand1,
+                                                            before: frame.def_index,
+                                                            depth: frame_depth + 1u64,
+                                                            def_index: 0u64,
+                                                            op: SLP_OP_NONE,
+                                                            packed_kind: PACKED_NONE,
+                                                            operand0: 0u32,
+                                                            operand1: 0u32,
+                                                            left_root: 0u64
+                                                        };
+                                                        run_trace(
+                                                            window_rows,
+                                                            occurrences,
+                                                            store_base,
+                                                            store_place,
+                                                            store_offset,
+                                                            lane_width,
+                                                            emit_packs,
+                                                            used,
+                                                            tree_pool,
+                                                            node_count,
+                                                            packs,
+                                                            pack_count,
+                                                            frames,
+                                                            frame_count + 1u64,
+                                                            false,
+                                                            0u64,
+                                                            step_budget - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                transition node_count < tree_pool.length {
+                                                    false -> fail,
+                                                    true -> {
+                                                        tree_pool[node_count] = SlpTreeNode {
+                                                            node_kind: TREE_NODE_BINARY,
+                                                            op: frame.op,
+                                                            base_register: 0u32,
+                                                            byte_offset: 0u32,
+                                                            place_id: 0u32,
+                                                            access_origin: 0u32,
+                                                            left_node: frame.left_root,
+                                                            right_node: child_root
+                                                        };
+                                                        transition emit_packs {
+                                                            false ->
+                                                                run_trace(
+                                                                    window_rows,
+                                                                    occurrences,
+                                                                    store_base,
+                                                                    store_place,
+                                                                    store_offset,
+                                                                    lane_width,
+                                                                    emit_packs,
+                                                                    used,
+                                                                    tree_pool,
+                                                                    node_count + 1u64,
+                                                                    packs,
+                                                                    pack_count,
+                                                                    frames,
+                                                                    top_index,
+                                                                    true,
+                                                                    node_count,
+                                                                    step_budget - 1u64
+                                                                ),
+                                                            true -> {
+                                                                transition pack_count < packs.length {
+                                                                    false -> fail,
+                                                                    true -> {
+                                                                        packs[pack_count] = SlpPackStep {
+                                                                            packed_kind: frame.packed_kind,
+                                                                            byte_offset: 0u32,
+                                                                            input0: frame.operand0,
+                                                                            input1: frame.operand1,
+                                                                            input_count: 2u8,
+                                                                            scalar_row_index: frame.def_index,
+                                                                            has_output: true,
+                                                                            output_register: frame.value_register
+                                                                        };
+                                                                        run_trace(
+                                                                            window_rows,
+                                                                            occurrences,
+                                                                            store_base,
+                                                                            store_place,
+                                                                            store_offset,
+                                                                            lane_width,
+                                                                            emit_packs,
+                                                                            used,
+                                                                            tree_pool,
+                                                                            node_count + 1u64,
+                                                                            packs,
+                                                                            pack_count + 1u64,
+                                                                            frames,
+                                                                            top_index,
+                                                                            true,
+                                                                            node_count,
+                                                                            step_budget - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_store_run(
+    rows: @[SlpInstructionRow],
+    store_index: u64,
+    lane_count: u64,
+    lane_width: u32,
+    base_register: u32,
+    base_offset: u32,
+    store_place: u32,
+    store_origin: u32,
+    lane_index: u64
+) -> bool
+    requires store_index <= rows.length
+    requires lane_count <= rows.length - store_index
+    requires lane_index <= lane_count
+    requires lane_count <= 8u64 && lane_width <= 8u32
+    terminates by lane_count - lane_index
+{
+    transition lane_index < lane_count {
+        false -> true,
+        true -> {
+            let row: SlpInstructionRow = rows[store_index + lane_index];
+            let displacement: u32 = (lane_index as u32) * lane_width;
+            let expected_ok: bool = base_offset <= 4294967295u32 - displacement && row.kind == INSN_STORE && row.access_width == lane_width && row.operand_count == 2u8
+                && row.operand0 == base_register && row.is_write_place && row.place_id == store_place && row.access_origin == store_origin && row.byte_offset == base_offset + displacement;
+            match expected_ok {
+                false -> false,
+                true -> verify_store_run(rows, store_index, lane_count, lane_width, base_register, base_offset, store_place, store_origin, lane_index + 1u64)
+            }
+        }
+    }
+}
+
+machine first_used_slot(
+    used: @[bool],
+    limit: u64,
+    slot_index: u64
+) -> u64
+    requires limit <= used.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index < limit {
+        false -> limit,
+        true ->
+            match used[slot_index] {
+                true -> slot_index,
+                false -> first_used_slot(used, limit, slot_index + 1u64)
+            }
+    }
+}
+
+machine all_used_from(
+    used: @[bool],
+    limit: u64,
+    slot_index: u64
+) -> bool
+    requires limit <= used.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index < limit {
+        false -> true,
+        true ->
+            match used[slot_index] {
+                false -> false,
+                true -> all_used_from(used, limit, slot_index + 1u64)
+            }
+    }
+}
+
+machine range_has_barrier(
+    rows: @[SlpInstructionRow],
+    row_index: u64,
+    end_index: u64
+) -> bool
+    requires end_index <= rows.length && row_index <= end_index
+    terminates by end_index - row_index
+{
+    transition row_index < end_index {
+        false -> false,
+        true -> {
+            let row: SlpInstructionRow = rows[row_index];
+            match row.has_provenance_barrier || row.has_implicit_barrier {
+                true -> true,
+                false -> range_has_barrier(rows, row_index + 1u64, end_index)
+            }
+        }
+    }
+}
+
+machine address_defined_in_range(
+    rows: @[SlpInstructionRow],
+    row_index: u64,
+    end_index: u64,
+    addr_register: u32,
+    store_base: u32
+) -> bool
+    requires end_index <= rows.length && row_index <= end_index
+    terminates by end_index - row_index
+{
+    transition row_index < end_index {
+        false -> false,
+        true -> {
+            let row: SlpInstructionRow = rows[row_index];
+            match row.kind != INSN_STORE && (row.result_register == addr_register || row.result_register == store_base) {
+                true -> true,
+                false -> address_defined_in_range(rows, row_index + 1u64, end_index, addr_register, store_base)
+            }
+        }
+    }
+}
+
+machine check_pack_addresses(
+    rows: @[SlpInstructionRow],
+    window_start: u64,
+    store_index: u64,
+    store_base: u32,
+    packs: @[SlpPackStep],
+    pack_count: u64,
+    pack_index: u64
+) -> bool
+    requires window_start <= store_index && store_index <= rows.length
+    requires pack_count <= packs.length && pack_index <= pack_count
+    terminates by pack_count - pack_index
+{
+    transition pack_index < pack_count {
+        false -> true,
+        true -> {
+            let step: SlpPackStep = packs[pack_index];
+            match step.packed_kind == PACKED_LOAD_128 {
+                false -> check_pack_addresses(rows, window_start, store_index, store_base, packs, pack_count, pack_index + 1u64),
+                true ->
+                    match step.byte_offset <= 4294967295u32 - 15u32 && !address_defined_in_range(rows, window_start, store_index, step.input0, store_base) {
+                        false -> false,
+                        true -> check_pack_addresses(rows, window_start, store_index, store_base, packs, pack_count, pack_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine clear_used_flags(
+    used: @mutable [bool],
+    limit: u64,
+    slot_index: u64
+)
+    requires limit <= used.length && slot_index <= limit
+    terminates by limit - slot_index
+{
+    transition slot_index < limit {
+        false -> {
+        },
+        true -> {
+            used[slot_index] = false;
+            clear_used_flags(used, limit, slot_index + 1u64)
+        }
+    }
+}
+
+machine shift_pack_indices(
+    packs: @mutable [SlpPackStep],
+    pack_count: u64,
+    lower_offset: u64,
+    pack_index: u64
+)
+    requires pack_count <= packs.length && pack_index <= pack_count
+    terminates by pack_count - pack_index
+{
+    transition pack_index < pack_count {
+        false -> {
+        },
+        true -> {
+            let step: SlpPackStep = packs[pack_index];
+            let shifted_index: u64 = match step.scalar_row_index <= 18446744073709551615u64 - lower_offset {
+                true -> step.scalar_row_index + lower_offset,
+                false -> step.scalar_row_index
+            };
+            packs[pack_index] = SlpPackStep {
+                packed_kind: step.packed_kind,
+                byte_offset: step.byte_offset,
+                input0: step.input0,
+                input1: step.input1,
+                input_count: step.input_count,
+                scalar_row_index: shifted_index,
+                has_output: step.has_output,
+                output_register: step.output_register
+            };
+            shift_pack_indices(packs, pack_count, lower_offset, pack_index + 1u64)
+        }
+    }
+}
+
+// Mirrors `slp_vectorize::candidate` 1:1.
+public machine find_slp_candidate(
+    rows: @[SlpInstructionRow],
+    store_index: u64,
+    occurrences: @[u32],
+    used: @mutable [bool],
+    tree_pool: @mutable [SlpTreeNode],
+    packs: @mutable [SlpPackStep]
+) -> SlpCandidateResult
+    requires used.length >= MAX_WINDOW_LEN
+{
+    let none: SlpCandidateResult = SlpCandidateResult {
+        matched: false,
+        window_start: 0u64,
+        window_end: 0u64,
+        pack_count: 0u64
+    };
+    transition store_index < rows.length {
+        false -> none,
+        true -> {
+            let first: SlpInstructionRow = rows[store_index];
+            let width: u32 = first.access_width;
+            let width_ok: bool = width == 2u32 || width == 4u32 || width == 8u32;
+            transition first.kind == INSN_STORE && width_ok && slp_encodable_offset(first.byte_offset) {
+                false -> none,
+                true -> {
+                    let lane_count: u64 = (16u32 / width) as u64;
+                    transition lane_count <= rows.length - store_index {
+                        false -> none,
+                        true -> {
+                            let header_ok: bool = verify_store_run(
+                                rows,
+                                store_index,
+                                lane_count,
+                                width,
+                                first.operand0,
+                                first.byte_offset,
+                                first.place_id,
+                                first.access_origin,
+                                0u64
+                            );
+                            transition header_ok {
+                                false -> none,
+                                true -> {
+                                    let lower: u64 = match store_index >= MAX_WINDOW_LEN {
+                                        true -> store_index - MAX_WINDOW_LEN,
+                                        false -> 0u64
+                                    };
+                                    let window_len: u64 = store_index - lower;
+                                    clear_used_flags(used, window_len, 0u64);
+                                    trace_all_lanes(
+                                        rows,
+                                        store_index,
+                                        lower,
+                                        window_len,
+                                        lane_count,
+                                        width,
+                                        first,
+                                        occurrences,
+                                        used,
+                                        tree_pool,
+                                        packs,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine trace_all_lanes(
+        rows: @[SlpInstructionRow],
+        store_index: u64,
+        lower: u64,
+        window_len: u64,
+        lane_count: u64,
+        lane_width: u32,
+        first_store: SlpInstructionRow,
+        occurrences: @[u32],
+        used: @mutable [bool],
+        tree_pool: @mutable [SlpTreeNode],
+        packs: @mutable [SlpPackStep],
+        lane_index: u64,
+        pattern_root: u64,
+        node_count: u64,
+        pack_count: u64
+    ) -> SlpCandidateResult
+        requires lower <= store_index && store_index <= rows.length
+        requires window_len == store_index - lower && window_len <= used.length
+        requires lane_count <= rows.length - store_index && lane_index <= lane_count
+        requires lane_count <= 8u64 && lane_width <= 8u32
+        requires node_count <= tree_pool.length && pack_count <= packs.length
+        terminates by lane_count - lane_index
+    {
+        let none: SlpCandidateResult = SlpCandidateResult {
+            matched: false,
+            window_start: 0u64,
+            window_end: 0u64,
+            pack_count: 0u64
+        };
+        transition lane_index < lane_count {
+            true -> {
+                let store_row: SlpInstructionRow = rows[store_index + lane_index];
+                let traced: SlpTraceResult = trace_lane_tree(
+                    @rows[lower..store_index],
+                    occurrences,
+                    first_store.operand0,
+                    first_store.place_id,
+                    first_store.byte_offset,
+                    lane_width,
+                    store_row.operand1,
+                    window_len,
+                    lane_index == 0u64,
+                    used,
+                    tree_pool,
+                    node_count,
+                    packs,
+                    pack_count
+                );
+                transition traced.ok && traced.next_node_count <= tree_pool.length && traced.next_pack_count <= packs.length && traced.root_node < tree_pool.length {
+                    false -> none,
+                    true ->
+                        match lane_index == 0u64 {
+                            true -> {
+                                let root_node: SlpTreeNode = tree_pool[traced.root_node];
+                                match root_node.node_kind == TREE_NODE_BINARY {
+                                    false -> none,
+                                    true ->
+                                        trace_all_lanes(
+                                            rows,
+                                            store_index,
+                                            lower,
+                                            window_len,
+                                            lane_count,
+                                            lane_width,
+                                            first_store,
+                                            occurrences,
+                                            used,
+                                            tree_pool,
+                                            packs,
+                                            lane_index + 1u64,
+                                            traced.root_node,
+                                            traced.next_node_count,
+                                            traced.next_pack_count
+                                        )
+                                }
+                            },
+                            false -> {
+                                let displacement: u32 = (lane_index as u32) * lane_width;
+                                match slp_trees_match_lane(@tree_pool[..], pattern_root, traced.root_node, displacement, 512u64) {
+                                    false -> none,
+                                    true ->
+                                        trace_all_lanes(
+                                            rows,
+                                            store_index,
+                                            lower,
+                                            window_len,
+                                            lane_count,
+                                            lane_width,
+                                            first_store,
+                                            occurrences,
+                                            used,
+                                            tree_pool,
+                                            packs,
+                                            lane_index + 1u64,
+                                            pattern_root,
+                                            traced.next_node_count,
+                                            traced.next_pack_count
+                                        )
+                                }
+                            }
+                        }
+                }
+            },
+            false -> {
+                let first_used: u64 = first_used_slot(@used[..], window_len, 0u64);
+                transition first_used < window_len && all_used_from(@used[..], window_len, first_used) {
+                    false -> none,
+                    true -> {
+                        let start: u64 = lower + first_used;
+                        let end: u64 = store_index + lane_count;
+                        let no_barriers: bool = !range_has_barrier(rows, start, end);
+                        let addrs_ok: bool = check_pack_addresses(rows, start, store_index, first_store.operand0, @packs[..], pack_count, 0u64);
+                        transition no_barriers && addrs_ok && pack_count < packs.length {
+                            false -> none,
+                            true -> {
+                                shift_pack_indices(packs, pack_count, lower, 0u64);
+                                packs[pack_count] = SlpPackStep {
+                                    packed_kind: PACKED_STORE_128,
+                                    byte_offset: first_store.byte_offset,
+                                    input0: first_store.operand0,
+                                    input1: first_store.operand1,
+                                    input_count: 2u8,
+                                    scalar_row_index: store_index,
+                                    has_output: false,
+                                    output_register: 0u32
+                                };
+                                let total_packs: u64 = pack_count + 1u64;
+                                match total_packs < end - start {
+                                    false -> none,
+                                    true -> SlpCandidateResult {
+                                            matched: true,
+                                            window_start: start,
+                                            window_end: end,
+                                            pack_count: total_packs
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
