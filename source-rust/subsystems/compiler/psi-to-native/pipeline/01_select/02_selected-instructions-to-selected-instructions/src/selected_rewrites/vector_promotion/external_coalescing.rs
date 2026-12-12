@@ -1080,32 +1080,21 @@ pub(super) fn coalesce_16byte_vector_copies(
     // 2. Seed vector-typed byte ranges on frame slots from 128-bit packed ops
     //    and packed loads/stores. Exclude slots touched by 256-bit vector ops
     //    so `vec256_promotion` retains full ownership of 32-byte VECTOR256 slots.
-    let mut vec256_slots: Vec<FrameStorageSlotId> = Vec::new();
-    fn insert_vec256_slot(slots: &mut Vec<FrameStorageSlotId>, slot: FrameStorageSlotId) -> bool {
-        if !slots.contains(&slot) {
-            slots.push(slot);
-            true
-        } else {
-            false
-        }
-    }
-    let mut vector_ranges: Vec<(FrameStorageSlotId, Vec<(u32, u32)>)> = Vec::new();
+    let mut vec256_slots: FlatSet<FrameStorageSlotId> = FlatSet::new();
+    let mut vector_ranges: FlatMap<FrameStorageSlotId, Vec<(u32, u32)>> = FlatMap::new();
     fn add_vec_range(
-        ranges: &mut Vec<(FrameStorageSlotId, Vec<(u32, u32)>)>,
+        ranges: &mut FlatMap<FrameStorageSlotId, Vec<(u32, u32)>>,
         slot: FrameStorageSlotId,
         start: u32,
         width: u32,
     ) -> bool {
         let end = start.saturating_add(width);
-        if let Some((_, list)) = ranges.iter_mut().find(|(s, _)| *s == slot) {
-            if !list.contains(&(start, end)) {
-                list.push((start, end));
-                return true;
-            }
-            false
-        } else {
-            ranges.push((slot, vec![(start, end)]));
+        let list = ranges.entry(slot).or_default();
+        if !list.contains(&(start, end)) {
+            list.push((start, end));
             true
+        } else {
+            false
         }
     }
     for block in &function.blocks {
@@ -1161,7 +1150,7 @@ pub(super) fn coalesce_16byte_vector_copies(
                     if let Some(op0) = inst.operands.first()
                         && let Some(&(slot, _)) = all_frame_ptrs.get(op0.virtual_register.0)
                     {
-                        insert_vec256_slot(&mut vec256_slots, slot);
+                        vec256_slots.insert(slot);
                     }
                 }
                 _ => {
@@ -1182,7 +1171,7 @@ pub(super) fn coalesce_16byte_vector_copies(
                     } else if vec256_promotion::is_vec256_instruction(&inst.kind) {
                         for op in &inst.operands {
                             if let Some(&(slot, _)) = all_frame_ptrs.get(op.virtual_register.0) {
-                                insert_vec256_slot(&mut vec256_slots, slot);
+                                vec256_slots.insert(slot);
                             }
                         }
                     }
@@ -1190,7 +1179,7 @@ pub(super) fn coalesce_16byte_vector_copies(
             }
         }
     }
-    vector_ranges.retain(|(slot, _)| !vec256_slots.contains(slot));
+    vector_ranges.retain(|slot, _| !vec256_slots.contains(slot));
     if vector_ranges.is_empty() && (vec256_slots.is_empty() || vec256_rows.is_none()) {
         return Ok(false);
     }
@@ -1292,9 +1281,11 @@ pub(super) fn coalesce_16byte_vector_copies(
 
     // 4. Discover all contiguous 16-byte Load64+Store(8) copy quads per block.
     let mut all_quads: Vec<CopyQuad> = Vec::new();
+    let mut half_inst_ids = StampSet::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
         let insts = &block.instructions;
         let mut halves: Vec<CopyHalf> = Vec::new();
+        half_inst_ids.clear();
         for (s_idx, store) in insts.iter().enumerate() {
             let SelectedInstructionKind::Store {
                 byte_offset: store_off,
@@ -1346,7 +1337,7 @@ pub(super) fn coalesce_16byte_vector_copies(
                         cand.kind,
                         SelectedInstructionKind::Store { byte_size: 8, .. }
                     )
-                    && halves.iter().any(|h| h.store_idx == l_idx);
+                    && half_inst_ids.contains(cand.id.0);
                 if !is_pure_intervening(cand)
                     && !matches!(cand.kind, SelectedInstructionKind::Load64 { .. })
                     && !is_prior_copy_store
@@ -1355,6 +1346,8 @@ pub(super) fn coalesce_16byte_vector_copies(
                 }
             }
             if let Some((load_idx, load_ptr, load_off, src_addr)) = found_load {
+                half_inst_ids.insert(insts[load_idx].id.0);
+                half_inst_ids.insert(store.id.0);
                 halves.push(CopyHalf {
                     load_idx,
                     store_idx: s_idx,
@@ -1503,7 +1496,7 @@ pub(super) fn coalesce_16byte_vector_copies(
                             SelectedInstructionKind::Load64 { .. }
                                 | SelectedInstructionKind::Store { byte_size: 8, .. }
                         )
-                        && halves.iter().any(|h| h.load_idx == k || h.store_idx == k);
+                        && half_inst_ids.contains(mid.id.0);
                     let mid_is_load_before_stores = allow_batched_256
                         && matches!(mid.kind, SelectedInstructionKind::Load64 { .. })
                         && k < store_min;
@@ -1542,18 +1535,16 @@ pub(super) fn coalesce_16byte_vector_copies(
 
     // 5. Propagate vector-typed slot ranges transitively across 16-byte copy
     //    quads (e.g. local -> EdgeSnapshot -> StructuralBlockParameter).
-    let is_vec_addr = |ranges: &[(FrameStorageSlotId, Vec<(u32, u32)>)], addr: CopyAddr| -> bool {
-        match addr {
-            CopyAddr::Frame { slot, offset } => ranges
-                .iter()
-                .find(|(s, _)| *s == slot)
-                .is_some_and(|(_, list)| {
+    let is_vec_addr =
+        |ranges: &FlatMap<FrameStorageSlotId, Vec<(u32, u32)>>, addr: CopyAddr| -> bool {
+            match addr {
+                CopyAddr::Frame { slot, offset } => ranges.get(&slot).is_some_and(|list| {
                     let end = offset.saturating_add(16);
                     list.iter().any(|&(s, e)| offset < e && s < end)
                 }),
-            CopyAddr::External { .. } => false,
-        }
-    };
+                CopyAddr::External { .. } => false,
+            }
+        };
     for _ in 0..8 {
         let mut changed = false;
         for q in &all_quads {
@@ -1586,13 +1577,13 @@ pub(super) fn coalesce_16byte_vector_copies(
                     && !dst_256
                     && let CopyAddr::Frame { slot, .. } = q.lo.dst_addr
                 {
-                    changed |= insert_vec256_slot(&mut vec256_slots, slot);
+                    changed |= vec256_slots.insert(slot);
                 }
                 if dst_256
                     && !src_256
                     && let CopyAddr::Frame { slot, .. } = q.lo.src_addr
                 {
-                    changed |= insert_vec256_slot(&mut vec256_slots, slot);
+                    changed |= vec256_slots.insert(slot);
                 }
             }
             if !changed {

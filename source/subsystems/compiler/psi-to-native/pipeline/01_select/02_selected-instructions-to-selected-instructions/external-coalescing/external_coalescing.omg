@@ -576,3 +576,282 @@ public machine propagate_vector_slot_mask(
         }
     }
 }
+
+public data SortedSlotInsertResult [copy] {
+    inserted: bool;
+    slot_count: u64;
+}
+
+public data VectorSlotRangeEntry [copy] {
+    slot_id: u32;
+    range_start: u32;
+    range_end: u32;
+}
+
+public data SortedRangeInsertResult [copy] {
+    inserted: bool;
+    range_count: u64;
+}
+
+machine lower_bound_u32_slot(
+    slots: @[u32],
+    slot_count: u64,
+    slot_id: u32
+) -> u64
+    requires slot_count <= slots.length
+    ensures result <= slot_count
+{
+    search_span(slots, slot_count, slot_id, 0u64, slot_count)
+
+    machine search_span(
+        rows: @[u32],
+        limit_count: u64,
+        slot_id: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match rows[mid_index] < slot_id {
+                                    true -> search_span(rows, limit_count, slot_id, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, slot_id, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `FlatSet<FrameStorageSlotId>::insert` / `contains` for `vec256_slots`
+// in `external_coalescing.rs::coalesce_vector_slot_copies`.
+public machine insert_sorted_vec256_slot(
+    slots: @mutable [u32],
+    slot_count: u64,
+    slot_id: u32
+) -> SortedSlotInsertResult
+    requires slot_count <= slots.length
+    ensures result.slot_count <= slots.length
+{
+    let found_index: u64 = lower_bound_u32_slot(slots, slot_count, slot_id);
+    match found_index < slot_count && slots[found_index] == slot_id {
+        true -> SortedSlotInsertResult { inserted: false, slot_count: slot_count },
+        false ->
+            match slot_count < slots.length {
+                true -> {
+                    shift_right(slots, slot_count, found_index);
+                    slots[found_index] = slot_id;
+                    SortedSlotInsertResult { inserted: true, slot_count: slot_count + 1u64 }
+                },
+                false -> SortedSlotInsertResult { inserted: false, slot_count: slot_count }
+            }
+    }
+
+    machine shift_right(
+        rows: @mutable [u32],
+        write_index: u64,
+        insert_index: u64
+    )
+        requires write_index < rows.length && insert_index <= write_index
+        terminates by write_index - insert_index
+    {
+        transition write_index > insert_index {
+            false -> {
+            },
+            true -> {
+                rows[write_index] = rows[write_index - 1u64];
+                shift_right(rows, write_index - 1u64, insert_index)
+            }
+        }
+    }
+}
+
+public machine contains_sorted_vec256_slot(
+    slots: @[u32],
+    slot_count: u64,
+    slot_id: u32
+) -> bool
+    requires slot_count <= slots.length
+{
+    let found_index: u64 = lower_bound_u32_slot(slots, slot_count, slot_id);
+    found_index < slot_count && slots[found_index] == slot_id
+}
+
+machine vector_range_entry_less(
+    entry: VectorSlotRangeEntry,
+    slot_id: u32,
+    range_start: u32,
+    range_end: u32
+) -> bool {
+    match entry.slot_id != slot_id {
+        true -> entry.slot_id < slot_id,
+        false ->
+            match entry.range_start != range_start {
+                true -> entry.range_start < range_start,
+                false -> entry.range_end < range_end
+            }
+    }
+}
+
+machine lower_bound_vector_range(
+    ranges: @[VectorSlotRangeEntry],
+    range_count: u64,
+    slot_id: u32,
+    range_start: u32,
+    range_end: u32
+) -> u64
+    requires range_count <= ranges.length
+    ensures result <= range_count
+{
+    search_span(ranges, range_count, slot_id, range_start, range_end, 0u64, range_count)
+
+    machine search_span(
+        rows: @[VectorSlotRangeEntry],
+        limit_count: u64,
+        slot_id: u32,
+        range_start: u32,
+        range_end: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match vector_range_entry_less(rows[mid_index], slot_id, range_start, range_end) {
+                                    true -> search_span(rows, limit_count, slot_id, range_start, range_end, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, slot_id, range_start, range_end, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of sorted `vector_ranges` slot-range insertion and 16-byte overlap query
+// from `external_coalescing.rs::coalesce_vector_slot_copies`.
+public machine add_sorted_vector_range(
+    ranges: @mutable [VectorSlotRangeEntry],
+    range_count: u64,
+    slot_id: u32,
+    range_start: u32,
+    range_width: u32
+) -> SortedRangeInsertResult
+    requires range_count <= ranges.length
+    ensures result.range_count <= ranges.length
+{
+    let range_end: u32 = match range_start <= 4294967295u32 - range_width {
+        true -> range_start + range_width,
+        false -> 4294967295u32
+    };
+    let found_index: u64 = lower_bound_vector_range(ranges, range_count, slot_id, range_start, range_end);
+    match found_index < range_count && ranges[found_index].slot_id == slot_id && ranges[found_index].range_start == range_start && ranges[found_index].range_end == range_end {
+        true -> SortedRangeInsertResult { inserted: false, range_count: range_count },
+        false ->
+            match range_count < ranges.length {
+                true -> {
+                    shift_right(ranges, range_count, found_index);
+                    ranges[found_index] = VectorSlotRangeEntry {
+                        slot_id: slot_id,
+                        range_start: range_start,
+                        range_end: range_end
+                    };
+                    SortedRangeInsertResult { inserted: true, range_count: range_count + 1u64 }
+                },
+                false -> SortedRangeInsertResult { inserted: false, range_count: range_count }
+            }
+    }
+
+    machine shift_right(
+        rows: @mutable [VectorSlotRangeEntry],
+        write_index: u64,
+        insert_index: u64
+    )
+        requires write_index < rows.length && insert_index <= write_index
+        terminates by write_index - insert_index
+    {
+        transition write_index > insert_index {
+            false -> {
+            },
+            true -> {
+                rows[write_index] = rows[write_index - 1u64];
+                shift_right(rows, write_index - 1u64, insert_index)
+            }
+        }
+    }
+}
+
+public machine is_sorted_vector_range_overlap(
+    ranges: @[VectorSlotRangeEntry],
+    range_count: u64,
+    slot_id: u32,
+    query_start: u32,
+    query_width: u32
+) -> bool
+    requires range_count <= ranges.length
+{
+    let query_end: u32 = match query_start <= 4294967295u32 - query_width {
+        true -> query_start + query_width,
+        false -> 4294967295u32
+    };
+    let start_index: u64 = lower_bound_vector_range(ranges, range_count, slot_id, 0u32, 0u32);
+    scan_slot(ranges, range_count, slot_id, query_start, query_end, start_index)
+
+    machine scan_slot(
+        rows: @[VectorSlotRangeEntry],
+        limit_count: u64,
+        slot_id: u32,
+        query_start: u32,
+        query_end: u32,
+        entry_index: u64
+    ) -> bool
+        requires limit_count <= rows.length && entry_index <= limit_count
+        terminates by limit_count - entry_index
+    {
+        transition entry_index < limit_count {
+            false -> false,
+            true -> {
+                let entry: VectorSlotRangeEntry = rows[entry_index];
+                match entry.slot_id != slot_id {
+                    true -> false,
+                    false ->
+                        match query_start < entry.range_end && entry.range_start < query_end {
+                            true -> true,
+                            false -> scan_slot(rows, limit_count, slot_id, query_start, query_end, entry_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}

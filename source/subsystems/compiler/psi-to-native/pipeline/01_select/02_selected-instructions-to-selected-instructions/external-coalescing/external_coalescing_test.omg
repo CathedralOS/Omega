@@ -496,3 +496,38 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
     let blocked: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q0_hazard, quads[1u64], @hazard_insts, 13u64, false);
     assert_eq_bool(blocked.matched, false);
 }
+
+public machine test_sorted_vec256_slots_and_vector_ranges_lookup()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+{
+    mutable vec256_slots: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let ins1: |ec|::SortedSlotInsertResult = |ec|::insert_sorted_vec256_slot(@mutable vec256_slots[..], 0u64, 9u32);
+    assert_eq_bool(ins1.inserted, true);
+    assert_eq_u64(ins1.slot_count, 1u64);
+    let ins2: |ec|::SortedSlotInsertResult = |ec|::insert_sorted_vec256_slot(@mutable vec256_slots[..], ins1.slot_count, 3u32);
+    assert_eq_bool(ins2.inserted, true);
+    assert_eq_u64(ins2.slot_count, 2u64);
+    let ins_dup: |ec|::SortedSlotInsertResult = |ec|::insert_sorted_vec256_slot(@mutable vec256_slots[..], ins2.slot_count, 9u32);
+    assert_eq_bool(ins_dup.inserted, false);
+    assert_eq_u64(ins_dup.slot_count, 2u64);
+    assert_eq_bool(|ec|::contains_sorted_vec256_slot(@vec256_slots[..], ins_dup.slot_count, 3u32), true);
+    assert_eq_bool(|ec|::contains_sorted_vec256_slot(@vec256_slots[..], ins_dup.slot_count, 5u32), false);
+
+    let empty_range: |ec|::VectorSlotRangeEntry = |ec|::VectorSlotRangeEntry { slot_id: 0u32, range_start: 0u32, range_end: 0u32 };
+    mutable ranges: [|ec|::VectorSlotRangeEntry; 4] = [empty_range, empty_range, empty_range, empty_range];
+    let r1: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], 0u64, 4u32, 32u32, 16u32);
+    let r2: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], r1.range_count, 2u32, 0u32, 16u32);
+    let r3: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], r2.range_count, 4u32, 0u32, 8u32);
+    let r_dup: |ec|::SortedRangeInsertResult = |ec|::add_sorted_vector_range(@mutable ranges[..], r3.range_count, 4u32, 32u32, 16u32);
+    assert_eq_bool(r1.inserted, true);
+    assert_eq_bool(r2.inserted, true);
+    assert_eq_bool(r3.inserted, true);
+    assert_eq_bool(r_dup.inserted, false);
+    assert_eq_u64(r_dup.range_count, 3u64);
+
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 4u32, 24u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 4u32, 8u32, 16u32), false);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 2u32, 8u32, 16u32), true);
+    assert_eq_bool(|ec|::is_sorted_vector_range_overlap(@ranges[..], r_dup.range_count, 7u32, 0u32, 16u32), false);
+}

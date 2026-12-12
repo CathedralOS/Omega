@@ -272,3 +272,236 @@ public machine all_protected_reachable_after_fold(
         }
     }
 }
+
+public const SPLIT_STORE_KIND_GPR: u8 = 1u8;
+public const SPLIT_STORE_KIND_XMM: u8 = 2u8;
+
+public data SplitStore32Entry [copy] {
+    slot_id: u32;
+    byte_offset: u32;
+    value_kind: u8;
+    value_vreg: u32;
+}
+
+public data SplitStore32PairMatch [copy] {
+    matched: bool;
+    low_kind: u8;
+    low_vreg: u32;
+    high_kind: u8;
+    high_vreg: u32;
+}
+
+machine split_store32_key_less(
+    entry: SplitStore32Entry,
+    slot_id: u32,
+    byte_offset: u32
+) -> bool {
+    match entry.slot_id != slot_id {
+        true -> entry.slot_id < slot_id,
+        false -> entry.byte_offset < byte_offset
+    }
+}
+
+machine lower_bound_split_store32(
+    entries: @[SplitStore32Entry],
+    entry_count: u64,
+    slot_id: u32,
+    byte_offset: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    search_span(entries, entry_count, slot_id, byte_offset, 0u64, entry_count)
+
+    machine search_span(
+        rows: @[SplitStore32Entry],
+        limit_count: u64,
+        slot_id: u32,
+        byte_offset: u32,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match split_store32_key_less(rows[mid_index], slot_id, byte_offset) {
+                                    true -> search_span(rows, limit_count, slot_id, byte_offset, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, slot_id, byte_offset, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_split_stores32_right(
+    entries: @mutable [SplitStore32Entry],
+    write_index: u64,
+    insert_index: u64
+)
+    requires write_index < entries.length && insert_index <= write_index
+    terminates by write_index - insert_index
+{
+    transition write_index > insert_index {
+        false -> {
+        },
+        true -> {
+            entries[write_index] = entries[write_index - 1u64];
+            shift_split_stores32_right(entries, write_index - 1u64, insert_index)
+        }
+    }
+}
+
+// 1:1 port of `stores32.insert((slot, off), val)` in `cleanup_passes.rs::forward_split_store32_to_load64`.
+public machine record_split_store32(
+    entries: @mutable [SplitStore32Entry],
+    entry_count: u64,
+    slot_id: u32,
+    byte_offset: u32,
+    value_kind: u8,
+    value_vreg: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    let candidate: SplitStore32Entry = SplitStore32Entry {
+        slot_id: slot_id,
+        byte_offset: byte_offset,
+        value_kind: value_kind,
+        value_vreg: value_vreg
+    };
+    let tail_is_smaller: bool = match entry_count == 0u64 {
+        true -> true,
+        false -> split_store32_key_less(entries[entry_count - 1u64], slot_id, byte_offset)
+    };
+    match tail_is_smaller {
+        true ->
+            match entry_count < entries.length {
+                true -> {
+                    entries[entry_count] = candidate;
+                    entry_count + 1u64
+                },
+                false -> entry_count
+            },
+        false -> {
+            let found_index: u64 = lower_bound_split_store32(entries, entry_count, slot_id, byte_offset);
+            match found_index < entry_count && entries[found_index].slot_id == slot_id && entries[found_index].byte_offset == byte_offset {
+                true -> {
+                    entries[found_index] = candidate;
+                    entry_count
+                },
+                false ->
+                    match entry_count < entries.length {
+                        true -> {
+                            shift_split_stores32_right(entries, entry_count, found_index);
+                            entries[found_index] = candidate;
+                            entry_count + 1u64
+                        },
+                        false -> entry_count
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of the sorted FlatMap pair lookup `(stores32.get(&(slot, off)), stores32.get(&(slot, off + 4)))`
+// in `cleanup_passes.rs::forward_split_store32_to_load64`.
+public machine lookup_split_store32_pair(
+    entries: @[SplitStore32Entry],
+    entry_count: u64,
+    slot_id: u32,
+    byte_offset: u32
+) -> SplitStore32PairMatch
+    requires entry_count <= entries.length
+{
+    let no_match: SplitStore32PairMatch = SplitStore32PairMatch {
+        matched: false,
+        low_kind: 0u8,
+        low_vreg: 0u32,
+        high_kind: 0u8,
+        high_vreg: 0u32
+    };
+    match byte_offset <= 4294967291u32 {
+        false -> no_match,
+        true -> {
+            let low_index: u64 = lower_bound_split_store32(entries, entry_count, slot_id, byte_offset);
+            match low_index < entry_count && entries[low_index].slot_id == slot_id && entries[low_index].byte_offset == byte_offset {
+                false -> no_match,
+                true -> {
+                    let high_offset: u32 = byte_offset + 4u32;
+                    let high_index: u64 = lower_bound_split_store32(entries, entry_count, slot_id, high_offset);
+                    match high_index < entry_count && entries[high_index].slot_id == slot_id && entries[high_index].byte_offset == high_offset {
+                        false -> no_match,
+                        true ->
+                            SplitStore32PairMatch {
+                                matched: true,
+                                low_kind: entries[low_index].value_kind,
+                                low_vreg: entries[low_index].value_vreg,
+                                high_kind: entries[high_index].value_kind,
+                                high_vreg: entries[high_index].value_vreg
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `stores32.retain(...)` overlap invalidation in `cleanup_passes.rs::forward_split_store32_to_load64`.
+public machine invalidate_split_stores32_range(
+    entries: @mutable [SplitStore32Entry],
+    entry_count: u64,
+    slot_id: u32,
+    write_offset: u32,
+    write_width: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    compact(entries, entry_count, slot_id, write_offset, write_width, 0u64, 0u64)
+
+    machine compact(
+        entries: @mutable [SplitStore32Entry],
+        entry_count: u64,
+        slot_id: u32,
+        write_offset: u32,
+        write_width: u32,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires entry_count <= entries.length && write_index <= read_index && read_index <= entry_count
+        ensures result <= entry_count
+        terminates by entry_count - read_index
+    {
+        transition read_index < entry_count {
+            false -> write_index,
+            true -> {
+                let entry: SplitStore32Entry = entries[read_index];
+                let keep_entry: bool = entry.slot_id != slot_id || !ranges_overlap_u32(entry.byte_offset, 4u32, write_offset, write_width);
+                match keep_entry {
+                    true -> {
+                        entries[write_index] = entry;
+                        compact(entries, entry_count, slot_id, write_offset, write_width, read_index + 1u64, write_index + 1u64)
+                    },
+                    false -> compact(entries, entry_count, slot_id, write_offset, write_width, read_index + 1u64, write_index)
+                }
+            }
+        }
+    }
+}

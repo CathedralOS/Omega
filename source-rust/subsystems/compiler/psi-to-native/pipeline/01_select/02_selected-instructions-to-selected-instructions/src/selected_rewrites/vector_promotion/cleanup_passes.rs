@@ -1113,7 +1113,7 @@ pub(super) fn forward_split_store32_to_load64(
         u64::from(a) < b_end && u64::from(b) < a_end
     };
 
-    let mut stores32: Vec<((LocalStorageSlotId, u32), SplitStore32Val)> = Vec::new();
+    let mut stores32: FlatMap<(LocalStorageSlotId, u32), SplitStore32Val> = FlatMap::new();
     for block in &mut function.blocks {
         stores32.clear();
         let mut out: Vec<SelectedInstruction> = Vec::with_capacity(block.instructions.len());
@@ -1129,10 +1129,8 @@ pub(super) fn forward_split_store32_to_load64(
                 && !escaped_local.contains(&slot)
                 && let Some(off) = base_off.checked_add(byte_offset)
                 && let Some(off_hi) = off.checked_add(4)
-                && let (Some(&(_, lo)), Some(&(_, hi))) = (
-                    stores32.iter().find(|&&(k, _)| k == (slot, off)),
-                    stores32.iter().find(|&&(k, _)| k == (slot, off_hi)),
-                )
+                && let (Some(&lo), Some(&hi)) =
+                    (stores32.get(&(slot, off)), stores32.get(&(slot, off_hi)))
             {
                 let dst = inst.operands[1].virtual_register;
                 match (lo, hi) {
@@ -1181,7 +1179,7 @@ pub(super) fn forward_split_store32_to_load64(
                         if !forwarded_slots.contains(&slot) {
                             forwarded_slots.push(slot);
                         }
-                        stores32.retain(|&(_, v)| match v {
+                        stores32.retain(|_, v| match *v {
                             SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                         });
                         continue;
@@ -1251,7 +1249,7 @@ pub(super) fn forward_split_store32_to_load64(
                         if !forwarded_slots.contains(&slot) {
                             forwarded_slots.push(slot);
                         }
-                        stores32.retain(|&(_, v)| match v {
+                        stores32.retain(|_, v| match *v {
                             SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
                         });
                         continue;
@@ -1268,7 +1266,7 @@ pub(super) fn forward_split_store32_to_load64(
                     .and_then(|o| frame_ptr.get(o.virtual_register.0))
                 {
                     if let Some(off) = base_off.checked_add(byte_offset) {
-                        stores32.retain(|&((s, s_off), _)| {
+                        stores32.retain(|&(s, s_off), _| {
                             s != slot || !ranges_overlap(s_off, 4, off, width as u32)
                         });
                         if !escaped_local.contains(&slot)
@@ -1282,21 +1280,21 @@ pub(super) fn forward_split_store32_to_load64(
                                 // Only 32-bit GPR and XMM pointer stores populate stores32; overlapping writes were already invalidated above.
                                 match inst.kind {
                                     SelectedInstructionKind::Store { byte_size: 4, .. } => {
-                                        stores32.push(((slot, off), SplitStore32Val::Gpr(val_reg)));
+                                        stores32.insert((slot, off), SplitStore32Val::Gpr(val_reg));
                                     }
                                     SelectedInstructionKind::PackedStore32 { .. } => {
-                                        stores32.push(((slot, off), SplitStore32Val::Xmm(val_reg)));
+                                        stores32.insert((slot, off), SplitStore32Val::Xmm(val_reg));
                                     }
                                     _ => {}
                                 }
                             }
                         }
                     } else {
-                        stores32.retain(|&((s, _), _)| s != slot);
+                        stores32.retain(|&(s, _), _| s != slot);
                     }
                 }
             } else if let Some(FrameStorageSlotId::Local(slot)) = inst.kind.writes_frame_slot() {
-                stores32.retain(|&((s, _), _)| s != slot);
+                stores32.retain(|&(s, _), _| s != slot);
             } else if matches!(
                 inst.kind,
                 SelectedInstructionKind::CopyBytes | SelectedInstructionKind::ZeroBytes
@@ -1307,7 +1305,7 @@ pub(super) fn forward_split_store32_to_load64(
                     .get(dst_idx)
                     .and_then(|o| frame_ptr.get(o.virtual_register.0))
                 {
-                    stores32.retain(|&((s, _), _)| s != slot);
+                    stores32.retain(|&(s, _), _| s != slot);
                 }
             } else if let Some(spec) = packed_op_spec(&inst.kind) {
                 if let Some(&(slot, _)) = inst
@@ -1315,7 +1313,7 @@ pub(super) fn forward_split_store32_to_load64(
                     .get(spec.in_count)
                     .and_then(|o| frame_ptr.get(o.virtual_register.0))
                 {
-                    stores32.retain(|&((s, _), _)| s != slot);
+                    stores32.retain(|&(s, _), _| s != slot);
                 }
             } else if register_op_purity(&inst.kind).is_none()
                 && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
@@ -1330,7 +1328,7 @@ pub(super) fn forward_split_store32_to_load64(
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
                     let def_reg = op.virtual_register;
-                    stores32.retain(|&(_, v)| match v {
+                    stores32.retain(|_, v| match *v {
                         SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != def_reg,
                     });
                 }
