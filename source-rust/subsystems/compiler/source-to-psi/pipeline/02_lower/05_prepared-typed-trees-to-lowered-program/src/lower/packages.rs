@@ -23,12 +23,6 @@ impl Lowering<'_> {
         subject: StructuralArgument,
         record: StructuralTypeId,
     ) -> Checked<u32> {
-        let row = TerminalPackageOpening {
-            machine: self.id,
-            record,
-            subject,
-            witnesses: source.witnesses,
-        };
         let slot = source.opening.arena_index() as usize;
         let opening = if let Some((handle, opening)) =
             self.package_uses.openings.get(slot).copied().flatten()
@@ -38,9 +32,9 @@ impl Lowering<'_> {
             // same source opening. The terminal checker resolves the actual
             // operand of each operation against the original storage.
             if handle != source.opening
-                || existing.machine != row.machine
-                || existing.record != row.record
-                || existing.witnesses != row.witnesses
+                || existing.machine != self.id
+                || existing.record != record
+                || existing.witnesses != source.witnesses
             {
                 return Err(self
                     .internal("one checked package opening denotes different machines or types"));
@@ -53,7 +47,12 @@ impl Lowering<'_> {
                 .len()
                 .try_into()
                 .map_err(|_| self.internal("too many package openings in one machine"))?;
-            self.packages.openings.push(row);
+            self.packages.openings.push(TerminalPackageOpening {
+                machine: self.id,
+                record,
+                subject,
+                witnesses: source.witnesses,
+            });
             let handles = &mut self.package_uses.openings;
             if handles.len() <= slot {
                 handles.resize(slot + 1, None);
@@ -97,8 +96,12 @@ impl Lowering<'_> {
             event: TerminalPackageEvent::Project { opening, field },
         });
         if let Some(value) = descriptor {
+            if self.tables.values.get(value).is_none() {
+                return Err(self.internal("package descriptor has no value in this machine"));
+            }
+            let needed = value.get() as usize;
             let descriptors = &mut self.package_uses.descriptors;
-            while descriptors.len() < self.tables.values.len() {
+            while descriptors.len() < needed {
                 descriptors.push(None);
             }
             let Some(slot) = descriptors.get_mut(value) else {

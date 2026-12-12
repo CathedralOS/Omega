@@ -56,6 +56,14 @@ pub(crate) fn associated_clauses<T>(
     repeated: Repeated,
     id: MachineId,
 ) -> Checked<Vec<(Proposition, T)>> {
+    if propositions.is_empty() {
+        return Ok(propositions);
+    }
+    if propositions.len() == 1 {
+        terminal_codec::canonical_proposition_order_key(&propositions[0].0)
+            .map_err(|_| refusal(id, "unencodable proposition".into()))?;
+        return Ok(propositions);
+    }
     let mut keyed = Vec::with_capacity(propositions.len());
     for (proposition, associated) in propositions {
         let key = terminal_codec::canonical_proposition_order_key(&proposition)
