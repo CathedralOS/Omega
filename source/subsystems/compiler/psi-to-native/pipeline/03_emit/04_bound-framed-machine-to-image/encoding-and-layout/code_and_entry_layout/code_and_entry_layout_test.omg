@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -209,4 +208,28 @@ public machine test_loop_header_detection_identity_and_sparse()
     // Non-x86_64 architectures short-circuit immediately.
     let arm_res: |cel|::LoopHeadersResult = |cel|::detect_x86_64_loop_headers(|cel|::ARCH_AARCH64, ids, 4u64, edges, 2u64);
     assert_true(!arm_res.used_identity_fast_path && !arm_res.headers[1u64]);
+
+    // Sorted unique machine index lookup & deduplication (mirrors code_layout.rs).
+    let index_rows: [|cel|::MachineIndexEntry; 4] = [
+        |cel|::MachineIndexEntry { machine_id: 2u64, entry_index: 10u64 },
+        |cel|::MachineIndexEntry { machine_id: 5u64, entry_index: 20u64 },
+        |cel|::MachineIndexEntry { machine_id: 5u64, entry_index: 21u64 },
+        |cel|::MachineIndexEntry { machine_id: 9u64, entry_index: 30u64 }
+    ];
+    let hit_2: |cel|::UniqueLookupResult = |cel|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 2u64);
+    let hit_5: |cel|::UniqueLookupResult = |cel|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 5u64);
+    let hit_9: |cel|::UniqueLookupResult = |cel|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 9u64);
+    let miss_7: |cel|::UniqueLookupResult = |cel|::lookup_unique_machine_sorted(@index_rows[..], 4u64, 7u64);
+    assert_true(hit_2.status == |cel|::UNIQUE_LOOKUP_OK && hit_2.entry_index == 10u64);
+    assert_true(hit_5.status == |cel|::UNIQUE_LOOKUP_AMBIGUOUS);
+    assert_true(hit_9.status == |cel|::UNIQUE_LOOKUP_OK && hit_9.entry_index == 30u64);
+    assert_true(miss_7.status == |cel|::UNIQUE_LOOKUP_MISSING);
+
+    mutable seen_machines: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let s1: |cel|::SeenMachineInsertResult = |cel|::insert_seen_machine_sorted(@mutable seen_machines[..], 0u64, 9u64);
+    let s2: |cel|::SeenMachineInsertResult = |cel|::insert_seen_machine_sorted(@mutable seen_machines[..], s1.seen_count, 2u64);
+    let s3: |cel|::SeenMachineInsertResult = |cel|::insert_seen_machine_sorted(@mutable seen_machines[..], s2.seen_count, 9u64);
+    let s4: |cel|::SeenMachineInsertResult = |cel|::insert_seen_machine_sorted(@mutable seen_machines[..], s3.seen_count, 5u64);
+    assert_true(s1.inserted && s2.inserted && !s3.inserted && s4.inserted && s4.seen_count == 3u64);
+    assert_true(seen_machines[0u64] == 2u64 && seen_machines[1u64] == 5u64 && seen_machines[2u64] == 9u64);
 }

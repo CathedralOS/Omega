@@ -250,8 +250,7 @@ public machine slot_state_set(
                 true -> {
                     st.occupied = st.occupied & ~REG_BITS[reg as u64];
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         }
     }
@@ -265,8 +264,7 @@ public machine slot_state_clear_reg(
         true -> {
             st.occupied = st.occupied & ~REG_BITS[reg as u64];
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -297,8 +295,7 @@ public machine slot_state_copy_reg(
                 }
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -395,8 +392,7 @@ public machine slot_state_invalidate_overlapping(
     size: u8
 ) {
     transition st.occupied == 0u32 {
-        true -> {
-        },
+        true -> {},
         _ -> walk(st, offset, size, 0u64)
     }
 
@@ -419,17 +415,14 @@ public machine slot_state_invalidate_overlapping(
                             true -> {
                                 s.occupied = s.occupied & ~bit;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(s, off, sz, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -471,14 +464,165 @@ public machine is_slot_non_escaping(
     }
 }
 
+machine escape_range_before(
+    left_range: EscapeRange,
+    right_range: EscapeRange
+) -> bool {
+    left_range.lo < right_range.lo || (left_range.lo == right_range.lo && left_range.hi > right_range.hi)
+}
+
+machine insert_escape_range_step(
+    ranges: @mutable [EscapeRange],
+    pos_index: u64
+)
+    requires pos_index < ranges.length
+    terminates by pos_index
+{
+    transition (pos_index == 0u64) {
+        true -> {},
+        false -> {
+            let prev_range: EscapeRange = ranges[pos_index - 1u64];
+            let cur_range: EscapeRange = ranges[pos_index];
+            match escape_range_before(cur_range, prev_range) {
+                true -> {
+                    ranges[pos_index - 1u64] = cur_range;
+                    ranges[pos_index] = prev_range;
+                    insert_escape_range_step(ranges, pos_index - 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine sort_escape_ranges_loop(
+    ranges: @mutable [EscapeRange],
+    range_count: u64,
+    cursor_index: u64
+)
+    requires range_count <= ranges.length && cursor_index <= range_count
+    terminates by range_count - cursor_index
+{
+    transition (cursor_index >= range_count) {
+        true -> {},
+        false -> {
+            insert_escape_range_step(ranges, cursor_index);
+            sort_escape_ranges_loop(ranges, range_count, cursor_index + 1u64)
+        }
+    }
+}
+
+machine compact_dominated_escape_ranges_loop(
+    ranges: @mutable [EscapeRange],
+    range_count: u64,
+    read_index: u64,
+    write_index: u64,
+    max_hi: i64
+) -> u64
+    requires range_count <= ranges.length && read_index <= range_count && write_index <= read_index
+    ensures result <= range_count
+    terminates by range_count - read_index
+{
+    transition (read_index >= range_count) {
+        true -> write_index,
+        false -> {
+            let cur_range: EscapeRange = ranges[read_index];
+            match write_index > 0u64 && cur_range.hi <= max_hi {
+                true -> compact_dominated_escape_ranges_loop(ranges, range_count, read_index + 1u64, write_index, max_hi),
+                false -> {
+                    ranges[write_index] = cur_range;
+                    compact_dominated_escape_ranges_loop(ranges, range_count, read_index + 1u64, write_index + 1u64, cur_range.hi)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `spill_reload.rs::canonicalize_non_escaping_ranges`.
+public machine canonicalize_escape_ranges(
+    ranges: @mutable [EscapeRange],
+    range_count: u64
+) -> u64
+    requires range_count <= ranges.length
+    ensures result <= range_count
+{
+    match range_count <= 1u64 {
+        true -> range_count,
+        false -> {
+            sort_escape_ranges_loop(ranges, range_count, 1u64);
+            compact_dominated_escape_ranges_loop(ranges, range_count, 0u64, 0u64, 0i64)
+        }
+    }
+}
+
+machine upper_bound_escape_lo_span(
+    ranges: @[EscapeRange],
+    range_count: u64,
+    slot_start: i64,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires range_count <= ranges.length && low_index <= range_count && span_length <= range_count - low_index
+    ensures result <= range_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= range_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match ranges[mid_index].lo <= slot_start {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= range_count && remaining_span <= range_count - next_low {
+                                true -> upper_bound_escape_lo_span(ranges, range_count, slot_start, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> upper_bound_escape_lo_span(ranges, range_count, slot_start, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+// Mirrors `spill_reload.rs::StackEscapeInfo::is_slot_non_escaping` over canonicalized ranges.
+public machine is_slot_non_escaping_sorted(
+    esc: StackEscapeSummary,
+    ranges: @[EscapeRange],
+    range_count: u64,
+    key: SlotKey
+) -> bool
+    requires range_count <= ranges.length
+{
+    transition {
+        !esc.any_escape -> true,
+        esc.unknown_escape -> false,
+        _ -> {
+            let slot_start: i64 = key.offset as i64;
+            let slot_end: i64 = slot_start + (key.size as i64);
+            let pos_index: u64 = upper_bound_escape_lo_span(ranges, range_count, slot_start, 0u64, range_count);
+            match pos_index > 0u64 {
+                true -> slot_end <= ranges[pos_index - 1u64].hi,
+                false -> false
+            }
+        }
+    }
+}
+
 public machine slot_state_keep_only_non_escaping(
     st: @mutable SlotState,
     esc: StackEscapeSummary,
     ranges: @[EscapeRange]
 ) {
     transition {
-        !esc.any_escape || st.occupied == 0u32 -> {
-        },
+        !esc.any_escape || st.occupied == 0u32 -> {},
         esc.unknown_escape -> {
             st.occupied = 0u32;
         },
@@ -504,17 +648,14 @@ public machine slot_state_keep_only_non_escaping(
                             true -> {
                                 s.occupied = s.occupied & ~bit;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(s, e, rs, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -573,13 +714,11 @@ public machine slot_state_intersect(
                         dst.sizes[idx] = x.sizes[idx];
                         dst.occupied = dst.occupied | bit;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 walk(x, y, common, n, idx + 1u64, dst)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -797,8 +936,7 @@ public machine step_spill_row_analyze(
     ranges: @[EscapeRange]
 ) {
     transition {
-        row.kind == SR_ROW_NOP_OR_BRANCH -> {
-        },
+        row.kind == SR_ROW_NOP_OR_BRANCH -> {},
         row.kind == SR_ROW_CALL -> apply_call_effect(st, arch, esc, ranges),
         row.kind == SR_ROW_LOAD_SP -> slot_state_set(st, row.reg_a, SlotKey { offset: row.slot_offset, size: row.slot_size }),
         row.kind == SR_ROW_STORE_SP -> {
@@ -896,8 +1034,7 @@ public machine run_spill_reload_dataflow(
                 inq[idx] = false;
                 init_arrays(n, init_f, states, inq, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -918,8 +1055,7 @@ public machine run_spill_reload_dataflow(
                 step_spill_row_analyze(rows[start], st, arch, esc, ranges);
                 analyze_block(arch, rows, start + 1u64, end, esc, ranges, st)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

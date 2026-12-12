@@ -151,8 +151,7 @@ machine sort_regions_loop(
     terminates by count - index
 {
     match index >= count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let key: NativeCodeRegion = regions[index];
             insert_region_loop(regions, key, index);
@@ -219,8 +218,7 @@ public machine canonical_regions(
         true -> {
             match count > 1u64 {
                 true -> sort_regions_loop(regions, count, 1u64),
-                false -> {
-                }
+                false -> {}
             };
             coalesce_regions_loop(regions, count, 0u64, 0u64, 0u64)
         }
@@ -480,8 +478,7 @@ machine mark_loop_headers_loop(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let e: BranchEdge = edges[idx];
             let dst: u64 = match identity_indexed {
@@ -496,8 +493,7 @@ machine mark_loop_headers_loop(
                 true -> {
                     headers[dst] = true;
                 },
-                false -> {
-                }
+                false -> {}
             };
             mark_loop_headers_loop(block_ids, block_count, identity_indexed, edges, idx + 1u64, remaining - 1u64, headers)
         }
@@ -522,6 +518,164 @@ public machine detect_x86_64_loop_headers(
             let identity: bool = is_identity_indexed_loop(block_ids, 0u64, block_count);
             mark_loop_headers_loop(block_ids, block_count, identity, edges, 0u64, edge_count, @mutable headers);
             LoopHeadersResult { headers: headers, used_identity_fast_path: identity }
+        }
+    }
+}
+
+public const UNIQUE_LOOKUP_MISSING: u8 = 0u8;
+public const UNIQUE_LOOKUP_OK: u8 = 1u8;
+public const UNIQUE_LOOKUP_AMBIGUOUS: u8 = 2u8;
+
+public data MachineIndexEntry [copy] {
+    machine_id: u64;
+    entry_index: u64;
+}
+
+public data UniqueLookupResult [copy] {
+    status: u8;
+    entry_index: u64;
+}
+
+machine lower_bound_machine_index_span(
+    entries: @[MachineIndexEntry],
+    entry_count: u64,
+    machine_id: u64,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
+    ensures result <= entry_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= entry_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match entries[mid_index].machine_id < machine_id {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= entry_count && remaining_span <= entry_count - next_low {
+                                true -> lower_bound_machine_index_span(entries, entry_count, machine_id, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_machine_index_span(entries, entry_count, machine_id, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+// Mirrors `code_layout.rs::lookup_unique_by_machine`.
+public machine lookup_unique_machine_sorted(
+    entries: @[MachineIndexEntry],
+    entry_count: u64,
+    machine_id: u64
+) -> UniqueLookupResult
+    requires entry_count <= entries.length
+{
+    let start_index: u64 = lower_bound_machine_index_span(entries, entry_count, machine_id, 0u64, entry_count);
+    match start_index < entry_count && entries[start_index].machine_id == machine_id {
+        false -> UniqueLookupResult { status: UNIQUE_LOOKUP_MISSING, entry_index: 0u64 },
+        true -> {
+            let next_index: u64 = start_index + 1u64;
+            match next_index < entry_count && entries[next_index].machine_id == machine_id {
+                true -> UniqueLookupResult { status: UNIQUE_LOOKUP_AMBIGUOUS, entry_index: 0u64 },
+                false -> UniqueLookupResult {
+                        status: UNIQUE_LOOKUP_OK,
+                        entry_index: entries[start_index].entry_index
+                    }
+            }
+        }
+    }
+}
+
+machine lower_bound_seen_machine_span(
+    seen: @[u64],
+    seen_count: u64,
+    machine_id: u64,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires seen_count <= seen.length && low_index <= seen_count && span_length <= seen_count - low_index
+    ensures result <= seen_count
+    terminates by span_length
+{
+    transition (span_length == 0u64) {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= seen_count - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match seen[mid_index] < machine_id {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= seen_count && remaining_span <= seen_count - next_low {
+                                true -> lower_bound_seen_machine_span(seen, seen_count, machine_id, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_seen_machine_span(seen, seen_count, machine_id, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine shift_seen_machines_right_loop(
+    seen: @mutable [u64],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires cursor_index < seen.length && insert_index <= cursor_index
+    terminates by cursor_index - insert_index
+{
+    transition (cursor_index == insert_index) {
+        true -> {},
+        false -> {
+            seen[cursor_index] = seen[cursor_index - 1u64];
+            shift_seen_machines_right_loop(seen, insert_index, cursor_index - 1u64)
+        }
+    }
+}
+
+public data SeenMachineInsertResult [copy] {
+    inserted: bool;
+    seen_count: u64;
+}
+
+public machine insert_seen_machine_sorted(
+    seen: @mutable [u64],
+    seen_count: u64,
+    machine_id: u64
+) -> SeenMachineInsertResult
+    requires seen_count <= seen.length
+    ensures result.seen_count <= seen.length
+{
+    let target_index: u64 = lower_bound_seen_machine_span(seen, seen_count, machine_id, 0u64, seen_count);
+    match target_index < seen_count && seen[target_index] == machine_id {
+        true -> SeenMachineInsertResult { inserted: false, seen_count: seen_count },
+        false -> {
+            match seen_count < seen.length && target_index <= seen_count {
+                true -> {
+                    shift_seen_machines_right_loop(seen, target_index, seen_count);
+                    seen[target_index] = machine_id;
+                    SeenMachineInsertResult { inserted: true, seen_count: seen_count + 1u64 }
+                },
+                false -> SeenMachineInsertResult { inserted: false, seen_count: seen_count }
+            }
         }
     }
 }

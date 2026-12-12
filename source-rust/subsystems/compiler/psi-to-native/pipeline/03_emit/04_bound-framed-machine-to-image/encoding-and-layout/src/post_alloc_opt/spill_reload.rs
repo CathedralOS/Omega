@@ -509,6 +509,8 @@ impl StackEscapeInfo {
             }
         }
 
+        canonicalize_non_escaping_ranges(&mut non_escaping_ranges);
+
         Self {
             any_escape,
             unknown_escape,
@@ -524,12 +526,35 @@ impl StackEscapeInfo {
         if self.unknown_escape {
             return false;
         }
-        let s = i64::from(slot.offset);
-        let e = s.saturating_add(i64::from(slot.size.get()));
-        self.non_escaping_ranges
-            .iter()
-            .any(|&(lo, hi)| s >= lo && e <= hi)
+        let start = i64::from(slot.offset);
+        let end = start.saturating_add(i64::from(slot.size.get()));
+        let position = self
+            .non_escaping_ranges
+            .partition_point(|&(lo, _)| lo <= start);
+        position > 0 && end <= self.non_escaping_ranges[position - 1].1
     }
+}
+
+/// Sort `(lo, hi)` ranges by `(lo, Reverse(hi))` and drop any interval
+/// dominated by an earlier one (`hi <= max_hi`), leaving both `lo` and `hi`
+/// strictly increasing so exact containment reduces to one `partition_point`.
+fn canonicalize_non_escaping_ranges(ranges: &mut Vec<(i64, i64)>) {
+    if ranges.len() <= 1 {
+        return;
+    }
+    ranges.sort_unstable_by_key(|&(lo, hi)| (lo, std::cmp::Reverse(hi)));
+    let mut write_index = 0usize;
+    let mut max_hi = i64::MIN;
+    for read_index in 0..ranges.len() {
+        let (lo, hi) = ranges[read_index];
+        if write_index > 0 && hi <= max_hi {
+            continue;
+        }
+        ranges[write_index] = (lo, hi);
+        write_index += 1;
+        max_hi = hi;
+    }
+    ranges.truncate(write_index);
 }
 
 fn is_rewritable_row(
@@ -904,4 +929,41 @@ fn match_aarch64_mov_x(word: u32) -> Option<(u8, u8)> {
 #[inline]
 const fn encode_aarch64_mov_x(dst: u8, src: u8) -> u32 {
     0xaa00_03e0 | ((src as u32 & 0x1f) << 16) | (dst as u32 & 0x1f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonicalized_non_escaping_ranges_match_linear_scan() {
+        let raw = vec![
+            (16i64, 24i64),
+            (-16i64, -8i64),
+            (0i64, 8i64),
+            (2i64, 6i64),
+            (0i64, 4i64),
+            (4i64, 12i64),
+            (24i64, 32i64),
+        ];
+        let mut canonical = raw.clone();
+        canonicalize_non_escaping_ranges(&mut canonical);
+        let escape = StackEscapeInfo {
+            any_escape: true,
+            unknown_escape: false,
+            non_escaping_ranges: canonical,
+        };
+        for offset in -20i64..=36i64 {
+            for size in [1u8, 2, 4, 8, 12] {
+                let slot = SlotKey::new(offset, size).expect("in-range test slot");
+                let end = offset + i64::from(size);
+                let expected = raw.iter().any(|&(lo, hi)| offset >= lo && end <= hi);
+                assert_eq!(
+                    escape.is_slot_non_escaping(slot),
+                    expected,
+                    "mismatch for slot [{offset}, {end})"
+                );
+            }
+        }
+    }
 }
