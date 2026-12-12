@@ -95,23 +95,32 @@ machine lower_bound_engine_row(
     row_count: u64,
     low_index: u64,
     high_index: u64,
-    target_code: u64,
-    remaining_steps: u64
+    target_code: u64
 ) -> u64
     requires row_count <= rows.length
     requires high_index <= row_count
     requires low_index <= high_index
     ensures result <= row_count
-    terminates by remaining_steps
+    terminates by high_index - low_index
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match low_index == high_index {
         true -> low_index,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
             let row: TestTargetEngineRow = rows[middle_index];
             match row.target_code < target_code {
-                true -> lower_bound_engine_row(rows, row_count, middle_index + 1u64, high_index, target_code, remaining_steps - 1u64),
-                false -> lower_bound_engine_row(rows, row_count, low_index, middle_index, target_code, remaining_steps - 1u64)
+                true -> {
+                    let next_low_index: u64 = middle_index + 1u64;
+                    match high_index - next_low_index < high_index - low_index {
+                        true -> lower_bound_engine_row(rows, row_count, next_low_index, high_index, target_code),
+                        false -> high_index
+                    }
+                },
+                false ->
+                    match middle_index - low_index < high_index - low_index {
+                        true -> lower_bound_engine_row(rows, row_count, low_index, middle_index, target_code),
+                        false -> low_index
+                    }
             }
         }
     }
@@ -165,30 +174,55 @@ public machine upsert_test_target_engine(
     requires row_count < rows.length
     ensures result.updated_count <= rows.length
 {
-    let position_index: u64 = lower_bound_engine_row(rows, row_count, 0u64, row_count, target_code, 64u64);
     let default_row: TestTargetEngineRow = TestTargetEngineRow {
         target_code: target_code,
         psi_policy: ENGINE_POLICY_IF_AVAILABLE,
         native_policy: ENGINE_POLICY_IF_AVAILABLE
     };
-    match position_index < row_count {
+    match row_count == 0u64 {
         true -> {
-            let existing: TestTargetEngineRow = rows[position_index];
-            match existing.target_code == target_code {
-                true -> {
-                    rows[position_index] = apply_engine_policy(existing, is_native, policy);
-                    UpsertEngineResult { updated_count: row_count, inserted_new: false }
-                },
-                false -> {
-                    shift_engine_rows_right(rows, position_index, row_count);
-                    rows[position_index] = apply_engine_policy(default_row, is_native, policy);
-                    UpsertEngineResult { updated_count: row_count + 1u64, inserted_new: true }
-                }
-            }
+            rows[0u64] = apply_engine_policy(default_row, is_native, policy);
+            UpsertEngineResult { updated_count: 1u64, inserted_new: true }
         },
         false -> {
-            rows[row_count] = apply_engine_policy(default_row, is_native, policy);
-            UpsertEngineResult { updated_count: row_count + 1u64, inserted_new: true }
+            let last_index: u64 = row_count - 1u64;
+            let last_row: TestTargetEngineRow = rows[last_index];
+            match last_row.target_code < target_code {
+                true -> {
+                    rows[row_count] = apply_engine_policy(default_row, is_native, policy);
+                    UpsertEngineResult { updated_count: row_count + 1u64, inserted_new: true }
+                },
+                false ->
+                    match last_row.target_code == target_code {
+                        true -> {
+                            rows[last_index] = apply_engine_policy(last_row, is_native, policy);
+                            UpsertEngineResult { updated_count: row_count, inserted_new: false }
+                        },
+                        false -> {
+                            let position_index: u64 = lower_bound_engine_row(rows, row_count, 0u64, row_count, target_code);
+                            match position_index < row_count {
+                                true -> {
+                                    let existing: TestTargetEngineRow = rows[position_index];
+                                    match existing.target_code == target_code {
+                                        true -> {
+                                            rows[position_index] = apply_engine_policy(existing, is_native, policy);
+                                            UpsertEngineResult { updated_count: row_count, inserted_new: false }
+                                        },
+                                        false -> {
+                                            shift_engine_rows_right(rows, position_index, row_count);
+                                            rows[position_index] = apply_engine_policy(default_row, is_native, policy);
+                                            UpsertEngineResult { updated_count: row_count + 1u64, inserted_new: true }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    rows[row_count] = apply_engine_policy(default_row, is_native, policy);
+                                    UpsertEngineResult { updated_count: row_count + 1u64, inserted_new: true }
+                                }
+                            }
+                        }
+                    }
+            }
         }
     }
 }

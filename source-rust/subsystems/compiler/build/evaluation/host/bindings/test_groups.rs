@@ -355,10 +355,17 @@ impl TerminalBuildBindingAdapter {
                 "test engine configuration lost its registered group",
             ));
         };
-        let index = match group
-            .engines
-            .binary_search_by_key(&target.code(), |(row, _)| row.target.code())
-        {
+        let target_code = target.code();
+        let lookup = match group.engines.last() {
+            Some((last_row, _)) if last_row.target.code() < target_code => Err(group.engines.len()),
+            Some((last_row, _)) if last_row.target.code() == target_code => {
+                Ok(group.engines.len() - 1)
+            }
+            _ => group
+                .engines
+                .binary_search_by_key(&target_code, |(row, _)| row.target.code()),
+        };
+        let index = match lookup {
             Ok(index) => index,
             Err(index) => {
                 let lease = self
