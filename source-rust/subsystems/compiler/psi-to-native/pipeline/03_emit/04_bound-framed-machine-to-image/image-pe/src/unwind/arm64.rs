@@ -4,6 +4,35 @@ const NOP: u8 = 0xe3;
 const END: u8 = 0xe4;
 const MAX_SCALED_OFFSET: u32 = (1 << 18) - 1;
 
+struct Arm64CodeBuffer {
+    bytes: [u8; 1024],
+    len: usize,
+}
+
+impl Arm64CodeBuffer {
+    const fn new() -> Self {
+        Self {
+            bytes: [NOP; 1024],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, byte: u8) {
+        if self.len < self.bytes.len() {
+            self.bytes[self.len] = byte;
+        }
+        self.len += 1;
+    }
+
+    fn extend_from_slice(&mut self, slice: &[u8]) {
+        if self.len < self.bytes.len() {
+            let copy = slice.len().min(self.bytes.len() - self.len);
+            self.bytes[self.len..self.len + copy].copy_from_slice(&slice[..copy]);
+        }
+        self.len += slice.len();
+    }
+}
+
 pub(super) fn append_xdata(
     function: &FunctionRange<'_>,
     xdata: &mut Vec<u8>,
@@ -34,12 +63,12 @@ pub(super) fn append_xdata(
         }
         previous_offset = Some(offset);
     }
-    let mut codes = Vec::with_capacity(frame.prologue.len() * 2 + frame.epilogue.len() * 2 + 6);
+    let mut codes = Arm64CodeBuffer::new();
     for step in frame.prologue.iter().rev() {
         append_code(step.effect, &mut codes)?;
     }
     codes.push(END);
-    let epilogue_index = codes.len();
+    let epilogue_index = codes.len;
     if !frame.epilogue_offsets.is_empty() {
         for step in &frame.epilogue {
             append_code(step.effect, &mut codes)?;
@@ -49,31 +78,43 @@ pub(super) fn append_xdata(
     if epilogue_index > 0x3ff {
         return Err(unrepresentable("ARM64 prologue codes beyond index 1023"));
     }
-    let code_words = codes.len().div_ceil(4);
-    codes.resize(code_words * 4, NOP);
+    let code_words = codes.len.div_ceil(4);
     let epilogue_count = frame.epilogue_offsets.len();
     let extended = epilogue_count > 31 || code_words > 31;
     let mut header = length / 4;
     if !extended {
         header |= (epilogue_count as u32) << 22 | (code_words as u32) << 27;
     }
-    xdata.reserve(4 + usize::from(extended) * 4 + epilogue_count * 4 + codes.len());
+    let padded_len = code_words * 4;
+    let words = if extended {
+        Some(
+            u8::try_from(code_words)
+                .map_err(|_| unrepresentable("more than 255 ARM64 unwind code words"))?,
+        )
+    } else {
+        None
+    };
+    let epilogues = if extended {
+        Some(
+            u16::try_from(epilogue_count)
+                .map_err(|_| unrepresentable("more than 65535 ARM64 epilogues"))?,
+        )
+    } else {
+        None
+    };
+    xdata.reserve(4 + usize::from(extended) * 4 + epilogue_count * 4 + padded_len);
     write_u32(xdata, header);
-    if extended {
-        let epilogues = u16::try_from(epilogue_count)
-            .map_err(|_| unrepresentable("more than 65535 ARM64 epilogues"))?;
-        let words = u8::try_from(code_words)
-            .map_err(|_| unrepresentable("more than 255 ARM64 unwind code words"))?;
+    if let (Some(epilogues), Some(words)) = (epilogues, words) {
         write_u32(xdata, u32::from(epilogues) | u32::from(words) << 16);
     }
     for &offset in &frame.epilogue_offsets {
         write_u32(xdata, (offset / 4) | ((epilogue_index as u32) << 22));
     }
-    xdata.extend_from_slice(&codes);
+    xdata.extend_from_slice(&codes.bytes[..padded_len]);
     Ok(())
 }
 
-fn append_code(effect: FrameProtocolEffect, codes: &mut Vec<u8>) -> Result<(), Diagnostic> {
+fn append_code(effect: FrameProtocolEffect, codes: &mut Arm64CodeBuffer) -> Result<(), Diagnostic> {
     match effect {
         FrameProtocolEffect::Unchanged => codes.push(NOP),
         FrameProtocolEffect::AdjustStack { bytes } => {

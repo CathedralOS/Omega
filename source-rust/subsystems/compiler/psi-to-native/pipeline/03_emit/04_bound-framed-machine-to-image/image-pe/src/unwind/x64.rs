@@ -71,7 +71,17 @@ fn append_unwind_info(
 ) -> Result<(), Diagnostic> {
     // Codes run in reverse prologue order: the unwinder undoes the last
     // instruction first and skips codes whose offset it has not reached.
-    let mut slots: Vec<u16> = Vec::with_capacity(steps.len() * 2);
+    let mut slots = [0u16; 255];
+    let mut slot_len = 0usize;
+    let mut push_slots = |words: &[u16]| -> Result<(), Diagnostic> {
+        let end = slot_len + words.len();
+        if end > slots.len() {
+            return Err(unrepresentable("more than 255 x64 unwind code slots"));
+        }
+        slots[slot_len..end].copy_from_slice(words);
+        slot_len = end;
+        Ok(())
+    };
     for step in steps.iter().rev() {
         let offset = u16::from((step.end_offset - region_start) as u8);
         match step.effect {
@@ -81,14 +91,15 @@ fn append_unwind_info(
                     return Err(unrepresentable("a zero-byte x64 stack adjustment"));
                 }
                 if bytes.is_multiple_of(8) && bytes <= 128 {
-                    slots.push(code(offset, UWOP_ALLOC_SMALL, (bytes / 8 - 1) as u8));
+                    push_slots(&[code(offset, UWOP_ALLOC_SMALL, (bytes / 8 - 1) as u8)])?;
                 } else if bytes.is_multiple_of(8) && bytes / 8 <= u32::from(u16::MAX) {
-                    slots.push(code(offset, UWOP_ALLOC_LARGE, 0));
-                    slots.push((bytes / 8) as u16);
+                    push_slots(&[code(offset, UWOP_ALLOC_LARGE, 0), (bytes / 8) as u16])?;
                 } else {
-                    slots.push(code(offset, UWOP_ALLOC_LARGE, 1));
-                    slots.push(bytes as u16);
-                    slots.push((bytes >> 16) as u16);
+                    push_slots(&[
+                        code(offset, UWOP_ALLOC_LARGE, 1),
+                        bytes as u16,
+                        (bytes >> 16) as u16,
+                    ])?;
                 }
             }
             FrameProtocolEffect::Register {
@@ -99,54 +110,61 @@ fn append_unwind_info(
                     if frame_offset_bytes.is_multiple_of(16)
                         && frame_offset_bytes / 16 <= u32::from(u16::MAX)
                     {
-                        slots.push(code(offset, UWOP_SAVE_XMM128, number));
-                        slots.push((frame_offset_bytes / 16) as u16);
+                        push_slots(&[
+                            code(offset, UWOP_SAVE_XMM128, number),
+                            (frame_offset_bytes / 16) as u16,
+                        ])?;
                     } else {
-                        slots.push(code(offset, UWOP_SAVE_XMM128_FAR, number));
-                        slots.push(frame_offset_bytes as u16);
-                        slots.push((frame_offset_bytes >> 16) as u16);
+                        push_slots(&[
+                            code(offset, UWOP_SAVE_XMM128_FAR, number),
+                            frame_offset_bytes as u16,
+                            (frame_offset_bytes >> 16) as u16,
+                        ])?;
                     }
                 } else {
                     let number = general_register(register)?;
                     if frame_offset_bytes.is_multiple_of(8)
                         && frame_offset_bytes / 8 <= u32::from(u16::MAX)
                     {
-                        slots.push(code(offset, UWOP_SAVE_NONVOL, number));
-                        slots.push((frame_offset_bytes / 8) as u16);
+                        push_slots(&[
+                            code(offset, UWOP_SAVE_NONVOL, number),
+                            (frame_offset_bytes / 8) as u16,
+                        ])?;
                     } else {
-                        slots.push(code(offset, UWOP_SAVE_NONVOL_FAR, number));
-                        slots.push(frame_offset_bytes as u16);
-                        slots.push((frame_offset_bytes >> 16) as u16);
+                        push_slots(&[
+                            code(offset, UWOP_SAVE_NONVOL_FAR, number),
+                            frame_offset_bytes as u16,
+                            (frame_offset_bytes >> 16) as u16,
+                        ])?;
                     }
                 }
             }
             FrameProtocolEffect::PushPopRegister { register } => {
                 let number = general_register(register)?;
-                slots.push(code(offset, UWOP_PUSH_NONVOL, number));
+                push_slots(&[code(offset, UWOP_PUSH_NONVOL, number)])?;
             }
             FrameProtocolEffect::RegisterPair { .. } => {
                 return Err(unrepresentable("a paired register save on x64"));
             }
         }
     }
-    let count = u8::try_from(slots.len())
-        .map_err(|_| unrepresentable("more than 255 x64 unwind code slots"))?;
+    let count = slot_len as u8;
     let flags = if parent.is_some() {
         UNW_FLAG_CHAININFO
     } else {
         0
     };
-    let odd_pad = (slots.len() & 1) * 2;
+    let odd_pad = (slot_len & 1) * 2;
     let chain_bytes = if parent.is_some() { 12 } else { 0 };
-    xdata.reserve(4 + slots.len() * 2 + odd_pad + chain_bytes);
+    xdata.reserve(4 + slot_len * 2 + odd_pad + chain_bytes);
     xdata.push(1 | (flags << 3));
     xdata.push((region_end - region_start) as u8);
     xdata.push(count);
     xdata.push(0);
-    for slot in &slots {
+    for &slot in &slots[..slot_len] {
         xdata.extend_from_slice(&slot.to_le_bytes());
     }
-    if slots.len() % 2 == 1 {
+    if slot_len & 1 == 1 {
         xdata.extend_from_slice(&[0, 0]);
     }
     if let Some((begin, end, info)) = parent {
