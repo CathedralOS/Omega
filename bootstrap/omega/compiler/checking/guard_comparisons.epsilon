@@ -478,8 +478,10 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                     ((has_min == 1) && (has_max == 0) && (self.guard_place(other, root, offset) == 1) &&
                         (self.signed_literal_at_least(subject, minimum, strict) == 1))
             OmegaGuardGoal::DiffAtBound{state, minuend, subtrahend, limit, limit_off, strength} ->
-                return (strict >= strength) &&
-                    (self.guard_diff_at_bound(state, minuend, subtrahend, limit, limit_off, subject, other) == 1)
+                return ((limit_off == 1) &&
+                        (self.guard_diff_at_const(state, minuend, subtrahend, limit, strength, subject, other, strict) == 1)) ||
+                    ((limit_off != 1) && (strict >= strength) &&
+                        (self.guard_diff_at_bound(state, minuend, subtrahend, limit, limit_off, subject, other) == 1))
             OmegaGuardGoal::MulQuotient{left, right, width} ->
                 return (self.guard_mul_quotient(left, right, width, subject, other) == 1) ||
                     (self.guard_mul_quotient(right, left, width, subject, other) == 1)
@@ -847,6 +849,39 @@ machine OmegaScalarCompiler::guard_diff_at_bound(
     }
     machine check_scalar(ok: i32) {
         transition ok { 1 -> unwrap(self.immutable_value_source(subject)) _ -> return 0 }
+    }
+    machine unwrap(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine check_word(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(origin, row)
+            _ -> return 0
+        }
+    }
+    machine check_sub(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        return ((origin == subject) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
+            (self.same_unsigned_value(row.left, minuend) == 1) &&
+            (self.same_unsigned_value(row.right, subtrahend) == 1);
+    }
+}
+
+// Match a checked comparison `(a - b) <= C` (or `< C + 1` via literal_below_ceiling),
+// including when `subject` is an immutable `let` binding initialized to `a - b`
+// whose operands are stable across intervening writes.
+machine OmegaScalarCompiler::guard_diff_at_const(
+    @mutable self, state: i32, minuend: i32, subtrahend: i32, cap_low: i32, cap_high: i32,
+    subject: i32, other: i32, strict: i32
+) -> i32 {
+    transition self.literal_below_ceiling(other, cap_low, cap_high, strict) {
+        1 -> unwrap(self.immutable_value_source(subject))
+        _ -> return 0
     }
     machine unwrap(origin: i32) {
         transition self.value_kinds[origin] {

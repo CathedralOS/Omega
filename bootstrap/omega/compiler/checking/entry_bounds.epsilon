@@ -1071,7 +1071,25 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine difference_order(index: i32, bound: OmegaEntryBound, argument: i32, strength: i32) {
         let first: i32 = self.state_first_parameter(target);
         let other: i32 = bound.right - first;
-        let limit: i32 = bound.minimum - first;
+        transition bound.offset == 1 {
+            true -> difference_const_check(index, bound, argument, other)
+            _ -> difference_param_check(index, bound, argument, other, bound.minimum - first, strength)
+        }
+    }
+    machine difference_const_check(index: i32, bound: OmegaEntryBound, argument: i32, other: i32) {
+        transition (other >= 0) && (other < count) {
+            true -> difference_const_args(index, bound, argument, self.parser.call_arguments[first_argument + other])
+            _ -> unsupported()
+        }
+    }
+    machine difference_const_args(index: i32, bound: OmegaEntryBound, a: i32, b: i32) {
+        transition (stable_only == 0) || (self.stable_bound_argument(state_index, b) == 1) {
+            true -> proved_order(index, self.prove_difference_const(source, state_index, before,
+                a, b, bound.maximum, bound.ceiling_high, guard, truth))
+            _ -> unsupported()
+        }
+    }
+    machine difference_param_check(index: i32, bound: OmegaEntryBound, argument: i32, other: i32, limit: i32, strength: i32) {
         transition (other >= 0) && (other < count) && (limit >= 0) && (limit < count) {
             true -> difference_order_args(index, bound, argument,
                 self.parser.call_arguments[first_argument + other],

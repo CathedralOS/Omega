@@ -69,3 +69,65 @@ machine OmegaScalarCompiler::emit_shift_residue(@mutable self, width: i32, count
             (self.tape.emit_rr(7, 2, 3) == 1);
     }
 }
+
+// Unsigned saturating arithmetic clamps addition at MAX(width) and subtraction
+// at 0. For u64 addition, wrapping sum s < a (unsigned) iff a + b >= 2^64.
+machine OmegaScalarCompiler::emit_saturating_primitive(@mutable self, expression: i32,
+    row: OmegaBinaryExpressionSyntax) -> i32 {
+    transition self.emit_word_operands(expression, row) {
+        1 -> operation()
+        _ -> return 0
+    }
+    machine operation() {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add_width(self.value_payloads[expression])
+            OmegaBinaryOperatorKind::Subtract -> sub_unsigned(self.tape.new_label(), self.tape.new_label())
+            _ -> return self.tape.fail_internal(expression)
+        }
+    }
+    machine add_width(width: i32) {
+        transition width {
+            64 -> add_u64(self.tape.new_label(), self.tape.new_label())
+            32 -> add_narrow(-1, self.tape.new_label(), self.tape.new_label())
+            16 -> add_narrow(65535, self.tape.new_label(), self.tape.new_label())
+            8 -> add_narrow(255, self.tape.new_label(), self.tape.new_label())
+            _ -> return self.tape.fail_internal(expression)
+        }
+    }
+    machine add_narrow(max_low: i32, clamp: i32, done: i32) {
+        return (clamp >= 0) && (done >= 0) &&
+            (self.tape.emit_rr(3, 0, 2) == 1) &&
+            (self.tape.emit_imm(3, max_low, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, 0, clamp) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(clamp) == 1) &&
+            (self.tape.emit_imm(0, max_low, 0) == 1) &&
+            (self.tape.define_label(done) == 1);
+    }
+    machine add_u64(clamp: i32, done: i32) {
+        return (clamp >= 0) && (done >= 0) &&
+            (self.tape.emit_imm(3, 0, -2147483648) == 1) &&
+            (self.tape.emit_rr(3, 3, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 2) == 1) &&
+            (self.tape.emit_imm(4, 0, -2147483648) == 1) &&
+            (self.tape.emit_rr(3, 4, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 4, 3, clamp) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(clamp) == 1) &&
+            (self.tape.emit_imm(0, -1, -1) == 1) &&
+            (self.tape.define_label(done) == 1);
+    }
+    machine sub_unsigned(zero: i32, done: i32) {
+        return (zero >= 0) && (done >= 0) &&
+            (self.tape.emit_imm(3, 0, -2147483648) == 1) &&
+            (self.tape.emit_rr(3, 3, 0) == 1) &&
+            (self.tape.emit_imm(4, 0, -2147483648) == 1) &&
+            (self.tape.emit_rr(3, 4, 2) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, 4, zero) == 1) &&
+            (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(zero) == 1) &&
+            (self.tape.emit_imm(0, 0, 0) == 1) &&
+            (self.tape.define_label(done) == 1);
+    }
+}

@@ -5,6 +5,7 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
     row: OmegaBinaryExpressionSyntax) -> i32 {
     transition rule {
         OmegaIntegerPolicy::Wrapping -> operation()
+        OmegaIntegerPolicy::Saturating -> saturating_operation()
         _ -> unsupported()
     }
     machine operation() {
@@ -14,6 +15,13 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
             OmegaBinaryOperatorKind::Multiply -> types()
             OmegaBinaryOperatorKind::ShiftLeft -> shift()
             OmegaBinaryOperatorKind::ShiftRight -> shift()
+            _ -> unsupported()
+        }
+    }
+    machine saturating_operation() {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> types()
+            OmegaBinaryOperatorKind::Subtract -> types()
             _ -> unsupported()
         }
     }
@@ -95,7 +103,13 @@ machine OmegaScalarCompiler::check_policy_operator(@mutable self, source: @[u8],
         }
     }
     machine retain() {
-        self.value_kinds[expression] = OmegaCheckedValueKind::WrappingPrimitive;
+        transition rule {
+            OmegaIntegerPolicy::Saturating -> retain_kind(OmegaCheckedValueKind::SaturatingPrimitive)
+            _ -> retain_kind(OmegaCheckedValueKind::WrappingPrimitive)
+        }
+    }
+    machine retain_kind(kind: OmegaCheckedValueKind) {
+        self.value_kinds[expression] = kind;
         self.value_payloads[expression] = omega_unsigned_width(expected);
         return 1;
     }

@@ -12061,6 +12061,232 @@ machine main() -> u8 {
     )
 
 
+def saturating_ops_diff_ceiling_sub_monotone_and_field_slice_cases():
+    pos_src = rb"""
+const CAP: u64 = 64u64;
+
+data ScanOut [copy] { end: u64; }
+
+machine need_le_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine need_le(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine need_lt(a: u64, b: u64) -> u64 requires a < b { b - a }
+
+machine diff_cap(lo: u64, hi: u64) -> u64
+    requires lo <= hi, hi - lo <= CAP
+{
+    let len: u64 = hi - lo;
+    need_le_64(len)
+}
+
+machine diff_strict(lo: u64, hi: u64) -> u64
+    requires lo <= hi, hi - lo < 65u64
+{
+    diff_cap(lo, hi)
+}
+
+machine diff_guarded(lo: u64, hi: u64) -> u64
+    requires lo <= hi
+{
+    match hi - lo <= 64u64 {
+        true -> {
+            let len: u64 = hi - lo;
+            need_le_64(len)
+        },
+        false -> 0u64
+    }
+}
+
+machine sub_mono(a: u64, b: u64, k: u64) -> u64
+    requires k <= a, a < b
+{
+    let d1: u64 = a - k;
+    let d2: u64 = b - k;
+    let r1: u64 = need_le(d1, d2);
+    let r2: u64 = need_lt(d1, d2);
+    r1 +| r2
+}
+
+machine scan_to(lim: u64) -> ScanOut
+    ensures result.end <= lim
+{
+    ScanOut { end: lim }
+}
+
+machine scan_strict(lim: u64) -> ScanOut
+    requires lim >= 1u64
+    ensures result.end < lim
+{
+    ScanOut { end: lim - 1u64 }
+}
+
+machine accept_len(s: @[u64], idx: u64) -> u64 requires idx <= s.length { idx }
+machine read_at(s: @[u64], idx: u64) -> u64 requires idx < s.length { s[idx] }
+
+machine field_slice_chain(s: @[u64]) -> u64
+    requires s.length >= 2u64
+{
+    let lim: u64 = s.length - 1u64;
+    let out1: ScanOut = scan_to(lim);
+    let a: u64 = accept_len(s, out1.end);
+    let out2: ScanOut = scan_strict(s.length);
+    let b: u64 = read_at(s, out2.end);
+    a +| b
+}
+
+machine main() -> u8 {
+    let a8: u8 = 250u8 +| 10u8;
+    let b8: u8 = 200u8 +| 10u8;
+    let c8: u8 = 5u8 -| 10u8;
+    let d8: u8 = 25u8 -| 10u8;
+    let a16: u16 = 65530u16 +| 10u16;
+    let c16: u16 = 10u16 -| 20u16;
+    let a32: u32 = 4294967290u32 +| 10u32;
+    let b32: u32 = 100u32 +| 23u32;
+    let c32: u32 = 10u32 -| 20u32;
+    let a64: u64 = 18446744073709551610u64 +| 10u64;
+    let b64: u64 = 9223372036854775808u64 +| 9223372036854775807u64;
+    let c64: u64 = 9223372036854775808u64 +| 9223372036854775808u64;
+    let d64: u64 = 9223372036854775808u64 -| 1u64;
+    let e64: u64 = 100u64 -| 200u64;
+    let f64: u64 = match (10u64 +| 5u64) == 15u64 { true -> 1u64, false -> 0u64 };
+
+    let dc1: u64 = diff_strict(100u64, 164u64);
+    let dc2: u64 = diff_guarded(100u64, 140u64);
+    let sm: u64 = sub_mono(15u64, 20u64, 10u64);
+    let arr: [u64; 3] = [10u64, 20u64, 30u64];
+    let fs: u64 = field_slice_chain(@arr[..]);
+
+    match (a8 == 255u8) && (b8 == 210u8) && (c8 == 0u8) && (d8 == 15u8) &&
+          (a16 == 65535u16) && (c16 == 0u16) &&
+          (a32 == 4294967295u32) && (b32 == 123u32) && (c32 == 0u32) &&
+          (a64 == 18446744073709551615u64) &&
+          (b64 == 18446744073709551615u64) &&
+          (c64 == 18446744073709551615u64) &&
+          (d64 == 9223372036854775807u64) &&
+          (e64 == 0u64) && (f64 == 1u64) &&
+          (dc1 == 64u64) && (dc2 == 40u64) && (sm == 10u64) && (fs == 32u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    pos_pkt = encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "saturating-signed-carrier-refused",
+            rb"""
+machine bad(a: i32, b: i32) -> i32 { a +| b }
+machine main() -> u8 { _ = bad(1i32, 2i32); 0 }
+""",
+            2,
+            b"+|",
+        ),
+        neg_case(
+            "saturating-multiply-refused",
+            rb"""
+machine bad(a: u64, b: u64) -> u64 { a *| b }
+machine main() -> u8 { _ = bad(1u64, 2u64); 0 }
+""",
+            2,
+            b"*|",
+        ),
+        neg_case(
+            "diff-const-entry-too-wide-refused",
+            rb"""
+machine callee(lo: u64, hi: u64) -> u64 requires lo <= hi, hi - lo <= 64u64 { hi - lo }
+machine bad(lo: u64, hi: u64) -> u64 requires lo <= hi, hi - lo <= 65u64 { callee(lo, hi) }
+machine main() -> u8 { _ = bad(0u64, 65u64); 0 }
+""",
+            2,
+            b"callee(lo, hi)",
+        ),
+        neg_case(
+            "diff-const-entry-missing-order-refused",
+            rb"""
+machine callee(lo: u64, hi: u64) -> u64 requires lo <= hi, hi - lo <= 64u64 { hi - lo }
+machine bad(lo: u64, hi: u64) -> u64 requires hi <= 64u64 { callee(lo, hi) }
+machine main() -> u8 { _ = bad(10u64, 5u64); 0 }
+""",
+            2,
+            b"callee(lo, hi)",
+        ),
+        neg_case(
+            "diff-const-guard-too-wide-refused",
+            rb"""
+machine need_le_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(lo: u64, hi: u64) -> u64 requires lo <= hi {
+    match hi - lo <= 65u64 {
+        true -> { let d: u64 = hi - lo; need_le_64(d) },
+        false -> 0u64
+    }
+}
+machine main() -> u8 { _ = bad(0u64, 65u64); 0 }
+""",
+            2,
+            b"need_le_64(d)",
+        ),
+        neg_case(
+            "sub-monotone-different-subtrahend-refused",
+            rb"""
+machine need_le(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine bad(a: u64, b: u64, k1: u64, k2: u64) -> u64
+    requires k1 <= a, k2 <= b, a <= b
+{
+    let d1: u64 = a - k1;
+    let d2: u64 = b - k2;
+    need_le(d1, d2)
+}
+machine main() -> u8 { _ = bad(10u64, 12u64, 0u64, 5u64); 0 }
+""",
+            2,
+            b"need_le(d1, d2)",
+        ),
+        neg_case(
+            "sub-monotone-mutated-subtrahend-refused",
+            rb"""
+machine need_le(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine bad(a: u64, b: u64) -> u64 requires 5u64 <= a, a <= b {
+    mutable k: u64 = 1u64;
+    let d1: u64 = match k <= a { true -> a - k, false -> 0u64 };
+    k = 5u64;
+    let d2: u64 = match k <= b { true -> b - k, false -> 0u64 };
+    need_le(d1, d2)
+}
+machine main() -> u8 { _ = bad(10u64, 12u64); 0 }
+""",
+            2,
+            b"need_le(d1, d2)",
+        ),
+        neg_case(
+            "result-field-slice-bound-mutated-arg-refused",
+            rb"""
+data ScanOut [copy] { end: u64; }
+machine scan_to(lim: u64) -> ScanOut ensures result.end <= lim { ScanOut { end: lim } }
+machine accept_len(s: @[u64], idx: u64) -> u64 requires idx <= s.length { idx }
+machine bad(s: @[u64]) -> u64 requires s.length >= 1u64 {
+    mutable lim: u64 = 100u64;
+    let out: ScanOut = scan_to(lim);
+    lim = 0u64;
+    accept_len(s, out.end)
+}
+machine main() -> u8 { let a: [u64; 2] = [1u64, 2u64]; _ = bad(@a[..]); 0 }
+""",
+            2,
+            b"accept_len(s, out.end)",
+        ),
+    ]
+
+    return (
+        [("saturating-ops-diff-ceiling-sub-monotone-and-field-slice", pos_pkt, 42)],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -12298,6 +12524,9 @@ if __name__ == "__main__":
     wm_pr78_pos, wm_pr78_neg = wide_sum_ceiling_and_mutable_midpoint_cases()
     programs.extend(wm_pr78_pos)
     refusals.extend(wm_pr78_neg)
+    sd_pr79_pos, sd_pr79_neg = saturating_ops_diff_ceiling_sub_monotone_and_field_slice_cases()
+    programs.extend(sd_pr79_pos)
+    refusals.extend(sd_pr79_neg)
     run_cases(__doc__, programs, refusals)
 
 

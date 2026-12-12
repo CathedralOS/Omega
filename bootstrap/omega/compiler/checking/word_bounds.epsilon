@@ -129,6 +129,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
             OmegaCheckedValueKind::WideLiteral -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
             OmegaCheckedValueKind::Call -> call_ceiling(self.value_payloads[expression])
             OmegaCheckedValueKind::ExactAddition -> arithmetic()
+            OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaCheckedValueKind::ExactWordArithmetic -> arithmetic()
             OmegaCheckedValueKind::WidthBoundArithmetic -> arithmetic()
             _ -> small()
@@ -183,7 +184,18 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> sum(row)
+            OmegaBinaryOperatorKind::Subtract -> difference(row)
             _ -> scale()
+        }
+    }
+    machine difference(row: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[49152 + expression]) > 0) &&
+            ((self.prove_difference_const_fact(source, state_index, before, row.left, row.right,
+                maximum, cap_high, guard, truth) == 1) ||
+             (self.prove_word_ceiling(source, state_index, before, row.left,
+                maximum, cap_high, guard, truth) == 1)) {
+            true -> return 1
+            _ -> small()
         }
     }
     machine sum(row: OmegaBinaryExpressionSyntax) {
