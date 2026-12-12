@@ -1154,11 +1154,13 @@ machine test_jumps_calls_and_memory_forms(
     assert_true(qp_a.ok && qp_a.next_len == 16u64);
 
     // Indexed loads/stores (scaled & unscaled), packed scalar 3/5/7B, pointer loads/stores, address offset.
-    let idx_l8: |io|::AppendBytesResult = |cjm|::encode_indexed_memory_form(false, 8u8, 8u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    let idx_l8: |io|::AppendBytesResult = |cjm|::encode_indexed_memory_form(false, false, 8u8, 8u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(idx_l8.ok && idx_l8.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::word_rrr(4167071744u32, 2u8, 0u8, 1u8));
-    let idx_s4: |io|::AppendBytesResult = |cjm|::encode_indexed_memory_form(true, 4u8, 1u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    let idx_s4: |io|::AppendBytesResult = |cjm|::encode_indexed_memory_form(true, false, 4u8, 1u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(idx_s4.ok && idx_s4.next_len == 4u64);
-    assert_true(!|cjm|::encode_indexed_memory_form(false, 4u8, 2u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|cjm|::encode_indexed_memory_form(false, false, 4u8, 2u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|cjm|::encode_indexed_memory_form(true, true, 4u8, 4u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|cjm|::encode_indexed_memory_form(false, true, 8u8, 8u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
 
     // LoadPacked 3B => 5 words (20B); StorePacked 5B => 1 + 5 + 4 = 10 words (40B); LoadPacked base==val rejected.
     let pl3: |io|::AppendBytesResult = |cjm|::encode_packed_scalar_memory_form(true, 3u8, 0u8, 1u8, 2u8, 16u32, @mutable bufs.buf_a[..]);
@@ -1430,6 +1432,7 @@ machine test_operations_memory_validation_and_effects(
     // Indexed & pointer memory forms: displacement mismatch rejection + exact read/write footprints.
     let idx_ok: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_indexed_memory_with_footprint(
         false,
+        false,
         true,
         8u8,
         8u8,
@@ -1441,7 +1444,83 @@ machine test_operations_memory_validation_and_effects(
         @mutable bufs.buf_a[..]
     );
     assert_true(idx_ok.ok && idx_ok.encoded_length == 4u64 && idx_ok.read_mask == 3u8 && idx_ok.write_mask == 4u8 && idx_ok.access_bytes == 8u16);
-    assert_true(!|opm|::encode_selected_indexed_memory_with_footprint(false, true, 8u8, 8u8, 0u32, 8i64, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|opm|::encode_selected_indexed_memory_with_footprint(false, false, true, 8u8, 8u8, 0u32, 8i64, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|opm|::encode_selected_indexed_memory_with_footprint(false, true, true, 2u8, 2u8, 0u32, 0i64, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    let signed_1_1: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_indexed_memory_with_footprint(
+        false,
+        true,
+        false,
+        1u8,
+        1u8,
+        0u32,
+        0i64,
+        0u8,
+        1u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(signed_1_1.ok && signed_1_1.access_bytes == 1u16 && signed_1_1.read_mask == 3u8 && signed_1_1.write_mask == 4u8);
+    assert_true(word_at(@bufs.buf_a[0u64..4u64], 0u64) == 950102018u32);
+    let signed_2_1: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_indexed_memory_with_footprint(
+        false,
+        true,
+        false,
+        2u8,
+        1u8,
+        0u32,
+        0i64,
+        0u8,
+        1u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(signed_2_1.ok && signed_2_1.access_bytes == 2u16 && signed_2_1.read_mask == 3u8 && signed_2_1.write_mask == 4u8);
+    assert_true(word_at(@bufs.buf_a[0u64..4u64], 0u64) == 2023843842u32);
+    let signed_2_2: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_indexed_memory_with_footprint(
+        false,
+        true,
+        false,
+        2u8,
+        2u8,
+        0u32,
+        0i64,
+        0u8,
+        1u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(signed_2_2.ok && signed_2_2.access_bytes == 2u16 && signed_2_2.read_mask == 3u8 && signed_2_2.write_mask == 4u8);
+    assert_true(word_at(@bufs.buf_a[0u64..4u64], 0u64) == 2023847938u32);
+    let signed_4_1: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_indexed_memory_with_footprint(
+        false,
+        true,
+        false,
+        4u8,
+        1u8,
+        0u32,
+        0i64,
+        0u8,
+        1u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(signed_4_1.ok && signed_4_1.access_bytes == 4u16 && signed_4_1.read_mask == 3u8 && signed_4_1.write_mask == 4u8);
+    assert_true(word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3097585666u32);
+    let signed_4_4: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_indexed_memory_with_footprint(
+        false,
+        true,
+        false,
+        4u8,
+        4u8,
+        0u32,
+        0i64,
+        0u8,
+        1u8,
+        2u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(signed_4_4.ok && signed_4_4.access_bytes == 4u16 && signed_4_4.read_mask == 3u8 && signed_4_4.write_mask == 4u8);
+    assert_true(word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3097589762u32);
 
     let ptr_ok: |opm|::SelectedMemoryFootprint = |opm|::encode_selected_pointer_memory_with_footprint(
         true,
