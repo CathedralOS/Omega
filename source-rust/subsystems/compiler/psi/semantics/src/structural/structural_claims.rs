@@ -91,26 +91,28 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
         crate::canonical_static_projection(lookup, root, &binding.path)
             .ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
     }
-    if catalogue.len() > 1 {
-        let overlaps = if catalogue.len() > 8 {
-            let mut sorted: Vec<&[StructuralPathSegment]> = catalogue
-                .iter()
-                .map(|binding| binding.path.as_slice())
-                .collect();
-            if !sorted.is_sorted() {
-                sorted.sort_unstable();
-            }
-            sorted.windows(2).any(|pair| pair[1].starts_with(pair[0]))
-        } else {
-            catalogue.iter().enumerate().any(|(index, binding)| {
-                catalogue[index + 1..].iter().any(|other| {
-                    binding.path.starts_with(&other.path) || other.path.starts_with(&binding.path)
-                })
+    // A prefix immediately precedes its first descendant in sorted order.
+    let ordered = catalogue.is_sorted_by(|left, right| left.path <= right.path);
+    let overlaps = if ordered {
+        catalogue
+            .windows(2)
+            .any(|pair| pair[1].path.starts_with(&pair[0].path))
+    } else if catalogue.len() <= 8 {
+        catalogue.iter().enumerate().any(|(index, binding)| {
+            catalogue[index + 1..].iter().any(|other| {
+                binding.path.starts_with(&other.path) || other.path.starts_with(&binding.path)
             })
-        };
-        if overlaps {
-            return Err(ResultClaimCatalogError::OverlappingPaths);
-        }
+        })
+    } else {
+        let mut sorted: Vec<_> = catalogue
+            .iter()
+            .map(|binding| binding.path.as_slice())
+            .collect();
+        sorted.sort_unstable();
+        sorted.windows(2).any(|pair| pair[1].starts_with(pair[0]))
+    };
+    if overlaps {
+        return Err(ResultClaimCatalogError::OverlappingPaths);
     }
     // This is the guarded type catalogue, not evidence of a selected live
     // case. Every returning edge still proves its own active membership.
@@ -118,18 +120,18 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
         .map_err(|_| ResultClaimCatalogError::TypedFrontierMismatch)?;
     let expected = super::owned_structure::claim_catalogue(&claim_types, root, catalogue.len())
         .map_err(|_| ResultClaimCatalogError::TypedFrontierMismatch)?;
-    if expected.len() != catalogue.len()
-        || (!expected
-            .iter()
-            .zip(catalogue.iter())
-            .all(|(expected_path, binding)| *expected_path == binding.path)
-            && catalogue
-                .iter()
-                .any(|binding| expected.binary_search(&binding.path).is_err()))
-    {
+    let mut paths = catalogue.iter().map(|binding| &binding.path);
+    let matches_frontier = if ordered {
+        paths.eq(&expected)
+    } else {
+        expected.len() == catalogue.len() && paths.all(|path| expected.binary_search(path).is_ok())
+    };
+    if !matches_frontier {
         return Err(ResultClaimCatalogError::TypedFrontierMismatch);
     }
-    matches_paths(catalogue, |binding| &binding.path, returns)
+    // The typed catalogue is already sorted and proven to describe exactly
+    // these paths. Reuse it even when the bindings arrive in claim ID order.
+    matches_ordered_paths(&expected, Vec::as_slice, returns)
         .then_some(())
         .ok_or(ResultClaimCatalogError::ReturnPathMismatch)
 }
@@ -138,21 +140,10 @@ pub fn result_claim_paths_match_returns<'returns>(
     catalogue: &[Vec<StructuralPathSegment>],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
-    matches_paths(catalogue, Vec::as_slice, returns)
-}
-
-fn matches_paths<'returns, Entry>(
-    catalogue: &[Entry],
-    path_of: impl Fn(&Entry) -> &[StructuralPathSegment],
-    returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
-) -> bool {
-    if catalogue.is_empty() {
-        return returns.into_iter().all(|bindings| bindings.is_empty());
+    if catalogue.is_sorted() {
+        return matches_ordered_paths(catalogue, Vec::as_slice, returns);
     }
-    if catalogue.is_sorted_by(|left, right| path_of(left) <= path_of(right)) {
-        return matches_ordered_paths(catalogue, path_of, returns);
-    }
-    let mut sorted: Vec<_> = catalogue.iter().map(path_of).collect();
+    let mut sorted: Vec<_> = catalogue.iter().map(Vec::as_slice).collect();
     sorted.sort_unstable();
     matches_ordered_paths(&sorted, |path| path, returns)
 }
@@ -168,6 +159,9 @@ fn matches_ordered_paths<'returns, Entry>(
     path_of: impl Fn(&Entry) -> &[StructuralPathSegment],
     returns: impl IntoIterator<Item = &'returns [StructuralResultClaimBinding]>,
 ) -> bool {
+    if catalogue.is_empty() {
+        return returns.into_iter().all(|bindings| bindings.is_empty());
+    }
     // Keep one word pair inline. Wider catalogues share one allocation
     // across all returns, with one bit per path in each mask.
     let mut inline = ClaimCoverage::default();
