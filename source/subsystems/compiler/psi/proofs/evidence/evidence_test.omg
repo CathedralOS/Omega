@@ -57,23 +57,28 @@ machine predicate_clause_body_and_scope_slot_test()
     satisfies PsiProofsEvidenceTests::run
     crashes? Trap
 {
-    mutable tp: [u32; 2];
+    mutable tp: [u32; 3];
     tp[0u64] = 0u32;
     tp[1u64] = 2u32;
+    tp[2u64] = 4u32;
 
-    // 2 scalar params + 2 type params => arity 4; valid slots [0, 2]
-    let ok_prop: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_PROPOSITION, 0u32);
-    let ok_proj: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_TYPE_PARAM, 2u32);
-    let bad_proj: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_TYPE_PARAM, 1u32);
+    // 2 scalar params + 3 type params => arity 5; valid slots [0, 2, 4] (head, interior, tail)
+    let ok_prop: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 3u64, |decl|::PRED_BODY_PROPOSITION, 0u32);
+    let ok_proj_head: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 3u64, |decl|::PRED_BODY_TYPE_PARAM, 0u32);
+    let ok_proj_mid: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 3u64, |decl|::PRED_BODY_TYPE_PARAM, 2u32);
+    let ok_proj_tail: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 3u64, |decl|::PRED_BODY_TYPE_PARAM, 4u32);
+    let bad_proj_gap: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 3u64, |decl|::PRED_BODY_TYPE_PARAM, 1u32);
+    let bad_proj_hi: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 3u64, |decl|::PRED_BODY_TYPE_PARAM, 5u32);
 
-    tp[1u64] = 4u32; // >= arity 4
-    let bad_oob: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_PROPOSITION, 0u32);
+    tp[2u64] = 5u32; // >= arity 5
+    let bad_oob: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 3u64, |decl|::PRED_BODY_PROPOSITION, 0u32);
 
     tp[0u64] = 2u32;
     tp[1u64] = 1u32; // unsorted
     let bad_unsorted: u8 = |decl|::validate_scalar_predicate_clause_body(2u64, @tp[..], 2u64, |decl|::PRED_BODY_PROPOSITION, 0u32);
 
-    require_true(ok_prop == |decl|::CLAUSE_PROPOSITION && ok_proj == |decl|::CLAUSE_TYPE_PROJECTION && bad_proj == |decl|::CLAUSE_ERR && bad_oob == |decl|::CLAUSE_ERR
+    require_true(ok_prop == |decl|::CLAUSE_PROPOSITION && ok_proj_head == |decl|::CLAUSE_TYPE_PROJECTION && ok_proj_mid == |decl|::CLAUSE_TYPE_PROJECTION
+        && ok_proj_tail == |decl|::CLAUSE_TYPE_PROJECTION && bad_proj_gap == |decl|::CLAUSE_ERR && bad_proj_hi == |decl|::CLAUSE_ERR && bad_oob == |decl|::CLAUSE_ERR
         && bad_unsorted == |decl|::CLAUSE_ERR && |decl|::proof_declaration_slot(0u32, 5u64) == |decl|::NO_SLOT && |decl|::proof_declaration_slot(1u32, 5u64) == 0u64
         && |decl|::proof_declaration_slot(5u32, 5u64) == 4u64 && |decl|::proof_declaration_slot(6u32, 5u64) == |decl|::NO_SLOT);
 }

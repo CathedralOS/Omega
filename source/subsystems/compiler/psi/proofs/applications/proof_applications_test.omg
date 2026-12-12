@@ -266,11 +266,12 @@ machine test_invocation_roots_only_reach_demanded_and_selected_providers(
     let calls: |pa|::SymSpan = |pa|::graph_push_calls(@mutable bufs.graph, @c1[..]);
     require_true(|pa|::graph_add_machine(@mutable bufs.graph, |pa|::ProofCallMachine { machine_id: 1u32, calls: calls, cleanup: |pa|::span_empty() }));
 
-    // Sorted provider edges use binary search.
-    let sorted_prov: [|pa|::ProviderEdge; 3] = [
+    // Sorted provider edges use endpoint-guarded binary search (head, interior, tail, out-of-range).
+    let sorted_prov: [|pa|::ProviderEdge; 4] = [
         |pa|::ProviderEdge { requirement: 5u32, realization: 3u32 },
         |pa|::ProviderEdge { requirement: 10u32, realization: 2u32 },
-        |pa|::ProviderEdge { requirement: 10u32, realization: 4u32 }
+        |pa|::ProviderEdge { requirement: 10u32, realization: 4u32 },
+        |pa|::ProviderEdge { requirement: 20u32, realization: 3u32 }
     ];
     require_true(|pa|::providers_sorted_by_requirement(@sorted_prov[..]));
     let roots: [u32; 1] = [1u32];
