@@ -53,6 +53,20 @@ machine borrowed(
     search(bytes.length, 0)
 }
 
+machine forward(
+    position: u64,
+    end: u64
+)
+    requires position <= end && end <= 16
+    terminates by end - position
+{
+    transition position < end {
+        true -> forward(position + 1, end),
+        false -> {
+        }
+    }
+}
+
 machine overflow() {
     lookup(18446744073709551615u64, 0);
 }
@@ -116,6 +130,25 @@ machine branch(
             cleanup();
         }
     }
+}
+
+boundary trait Host {
+    machine wait()
+        reaches none
+        blocks?;
+    machine get(
+    ) -> u64
+        reaches none;
+}
+
+machine waiting()
+    blocks?
+{
+    blocks? Host::wait();
+}
+
+machine missing() {
+    _ = Host::get();
 }
 
 machine main() {

@@ -47,6 +47,41 @@ fn ceiling(report: &str) -> u64 {
 }
 
 #[test]
+fn reopened_psi_needs_no_source_or_checker_context() {
+    let scratch = TemporaryDirectory::create("complexity-psi", false).unwrap();
+    let file = scratch.path().join("search.psi");
+    omega(
+        Path::new(FIXTURE),
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "repeated",
+            "--output",
+            file.to_str().unwrap(),
+        ],
+    );
+    let artifact =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&fs::read(file).unwrap()).unwrap();
+    let module = artifact.semantic_module();
+    let expected = inspect("repeated");
+    assert_eq!(
+        omega_source::complexity::report(module, None, None),
+        expected
+    );
+
+    // Measure the opt-in consumer separately from publication and decoding.
+    let started = std::time::Instant::now();
+    for _ in 0..100 {
+        std::hint::black_box(omega_source::complexity::report(module, None, None));
+    }
+    eprintln!(
+        "100 reports over one published entry: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
 fn pair_visits_and_cross_machine_products_are_distinct() {
     let pairs = inspect("pairs");
     assert!(
@@ -95,6 +130,16 @@ fn inspection_and_analysis_share_the_publication_boundary() {
 
 #[test]
 fn unknowns_stay_unknown_and_budgets_are_opt_in() {
+    let wait = inspect("waiting");
+    assert!(
+        wait.contains("No finite response guarantee") && wait.contains("boundary"),
+        "{wait}"
+    );
+    let foreign = inspect("missing");
+    assert!(
+        foreign.contains("missing foreign summary") && !foreign.contains("Work ceiling"),
+        "{foreign}"
+    );
     assert!(inspect("overflow").contains("logical work overflow"));
     let missing = inspect("borrowed");
     assert!(
@@ -109,6 +154,8 @@ fn unknowns_stay_unknown_and_budgets_are_opt_in() {
     );
     let small = omega(project, &["source", "complexity", "--budget", "5"]);
     assert!(small.contains("overrun not established"), "{small}");
+    let sufficient = omega(project, &["source", "complexity", "--budget", "100000"]);
+    assert!(sufficient.contains("covered by ceiling"), "{sufficient}");
     assert!(!inspect("cleanup").contains("Budget"));
 }
 
@@ -157,6 +204,7 @@ fn branch_cleanup_and_backedge_charges_match_the_meter() {
     assert!(branch.contains("cleanup call"), "{branch}");
     compare("branch(false);", true);
     compare("clean_each(3);", true);
+    compare("forward(0, 8);", true);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Follow only executable edges. Cut a supported cycle at its header and
 //! validate the scalar transfer on every path that comes back to it.
 use super::{Analysis, Bound, Facts, Failure, Frame, Number, Paths, SCHEDULE, Traversal, inputs};
-use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
+use semantic_vocabulary::{BlockId, EdgeId, InvocationSite, MachineId, ValueId};
 use std::fmt::Write;
 use terminal_psi::{Block, OperationKind, TerminalAffineCleanupAction, Terminator};
 
@@ -9,17 +9,32 @@ impl Analysis<'_> {
     fn call(
         &mut self,
         target: MachineId,
-        site: String,
+        site: InvocationSite,
         arguments: &[ValueId],
         facts: &Facts,
         depth: usize,
     ) -> Result<Paths, Failure> {
         self.fuel.pay(1 + arguments.len())?;
         let prefix = self.chain.len();
-        let _ = write!(self.chain, " {site} → {}", self.name(target));
+        match site {
+            InvocationSite::Operation(operation) => write!(self.chain, " op {}", operation.get()),
+            InvocationSite::Cleanup {
+                edge,
+                action_ordinal,
+            } => write!(
+                self.chain,
+                " cleanup edge {} action {action_ordinal}",
+                edge.get()
+            ),
+            InvocationSite::InvokeNoNormal(edge) | InvocationSite::ExternalCompletion(edge) => {
+                write!(self.chain, " edge {}", edge.get())
+            }
+        }
+        .expect("writing a string");
+        let _ = write!(self.chain, " → {}", self.name(target));
         let actuals: Vec<_> = arguments.iter().map(|id| facts.get(*id).cloned()).collect();
         let result = self.invoke(target, &actuals, depth + 1)?;
-        if site.starts_with("cleanup") {
+        if matches!(site, InvocationSite::Cleanup { .. }) {
             self.note(&format!("cleanup call {}", self.chain));
         }
         self.chain.truncate(prefix);
@@ -34,12 +49,15 @@ impl Analysis<'_> {
         depth: usize,
     ) -> Result<Paths, Failure> {
         let mut paths = Paths::charge(0);
-        for action in actions {
+        for (ordinal, action) in actions.iter().enumerate() {
             self.fuel.pay(1)?;
             if let Some(target) = action.invoked_machine() {
                 let call = self.call(
                     target,
-                    format!("cleanup edge {}", edge.get()),
+                    InvocationSite::Cleanup {
+                        edge,
+                        action_ordinal: u32::try_from(ordinal).map_err(|_| Failure::Limit)?,
+                    },
                     &[],
                     facts,
                     depth,
@@ -81,6 +99,14 @@ impl Analysis<'_> {
                 ..Paths::default()
             });
         }
+        let slot = usize::try_from(id.get() - 1).map_err(|_| Failure::Limit)?;
+        if let Some(Some(summary)) = frame.suffixes.get(slot) {
+            return Ok(summary.clone());
+        }
+        let initial_serial = self.serial;
+        if frame.header.is_none() {
+            self.fuel.pay(frame.cycle.len())?;
+        }
         let starts_cycle = frame.header.is_none() && frame.cycle.contains(&id);
         if starts_cycle {
             frame.header = Some(id);
@@ -105,6 +131,7 @@ impl Analysis<'_> {
                 matches!(
                     operation.kind,
                     OperationKind::IntegerConstant { .. }
+                        | OperationKind::ExactIntegerSubtract { .. }
                         | OperationKind::IntegerEqual { .. }
                         | OperationKind::IntegerLessThan { .. }
                         | OperationKind::ByteSequenceLength { .. }
@@ -126,7 +153,7 @@ impl Analysis<'_> {
             if let Some(call) = operation.module_invocation() {
                 paths = paths.then(self.call(
                     call.callee,
-                    format!("op {}", operation.id.get()),
+                    InvocationSite::Operation(operation.id),
                     call.arguments,
                     &facts,
                     depth,
@@ -158,8 +185,14 @@ impl Analysis<'_> {
                 }
             }
             if let Some(value) = operation.result.as_scalar() {
+                // A rank such as end - position is charged like any other
+                // operation. Its initial value is not a loop invariant.
                 let known =
-                    facts.observe(self.module, machine, operation, frame.traversal.as_ref());
+                    if starts_cycle && matches!(kind, OperationKind::ExactIntegerSubtract { .. }) {
+                        None
+                    } else {
+                        facts.observe(self.module, machine, operation, frame.traversal.as_ref())
+                    };
                 facts.set(value.id, known, &mut self.fuel)?;
             }
         }
@@ -212,7 +245,7 @@ impl Analysis<'_> {
                 let cost = self
                     .call(
                         *callee,
-                        format!("edge {}", edge.get()),
+                        InvocationSite::InvokeNoNormal(*edge),
                         arguments,
                         &facts,
                         depth,
@@ -244,6 +277,14 @@ impl Analysis<'_> {
                 .take()
                 .ok_or(Failure::Unsupported("missing traversal"))?;
             paths = paths.finish(&traversal.count)?;
+        }
+        // Never reuse a suffix that derived a count from this path's
+        // bindings, even if another path happens to have the same maximum.
+        if frame.cycle.is_empty()
+            && self.serial == initial_serial
+            && let Some(slot) = frame.suffixes.get_mut(slot)
+        {
+            *slot = Some(paths.clone());
         }
         Ok(paths)
     }

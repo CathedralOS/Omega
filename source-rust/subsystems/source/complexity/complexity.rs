@@ -47,6 +47,8 @@ struct Frame<'module> {
     machine: &'module TerminalMachine,
     cycle: Vec<BlockId>,
     header: Option<BlockId>,
+    // Acyclic suffixes with no traversal cannot depend on scalar bindings.
+    suffixes: Vec<Option<Paths>>,
     traversal: Option<Traversal>,
 }
 
@@ -112,10 +114,17 @@ impl Analysis<'_> {
             if !inputs::unsigned(parameter) {
                 continue;
             }
+            let maximum = inputs::maximum(&machine.requires, parameter.id, &mut self.fuel)?;
             let mut number = if let Some(Some(argument)) = arguments.get(index) {
-                argument.clone()
+                let mut actual = argument.clone();
+                if let Some(limit) = maximum
+                    && actual.bound.maximum.is_none_or(|current| current > limit)
+                {
+                    actual.bound =
+                        Bound::input(format!("min({},{limit})", actual.bound), Some(limit));
+                }
+                actual
             } else {
-                let maximum = inputs::maximum(&machine.requires, parameter.id, &mut self.fuel)?;
                 Number::new(Bound::input(
                     format!("m{}.arg{}", id.get(), index + 1),
                     maximum,
@@ -128,6 +137,7 @@ impl Analysis<'_> {
             machine,
             cycle: cycles.pop().unwrap_or_default(),
             header: None,
+            suffixes: vec![None; machine.blocks.len()],
             traversal: None,
         };
         let result = self.walk(&mut frame, machine.entry, facts, depth + 1, false)?;
@@ -144,8 +154,7 @@ impl Analysis<'_> {
                 .map_or("unknown".into(), |value| value.to_string())
         };
         self.note(&format!(
-            "traversal {at} ≤ {} (maximum {})",
-            extent.expression,
+            "traversal {at} ≤ {extent} (maximum {})",
             maximum(extent)
         ));
         if let Some((serial, outer)) = self.loops.last() {
@@ -158,13 +167,11 @@ impl Analysis<'_> {
                     })
                     .transpose()?;
                 let count = pairs.map_or("unknown".into(), |value| value.to_string());
-                self.note(&format!("triangular visits at {at} ≤ choose({}, 2) = {count} unordered distinct index pairs per traversal (separate from scheduled work)",outer.expression));
+                self.note(&format!("triangular visits at {at} ≤ choose({outer}, 2) · maximum {count} unordered distinct index pairs (separate from scheduled work)"));
             } else {
                 let product = outer.times(extent)?;
                 self.note(&format!(
-                    "repeated traversal at {at} ≤ {} × {} (maximum {} visits per site)",
-                    outer.expression,
-                    extent.expression,
+                    "repeated traversal at {at} ≤ {outer} × {extent} (maximum {} visits per site)",
                     maximum(&product)
                 ));
             }
@@ -203,8 +210,7 @@ pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Opti
             if let Some(maximum) = bound.maximum {
                 let _ = writeln!(
                     output,
-                    "Work ceiling ≤ {} units (at maxima: {maximum})",
-                    bound.expression
+                    "Work ceiling ≤ {bound} units (at maxima: {maximum})"
                 );
                 if let Some(budget) = budget {
                     let comparison = if maximum <= budget {
@@ -217,8 +223,7 @@ pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Opti
             } else {
                 let _ = writeln!(
                     output,
-                    "Unknown maximum: missing input bound or capacity. Symbolic work ≤ {} units",
-                    bound.expression
+                    "Unknown maximum: missing input bound or capacity. Symbolic work ≤ {bound} units"
                 );
             }
         }
@@ -234,7 +239,7 @@ pub fn report(module: &TerminalModule, budget: Option<u64>, analysis_limit: Opti
                     format!("Unknown: missing foreign summary for {site}")
                 }
                 Failure::External(site) => format!(
-                    "No finite response guarantee: {site}. Logical work unknown without a completion summary"
+                    "No finite response guarantee: possible wait at {site}. Logical work unknown without a completion summary"
                 ),
             };
             let _ = writeln!(output, "{message} at {}", analysis.chain);

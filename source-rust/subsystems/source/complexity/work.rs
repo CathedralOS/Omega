@@ -1,98 +1,141 @@
-//! Schedule arithmetic and the three possible endpoints of one acyclic pass.
+//! Schedule arithmetic and the possible endpoints of one acyclic pass.
 use super::Failure;
+use std::fmt;
 
+/// Keep the constant summand separate. Otherwise one symbolic call inside
+/// a long block generates a parenthesized "+ 1" per subsequent operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Bound {
-    pub expression: String,
+    term: String,
+    offset: u64,
     pub maximum: Option<u64>,
-    pub constant: bool,
+}
+
+impl fmt::Display for Bound {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.term.is_empty() {
+            return write!(output, "{}", self.offset);
+        }
+        output.write_str(&self.term)?;
+        if self.offset != 0 {
+            write!(output, " + {}", self.offset)?;
+        }
+        Ok(())
+    }
 }
 
 impl Bound {
     pub fn units(amount: u64) -> Self {
         Self {
-            expression: amount.to_string(),
+            term: String::new(),
+            offset: amount,
             maximum: Some(amount),
-            constant: true,
         }
     }
 
-    pub fn input(expression: String, maximum: Option<u64>) -> Self {
+    pub fn input(term: String, maximum: Option<u64>) -> Self {
         Self {
-            expression,
+            term,
+            offset: 0,
             maximum,
-            constant: false,
         }
     }
 
     pub fn reduced(&self) -> Self {
-        if let (true, Some(value)) = (self.constant, self.maximum) {
-            return Self::units(value.saturating_sub(1));
+        if self.term.is_empty() {
+            return Self::units(self.offset.saturating_sub(1));
         }
         Self::input(
-            format!("max(0, {} - 1)", self.expression),
+            format!("max(0, {self} - 1)"),
             self.maximum.map(|value| value.saturating_sub(1)),
         )
     }
 
-    fn combine(
+    fn compose(
         &self,
         other: &Self,
-        operator: &str,
         compute: fn(u64, u64) -> Option<u64>,
+        term: String,
+        offset: u64,
     ) -> Result<Self, Failure> {
+        if term.len() > 2048 {
+            return Err(Failure::Limit);
+        }
         let maximum = self
             .maximum
             .zip(other.maximum)
             .map(|(left, right)| compute(left, right).ok_or(Failure::Overflow))
             .transpose()?;
-        if self.constant
-            && other.constant
-            && let Some(value) = maximum
-        {
-            return Ok(Self::units(value));
-        }
-        let expression = if operator == "max" {
-            format!("max({}, {})", self.expression, other.expression)
-        } else {
-            format!("({} {operator} {})", self.expression, other.expression)
-        };
-        if expression.len() > 2048 {
-            return Err(Failure::Limit);
-        }
-        Ok(Self::input(expression, maximum))
+        Ok(Self {
+            term,
+            offset,
+            maximum,
+        })
     }
 
     pub fn plus(&self, other: &Self) -> Result<Self, Failure> {
-        if self.maximum == Some(0) {
-            return Ok(other.clone());
+        let term = match (self.term.is_empty(), other.term.is_empty()) {
+            (true, _) => other.term.clone(),
+            (_, true) => self.term.clone(),
+            _ => format!("({} + {})", self.term, other.term),
+        };
+        let offset = self
+            .offset
+            .checked_add(other.offset)
+            .ok_or(Failure::Overflow)?;
+        self.compose(other, u64::checked_add, term, offset)
+    }
+
+    fn factor(&self) -> String {
+        if !self.term.is_empty() && self.offset != 0 {
+            format!("({self})")
+        } else {
+            self.to_string()
         }
-        if other.maximum == Some(0) {
-            return Ok(self.clone());
-        }
-        self.combine(other, "+", u64::checked_add)
     }
 
     pub fn times(&self, other: &Self) -> Result<Self, Failure> {
         if self.maximum == Some(0) || other.maximum == Some(0) {
             return Ok(Self::units(0));
         }
-        self.combine(other, "×", u64::checked_mul)
+        if self.term.is_empty() && other.term.is_empty() {
+            return Ok(Self::units(
+                self.offset
+                    .checked_mul(other.offset)
+                    .ok_or(Failure::Overflow)?,
+            ));
+        }
+        let term = if other.term.is_empty() {
+            format!("{} × {}", other.offset, self.factor())
+        } else {
+            format!("{} × {}", self.factor(), other.factor())
+        };
+        self.compose(other, u64::checked_mul, term, 0)
     }
 }
 
 fn alternative(left: Option<Bound>, right: Option<Bound>) -> Result<Option<Bound>, Failure> {
     match (left, right) {
-        (Some(left), Some(right)) if left != right => {
-            Ok(Some(left.combine(&right, "max", |first, second| {
-                Some(first.max(second))
-            })?))
+        (Some(left), Some(right))
+            if left == right || (left.term.is_empty() && right.term.is_empty()) =>
+        {
+            Ok(Some(if left.offset >= right.offset {
+                left
+            } else {
+                right
+            }))
         }
+        (Some(left), Some(right)) => Ok(Some(left.compose(
+            &right,
+            |first, second| Some(first.max(second)),
+            format!("max({left}, {right})"),
+            0,
+        )?)),
         (left, right) => Ok(left.or(right)),
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Paths {
     pub normal: Option<Bound>,
     pub stopped: Option<Bound>,
