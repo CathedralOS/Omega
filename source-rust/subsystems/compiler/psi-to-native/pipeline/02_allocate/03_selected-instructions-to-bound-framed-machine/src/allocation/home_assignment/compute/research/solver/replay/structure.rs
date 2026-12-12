@@ -92,6 +92,42 @@ impl Graph {
         best
     }
 
+    // Precondition: this graph is chordal. Find an induced path of at least
+    // four edges before identifying its endpoints. Its interior between the
+    // first and last neighbors avoids both closed neighborhoods. A shortest
+    // such interior path is induced if those neighbors are nonadjacent.
+    pub fn loses_chordality(&self, first: usize, second: usize) -> bool {
+        let index = |id| self.ids.iter().position(|&item| item == id).unwrap();
+        let left = index(first);
+        let right = index(second);
+        assert!(!self.links[left][right]);
+        for start in 0..self.ids.len() {
+            if !self.links[left][start] || self.links[right][start] {
+                continue;
+            }
+            let mut seen = vec![false; self.ids.len()];
+            let mut pending = vec![start];
+            while let Some(vertex) = pending.pop() {
+                for (next, &linked) in self.links[vertex].iter().enumerate() {
+                    if !linked
+                        || next == left
+                        || next == right
+                        || self.links[left][next]
+                        || std::mem::replace(&mut seen[next], true)
+                    {
+                        continue;
+                    }
+                    if !self.links[right][next] {
+                        pending.push(next);
+                    } else if !self.links[start][next] {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     // A hole created by identifying two non-neighbors in a chordal graph
     // must use both of them. Otherwise the same hole existed beforehand.
     pub fn lift(&self, cycle: &[usize], first: usize, second: usize) -> Vec<usize> {

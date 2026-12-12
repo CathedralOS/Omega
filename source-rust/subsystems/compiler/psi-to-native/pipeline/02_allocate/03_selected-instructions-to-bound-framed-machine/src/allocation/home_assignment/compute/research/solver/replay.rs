@@ -81,10 +81,19 @@ fn trace(fields: &[&str], problem: &Problem, output: &mut impl Write) {
     let mut preceding: Option<Graph> = None;
     for (step, (kind, link)) in std::iter::once(("original", "")).chain(links).enumerate() {
         let mut merge = None;
+        let mut predicted_loss = None;
         if step > 0 {
             let [left, right, _site] = numbers(link).try_into().unwrap();
             let (leader, removed) = (roots[position(left)], roots[position(right)]);
             if leader != removed {
+                if previous == Some(true) {
+                    predicted_loss = Some(
+                        preceding
+                            .as_ref()
+                            .unwrap()
+                            .loses_chordality(leader, removed),
+                    );
+                }
                 merge = Some((leader, removed));
                 for root in &mut roots {
                     if *root == removed {
@@ -128,6 +137,9 @@ fn trace(fields: &[&str], problem: &Problem, output: &mut impl Write) {
             (Some(false), true) => "restore",
             _ => "unchanged",
         };
+        if let Some(loss) = predicted_loss {
+            assert_eq!(loss, !chordal);
+        }
         let merged = merge.is_some();
         let path = if change == "loss" {
             let (first, second) = merge.unwrap();
