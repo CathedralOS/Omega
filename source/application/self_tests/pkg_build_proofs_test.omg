@@ -46,6 +46,8 @@ use {omega_package_manager}/graph.omg;
 use {omega_package_manager}/security.omg as sec;
 use {omega_package_manager}/review.omg as rev;
 use cli/standalone.omg as cli;
+use cli/live_runner_helpers.omg as runner;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use cli/standalone_core.omg as sa_cor;
 use app_test_fixtures.omg as fix;
 
@@ -1063,8 +1065,7 @@ machine g9_r2_twins_clk_fs(
             |cli|::reset_excl_facts(ef);
             |cli|::record_excl_facts_from_ir(p_clk, prog, ir, cs, clk_main_d, ef);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     svc_m = 0;
     std_m = 0;
@@ -1137,8 +1138,7 @@ machine g9_r2_twins_clk_fs(
             |cli|::reset_excl_facts(ef);
             |cli|::record_excl_facts_from_ir(p_fs, prog, ir, cs, fs_main_d, ef);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     svc_m = 0;
     std_m = 0;
@@ -1473,8 +1473,7 @@ machine g9_r3_twins_b2_b3(
             |cli|::reset_excl_facts(ef);
             |cli|::record_excl_facts_from_ir(p_r3b2, prog, ir, cs, r3b2_main_d, ef);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     let b_ta: @[u8] = "use {omega}/language/core/authority/time_authority.omg as ta; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|ta|::ExecutionDelay>(builder); }";
     let b_fsq: @[u8] = "use {omega}/language/core/authority/filesystem_authority.omg as fsa; machine build(builder: @mutable BuildPlan) { Build::exclude_service::<|fsa|::FilesystemMetadataQuery>(builder); }";
@@ -1677,8 +1676,7 @@ machine g9_r3_b4_cap129(
     {
         transition idx < 129 {
             true -> step_m(dst, tpl, idx),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_m(
             dst: @mutable [u8; 1952],
@@ -1691,8 +1689,7 @@ machine g9_r3_b4_cap129(
             let off: u64 = idx * 15;
             transition off <= 1920 {
                 true -> write_one(dst, tpl, idx, off),
-                _ -> {
-                }
+                _ -> {}
             }
         }
         machine write_one(
@@ -1720,8 +1717,7 @@ machine g9_r3_b4_cap129(
     {
         transition k < src.length && k < 64 && dst_off <= 1935 && dst_off + k < 1952 {
             true -> step_c(dst, src, dst_off, k),
-            _ -> {
-            }
+            _ -> {}
         }
         machine step_c(
             dst: @mutable [u8; 1952],
@@ -2880,7 +2876,7 @@ machine publish_forward_call(
     let inspected: bool = match publication.bytes.ok && size <= |pw_cod|::PSI_MAX_BYTES {
         true ->
             match |inspect|::read(@publication.bytes.bytes[0..size], |closed|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
-                |inspect|::Inspection::Program { summary, fingerprint as _ } ->
+                |inspect|::Inspection::Program { summary } ->
                     summary.count == 2 && summary.machines[0].body.operation_count == 2 && operations[1].callee == summary.machines[1].id,
                 _ -> false
             },
@@ -2888,6 +2884,43 @@ machine publish_forward_call(
     };
     |fix|::require_true(inspected);
     |fix|::require_true(module.machine_count == 2 && module.entry_machine_id == 1);
+
+    // Selecting the second declaration keeps its independent caller. A
+    // fabricated parent must not select the first matching leaf.
+    |fix|::require_true(|index|::scan_file(@source[..], tokens, program));
+    |fix|::require_true(|runner|::find_machine_decl_by_name(@source[..], program, "other::identity") == 0);
+    |fix|::require_true(|runner|::find_machine_decl_by_name(@source[..], program, "identity") == 2);
+    let selected: |ptab|::Decl = program.decls[2];
+    |fix|::require_true(|cli|::cli_publish_loaded_psi(
+        |cli|::PsiDestination::Artifact,
+        @source[..],
+        selected.file_id,
+        selected.name_start,
+        selected.name_len,
+        0,
+        tokens,
+        program,
+        @providers,
+        @mutable facts,
+        body,
+        state,
+        @mutable module,
+        @mutable publication
+    ));
+    let named_len: u64 = publication.bytes.len;
+    let named_ok: bool = match publication.bytes.ok && named_len <= |pw_cod|::PSI_MAX_BYTES {
+        true ->
+            match |inspect|::read(@publication.bytes.bytes[0..named_len], |closed|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+                |inspect|::Inspection::Program { summary } ->
+                    match summary.entry {
+                        |prefix|::CallableEntry::Machine { id } -> id == 2 && summary.count == 2 && operations[1].callee == id,
+                        _ -> false
+                    },
+                _ -> false
+            },
+        _ -> false
+    };
+    |fix|::require_true(named_ok);
 
     |fix|::require_true(|index|::scan_file(@source[..], tokens, program) && |cli|::cli_publish_loaded_psi(
         |cli|::PsiDestination::Execution,

@@ -14,7 +14,22 @@ with two standalone companion applications (`construction/` and `ocreq/`).
 | [construction/](construction/README.md) | Standalone closed-source-set Alpha compiler constructor (`omega_construction`). Stays within the [self-host Omega subset](../../bootstrap/omega/SUBSET.md). |
 | [ocreq/](ocreq/tests/README.md) | Standalone OCREQ V1 compiler request entry (`omega_compiler_request`). |
 
-## Saved Psi inspection
+## Psi inspection
+
+```sh
+omega psi inspect --machine identity --output identity.psi main.omg
+omega psi inspect --artifact identity.psi
+```
+
+Named inspection selects an exact authored machine path in the product. It uses
+the checked publication path shared with `--emit-psi`, including direct calls
+and independent bodies. The hosted command accepts the scalar graphs described
+below on projects that fit the in-memory loader. It validates the portable
+artifact before writing the requested file and printing its summary. Omit
+`--output` to inspect without saving. Missing or ambiguous names, unsupported
+shapes and output failures return an error without printing a summary.
+Reopening a saved file labels the selection `artifact` and preserves the entry,
+body listing and fingerprint.
 
 `omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]` reads
 portable PSIART v3/v4 envelopes through EOF. The current Omega inspector supports

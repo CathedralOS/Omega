@@ -94,8 +94,7 @@ machine digest_to_hex64(
     {
         transition i < 32 {
             true -> step(d, out, i),
-            _ -> {
-            }
+            _ -> {}
         }
     }
     machine step(
@@ -466,7 +465,22 @@ machine test_g7_psi_inspect_and_profile(
     |cspec|::argv_reset(av);
     _ = |cspec|::argv_push(av, "inspect-terminal");
     let retired: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
-    missing && emit && conflicting && no_artifact && verify && mixed && retired
+    |cspec|::argv_reset(av);
+    _ = |cspec|::argv_push(av, "psi");
+    _ = |cspec|::argv_push(av, "inspect");
+    _ = |cspec|::argv_push(av, "--machine");
+    _ = |cspec|::argv_push(av, "identity");
+    _ = |cspec|::argv_push(av, "main.omg");
+    let no_output: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_COMPLETE && plan.output_len == 0;
+    _ = |cspec|::argv_push(av, "--output");
+    let missing_output: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
+    _ = |cspec|::argv_push(av, "out.psi");
+    let named: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_COMPLETE && plan.inspect_machine_start == av.arg_start[3] && plan.inspect_machine_len == 8
+        && plan.output_start == av.arg_start[6] && plan.output_len == 7;
+    _ = |cspec|::argv_push(av, "--machine");
+    _ = |cspec|::argv_push(av, "second");
+    let duplicate: bool = |cspec|::parse_spec_cli(av, @mutable plan) == |cspec|::EXIT_USAGE_ERROR;
+    missing && emit && conflicting && no_artifact && verify && mixed && retired && no_output && missing_output && named && duplicate
 }
 
 // --- G8: `omega source parse/rewrite` & `omega packages` ---
