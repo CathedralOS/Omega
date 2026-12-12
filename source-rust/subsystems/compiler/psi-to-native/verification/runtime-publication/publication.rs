@@ -270,11 +270,17 @@ impl RuntimeExecutionProvisions {
         host: &[TerminalRuntimeHostProvision],
     ) -> Result<Vec<&RuntimeComponent>, &'static str> {
         let products = self.components()?;
+        let refs: Vec<&RuntimeComponent> = products.iter().map(AsRef::as_ref).collect();
         let mut indices = Vec::new();
+        let mut seen_marks = Vec::new();
+        let mut seen_gen = 0u32;
         component_indices_into(
             receiver,
             host,
-            products.iter().map(AsRef::as_ref),
+            &refs,
+            None,
+            &mut seen_marks,
+            &mut seen_gen,
             &mut indices,
         )?;
         Ok(indices
@@ -316,6 +322,11 @@ impl RuntimeExecutionProvisions {
     }
 }
 
+type ComponentLookupRow = (
+    (semantic_vocabulary::BoundaryMachineId, MachineId, [u8; 32]),
+    usize,
+);
+
 /// Check that each selected component names its actual receiving boundary,
 /// application, published slot, provider and same-stack commitment.
 pub fn validate_component_roster<'a, A>(
@@ -327,11 +338,40 @@ pub fn validate_component_roster<'a, A>(
     const CHECKED: u8 = 2;
 
     let products: Vec<_> = components.collect();
+    let component_index: Option<Vec<ComponentLookupRow>> = (products.len() > 8).then(|| {
+        let mut rows: Vec<ComponentLookupRow> = products
+            .iter()
+            .enumerate()
+            .map(|(index, component)| {
+                (
+                    (
+                        component.selection().receiving_boundary(),
+                        component.selection().candidate(),
+                        component.application.commitment,
+                    ),
+                    index,
+                )
+            })
+            .collect();
+        if !rows.is_sorted_by_key(|row| row.0) {
+            rows.sort_unstable_by_key(|row| row.0);
+        }
+        rows
+    });
+    let mut seen_marks = if products.len() > 8 {
+        vec![0u32; products.len()]
+    } else {
+        Vec::new()
+    };
+    let mut seen_gen = 0u32;
     let mut children = Vec::new();
     component_indices_into(
         plan.identity(),
         plan.host(),
-        products.iter().copied(),
+        &products,
+        component_index.as_deref(),
+        &mut seen_marks,
+        &mut seen_gen,
         &mut children,
     )?;
     if products.is_empty() {
@@ -355,7 +395,10 @@ pub fn validate_component_roster<'a, A>(
         component_indices_into(
             runtime.identity(),
             runtime.host_provisions().host(),
-            products.iter().copied(),
+            &products,
+            component_index.as_deref(),
+            &mut seen_marks,
+            &mut seen_gen,
             &mut children,
         )?;
         pending.push((index, true));
@@ -367,16 +410,30 @@ pub fn validate_component_roster<'a, A>(
     Ok(())
 }
 
-fn component_indices_into<'a>(
+fn component_indices_into(
     receiver: TerminalPsiIdentity,
     host: &[TerminalRuntimeHostProvision],
-    components: impl Iterator<Item = &'a RuntimeComponent> + Clone,
+    products: &[&RuntimeComponent],
+    component_index: Option<&[ComponentLookupRow]>,
+    seen_marks: &mut [u32],
+    seen_gen: &mut u32,
     selected: &mut Vec<usize>,
 ) -> Result<(), &'static str> {
     selected.clear();
     if host.is_empty() {
         return Ok(());
     }
+    let use_marks = !seen_marks.is_empty();
+    let mark = if use_marks {
+        *seen_gen = seen_gen.wrapping_add(1);
+        if *seen_gen == 0 {
+            seen_marks.fill(0);
+            *seen_gen = 1;
+        }
+        *seen_gen
+    } else {
+        0
+    };
     let receiver_identity = terminal_codec::TerminalExecutionIdentity::portable(receiver);
     for provision in host {
         let target_vocabulary::BoundarySettlementRealization::NormalizedForeignCall(binding) =
@@ -394,7 +451,7 @@ fn component_indices_into<'a>(
         else {
             continue;
         };
-        let mut matches = components.clone().enumerate().filter(|(_, component)| {
+        let matches_component = |component: &RuntimeComponent| {
             component.selection().receiver() == &receiver_identity
                 && component.selection().receiving_boundary() == provision.boundary
                 && component.selection().provider() == *provider
@@ -402,17 +459,47 @@ fn component_indices_into<'a>(
                 && &component.locator == locator
                 && component.application.commitment == *application_commitment
                 && component.application.plan.plan() == &binding.boundary_entry_plan
-        });
-        let (index, component) = matches.next().ok_or(
+        };
+        let mut found: Option<(usize, &RuntimeComponent)> = None;
+        if let Some(indexed) = component_index {
+            let key = (provision.boundary, *candidate, *application_commitment);
+            let lo = indexed.partition_point(|row| row.0 < key);
+            for &(row_key, idx) in &indexed[lo..] {
+                if row_key != key {
+                    break;
+                }
+                let component = products[idx];
+                if matches_component(component) {
+                    if found.is_some() {
+                        return Err(
+                            "component runtime roster ambiguously duplicates an admitted independent native call",
+                        );
+                    }
+                    found = Some((idx, component));
+                }
+            }
+        } else {
+            for (idx, &component) in products.iter().enumerate() {
+                if matches_component(component) {
+                    if found.is_some() {
+                        return Err(
+                            "component runtime roster ambiguously duplicates an admitted independent native call",
+                        );
+                    }
+                    found = Some((idx, component));
+                }
+            }
+        }
+        let (index, component) = found.ok_or(
             "component runtime roster does not exactly cover an admitted independent native call",
         )?;
-        if matches.next().is_some() {
-            return Err(
-                "component runtime roster ambiguously duplicates an admitted independent native call",
-            );
-        }
         component.validate_same_stack(same_stack_contribution)?;
-        if selected.contains(&index) {
+        if use_marks {
+            if seen_marks[index] == mark {
+                return Err("duplicate independent call in the receiving runtime provisions");
+            }
+            seen_marks[index] = mark;
+        } else if selected.contains(&index) {
             return Err("duplicate independent call in the receiving runtime provisions");
         }
         selected.push(index);
