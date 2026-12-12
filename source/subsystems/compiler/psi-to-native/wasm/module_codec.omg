@@ -1,0 +1,1523 @@
+// Canonical WebAssembly binary module serializer (magic/version header, limits,
+// table/global types, constant expressions, instruction encoder, zero-allocation
+// local run-length compression, section encoders, name custom section, and
+// direct zero-copy custom section framing).
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/wasm/src/codec/module.rs`
+// 1:1 with zero heap allocation and proved totality.
+
+use atomics_and_memory64.omg as am;
+use leb128.omg as leb;
+
+public const WASM_MAGIC_0: u8 = 0x00u8;
+public const WASM_MAGIC_1: u8 = 0x61u8;
+public const WASM_MAGIC_2: u8 = 0x73u8;
+public const WASM_MAGIC_3: u8 = 0x6Du8;
+
+public const WASM_VERSION_0: u8 = 0x01u8;
+public const WASM_VERSION_1: u8 = 0x00u8;
+public const WASM_VERSION_2: u8 = 0x00u8;
+public const WASM_VERSION_3: u8 = 0x00u8;
+
+public const SECTION_ID_CUSTOM: u8 = 0u8;
+public const SECTION_ID_TYPE: u8 = 1u8;
+public const SECTION_ID_IMPORT: u8 = 2u8;
+public const SECTION_ID_FUNCTION: u8 = 3u8;
+public const SECTION_ID_TABLE: u8 = 4u8;
+public const SECTION_ID_MEMORY: u8 = 5u8;
+public const SECTION_ID_GLOBAL: u8 = 6u8;
+public const SECTION_ID_EXPORT: u8 = 7u8;
+public const SECTION_ID_START: u8 = 8u8;
+public const SECTION_ID_ELEMENT: u8 = 9u8;
+public const SECTION_ID_CODE: u8 = 10u8;
+public const SECTION_ID_DATA: u8 = 11u8;
+public const SECTION_ID_DATA_COUNT: u8 = 12u8;
+
+public const VALTYPE_F32: u8 = 0x7Du8;
+public const VALTYPE_F64: u8 = 0x7Cu8;
+public const VALTYPE_V128: u8 = 0x7Bu8;
+public const VALTYPE_FUNCREF: u8 = 0x70u8;
+public const VALTYPE_EXTERNREF: u8 = 0x6Fu8;
+
+public const EXPORT_KIND_FUNC: u8 = 0x00u8;
+public const EXPORT_KIND_TABLE: u8 = 0x01u8;
+public const EXPORT_KIND_MEMORY: u8 = 0x02u8;
+public const EXPORT_KIND_GLOBAL: u8 = 0x03u8;
+
+public const CONST_OP_I32_CONST: u8 = 0x41u8;
+public const CONST_OP_I64_CONST: u8 = 0x42u8;
+public const CONST_OP_GLOBAL_GET: u8 = 0x23u8;
+public const CONST_OP_REF_NULL: u8 = 0xD0u8;
+public const CONST_OP_REF_FUNC: u8 = 0xD2u8;
+
+const SIMPLE_OP_NONE: u16 = 0xFFFFu16;
+
+public data WasmLimits [copy] {
+    min: u64;
+    has_max: bool;
+    max: u64;
+    is_memory64: bool;
+    is_shared: bool;
+}
+
+public data WasmTableType [copy] {
+    elem_type: u8;
+    limits: WasmLimits;
+}
+
+public data WasmGlobalType [copy] {
+    val_type: u8;
+    is_mutable: bool;
+}
+
+public data WasmConstOp [copy] {
+    opcode: u8;
+    imm_u32: u32;
+    imm_u64: u64;
+    ref_type: u8;
+}
+
+public data WasmFuncTypeSpan [copy] {
+    param_start: u64;
+    param_count: u64;
+    result_start: u64;
+    result_count: u64;
+}
+
+public data WasmExportDesc [copy] {
+    name_start: u64;
+    name_len: u64;
+    kind: u8;
+    item_index: u32;
+}
+
+public data WasmFunctionMeta [copy] {
+    type_index: u32;
+    locals_start: u64;
+    locals_count: u64;
+    ops_start: u64;
+    ops_count: u64;
+    has_name: bool;
+    name_start: u64;
+    name_len: u64;
+}
+
+public machine uleb128_u32_len(
+    value: u32
+) -> u64
+    ensures result >= 1u64 && result <= 5u64
+{
+    match value < 0x80u32 {
+        true -> 1u64,
+        _ ->
+            match value < 0x4000u32 {
+                true -> 2u64,
+                _ ->
+                    match value < 0x200000u32 {
+                        true -> 3u64,
+                        _ ->
+                            match value < 0x10000000u32 {
+                                true -> 4u64,
+                                _ -> 5u64
+                            }
+                    }
+            }
+    }
+}
+
+machine push_byte(
+    out_bytes: @mutable [u8],
+    cursor: u64,
+    byte_value: u8
+) -> |leb|::EncodeResult {
+    match cursor < out_bytes.length {
+        true -> {
+            out_bytes[cursor] = byte_value;
+            |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor + 1u64 }
+        },
+        _ -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: cursor
+            }
+    }
+}
+
+machine copy_span_bytes(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    source_bytes: @[u8],
+    source_start: u64,
+    byte_count: u64
+) -> |leb|::EncodeResult {
+    match (source_start <= source_bytes.length) && (byte_count <= source_bytes.length - source_start) {
+        false -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: start_cursor
+            },
+        _ ->
+            match (start_cursor <= out_bytes.length) && (byte_count <= out_bytes.length - start_cursor) {
+                false -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                        next_cursor: start_cursor
+                    },
+                _ -> step(out_bytes, source_bytes, start_cursor, source_start, byte_count)
+            }
+    }
+
+    machine step(
+        dst_buf: @mutable [u8],
+        src_buf: @[u8],
+        dst_cursor: u64,
+        src_cursor: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: dst_cursor },
+            _ ->
+                match (dst_cursor < dst_buf.length) && (src_cursor < src_buf.length) {
+                    true -> {
+                        dst_buf[dst_cursor] = src_buf[src_cursor];
+                        step(dst_buf, src_buf, dst_cursor + 1u64, src_cursor + 1u64, remaining - 1u64)
+                    },
+                    _ -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: dst_cursor
+                        }
+                }
+        }
+    }
+}
+
+machine encode_name_span(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    name_pool: @[u8],
+    name_start: u64,
+    name_len: u64
+) -> |leb|::EncodeResult {
+    match name_len > 0xFFFFFFFFu64 {
+        true -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let len_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor, name_len as u32);
+            match len_res.status != |leb|::CODEC_OK {
+                true -> len_res,
+                _ -> copy_span_bytes(out_bytes, len_res.next_cursor, name_pool, name_start, name_len)
+            }
+        }
+    }
+}
+
+public machine encode_wasm_header(
+    out_bytes: @mutable [u8],
+    start_cursor: u64
+) -> |leb|::EncodeResult {
+    let header_bytes: [u8; 8] = [
+        WASM_MAGIC_0,
+        WASM_MAGIC_1,
+        WASM_MAGIC_2,
+        WASM_MAGIC_3,
+        WASM_VERSION_0,
+        WASM_VERSION_1,
+        WASM_VERSION_2,
+        WASM_VERSION_3
+    ];
+    copy_span_bytes(out_bytes, start_cursor, @header_bytes[..], 0u64, 8u64)
+}
+
+public machine encode_wasm_limits(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    limits: WasmLimits
+) -> |leb|::EncodeResult {
+    let max_flag: u8 = match limits.has_max {
+        true -> 0x01u8,
+        _ -> 0x00u8
+    };
+    let shared_flag: u8 = match limits.is_shared {
+        true -> 0x02u8,
+        _ -> 0x00u8
+    };
+    let mem64_flag: u8 = match limits.is_memory64 {
+        true -> 0x04u8,
+        _ -> 0x00u8
+    };
+    let flags: u8 = max_flag | shared_flag | mem64_flag;
+    let flag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, flags);
+    match flag_res.status != |leb|::CODEC_OK {
+        true -> flag_res,
+        _ ->
+            match limits.is_memory64 {
+                true -> {
+                    let min_res: |leb|::EncodeResult = |leb|::encode_u64(out_bytes, flag_res.next_cursor, limits.min);
+                    match (min_res.status != |leb|::CODEC_OK) || !limits.has_max {
+                        true -> min_res,
+                        _ -> |leb|::encode_u64(out_bytes, min_res.next_cursor, limits.max)
+                    }
+                },
+                _ -> {
+                    let min_u32: u32 = (limits.min & 0xFFFFFFFFu64) as u32;
+                    let min_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, flag_res.next_cursor, min_u32);
+                    match (min_res.status != |leb|::CODEC_OK) || !limits.has_max {
+                        true -> min_res,
+                        _ -> {
+                            let max_u32: u32 = (limits.max & 0xFFFFFFFFu64) as u32;
+                            |leb|::encode_u32(out_bytes, min_res.next_cursor, max_u32)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine encode_wasm_table_type(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    table_type: WasmTableType
+) -> |leb|::EncodeResult {
+    let elem_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, table_type.elem_type);
+    match elem_res.status != |leb|::CODEC_OK {
+        true -> elem_res,
+        _ -> encode_wasm_limits(out_bytes, elem_res.next_cursor, table_type.limits)
+    }
+}
+
+public machine encode_wasm_global_type(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    global_type: WasmGlobalType
+) -> |leb|::EncodeResult {
+    let val_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, global_type.val_type);
+    match val_res.status != |leb|::CODEC_OK {
+        true -> val_res,
+        _ -> {
+            let mut_byte: u8 = match global_type.is_mutable {
+                true -> 0x01u8,
+                _ -> 0x00u8
+            };
+            push_byte(out_bytes, val_res.next_cursor, mut_byte)
+        }
+    }
+}
+
+public machine encode_wasm_const_expr(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    ops: @[WasmConstOp],
+    op_count: u64
+) -> |leb|::EncodeResult {
+    let body_res: |leb|::EncodeResult = step(out_bytes, start_cursor, ops, 0u64, op_count);
+    match body_res.status != |leb|::CODEC_OK {
+        true -> body_res,
+        _ -> push_byte(out_bytes, body_res.next_cursor, 0x0Bu8)
+    }
+
+    machine step(
+        buf: @mutable [u8],
+        cursor: u64,
+        const_ops: @[WasmConstOp],
+        op_index: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
+            _ ->
+                match op_index < const_ops.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: cursor
+                        },
+                    _ -> {
+                        let op: WasmConstOp = const_ops[op_index];
+                        let op_res: |leb|::EncodeResult = encode_single_const_op(buf, cursor, op);
+                        match op_res.status != |leb|::CODEC_OK {
+                            true -> op_res,
+                            _ -> step(buf, op_res.next_cursor, const_ops, op_index + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine encode_single_const_op(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    op: WasmConstOp
+) -> |leb|::EncodeResult {
+    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, op.opcode);
+    match tag_res.status != |leb|::CODEC_OK {
+        true -> tag_res,
+        _ ->
+            match op.opcode == CONST_OP_I32_CONST {
+                true -> |leb|::encode_i32_bits(out_bytes, tag_res.next_cursor, op.imm_u32),
+                _ ->
+                    match op.opcode == CONST_OP_I64_CONST {
+                        true -> |leb|::encode_i64_bits(out_bytes, tag_res.next_cursor, op.imm_u64),
+                        _ ->
+                            match op.opcode == CONST_OP_REF_NULL {
+                                true -> push_byte(out_bytes, tag_res.next_cursor, op.ref_type),
+                                _ -> |leb|::encode_u32(out_bytes, tag_res.next_cursor, op.imm_u32)
+                            }
+                    }
+            }
+    }
+}
+
+public machine encode_wasm_memarg(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    mem_align: u32,
+    mem_offset: u64
+) -> |leb|::EncodeResult {
+    let align_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor, mem_align);
+    match align_res.status != |leb|::CODEC_OK {
+        true -> align_res,
+        _ -> |leb|::encode_u64(out_bytes, align_res.next_cursor, mem_offset)
+    }
+}
+
+machine simple_op_opcode(
+    kind: u8
+) -> u16 {
+    match kind == |am|::OP_UNREACHABLE {
+        true -> 0x00u16,
+        _ ->
+            match kind == |am|::OP_ELSE {
+                true -> 0x05u16,
+                _ ->
+                    match kind == |am|::OP_END {
+                        true -> 0x0Bu16,
+                        _ ->
+                            match kind == |am|::OP_RETURN {
+                                true -> 0x0Fu16,
+                                _ -> simple_op_opcode_cmp_and_alu(kind)
+                            }
+                    }
+            }
+    }
+}
+
+machine simple_op_opcode_cmp_and_alu(
+    kind: u8
+) -> u16 {
+    match kind == |am|::OP_I32_EQZ {
+        true -> 0x45u16,
+        _ ->
+            match kind == |am|::OP_I32_EQ {
+                true -> 0x46u16,
+                _ ->
+                    match kind == |am|::OP_I32_NE {
+                        true -> 0x47u16,
+                        _ ->
+                            match kind == |am|::OP_I32_LT_U {
+                                true -> 0x49u16,
+                                _ ->
+                                    match kind == |am|::OP_I32_GT_U {
+                                        true -> 0x4Bu16,
+                                        _ ->
+                                            match kind == |am|::OP_I32_LE_S {
+                                                true -> 0x4Cu16,
+                                                _ ->
+                                                    match kind == |am|::OP_I32_LE_U {
+                                                        true -> 0x4Du16,
+                                                        _ -> simple_op_opcode_i64_and_conv(kind)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine simple_op_opcode_i64_and_conv(
+    kind: u8
+) -> u16 {
+    match kind == |am|::OP_I64_EQZ {
+        true -> 0x50u16,
+        _ ->
+            match kind == |am|::OP_I64_NE {
+                true -> 0x52u16,
+                _ ->
+                    match kind == |am|::OP_I64_GT_U {
+                        true -> 0x56u16,
+                        _ ->
+                            match kind == |am|::OP_I64_GE_S {
+                                true -> 0x59u16,
+                                _ ->
+                                    match kind == |am|::OP_I32_AND {
+                                        true -> 0x71u16,
+                                        _ ->
+                                            match kind == |am|::OP_I64_ADD {
+                                                true -> 0x7Cu16,
+                                                _ ->
+                                                    match kind == |am|::OP_I64_SUB {
+                                                        true -> 0x7Du16,
+                                                        _ -> simple_op_opcode_tail(kind)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine simple_op_opcode_tail(
+    kind: u8
+) -> u16 {
+    match kind == |am|::OP_I64_AND {
+        true -> 0x83u16,
+        _ ->
+            match kind == |am|::OP_I64_XOR {
+                true -> 0x85u16,
+                _ ->
+                    match kind == |am|::OP_I64_SHL {
+                        true -> 0x86u16,
+                        _ ->
+                            match kind == |am|::OP_I64_SHR_U {
+                                true -> 0x88u16,
+                                _ ->
+                                    match kind == |am|::OP_I32_WRAP_I64 {
+                                        true -> 0xA7u16,
+                                        _ ->
+                                            match kind == |am|::OP_I64_EXTEND_I32_S {
+                                                true -> 0xACu16,
+                                                _ ->
+                                                    match kind == |am|::OP_I64_EXTEND_I32_U {
+                                                        true -> 0xADu16,
+                                                        _ -> SIMPLE_OP_NONE
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine u32_imm_op_opcode(
+    kind: u8
+) -> u16 {
+    match kind == |am|::OP_BR_IF {
+        true -> 0x0Du16,
+        _ ->
+            match kind == |am|::OP_LOCAL_GET {
+                true -> 0x20u16,
+                _ ->
+                    match kind == |am|::OP_LOCAL_SET {
+                        true -> 0x21u16,
+                        _ ->
+                            match kind == |am|::OP_LOCAL_TEE {
+                                true -> 0x22u16,
+                                _ ->
+                                    match kind == |am|::OP_GLOBAL_GET {
+                                        true -> 0x23u16,
+                                        _ ->
+                                            match kind == |am|::OP_GLOBAL_SET {
+                                                true -> 0x24u16,
+                                                _ ->
+                                                    match kind == |am|::OP_MEMORY_SIZE {
+                                                        true -> 0x3Fu16,
+                                                        _ ->
+                                                            match kind == |am|::OP_MEMORY_GROW {
+                                                                true -> 0x40u16,
+                                                                _ -> SIMPLE_OP_NONE
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine encode_prefixed_imm_bytes(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    op: |am|::WasmOp
+) -> |leb|::EncodeResult {
+    let clamped_len: u8 = match op.imm_len <= 6u8 {
+        true -> op.imm_len,
+        _ -> 6u8
+    };
+    step(out_bytes, start_cursor, op, 0u8, clamped_len)
+
+    machine step(
+        buf: @mutable [u8],
+        cursor: u64,
+        inst: |am|::WasmOp,
+        imm_index: u8,
+        remaining: u8
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u8 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
+            _ -> {
+                let byte_val: u8 = match imm_index {
+                    0u8 -> inst.imm0,
+                    1u8 -> inst.imm1,
+                    2u8 -> inst.imm2,
+                    3u8 -> inst.imm3,
+                    4u8 -> inst.imm4,
+                    _ -> inst.imm5
+                };
+                let write_res: |leb|::EncodeResult = push_byte(buf, cursor, byte_val);
+                match write_res.status != |leb|::CODEC_OK {
+                    true -> write_res,
+                    _ -> {
+                        let next_index: u8 = match imm_index < 6u8 {
+                            true -> imm_index + 1u8,
+                            _ -> 6u8
+                        };
+                        step(buf, write_res.next_cursor, inst, next_index, remaining - 1u8)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_wasm_op(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    op: |am|::WasmOp
+) -> |leb|::EncodeResult {
+    let simple_code: u16 = simple_op_opcode(op.kind);
+    match simple_code != SIMPLE_OP_NONE {
+        true -> push_byte(out_bytes, start_cursor, (simple_code & 0xFFu16) as u8),
+        _ -> {
+            let u32_code: u16 = u32_imm_op_opcode(op.kind);
+            match u32_code != SIMPLE_OP_NONE {
+                true -> {
+                    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, (u32_code & 0xFFu16) as u8);
+                    match tag_res.status != |leb|::CODEC_OK {
+                        true -> tag_res,
+                        _ -> |leb|::encode_u32(out_bytes, tag_res.next_cursor, op.imm_u32)
+                    }
+                },
+                _ ->
+                    match (op.kind == |am|::OP_IF) || (op.kind == |am|::OP_LOOP) {
+                        true -> {
+                            let tag_byte: u8 = match op.kind == |am|::OP_IF {
+                                true -> 0x04u8,
+                                _ -> 0x03u8
+                            };
+                            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, tag_byte);
+                            match tag_res.status != |leb|::CODEC_OK {
+                                true -> tag_res,
+                                _ -> push_byte(out_bytes, tag_res.next_cursor, op.block_type)
+                            }
+                        },
+                        _ ->
+                            match op.kind == |am|::OP_I32_CONST {
+                                true -> {
+                                    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x41u8);
+                                    match tag_res.status != |leb|::CODEC_OK {
+                                        true -> tag_res,
+                                        _ -> |leb|::encode_i32_bits(out_bytes, tag_res.next_cursor, op.imm_u32)
+                                    }
+                                },
+                                _ ->
+                                    match op.kind == |am|::OP_I64_CONST {
+                                        true -> {
+                                            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x42u8);
+                                            match tag_res.status != |leb|::CODEC_OK {
+                                                true -> tag_res,
+                                                _ -> |leb|::encode_i64_bits(out_bytes, tag_res.next_cursor, op.imm_u64)
+                                            }
+                                        },
+                                        _ -> {
+                                            // OP_PREFIXED and OP_MEMORY_COPY both carry prefix, subopcode, optional memarg, and imm0..imm5.
+                                            let pre_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, op.prefix);
+                                            match pre_res.status != |leb|::CODEC_OK {
+                                                true -> pre_res,
+                                                _ -> {
+                                                    let sub_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, pre_res.next_cursor, op.subopcode);
+                                                    match sub_res.status != |leb|::CODEC_OK {
+                                                        true -> sub_res,
+                                                        _ -> {
+                                                            let mem_res: |leb|::EncodeResult = match op.has_memarg {
+                                                                true -> encode_wasm_memarg(out_bytes, sub_res.next_cursor, op.mem_align, op.mem_offset),
+                                                                _ -> sub_res
+                                                            };
+                                                            match mem_res.status != |leb|::CODEC_OK {
+                                                                true -> mem_res,
+                                                                _ -> encode_prefixed_imm_bytes(out_bytes, mem_res.next_cursor, op)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine count_local_runs(
+    locals: @[u8],
+    locals_start: u64,
+    locals_count: u64
+) -> u32 {
+    step(locals, locals_start, locals_count, false, 0u8, 0u32)
+
+    machine step(
+        local_types: @[u8],
+        local_index: u64,
+        remaining: u64,
+        has_previous: bool,
+        previous_type: u8,
+        run_count: u32
+    ) -> u32
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> run_count,
+            _ ->
+                match local_index < local_types.length {
+                    false -> run_count,
+                    _ -> {
+                        let current_type: u8 = local_types[local_index];
+                        let starts_new_run: bool = !has_previous || (current_type != previous_type);
+                        let next_runs: u32 = match starts_new_run && (run_count < 0xFFFFFFFFu32) {
+                            true -> run_count + 1u32,
+                            _ -> run_count
+                        };
+                        step(local_types, local_index + 1u64, remaining - 1u64, true, current_type, next_runs)
+                    }
+                }
+        }
+    }
+}
+
+public machine encode_function_body(
+    out_bytes: @mutable [u8],
+    start_cursor: u64,
+    locals: @[u8],
+    locals_start: u64,
+    locals_count: u64,
+    ops: @[|am|::WasmOp],
+    ops_start: u64,
+    ops_count: u64
+) -> |leb|::EncodeResult {
+    let run_count: u32 = count_local_runs(locals, locals_start, locals_count);
+    let count_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor, run_count);
+    match count_res.status != |leb|::CODEC_OK {
+        true -> count_res,
+        _ -> {
+            let locals_res: |leb|::EncodeResult = encode_runs(out_bytes, count_res.next_cursor, locals, locals_start, locals_count, false, 0u8, 0u32);
+            match locals_res.status != |leb|::CODEC_OK {
+                true -> locals_res,
+                _ -> {
+                    let ops_res: |leb|::EncodeResult = encode_ops(out_bytes, locals_res.next_cursor, ops, ops_start, ops_count);
+                    match ops_res.status != |leb|::CODEC_OK {
+                        true -> ops_res,
+                        _ -> push_byte(out_bytes, ops_res.next_cursor, 0x0Bu8)
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_runs(
+        buf: @mutable [u8],
+        cursor: u64,
+        local_types: @[u8],
+        local_index: u64,
+        remaining: u64,
+        has_active: bool,
+        active_type: u8,
+        active_count: u32
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true ->
+                match has_active {
+                    true -> flush_run(buf, cursor, active_count, active_type),
+                    _ -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor }
+                },
+            _ ->
+                match local_index < local_types.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: cursor
+                        },
+                    _ -> {
+                        let current_type: u8 = local_types[local_index];
+                        match has_active && (current_type == active_type) {
+                            true -> {
+                                let next_count: u32 = match active_count < 0xFFFFFFFFu32 {
+                                    true -> active_count + 1u32,
+                                    _ -> active_count
+                                };
+                                encode_runs(buf, cursor, local_types, local_index + 1u64, remaining - 1u64, true, active_type, next_count)
+                            },
+                            _ -> {
+                                let flushed: |leb|::EncodeResult = match has_active {
+                                    true -> flush_run(buf, cursor, active_count, active_type),
+                                    _ -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor }
+                                };
+                                match flushed.status != |leb|::CODEC_OK {
+                                    true -> flushed,
+                                    _ -> encode_runs(buf, flushed.next_cursor, local_types, local_index + 1u64, remaining - 1u64, true, current_type, 1u32)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine flush_run(
+        buf: @mutable [u8],
+        cursor: u64,
+        run_len: u32,
+        val_type: u8
+    ) -> |leb|::EncodeResult {
+        let len_res: |leb|::EncodeResult = |leb|::encode_u32(buf, cursor, run_len);
+        match len_res.status != |leb|::CODEC_OK {
+            true -> len_res,
+            _ -> push_byte(buf, len_res.next_cursor, val_type)
+        }
+    }
+
+    machine encode_ops(
+        buf: @mutable [u8],
+        cursor: u64,
+        inst_ops: @[|am|::WasmOp],
+        op_index: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
+            _ ->
+                match op_index < inst_ops.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: cursor
+                        },
+                    _ -> {
+                        let inst: |am|::WasmOp = inst_ops[op_index];
+                        let op_res: |leb|::EncodeResult = encode_wasm_op(buf, cursor, inst);
+                        match op_res.status != |leb|::CODEC_OK {
+                            true -> op_res,
+                            _ -> encode_ops(buf, op_res.next_cursor, inst_ops, op_index + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine wrap_scratch_section(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    section_id: u8,
+    section_scratch: @[u8],
+    payload_len: u64
+) -> |leb|::EncodeResult {
+    match (payload_len <= section_scratch.length) && (payload_len <= 0xFFFFFFFFu64) {
+        false -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: out_cursor
+            },
+        _ -> {
+            let id_res: |leb|::EncodeResult = push_byte(out_bytes, out_cursor, section_id);
+            match id_res.status != |leb|::CODEC_OK {
+                true -> id_res,
+                _ -> {
+                    let len_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, id_res.next_cursor, payload_len as u32);
+                    match len_res.status != |leb|::CODEC_OK {
+                        true -> len_res,
+                        _ -> copy_span_bytes(out_bytes, len_res.next_cursor, section_scratch, 0u64, payload_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_type_section(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    section_scratch: @mutable [u8],
+    func_types: @[WasmFuncTypeSpan],
+    type_count: u64,
+    val_type_pool: @[u8]
+) -> |leb|::EncodeResult {
+    match type_count == 0u64 {
+        true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+        _ ->
+            match type_count > 0xFFFFFFFFu64 {
+                true -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                        next_cursor: out_cursor
+                    },
+                _ -> {
+                    let count_res: |leb|::EncodeResult = |leb|::encode_u32(section_scratch, 0u64, type_count as u32);
+                    match count_res.status != |leb|::CODEC_OK {
+                        true -> count_res,
+                        _ -> {
+                            let body_res: |leb|::EncodeResult = step(section_scratch, count_res.next_cursor, func_types, val_type_pool, 0u64, type_count);
+                            match body_res.status != |leb|::CODEC_OK {
+                                true -> body_res,
+                                _ -> wrap_scratch_section(out_bytes, out_cursor, SECTION_ID_TYPE, @section_scratch[..], body_res.next_cursor)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine step(
+        sec_buf: @mutable [u8],
+        sec_cursor: u64,
+        types: @[WasmFuncTypeSpan],
+        pool: @[u8],
+        type_index: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
+            _ ->
+                match type_index < types.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: sec_cursor
+                        },
+                    _ -> {
+                        let ft: WasmFuncTypeSpan = types[type_index];
+                        match (ft.param_count > 0xFFFFFFFFu64) || (ft.result_count > 0xFFFFFFFFu64) {
+                            true -> |leb|::EncodeResult {
+                                    status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                                    next_cursor: sec_cursor
+                                },
+                            _ -> {
+                                let tag_res: |leb|::EncodeResult = push_byte(sec_buf, sec_cursor, 0x60u8);
+                                match tag_res.status != |leb|::CODEC_OK {
+                                    true -> tag_res,
+                                    _ -> {
+                                        let pc_res: |leb|::EncodeResult = |leb|::encode_u32(sec_buf, tag_res.next_cursor, ft.param_count as u32);
+                                        match pc_res.status != |leb|::CODEC_OK {
+                                            true -> pc_res,
+                                            _ -> {
+                                                let p_res: |leb|::EncodeResult = copy_span_bytes(
+                                                    sec_buf,
+                                                    pc_res.next_cursor,
+                                                    pool,
+                                                    ft.param_start,
+                                                    ft.param_count
+                                                );
+                                                match p_res.status != |leb|::CODEC_OK {
+                                                    true -> p_res,
+                                                    _ -> {
+                                                        let rc_res: |leb|::EncodeResult = |leb|::encode_u32(sec_buf, p_res.next_cursor, ft.result_count as u32);
+                                                        match rc_res.status != |leb|::CODEC_OK {
+                                                            true -> rc_res,
+                                                            _ -> {
+                                                                let r_res: |leb|::EncodeResult = copy_span_bytes(
+                                                                    sec_buf,
+                                                                    rc_res.next_cursor,
+                                                                    pool,
+                                                                    ft.result_start,
+                                                                    ft.result_count
+                                                                );
+                                                                match r_res.status != |leb|::CODEC_OK {
+                                                                    true -> r_res,
+                                                                    _ -> step(sec_buf, r_res.next_cursor, types, pool, type_index + 1u64, remaining - 1u64)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine encode_function_section(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    section_scratch: @mutable [u8],
+    functions: @[WasmFunctionMeta],
+    function_count: u64
+) -> |leb|::EncodeResult {
+    match function_count == 0u64 {
+        true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+        _ ->
+            match function_count > 0xFFFFFFFFu64 {
+                true -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                        next_cursor: out_cursor
+                    },
+                _ -> {
+                    let count_res: |leb|::EncodeResult = |leb|::encode_u32(section_scratch, 0u64, function_count as u32);
+                    match count_res.status != |leb|::CODEC_OK {
+                        true -> count_res,
+                        _ -> {
+                            let body_res: |leb|::EncodeResult = step(section_scratch, count_res.next_cursor, functions, 0u64, function_count);
+                            match body_res.status != |leb|::CODEC_OK {
+                                true -> body_res,
+                                _ -> wrap_scratch_section(out_bytes, out_cursor, SECTION_ID_FUNCTION, @section_scratch[..], body_res.next_cursor)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine step(
+        sec_buf: @mutable [u8],
+        sec_cursor: u64,
+        funcs: @[WasmFunctionMeta],
+        func_index: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
+            _ ->
+                match func_index < funcs.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: sec_cursor
+                        },
+                    _ -> {
+                        let fn_meta: WasmFunctionMeta = funcs[func_index];
+                        let write_res: |leb|::EncodeResult = |leb|::encode_u32(sec_buf, sec_cursor, fn_meta.type_index);
+                        match write_res.status != |leb|::CODEC_OK {
+                            true -> write_res,
+                            _ -> step(sec_buf, write_res.next_cursor, funcs, func_index + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine encode_memory_section(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    section_scratch: @mutable [u8],
+    memories: @[WasmLimits],
+    memory_count: u64
+) -> |leb|::EncodeResult {
+    match memory_count == 0u64 {
+        true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+        _ ->
+            match memory_count > 0xFFFFFFFFu64 {
+                true -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                        next_cursor: out_cursor
+                    },
+                _ -> {
+                    let count_res: |leb|::EncodeResult = |leb|::encode_u32(section_scratch, 0u64, memory_count as u32);
+                    match count_res.status != |leb|::CODEC_OK {
+                        true -> count_res,
+                        _ -> {
+                            let body_res: |leb|::EncodeResult = step(section_scratch, count_res.next_cursor, memories, 0u64, memory_count);
+                            match body_res.status != |leb|::CODEC_OK {
+                                true -> body_res,
+                                _ -> wrap_scratch_section(out_bytes, out_cursor, SECTION_ID_MEMORY, @section_scratch[..], body_res.next_cursor)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine step(
+        sec_buf: @mutable [u8],
+        sec_cursor: u64,
+        mems: @[WasmLimits],
+        mem_index: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
+            _ ->
+                match mem_index < mems.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: sec_cursor
+                        },
+                    _ -> {
+                        let lim: WasmLimits = mems[mem_index];
+                        let write_res: |leb|::EncodeResult = encode_wasm_limits(sec_buf, sec_cursor, lim);
+                        match write_res.status != |leb|::CODEC_OK {
+                            true -> write_res,
+                            _ -> step(sec_buf, write_res.next_cursor, mems, mem_index + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine encode_export_section(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    section_scratch: @mutable [u8],
+    exports: @[WasmExportDesc],
+    export_count: u64,
+    name_pool: @[u8]
+) -> |leb|::EncodeResult {
+    match export_count == 0u64 {
+        true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+        _ ->
+            match export_count > 0xFFFFFFFFu64 {
+                true -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                        next_cursor: out_cursor
+                    },
+                _ -> {
+                    let count_res: |leb|::EncodeResult = |leb|::encode_u32(section_scratch, 0u64, export_count as u32);
+                    match count_res.status != |leb|::CODEC_OK {
+                        true -> count_res,
+                        _ -> {
+                            let body_res: |leb|::EncodeResult = step(section_scratch, count_res.next_cursor, exports, name_pool, 0u64, export_count);
+                            match body_res.status != |leb|::CODEC_OK {
+                                true -> body_res,
+                                _ -> wrap_scratch_section(out_bytes, out_cursor, SECTION_ID_EXPORT, @section_scratch[..], body_res.next_cursor)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine step(
+        sec_buf: @mutable [u8],
+        sec_cursor: u64,
+        exps: @[WasmExportDesc],
+        pool: @[u8],
+        export_index: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
+            _ ->
+                match export_index < exps.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: sec_cursor
+                        },
+                    _ -> {
+                        let exp: WasmExportDesc = exps[export_index];
+                        let name_res: |leb|::EncodeResult = encode_name_span(sec_buf, sec_cursor, pool, exp.name_start, exp.name_len);
+                        match name_res.status != |leb|::CODEC_OK {
+                            true -> name_res,
+                            _ -> {
+                                let kind_res: |leb|::EncodeResult = push_byte(sec_buf, name_res.next_cursor, exp.kind);
+                                match kind_res.status != |leb|::CODEC_OK {
+                                    true -> kind_res,
+                                    _ -> {
+                                        let idx_res: |leb|::EncodeResult = |leb|::encode_u32(sec_buf, kind_res.next_cursor, exp.item_index);
+                                        match idx_res.status != |leb|::CODEC_OK {
+                                            true -> idx_res,
+                                            _ -> step(sec_buf, idx_res.next_cursor, exps, pool, export_index + 1u64, remaining - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine encode_code_section(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    section_scratch: @mutable [u8],
+    body_scratch: @mutable [u8],
+    functions: @[WasmFunctionMeta],
+    function_count: u64,
+    locals_pool: @[u8],
+    ops_pool: @[|am|::WasmOp]
+) -> |leb|::EncodeResult {
+    match function_count == 0u64 {
+        true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
+        _ ->
+            match function_count > 0xFFFFFFFFu64 {
+                true -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                        next_cursor: out_cursor
+                    },
+                _ -> {
+                    let count_res: |leb|::EncodeResult = |leb|::encode_u32(section_scratch, 0u64, function_count as u32);
+                    match count_res.status != |leb|::CODEC_OK {
+                        true -> count_res,
+                        _ -> {
+                            let body_res: |leb|::EncodeResult = step(
+                                section_scratch,
+                                count_res.next_cursor,
+                                body_scratch,
+                                functions,
+                                locals_pool,
+                                ops_pool,
+                                0u64,
+                                function_count
+                            );
+                            match body_res.status != |leb|::CODEC_OK {
+                                true -> body_res,
+                                _ -> wrap_scratch_section(out_bytes, out_cursor, SECTION_ID_CODE, @section_scratch[..], body_res.next_cursor)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine step(
+        sec_buf: @mutable [u8],
+        sec_cursor: u64,
+        fn_body_buf: @mutable [u8],
+        funcs: @[WasmFunctionMeta],
+        l_pool: @[u8],
+        o_pool: @[|am|::WasmOp],
+        func_index: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
+            _ ->
+                match func_index < funcs.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: sec_cursor
+                        },
+                    _ -> {
+                        let fn_meta: WasmFunctionMeta = funcs[func_index];
+                        let fn_res: |leb|::EncodeResult = encode_function_body(
+                            fn_body_buf,
+                            0u64,
+                            l_pool,
+                            fn_meta.locals_start,
+                            fn_meta.locals_count,
+                            o_pool,
+                            fn_meta.ops_start,
+                            fn_meta.ops_count
+                        );
+                        match fn_res.status != |leb|::CODEC_OK {
+                            true -> fn_res,
+                            _ ->
+                                match fn_res.next_cursor > 0xFFFFFFFFu64 {
+                                    true -> |leb|::EncodeResult {
+                                            status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                                            next_cursor: sec_cursor
+                                        },
+                                    _ -> {
+                                        let len_res: |leb|::EncodeResult = |leb|::encode_u32(sec_buf, sec_cursor, fn_res.next_cursor as u32);
+                                        match len_res.status != |leb|::CODEC_OK {
+                                            true -> len_res,
+                                            _ -> {
+                                                let copy_res: |leb|::EncodeResult = copy_span_bytes(
+                                                    sec_buf,
+                                                    len_res.next_cursor,
+                                                    @fn_body_buf[..],
+                                                    0u64,
+                                                    fn_res.next_cursor
+                                                );
+                                                match copy_res.status != |leb|::CODEC_OK {
+                                                    true -> copy_res,
+                                                    _ ->
+                                                        step(
+                                                            sec_buf,
+                                                            copy_res.next_cursor,
+                                                            fn_body_buf,
+                                                            funcs,
+                                                            l_pool,
+                                                            o_pool,
+                                                            func_index + 1u64,
+                                                            remaining - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine encode_name_custom_section(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    section_scratch: @mutable [u8],
+    subsection_scratch: @mutable [u8],
+    imported_func_count: u32,
+    functions: @[WasmFunctionMeta],
+    function_count: u64,
+    name_pool: @[u8]
+) -> |leb|::EncodeResult {
+    // Write custom section name `"name"` directly into `section_scratch`.
+    match section_scratch.length < 5u64 {
+        true -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                next_cursor: out_cursor
+            },
+        _ -> {
+            section_scratch[0u64] = 4u8;
+            section_scratch[1u64] = 0x6Eu8; // 'n'
+            section_scratch[2u64] = 0x61u8; // 'a'
+            section_scratch[3u64] = 0x6Du8; // 'm'
+            section_scratch[4u64] = 0x65u8; // 'e'
+            let named_count: u32 = count_named(functions, 0u64, function_count, 0u32);
+            match named_count == 0u32 {
+                true -> wrap_scratch_section(out_bytes, out_cursor, SECTION_ID_CUSTOM, @section_scratch[..], 5u64),
+                _ -> {
+                    let sub_head: |leb|::EncodeResult = |leb|::encode_u32(subsection_scratch, 0u64, named_count);
+                    match sub_head.status != |leb|::CODEC_OK {
+                        true -> sub_head,
+                        _ -> {
+                            let sub_res: |leb|::EncodeResult = write_named(
+                                subsection_scratch,
+                                sub_head.next_cursor,
+                                imported_func_count,
+                                functions,
+                                name_pool,
+                                0u64,
+                                function_count
+                            );
+                            match sub_res.status != |leb|::CODEC_OK {
+                                true -> sub_res,
+                                _ ->
+                                    match sub_res.next_cursor > 0xFFFFFFFFu64 {
+                                        true -> |leb|::EncodeResult {
+                                                status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                                                next_cursor: out_cursor
+                                            },
+                                        _ -> {
+                                            let sub_id_res: |leb|::EncodeResult = push_byte(section_scratch, 5u64, 0x01u8);
+                                            match sub_id_res.status != |leb|::CODEC_OK {
+                                                true -> sub_id_res,
+                                                _ -> {
+                                                    let sub_len_res: |leb|::EncodeResult = |leb|::encode_u32(
+                                                        section_scratch,
+                                                        sub_id_res.next_cursor,
+                                                        sub_res.next_cursor as u32
+                                                    );
+                                                    match sub_len_res.status != |leb|::CODEC_OK {
+                                                        true -> sub_len_res,
+                                                        _ -> {
+                                                            let sub_copy: |leb|::EncodeResult = copy_span_bytes(
+                                                                section_scratch,
+                                                                sub_len_res.next_cursor,
+                                                                @subsection_scratch[..],
+                                                                0u64,
+                                                                sub_res.next_cursor
+                                                            );
+                                                            match sub_copy.status != |leb|::CODEC_OK {
+                                                                true -> sub_copy,
+                                                                _ ->
+                                                                    wrap_scratch_section(
+                                                                        out_bytes,
+                                                                        out_cursor,
+                                                                        SECTION_ID_CUSTOM,
+                                                                        @section_scratch[..],
+                                                                        sub_copy.next_cursor
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_named(
+        funcs: @[WasmFunctionMeta],
+        func_index: u64,
+        remaining: u64,
+        total: u32
+    ) -> u32
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> total,
+            _ ->
+                match func_index < funcs.length {
+                    false -> total,
+                    _ -> {
+                        let fn_meta: WasmFunctionMeta = funcs[func_index];
+                        let next_total: u32 = match fn_meta.has_name && (total < 0xFFFFFFFFu32) {
+                            true -> total + 1u32,
+                            _ -> total
+                        };
+                        count_named(funcs, func_index + 1u64, remaining - 1u64, next_total)
+                    }
+                }
+        }
+    }
+
+    machine write_named(
+        sub_buf: @mutable [u8],
+        sub_cursor: u64,
+        imported_base: u32,
+        funcs: @[WasmFunctionMeta],
+        pool: @[u8],
+        func_index: u64,
+        remaining: u64
+    ) -> |leb|::EncodeResult
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sub_cursor },
+            _ ->
+                match func_index < funcs.length {
+                    false -> |leb|::EncodeResult {
+                            status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
+                            next_cursor: sub_cursor
+                        },
+                    _ -> {
+                        let fn_meta: WasmFunctionMeta = funcs[func_index];
+                        match fn_meta.has_name {
+                            false -> write_named(sub_buf, sub_cursor, imported_base, funcs, pool, func_index + 1u64, remaining - 1u64),
+                            _ ->
+                                match func_index > 0xFFFFFFFFu64 {
+                                    true -> |leb|::EncodeResult {
+                                            status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                                            next_cursor: sub_cursor
+                                        },
+                                    _ -> {
+                                        let func_index_u32: u32 = func_index as u32;
+                                        match func_index_u32 > 0xFFFFFFFFu32 - imported_base {
+                                            true -> |leb|::EncodeResult {
+                                                    status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                                                    next_cursor: sub_cursor
+                                                },
+                                            _ -> {
+                                                let idx_res: |leb|::EncodeResult = |leb|::encode_u32(sub_buf, sub_cursor, imported_base + func_index_u32);
+                                                match idx_res.status != |leb|::CODEC_OK {
+                                                    true -> idx_res,
+                                                    _ -> {
+                                                        let nm_res: |leb|::EncodeResult = encode_name_span(
+                                                            sub_buf,
+                                                            idx_res.next_cursor,
+                                                            pool,
+                                                            fn_meta.name_start,
+                                                            fn_meta.name_len
+                                                        );
+                                                        match nm_res.status != |leb|::CODEC_OK {
+                                                            true -> nm_res,
+                                                            _ ->
+                                                                write_named(
+                                                                    sub_buf,
+                                                                    nm_res.next_cursor,
+                                                                    imported_base,
+                                                                    funcs,
+                                                                    pool,
+                                                                    func_index + 1u64,
+                                                                    remaining - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine encode_custom_section_direct(
+    out_bytes: @mutable [u8],
+    out_cursor: u64,
+    name_bytes: @[u8],
+    payload_bytes: @[u8]
+) -> |leb|::EncodeResult {
+    // Streams a custom section directly into `out_bytes` without staging `payload_bytes` in a scratch buffer.
+    match (name_bytes.length > 0xFFFFFFFFu64) || (payload_bytes.length > 0xFFFFFFFFu64) {
+        true -> |leb|::EncodeResult {
+                status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                next_cursor: out_cursor
+            },
+        _ -> {
+            let name_len_u32: u32 = name_bytes.length as u32;
+            let encoded_name_header: u64 = uleb128_u32_len(name_len_u32);
+            let max_u32_u64: u64 = 0xFFFFFFFFu64;
+            match name_bytes.length > max_u32_u64 - encoded_name_header {
+                true -> |leb|::EncodeResult {
+                        status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                        next_cursor: out_cursor
+                    },
+                _ -> {
+                    let encoded_name_total: u64 = encoded_name_header + name_bytes.length;
+                    match payload_bytes.length > max_u32_u64 - encoded_name_total {
+                        true -> |leb|::EncodeResult {
+                                status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
+                                next_cursor: out_cursor
+                            },
+                        _ -> {
+                            let section_payload_len: u32 = (encoded_name_total + payload_bytes.length) as u32;
+                            let id_res: |leb|::EncodeResult = push_byte(out_bytes, out_cursor, SECTION_ID_CUSTOM);
+                            match id_res.status != |leb|::CODEC_OK {
+                                true -> id_res,
+                                _ -> {
+                                    let len_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, id_res.next_cursor, section_payload_len);
+                                    match len_res.status != |leb|::CODEC_OK {
+                                        true -> len_res,
+                                        _ -> {
+                                            let name_res: |leb|::EncodeResult = |leb|::encode_name_bytes(out_bytes, len_res.next_cursor, name_bytes);
+                                            match name_res.status != |leb|::CODEC_OK {
+                                                true -> name_res,
+                                                _ -> copy_span_bytes(out_bytes, name_res.next_cursor, payload_bytes, 0u64, payload_bytes.length)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
