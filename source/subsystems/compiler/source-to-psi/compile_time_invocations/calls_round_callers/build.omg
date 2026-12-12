@@ -1,0 +1,8 @@
+use round_callers_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_compile_time_calls_round_callers" };
+    _ = builder.tests.group::<|test|::CompileTimeCallsRoundCallersTests::run>();
+}
