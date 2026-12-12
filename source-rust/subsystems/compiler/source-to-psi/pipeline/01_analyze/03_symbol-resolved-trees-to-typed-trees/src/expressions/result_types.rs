@@ -65,6 +65,10 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         let table = &self.typed_trees.type_reference_table;
         let definition = ty
             .and_then(|ty| table.type_head_symbol(table.peeled_type_reference(ty)))
+            .filter(|head| {
+                head.is_valid()
+                    && self.source_trees.symbols.get(*head).kind == symbols::SymbolKind::Data
+            })
             .and_then(|head| self.source_trees.data_definition_by_symbol(head));
         Ok(match definition {
             Some(definition) => data_patterns::defined_record(self.source_trees, definition),
@@ -434,12 +438,24 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         let ExpressionNode::Name(receiver) = self.expressions.expression(call.receiver) else {
             return None;
         };
+        if !receiver.symbol.is_valid()
+            || self.source_trees.symbols.get(receiver.symbol).kind
+                != symbols::SymbolKind::ConformanceParameter
+        {
+            return None;
+        }
         let state_symbol = self.locals.map_or(self.source_owner, |locals| locals.owner);
-        let owner = state_symbol
-            .is_valid()
-            .then(|| self.source_trees.symbols.get(state_symbol))
-            .filter(|declaration| declaration.kind == symbols::SymbolKind::State)
-            .and_then(|declaration| self.source_trees.machines.by_symbol(declaration.parent))
+        if !state_symbol.is_valid() {
+            return None;
+        }
+        let state_declaration = self.source_trees.symbols.get(state_symbol);
+        if state_declaration.kind != symbols::SymbolKind::State {
+            return None;
+        }
+        let owner = self
+            .source_trees
+            .machines
+            .by_symbol(state_declaration.parent)
             .filter(|machine| {
                 self.source_trees
                     .machine_state_handles(machine.states)
@@ -472,16 +488,13 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
             .roots
             .trait_definition(bound.trait_symbol)?;
         let mut matched = None;
-        let mut pending = vec![trait_definition];
-        let mut visited = Vec::new();
-        while let Some(definition) = pending.pop() {
-            if visited.contains(&definition.symbol) {
-                continue;
-            }
-            visited.push(definition.symbol);
+        let root_requires = self
+            .source_trees
+            .trait_requirements(trait_definition.requires);
+        if root_requires.is_empty() {
             for requirement in self
                 .source_trees
-                .trait_machine_signatures(definition.machines)
+                .trait_machine_signatures(trait_definition.machines)
                 .iter()
                 .filter(|requirement| requirement.name.as_str() == call.target.as_str())
             {
@@ -489,14 +502,33 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
                     return None;
                 }
             }
-            pending.extend(
-                self.source_trees
-                    .trait_requirements(definition.requires)
+        } else {
+            let mut pending = vec![trait_definition];
+            let mut visited = Vec::new();
+            while let Some(definition) = pending.pop() {
+                if visited.contains(&definition.symbol) {
+                    continue;
+                }
+                visited.push(definition.symbol);
+                for requirement in self
+                    .source_trees
+                    .trait_machine_signatures(definition.machines)
                     .iter()
-                    .filter_map(|required| {
-                        self.source_trees.roots.trait_definition(required.symbol)
-                    }),
-            );
+                    .filter(|requirement| requirement.name.as_str() == call.target.as_str())
+                {
+                    if matched.replace(requirement).is_some() {
+                        return None;
+                    }
+                }
+                pending.extend(
+                    self.source_trees
+                        .trait_requirements(definition.requires)
+                        .iter()
+                        .filter_map(|required| {
+                            self.source_trees.roots.trait_definition(required.symbol)
+                        }),
+                );
+            }
         }
         let requirement = matched?;
         requirement
