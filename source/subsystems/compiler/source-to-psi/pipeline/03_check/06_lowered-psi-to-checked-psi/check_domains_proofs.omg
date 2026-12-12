@@ -3,7 +3,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
-use {compiler_psi}/semantics/proofs/bounded/integer_bounds_and_open_terms/polynomial_normal_form.omg as polynomial;
+use {proof_admission_integer_bounds_and_open_terms}/polynomial_normal_form.omg as polynomial;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_relations.omg as crel;

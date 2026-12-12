@@ -79,16 +79,23 @@ impl Report {
     }
 
     pub(super) fn graph(&mut self, minimum: Cost, costs: &[Cost]) {
-        assert!(!costs.is_empty(), "captured graph has no visits");
+        self.observations(costs.iter().map(|&cost| (minimum, cost)));
+    }
+
+    // The same graph can recur under different register lifetimes.
+    // Score each visit separately, then charge the largest excess once.
+    // Ties use the smaller denominator. One skip invalidates the key.
+    pub(super) fn observations(&mut self, visits: impl ExactSizeIterator<Item = (Cost, Cost)>) {
+        assert!(visits.len() > 0, "captured graph has no visits");
         self.unique.captured += 1;
-        self.visits.captured += costs.len();
-        let mut worst = 0;
+        self.visits.captured += visits.len();
+        let mut worst = (0, std::cmp::Reverse(u64::MAX));
         let mut complete = true;
-        for &cost in costs {
+        for (minimum, cost) in visits {
             match (minimum, cost) {
                 (Ok(limit), Ok(bytes)) if bytes >= limit => {
                     self.visits.score(limit, bytes);
-                    worst = worst.max(bytes);
+                    worst = worst.max((bytes - limit, std::cmp::Reverse(limit)));
                     continue;
                 }
                 (Ok(_), Ok(_)) => self.note("below_minimum"),
@@ -101,8 +108,9 @@ impl Report {
             }
             complete = false;
         }
-        if complete && let Ok(limit) = minimum {
-            self.unique.score(limit, worst);
+        if complete {
+            let (excess, std::cmp::Reverse(limit)) = worst;
+            self.unique.score(limit, limit + excess);
         }
     }
 
@@ -210,4 +218,13 @@ fn enforcement_requires_distinct_graphs_and_both_weightings() {
     report.unique = solved(1_000_000);
     report.visits.captured += 11_000;
     assert!(fails(&report));
+}
+
+#[test]
+fn an_expensive_temporary_cannot_hide_a_miss_on_a_cheaper_visit() {
+    let mut report = Report::default();
+    report.observations([(Ok(9), Ok(9)), (Ok(6), Ok(8))].into_iter());
+    assert_eq!((report.unique.solved, report.unique.optimal), (1, 0));
+    assert_eq!((report.unique.minimum, report.unique.excess), (6, 2));
+    assert_eq!((report.visits.minimum, report.visits.excess), (15, 2));
 }

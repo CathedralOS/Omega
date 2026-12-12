@@ -1346,14 +1346,19 @@ impl AeGraph {
                     continue;
                 }
                 let nid = nodes[*idx];
-                *idx += 1;
                 let (children, arity) = self.nodes[nid.0 as usize].children();
-                for &child in &children[..arity] {
-                    let cc = self.find_const(child);
-                    if state[cc.0 as usize] == 0 {
-                        state[cc.0 as usize] = 1;
-                        stack.push((cc, 0));
-                    }
+                // Descend one edge at a time. A sibling may depend on this
+                // child, so marking all siblings visiting can place a consumer
+                // before its input. Each node has at most three children.
+                if let Some(child) = children[..arity]
+                    .iter()
+                    .map(|&child| self.find_const(child))
+                    .find(|child| state[child.0 as usize] == 0)
+                {
+                    state[child.0 as usize] = 1;
+                    stack.push((child, 0));
+                } else {
+                    *idx += 1;
                 }
             }
         }
@@ -1680,5 +1685,20 @@ impl AeGraph {
             | ENode::VecOrU32x4(..)
             | ENode::VecAndI16x8(..) => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_alternative_visits_a_shared_input_before_its_sibling() {
+        let mut graph = AeGraph::with_capacity(4);
+        let root = graph.add(ENode::Const(3));
+        let input = graph.add(ENode::Const(1));
+        let double = graph.add(ENode::ShlImm(input, 1));
+        assert!(graph.add_equivalent(root, ENode::Add(input, double)));
+        assert_eq!(graph.topological_order(), [input, double, root]);
     }
 }

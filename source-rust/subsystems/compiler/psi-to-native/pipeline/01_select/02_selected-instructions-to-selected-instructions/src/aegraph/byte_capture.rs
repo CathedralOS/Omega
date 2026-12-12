@@ -30,6 +30,10 @@ fn intern(class: EClassId, pending: &mut Vec<EClassId>, ids: &mut [Option<usize>
 }
 
 impl Capture {
+    pub(super) fn empty(&mut self) {
+        self.graph = Some("empty/ empty".into());
+    }
+
     pub(super) fn record(
         &mut self,
         graph: &AeGraph,
@@ -37,7 +41,7 @@ impl Capture {
         plan: &DpExtraction,
         schedule: &[EClassId],
         rows: &EmitRows<'_>,
-        live: &[RegisterUnitId],
+        scratch: &RegionScratch,
     ) {
         let mut ids = vec![None; graph.class_count()];
         let mut pending = Vec::new();
@@ -60,6 +64,7 @@ impl Capture {
         let mut table = String::new();
         let mut cursor = 0;
         let mut eligible = true;
+        let mut cutoffs = String::new();
         while cursor < pending.len() {
             if cursor != 0 {
                 decisions.push(',');
@@ -71,7 +76,7 @@ impl Capture {
             let mut alternatives = Vec::new();
             for &node_id in graph.class_nodes(class) {
                 let node = graph.node(node_id);
-                if !rows.can_emit_node(node, live) {
+                if !rows.can_emit_node(node, &scratch.region_live_units) {
                     continue;
                 }
                 let (name, bytes) = if let ENode::External(_) = node {
@@ -103,6 +108,15 @@ impl Capture {
                 return;
             }
             for (position, (name, bytes, node_id, node)) in alternatives.into_iter().enumerate() {
+                if let ENode::External(source) | ENode::ExternalVec(source) = node {
+                    let Some(last) = scratch.orig_last_ext_use[source.0 as usize] else {
+                        return;
+                    };
+                    let cutoff = scratch
+                        .live_out_vregs
+                        .partition_point(|&(_, position)| position < last);
+                    write!(cutoffs, ",{cutoff}").unwrap();
+                }
                 if position != 0 {
                     table.push(';');
                 }
@@ -128,16 +142,16 @@ impl Capture {
             decisions = "!".into();
         }
         if !outputs.is_empty() {
-            self.graph = Some(format!("{decisions} {outputs} {table}"));
+            self.graph = Some(format!("{decisions}/{cutoffs} {outputs} {table}"));
         }
     }
 
-    pub(super) fn finish(
+    pub(super) fn row(
         self,
         arch: Architecture,
         original: &[SelectedInstruction],
         rewrite: Option<&[SelectedInstruction]>,
-    ) {
+    ) -> String {
         let mode = if self.joined {
             "joined"
         } else if rewrite.is_some() {
@@ -148,6 +162,21 @@ impl Capture {
         let before = sequence(arch, original);
         let after = rewrite.map_or_else(|| before.clone(), |rows| sequence(arch, rows));
         let payload = self.graph.as_deref().unwrap_or("uncaptured");
-        eprintln!("DAGBYTES1 {arch:?} {mode} {before} {after} {payload}");
+        format!("{mode} {before} {after} {payload}")
+    }
+
+    pub(super) fn finish(
+        self,
+        arch: Architecture,
+        original: &[SelectedInstruction],
+        rewrite: Option<&[SelectedInstruction]>,
+    ) {
+        if rewrite.is_none() && std::env::var_os("OMEGA_DAG_EXPLAIN").is_some() {
+            eprintln!(
+                "DAG original {:?}",
+                original.iter().map(|row| &row.kind).collect::<Vec<_>>()
+            );
+        }
+        eprintln!("DAGBYTES2 {arch:?} {}", self.row(arch, original, rewrite));
     }
 }
