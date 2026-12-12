@@ -355,3 +355,117 @@ public machine validate_terminal_calling_signature(
         }
     }
 }
+
+public data SortedBitRange [copy] {
+    start_bit: u64;
+    end_bit: u64;
+}
+
+public data SortedBitRangeInsertResult [copy] {
+    overlapped: bool;
+    range_count: u64;
+}
+
+machine lower_bound_bit_range_start(
+    ranges: @[SortedBitRange],
+    range_count: u64,
+    query_start_bit: u64
+) -> u64
+    requires range_count <= ranges.length
+    ensures result <= range_count
+{
+    search_span(ranges, range_count, query_start_bit, 0u64, range_count)
+
+    machine search_span(
+        rows: @[SortedBitRange],
+        limit_count: u64,
+        query_start_bit: u64,
+        low_index: u64,
+        span_length: u64
+    ) -> u64
+        requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
+        ensures result <= limit_count
+        terminates by span_length
+    {
+        transition span_length > 0u64 {
+            false -> low_index,
+            true -> {
+                let half_span: u64 = span_length / 2u64;
+                match half_span < span_length {
+                    false -> low_index,
+                    true -> {
+                        let remaining_span: u64 = span_length - half_span;
+                        match remaining_span > 0u64 && half_span <= limit_count - low_index {
+                            false -> low_index,
+                            true -> {
+                                let mid_index: u64 = low_index + half_span;
+                                match rows[mid_index].start_bit < query_start_bit {
+                                    true -> search_span(rows, limit_count, query_start_bit, mid_index + 1u64, remaining_span - 1u64),
+                                    false -> search_span(rows, limit_count, query_start_bit, low_index, half_span)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `disjoint_bit_ranges_overlap` + `insert_sorted_bit_range` in
+// `calling_policy_plans/callback_layouts.rs`: checks only predecessor and successor
+// intervals around `partition_point` in O(log S) before inserting in sorted order.
+public machine insert_disjoint_bit_range_sorted(
+    ranges: @mutable [SortedBitRange],
+    range_count: u64,
+    start_bit: u64,
+    end_bit: u64
+) -> SortedBitRangeInsertResult
+    requires range_count <= ranges.length
+    ensures result.range_count <= ranges.length
+{
+    let insert_index: u64 = lower_bound_bit_range_start(ranges, range_count, start_bit);
+    let overlaps_prev: bool = match insert_index > 0u64 {
+        false -> false,
+        true -> {
+            let prev: SortedBitRange = ranges[insert_index - 1u64];
+            prev.start_bit < end_bit && start_bit < prev.end_bit
+        }
+    };
+    let overlaps_next: bool = match insert_index < range_count {
+        false -> false,
+        true -> {
+            let next: SortedBitRange = ranges[insert_index];
+            next.start_bit < end_bit && start_bit < next.end_bit
+        }
+    };
+    match overlaps_prev || overlaps_next {
+        true -> SortedBitRangeInsertResult { overlapped: true, range_count: range_count },
+        false ->
+            match range_count < ranges.length {
+                false -> SortedBitRangeInsertResult { overlapped: false, range_count: range_count },
+                true -> {
+                    shift_right(ranges, range_count, insert_index);
+                    ranges[insert_index] = SortedBitRange { start_bit: start_bit, end_bit: end_bit };
+                    SortedBitRangeInsertResult { overlapped: false, range_count: range_count + 1u64 }
+                }
+            }
+    }
+
+    machine shift_right(
+        rows: @mutable [SortedBitRange],
+        write_index: u64,
+        insert_index: u64
+    )
+        requires write_index < rows.length && insert_index <= write_index
+        terminates by write_index - insert_index
+    {
+        transition write_index > insert_index {
+            false -> {},
+            true -> {
+                rows[write_index] = rows[write_index - 1u64];
+                shift_right(rows, write_index - 1u64, insert_index)
+            }
+        }
+    }
+}
