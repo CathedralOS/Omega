@@ -47,9 +47,15 @@ pub(super) fn template(
         .into_iter()
         .map(|parameter| parameter.symbol)
         .collect::<Vec<_>>();
-    parameters.sort_unstable_by_key(|symbol| symbol_order(*symbol));
-    if parameters.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(unserved("a declaration template repeats a callable binder"));
+    if parameters.len() > 1
+        && !parameters
+            .windows(2)
+            .all(|pair| symbol_order(pair[0]) < symbol_order(pair[1]))
+    {
+        parameters.sort_unstable_by_key(|symbol| symbol_order(*symbol));
+        if parameters.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(unserved("a declaration template repeats a callable binder"));
+        }
     }
     let mut pending = vec![symbol];
     let mut parts = Vec::new();
@@ -489,8 +495,13 @@ fn copy_declarations_with_region_binders(
         .iter()
         .map(|operand| symbol_order(operand.parameter))
         .collect::<Vec<_>>();
-    bound_parameters.sort_unstable();
+    if bound_parameters.len() > 1 && !bound_parameters.is_sorted() {
+        bound_parameters.sort_unstable();
+    }
     let is_bound = |symbol| {
+        if bound_parameters.len() == 1 {
+            return bound_parameters[0] == symbol_order(symbol);
+        }
         bound_parameters
             .binary_search(&symbol_order(symbol))
             .is_ok()
@@ -520,11 +531,20 @@ fn copy_declarations_with_region_binders(
     // Type iteration starts at a 0-based count; expression iteration starts at 1-based ID.
     let type_start = program.type_reference_table.type_reference_count();
     let expression_start = program.expression_table.expression_count() + 1;
-    let spelled = operands
-        .iter()
-        .map(|operand| operand.spelled(program))
-        .collect::<Vec<_>>()
-        .join("$");
+    let spelled = match operands {
+        [] => String::new(),
+        [single] => single.spelled(program),
+        _ => {
+            let mut spelled = String::new();
+            for (index, operand) in operands.iter().enumerate() {
+                if index > 0 {
+                    spelled.push('$');
+                }
+                spelled.push_str(&operand.spelled(program));
+            }
+            spelled
+        }
+    };
     let root_name = format!(
         "{}$specialized${spelled}${}",
         parts[0].0.name.as_str(),

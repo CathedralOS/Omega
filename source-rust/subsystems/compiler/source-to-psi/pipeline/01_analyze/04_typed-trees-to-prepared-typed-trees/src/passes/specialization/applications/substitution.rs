@@ -750,8 +750,14 @@ pub(super) fn copied_record_receivers<'a>(
     if records.is_empty() {
         return receivers;
     }
-    records.sort_unstable_by_key(|(parameter, _, _)| symbol_order(*parameter));
+    if records.len() > 1 && !records.is_sorted_by_key(|(parameter, _, _)| symbol_order(*parameter))
+    {
+        records.sort_unstable_by_key(|(parameter, _, _)| symbol_order(*parameter));
+    }
     let selected_record = |parameter| {
+        if records.len() == 1 {
+            return (records[0].0 == parameter).then_some(records[0]);
+        }
         records
             .binary_search_by_key(&symbol_order(parameter), |(parameter, _, _)| {
                 symbol_order(*parameter)
@@ -1101,8 +1107,16 @@ pub(super) fn substitute_arguments(
             _ => None,
         })
         .collect::<Vec<_>>();
-    callables.sort_unstable_by_key(|(binder, _)| symbol_order(*binder));
+    if callables.len() > 1 && !callables.is_sorted_by_key(|(binder, _)| symbol_order(*binder)) {
+        callables.sort_unstable_by_key(|(binder, _)| symbol_order(*binder));
+    }
     let selected_callable = |target| {
+        if callables.is_empty() {
+            return None;
+        }
+        if callables.len() == 1 {
+            return (callables[0].0 == target).then_some(callables[0].1);
+        }
         callables
             .binary_search_by_key(&symbol_order(target), |(binder, _)| symbol_order(*binder))
             .ok()

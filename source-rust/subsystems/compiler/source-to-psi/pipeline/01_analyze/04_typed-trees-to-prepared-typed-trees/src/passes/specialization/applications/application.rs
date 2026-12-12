@@ -755,13 +755,21 @@ fn remaining_arguments(
         .enumerate()
         .map(|(position, parameter)| (symbol_order(parameter.symbol), position))
         .collect::<Vec<_>>();
-    positions.sort_unstable_by_key(|(symbol, _)| *symbol);
-    if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(unserved("a nested application repeats a source binder"));
+    if positions.len() > 1 && !positions.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        positions.sort_unstable_by_key(|(symbol, _)| *symbol);
+        if positions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(unserved("a nested application repeats a source binder"));
+        }
     }
     let position_for = |symbol| {
+        let key = symbol_order(symbol);
+        if positions.len() == 1 {
+            return (positions[0].0 == key)
+                .then_some(positions[0].1)
+                .ok_or_else(|| unserved("a nested application has no argument for its binder"));
+        }
         positions
-            .binary_search_by_key(&symbol_order(symbol), |(symbol, _)| *symbol)
+            .binary_search_by_key(&key, |(symbol, _)| *symbol)
             .map(|position| positions[position].1)
             .map_err(|_| unserved("a nested application has no argument for its binder"))
     };
@@ -921,12 +929,14 @@ pub(super) fn bound_arguments(
     }
     let mut selected = bindings
         .iter()
-        .zip(actual_arguments)
-        .map(|(binding, argument)| (symbol_order(binding.parameter), argument.clone()))
+        .enumerate()
+        .map(|(index, binding)| (symbol_order(binding.parameter), index))
         .collect::<Vec<_>>();
-    selected.sort_unstable_by_key(|(symbol, _)| *symbol);
-    if selected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(unserved("a captured selection repeats a static binder"));
+    if selected.len() > 1 && !selected.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        selected.sort_unstable_by_key(|(symbol, _)| *symbol);
+        if selected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(unserved("a captured selection repeats a static binder"));
+        }
     }
     let supplying_owner = program
         .expression_table
@@ -934,15 +944,29 @@ pub(super) fn bound_arguments(
         .lexical_owner;
     let mut operands = Vec::with_capacity(parameters.len());
     for (parameter, argument) in parameters.iter().zip(arguments) {
-        let position = selected
-            .binary_search_by_key(&symbol_order(parameter.symbol), |(symbol, _)| *symbol)
-            .map_err(|_| {
-                unserved("a captured selection has no argument for the requested binder")
-            })?;
-        let actual = &selected[position].1;
+        let key = symbol_order(parameter.symbol);
+        let actual_index = if selected.len() == 1 {
+            (selected[0].0 == key)
+                .then_some(selected[0].1)
+                .ok_or_else(|| {
+                    unserved("a captured selection has no argument for the requested binder")
+                })?
+        } else {
+            let position = selected
+                .binary_search_by_key(&key, |(symbol, _)| *symbol)
+                .map_err(|_| {
+                    unserved("a captured selection has no argument for the requested binder")
+                })?;
+            selected[position].1
+        };
+        let actual = program
+            .expression_table
+            .static_machine_application_arguments(selection)[actual_index]
+            .clone();
         let operand =
             Operand::read_after(program, parameter, argument, supplying_owner, &operands)?;
-        let existing = Operand::read_after(program, parameter, actual, supplying_owner, &operands)?;
+        let existing =
+            Operand::read_after(program, parameter, &actual, supplying_owner, &operands)?;
         if operand.is_open(program) || operand.identity != existing.identity {
             return Err(unserved(
                 "a captured static argument is open or differs from its selected value",

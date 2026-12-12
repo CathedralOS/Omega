@@ -279,10 +279,16 @@ pub(crate) fn prepare_selected(
         if conditional {
             let machines = program.machines();
             if first_child < machines.len() {
+                let prev_len = case_branches.len();
                 case_branches
                     .extend((first_child..machines.len()).map(|index| machines[index].symbol));
-                case_branches.sort_unstable_by_key(|&symbol| symbol_order(symbol));
-                case_branches.dedup();
+                if !case_branches[prev_len.saturating_sub(1)..]
+                    .windows(2)
+                    .all(|pair| symbol_order(pair[0]) < symbol_order(pair[1]))
+                {
+                    case_branches.sort_unstable_by_key(|&symbol| symbol_order(symbol));
+                    case_branches.dedup();
+                }
             }
         }
         position += 1;
