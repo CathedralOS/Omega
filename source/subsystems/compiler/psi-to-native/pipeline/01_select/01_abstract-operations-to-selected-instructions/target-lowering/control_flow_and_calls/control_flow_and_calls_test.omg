@@ -204,3 +204,60 @@ public machine test_calls_owned_args_and_access_lifecycles()
     lf.arg_types[3u64] = 99u64;
     require_true(|cfc|::validate_access_lifecycle(@lf) == |cfc|::ERR_LIFECYCLE_INVALID);
 }
+
+public machine test_single_pass_topological_and_arrival_relower()
+    satisfies ControlFlowAndCallsTests::run
+    crashes? Trap
+{
+    // Acyclic diamond: 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> return.
+    mutable specs: [|cfc|::BlockTermSpec; 16];
+    specs[0u64] = |cfc|::BlockTermSpec {
+        block_id: 10u64,
+        term_kind: |cfc|::TERM_CONDITIONAL,
+        targets: [20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        target_count: 2u64
+    };
+    specs[1u64] = |cfc|::BlockTermSpec {
+        block_id: 20u64,
+        term_kind: |cfc|::TERM_JUMP,
+        targets: [40u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        target_count: 1u64
+    };
+    specs[2u64] = |cfc|::BlockTermSpec {
+        block_id: 30u64,
+        term_kind: |cfc|::TERM_JUMP,
+        targets: [40u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        target_count: 1u64
+    };
+    specs[3u64] = |cfc|::BlockTermSpec {
+        block_id: 40u64,
+        term_kind: |cfc|::TERM_RETURN_OR_EXIT,
+        targets: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        target_count: 0u64
+    };
+    let adj: |cfc|::CfgAdjacency = |cfc|::build_cfg_adjacency(@specs, 4u64, 10u64);
+    require_true(adj.error == |cfc|::ERR_OK);
+
+    // Topological schedule [0, 1, 2, 3] completes in a single pass.
+    let topo_sched: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    require_true(|cfc|::schedule_is_single_pass_topological(@adj, @topo_sched[..], 4u64));
+
+    // Visiting join 3 before branch 2 ([0, 1, 3, 2]) is NOT single-pass topological.
+    let non_topo_sched: [u64; 4] = [0u64, 1u64, 3u64, 2u64];
+    require_true(!|cfc|::schedule_is_single_pass_topological(@adj, @non_topo_sched[..], 4u64));
+
+    // Loop backedge 2 -> 1 prevents single-pass completion.
+    specs[2u64].targets[0u64] = 20u64;
+    specs[2u64].targets[1u64] = 40u64;
+    specs[2u64].target_count = 2u64;
+    specs[2u64].term_kind = |cfc|::TERM_CONDITIONAL;
+    let loop_adj: |cfc|::CfgAdjacency = |cfc|::build_cfg_adjacency(@specs, 4u64, 10u64);
+    require_true(loop_adj.error == |cfc|::ERR_OK);
+    require_true(!|cfc|::schedule_is_single_pass_topological(@loop_adj, @topo_sched[..], 4u64));
+
+    // Arrival re-lower decisions: entry only lowers once; non-entry skips when unchanged.
+    require_true(|cfc|::should_relower_block_after_arrival(true, false, false, false, false));
+    require_true(!|cfc|::should_relower_block_after_arrival(true, true, false, false, false));
+    require_true(!|cfc|::should_relower_block_after_arrival(false, true, true, true, true));
+    require_true(|cfc|::should_relower_block_after_arrival(false, true, true, false, true));
+}
