@@ -355,8 +355,8 @@ pub enum PackageReviewFloatLiteral {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewConstructorField {
-    pub(crate) field: PackageReviewNominalIdentity,
-    pub(crate) value: PackageReviewContractExpression,
+    pub field: PackageReviewNominalIdentity,
+    pub value: PackageReviewContractExpression,
 }
 
 impl PackageReviewConstructorField {}

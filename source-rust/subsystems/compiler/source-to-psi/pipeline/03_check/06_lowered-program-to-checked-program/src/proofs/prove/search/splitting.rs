@@ -593,6 +593,7 @@ impl<'a> Prover<'a> {
         local_only: bool,
     ) -> Option<(usize, Option<Vec<Option<ProofNode>>>)> {
         let mut connected_values: Option<Vec<ValueId>> = None;
+        let goal_has_cpu_feature = proposition_has_cpu_feature(goal);
         // `None` for `Falsehood`: every disjunction is a candidate.
         let subjects = (!matches!(goal, Proposition::Falsehood)).then(|| {
             let direct = proposition_subjects(goal);
@@ -653,7 +654,9 @@ impl<'a> Prover<'a> {
                 None => Some(0u8),
                 Some((direct, closure)) => {
                     let atoms = proposition_subjects(fact.proposition());
-                    if atoms.iter().any(|subject| direct.contains(subject)) {
+                    if atoms.iter().any(|subject| direct.contains(subject))
+                        || (goal_has_cpu_feature && proposition_has_cpu_feature(fact.proposition()))
+                    {
                         Some(0)
                     } else {
                         let related = self.definition_closure(atoms);
@@ -1191,5 +1194,23 @@ fn can_refute_assumption(premise: &Proposition) -> bool {
             order_with_closed_endpoint(premise).is_some()
                 || math_order_with_closed_endpoint(premise).is_some()
         }
+    }
+}
+
+fn proposition_has_cpu_feature(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::CpuSupports(_) => true,
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            parts.iter().any(proposition_has_cpu_feature)
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => proposition_has_cpu_feature(premise) || proposition_has_cpu_feature(conclusion),
+        Proposition::IsMere(inner)
+        | Proposition::Squash(inner)
+        | Proposition::Boxed(inner)
+        | Proposition::Universal { body: inner, .. } => proposition_has_cpu_feature(inner),
+        _ => false,
     }
 }
