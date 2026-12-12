@@ -132,14 +132,11 @@ pub(super) fn validate(
     };
     let offset = host(span.offset)?;
     let (execution, realization) = current_settlement(execution)?;
-    if settlement.execution != BoundaryExecutionRecord::from(execution)
+    if proposed.machine != machine
+        || settlement.execution != BoundaryExecutionRecord::from(execution)
         || settlement.realization != realization
-        || proposed.machine != machine
-        || proposed.text_offset != placed_text_offset(placed.section_offset, offset)?
         || settlement.invocation_site != operation.into()
         || settlement.boundary != boundary
-        || settlement.operation_ordinal
-            != attribution::ordinal(source::publication_function(container, machine)?, SemanticCodeSite::Operation(operation))?
         || source_value != value
         || instruction != located.anchor
         || !matches!(scalar_type, ScalarType::Integer(integer) if integer.sign() == IntegerSign::Signed && integer.bits() == Some(32))
@@ -150,6 +147,12 @@ pub(super) fn validate(
         || scratch_byte_offset >= frame.frame_size_bytes
         || settlement.code_offset != offset
         || settlement.byte_count != span.bytes.len()
+        || proposed.text_offset != placed_text_offset(placed.section_offset, offset)?
+        || settlement.operation_ordinal
+            != attribution::ordinal(
+                source::publication_function(container, machine)?,
+                SemanticCodeSite::Operation(operation),
+            )?
         || !crate::object_artifact::replay::boundary::runtime_scalar_custody::selected_byte_output_bytes_are_exact(
             container.text_section().target,
             settlement,
