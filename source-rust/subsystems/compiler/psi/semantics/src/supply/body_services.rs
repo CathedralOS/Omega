@@ -96,17 +96,22 @@ impl<'module> ServiceParents<'module> {
         }
         graph.offsets.reserve_exact(services.len() + 1);
         graph.offsets.push(0);
-        for service in services {
+        let mut parents_first = true;
+        for (slot, service) in services.iter().enumerate() {
             if service.parents.windows(2).any(|pair| pair[0] >= pair[1]) {
                 return Err("body service inheritance repeats or reorders a parent");
             }
             for &parent in &service.parents {
-                let slot = graph.position(parent)?;
-                graph.slots.push(slot);
+                let parent_slot = graph.position(parent)?;
+                parents_first &= parent_slot < slot;
+                graph.slots.push(parent_slot);
             }
             graph.offsets.push(graph.slots.len());
         }
-        graph.check_cycles()?;
+        // Strictly decreasing slots already prove that every path ends.
+        if !parents_first {
+            graph.check_cycles()?;
+        }
         Ok(graph)
     }
 
@@ -597,6 +602,46 @@ mod tests {
         closure.generation = u32::MAX;
         assert_eq!(closure.expand(&graph, 5), &ids[..6]);
         assert_eq!(closure.expand(&graph, 6), &ids);
+    }
+
+    #[test]
+    fn dense_inheritance_distinguishes_shared_parents_from_a_cycle() {
+        let ids: [u64; 20] = std::array::from_fn(|slot| slot as u64 + 1);
+        let mut services: [_; 20] = std::array::from_fn(|slot| {
+            let parents = if slot == 0 { &ids[1..] } else { &ids[1..slot] };
+            service(ids[slot], parents)
+        });
+        let graph = ServiceParents::new(&services).unwrap();
+        assert_eq!(graph.slots.len(), 190);
+        let root = services[0].id;
+        services[1].parents.push(root);
+        assert_eq!(
+            ServiceParents::new(&services).err(),
+            Some("body service inheritance has a cycle")
+        );
+    }
+
+    #[test]
+    fn ordered_inheritance_still_checks_every_parent() {
+        let mut services: [_; 65] = std::array::from_fn(|slot| {
+            if slot == 0 {
+                service(1, &[])
+            } else {
+                service(slot as u64 + 1, &[slot as u64])
+            }
+        });
+        let graph = ServiceParents::new(&services).unwrap();
+        let ids = services.each_ref().map(|service| service.id);
+        assert_eq!(graph.validate_row(&ids), Ok(()));
+        assert_eq!(
+            ServiceParents::new(&services[1..]).err(),
+            Some("body service row names an absent service")
+        );
+        services[64].parents.push(ids[64]);
+        assert_eq!(
+            ServiceParents::new(&services).err(),
+            Some("body service inheritance has a cycle")
+        );
     }
 
     #[test]
