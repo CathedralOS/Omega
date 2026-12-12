@@ -518,3 +518,164 @@ public machine validate_opaque_applications_roster(
         }
     }
 }
+
+public const RESULT_KIND_UNIT: u8 = 0u8;
+public const RESULT_KIND_SCALAR: u8 = 1u8;
+public const RESULT_KIND_STRUCTURAL: u8 = 2u8;
+
+public const RESULT_GEOM_OK: u8 = 0u8;
+public const RESULT_GEOM_ERR_SCALAR_SHAPE: u8 = 1u8;
+public const RESULT_GEOM_ERR_STRUCTURAL_SHAPE: u8 = 2u8;
+public const RESULT_GEOM_ERR_UNERASED_STRUCTURAL: u8 = 3u8;
+public const RESULT_GEOM_ERR_MISMATCH: u8 = 4u8;
+
+// Mirrors `EntryTableSupplier`'s derived `Ord` ordering (`PhysicalEntry` before
+// `ForeignExport`, then `machine_id`, then `boundary_id`).
+public machine entry_table_supplier_less(
+    left: EntryTableSupplier,
+    right: EntryTableSupplier
+) -> bool {
+    match left.kind != right.kind {
+        true -> left.kind < right.kind,
+        _ ->
+            match left.machine_id != right.machine_id {
+                true -> left.machine_id < right.machine_id,
+                _ -> left.boundary_id < right.boundary_id
+            }
+    }
+}
+
+public machine entry_table_supplier_equal(
+    left: EntryTableSupplier,
+    right: EntryTableSupplier
+) -> bool {
+    left.kind == right.kind && left.machine_id == right.machine_id && left.boundary_id == right.boundary_id
+}
+
+// Mirrors `RetainedNativeBindings::with_entry_table_suppliers`: sorts suppliers
+// canonically in place and deduplicates them, returning the deduplicated count.
+public machine sort_and_dedup_entry_table_suppliers(
+    suppliers: @mutable [EntryTableSupplier]
+) -> u64
+    ensures result <= suppliers.length
+{
+    match suppliers.length <= 1u64 {
+        true -> suppliers.length,
+        _ -> {
+            insertion_sort(suppliers, 1u64);
+            dedup_sorted(suppliers, 1u64, 1u64)
+        }
+    }
+
+    machine insertion_sort(
+        suppliers: @mutable [EntryTableSupplier],
+        outer_index: u64
+    )
+        requires outer_index <= suppliers.length
+        terminates by suppliers.length - outer_index
+    {
+        transition outer_index < suppliers.length {
+            true -> {
+                let candidate: EntryTableSupplier = suppliers[outer_index];
+                shift_down(suppliers, outer_index, candidate);
+                insertion_sort(suppliers, outer_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine shift_down(
+        suppliers: @mutable [EntryTableSupplier],
+        slot_index: u64,
+        candidate: EntryTableSupplier
+    )
+        requires slot_index < suppliers.length
+        terminates by slot_index
+    {
+        transition slot_index > 0u64 {
+            true -> {
+                let previous: EntryTableSupplier = suppliers[slot_index - 1u64];
+                match entry_table_supplier_less(candidate, previous) {
+                    true -> {
+                        suppliers[slot_index] = previous;
+                        shift_down(suppliers, slot_index - 1u64, candidate)
+                    },
+                    _ -> {
+                        suppliers[slot_index] = candidate;
+                    }
+                }
+            },
+            _ -> {
+                suppliers[0u64] = candidate;
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        suppliers: @mutable [EntryTableSupplier],
+        read_index: u64,
+        write_count: u64
+    ) -> u64
+        requires suppliers.length >= 1u64 && write_count >= 1u64 && write_count <= read_index && read_index <= suppliers.length
+        ensures result <= suppliers.length
+        terminates by suppliers.length - read_index
+    {
+        transition read_index < suppliers.length {
+            true -> {
+                let current: EntryTableSupplier = suppliers[read_index];
+                let last_written: EntryTableSupplier = suppliers[write_count - 1u64];
+                match entry_table_supplier_equal(current, last_written) {
+                    true -> dedup_sorted(suppliers, read_index + 1u64, write_count),
+                    _ -> {
+                        suppliers[write_count] = current;
+                        dedup_sorted(suppliers, read_index + 1u64, write_count + 1u64)
+                    }
+                }
+            },
+            _ -> write_count
+        }
+    }
+}
+
+// Mirrors `bindings.rs::validate_native_geometry` result dispatch including
+// `result_erasure::validate_erased_structural_result`.
+public machine validate_native_geometry_result(
+    boundary_result_kind: u8,
+    has_signature_result: bool,
+    scalar_shape_valid: bool,
+    structural_shape_valid: bool,
+    erased_by_external: bool,
+    proved_empty: bool
+) -> u8 {
+    match boundary_result_kind {
+        0u8 ->
+            match !has_signature_result {
+                true -> RESULT_GEOM_OK,
+                _ -> RESULT_GEOM_ERR_MISMATCH
+            },
+        1u8 ->
+            match has_signature_result {
+                true ->
+                    match scalar_shape_valid {
+                        true -> RESULT_GEOM_OK,
+                        _ -> RESULT_GEOM_ERR_SCALAR_SHAPE
+                    },
+                _ -> RESULT_GEOM_ERR_MISMATCH
+            },
+        2u8 ->
+            match has_signature_result {
+                true ->
+                    match structural_shape_valid {
+                        true -> RESULT_GEOM_OK,
+                        _ -> RESULT_GEOM_ERR_STRUCTURAL_SHAPE
+                    },
+                _ ->
+                    match validate_erased_structural_result(erased_by_external, proved_empty) {
+                        true -> RESULT_GEOM_OK,
+                        _ -> RESULT_GEOM_ERR_UNERASED_STRUCTURAL
+                    }
+            },
+        _ -> RESULT_GEOM_ERR_MISMATCH
+    }
+}
