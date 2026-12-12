@@ -129,9 +129,7 @@ machine expand_service_closure(
     work_queue: @mutable [u32],
     closure_out: @mutable [u32],
     initial_queue_count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     bfs_step(services, parent_edges, visited_bitmap, work_queue, closure_out, 0u64, initial_queue_count, 0u64)
 
     machine enqueue_parents(
@@ -140,12 +138,12 @@ machine expand_service_closure(
         visited: @mutable [u64],
         queue: @mutable [u32],
         edge_index: u64,
-        edge_end: u64,
+        remaining_count: u64,
         queue_tail: u64
     ) -> u64
-        terminates?
+        terminates by remaining_count
     {
-        transition edge_index >= edge_end || edge_index >= edges.length {
+        transition remaining_count == 0u64 || edge_index >= edges.length {
             true -> queue_tail,
             false -> {
                 let parent_service_id: u32 = edges[edge_index];
@@ -155,11 +153,11 @@ machine expand_service_closure(
                     true -> {
                         bitmap_mark(visited, parent_service_id);
                         queue[queue_tail] = parent_service_id;
-                        queue_tail +% 1u64
+                        queue_tail + 1u64
                     },
                     false -> queue_tail
                 };
-                enqueue_parents(service_table, edges, visited, queue, edge_index +% 1u64, edge_end, next_tail)
+                enqueue_parents(service_table, edges, visited, queue, edge_index + 1u64, remaining_count - 1u64, next_tail)
             }
         }
     }
@@ -174,7 +172,8 @@ machine expand_service_closure(
         queue_tail: u64,
         written_count: u64
     ) -> u64
-        terminates?
+        requires queue_head <= queue.length
+        terminates by queue.length - queue_head
     {
         transition queue_head >= queue_tail || queue_head >= queue.length {
             true -> written_count,
@@ -183,7 +182,7 @@ machine expand_service_closure(
                 let next_written: u64 = match written_count < output.length {
                     true -> {
                         output[written_count] = current_service_id;
-                        written_count +% 1u64
+                        written_count + 1u64
                     },
                     false -> written_count
                 };
@@ -192,12 +191,18 @@ machine expand_service_closure(
                     false -> queue_tail,
                     true -> {
                         let descriptor: BoundaryServiceDescriptor = service_table[service_slot];
-                        let edge_start: u64 = descriptor.parent_edge_start as u64;
-                        let edge_end: u64 = edge_start +% (descriptor.parent_edge_count as u64);
-                        enqueue_parents(service_table, edges, visited, queue, edge_start, edge_end, queue_tail)
+                        enqueue_parents(
+                            service_table,
+                            edges,
+                            visited,
+                            queue,
+                            descriptor.parent_edge_start as u64,
+                            descriptor.parent_edge_count as u64,
+                            queue_tail
+                        )
                     }
                 };
-                bfs_step(service_table, edges, visited, queue, output, queue_head +% 1u64, next_tail, next_written)
+                bfs_step(service_table, edges, visited, queue, output, queue_head + 1u64, next_tail, next_written)
             }
         }
     }
@@ -213,9 +218,7 @@ public machine resolve_authored_service_reaches_single_pass(
     visited_bitmap: @mutable [u64],
     work_queue: @mutable [u32],
     closure_out: @mutable [u32]
-) -> ServiceReachResolutionOutcome
-    terminates?
-{
+) -> ServiceReachResolutionOutcome {
     transition is_external_realization_leaf && has_keyword_span {
         true -> ServiceReachResolutionOutcome {
                 status: REACH_ERR_EXTERNAL_LEAF_REPEATS_REACHES,
@@ -253,9 +256,10 @@ public machine resolve_authored_service_reaches_single_pass(
         reference_index: u64,
         seeded_count: u64
     ) -> ServiceReachResolutionOutcome
-        terminates?
+        requires reference_index <= references.length
+        terminates by references.length - reference_index
     {
-        transition reference_index >= references.length {
+        transition reference_index == references.length {
             true -> {
                 let closure_count: u64 = expand_service_closure(service_table, edges, visited, queue, output, seeded_count);
                 ServiceReachResolutionOutcome {
@@ -292,11 +296,11 @@ public machine resolve_authored_service_reaches_single_pass(
                                     true -> {
                                         bitmap_mark(visited, reference.resolved_service_id);
                                         queue[seeded_count] = reference.resolved_service_id;
-                                        seeded_count +% 1u64
+                                        seeded_count + 1u64
                                     },
                                     false -> seeded_count
                                 };
-                                validate_and_seed(references, service_table, edges, visited, queue, output, reference_index +% 1u64, next_seeded)
+                                validate_and_seed(references, service_table, edges, visited, queue, output, reference_index + 1u64, next_seeded)
                             }
                         }
                     }
@@ -309,9 +313,7 @@ public machine resolve_authored_service_reaches_single_pass(
 machine name_hash_in_slice(
     hashes: @[u64],
     target_hash: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     scan_loop(hashes, target_hash, 0u64)
 
     machine scan_loop(
@@ -319,14 +321,15 @@ machine name_hash_in_slice(
         target: u64,
         item_index: u64
     ) -> bool
-        terminates?
+        requires item_index <= values.length
+        terminates by values.length - item_index
     {
-        transition item_index >= values.length {
+        transition item_index == values.length {
             true -> false,
             false -> {
                 transition values[item_index] == target {
                     true -> true,
-                    false -> scan_loop(values, target, item_index +% 1u64)
+                    false -> scan_loop(values, target, item_index + 1u64)
                 }
             }
         }
@@ -338,9 +341,7 @@ public machine resolve_invocation_reference(
     parameter_name_hashes: @[u64],
     services: @[BoundaryServiceDescriptor],
     invocation: InvocationReferenceInput
-) -> InvocationBindingOutcome
-    terminates?
-{
+) -> InvocationBindingOutcome {
     let is_parameter: bool = name_hash_in_slice(parameter_name_hashes, invocation.name_hash);
     let is_applied: bool = invocation.has_arguments || invocation.has_lifetime_arguments;
     transition is_parameter {
@@ -408,28 +409,26 @@ public machine resolve_invocation_reference(
 machine find_state_symbol_in_range(
     states: @[MachineStateSummary],
     start_index: u64,
-    end_index: u64,
+    remaining_count: u64,
     target_state_hash: u64
-) -> u32
-    terminates?
-{
-    scan_states(states, start_index, end_index, target_state_hash)
+) -> u32 {
+    scan_states(states, start_index, remaining_count, target_state_hash)
 
     machine scan_states(
         rows: @[MachineStateSummary],
         state_index: u64,
-        limit: u64,
+        remaining: u64,
         target_hash: u64
     ) -> u32
-        terminates?
+        terminates by remaining
     {
-        transition state_index >= limit || state_index >= rows.length {
+        transition remaining == 0u64 || state_index >= rows.length {
             true -> STAGE02_ABSENT,
             false -> {
                 let row: MachineStateSummary = rows[state_index];
                 transition row.state_name_hash == target_hash {
                     true -> row.state_symbol,
-                    false -> scan_states(rows, state_index +% 1u64, limit, target_hash)
+                    false -> scan_states(rows, state_index + 1u64, remaining - 1u64, target_hash)
                 }
             }
         }
@@ -439,27 +438,25 @@ machine find_state_symbol_in_range(
 machine has_requires_binding_in_range(
     requires_binding_hashes: @[u64],
     start_index: u64,
-    end_index: u64,
+    remaining_count: u64,
     target_source_hash: u64
-) -> bool
-    terminates?
-{
-    scan_requires(requires_binding_hashes, start_index, end_index, target_source_hash)
+) -> bool {
+    scan_requires(requires_binding_hashes, start_index, remaining_count, target_source_hash)
 
     machine scan_requires(
         hashes: @[u64],
         binding_index: u64,
-        limit: u64,
+        remaining: u64,
         target_hash: u64
     ) -> bool
-        terminates?
+        terminates by remaining
     {
-        transition binding_index >= limit || binding_index >= hashes.length {
+        transition remaining == 0u64 || binding_index >= hashes.length {
             true -> false,
             false -> {
                 transition hashes[binding_index] == target_hash {
                     true -> true,
-                    false -> scan_requires(hashes, binding_index +% 1u64, limit, target_hash)
+                    false -> scan_requires(hashes, binding_index + 1u64, remaining - 1u64, target_hash)
                 }
             }
         }
@@ -469,9 +466,7 @@ machine has_requires_binding_in_range(
 machine lookup_sorted_conformance_alias(
     sorted_aliases: @[NamedConformanceAliasRow],
     alias_hash: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     let total_aliases: u64 = sorted_aliases.length;
     search_loop(sorted_aliases, alias_hash, 0u64, total_aliases)
 
@@ -481,26 +476,32 @@ machine lookup_sorted_conformance_alias(
         low: u64,
         high: u64
     ) -> u32
-        terminates?
+        requires high <= rows.length
+        requires low <= high
+        terminates by high - low
     {
-        transition low >= high {
+        match low == high {
             true -> STAGE02_ABSENT,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
-                transition midpoint >= rows.length {
-                    true -> STAGE02_ABSENT,
-                    false -> {
-                        let row: NamedConformanceAliasRow = rows[midpoint];
-                        transition row.alias_hash == target_hash {
-                            true -> row.conformance_symbol,
-                            false -> {
-                                transition row.alias_hash < target_hash {
-                                    true -> search_loop(rows, target_hash, midpoint +% 1u64, high),
-                                    false -> search_loop(rows, target_hash, low, midpoint)
+                let row: NamedConformanceAliasRow = rows[midpoint];
+                match row.alias_hash == target_hash {
+                    true -> row.conformance_symbol,
+                    false ->
+                        match row.alias_hash < target_hash {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high - next_low < high - low {
+                                    true -> search_loop(rows, target_hash, next_low, high),
+                                    false -> STAGE02_ABSENT
                                 }
-                            }
+                            },
+                            false ->
+                                match midpoint - low < high - low {
+                                    true -> search_loop(rows, target_hash, low, midpoint),
+                                    false -> STAGE02_ABSENT
+                                }
                         }
-                    }
                 }
             }
         }
@@ -515,10 +516,13 @@ public machine bind_evidence_forwarding_owners(
     sorted_conformance_aliases: @[NamedConformanceAliasRow],
     forwardings: @mutable [EvidenceForwardingRow],
     first_forwarding_index: u64
-)
-    terminates?
-{
-    bind_step(machines, machine_states, requires_binding_hashes, sorted_conformance_aliases, forwardings, first_forwarding_index)
+) {
+    let total_forwardings: u64 = forwardings.length;
+    transition first_forwarding_index >= total_forwardings {
+        true -> {
+        },
+        false -> bind_step(machines, machine_states, requires_binding_hashes, sorted_conformance_aliases, forwardings, first_forwarding_index)
+    }
 
     machine bind_step(
         machine_table: @[MachineRootSummary],
@@ -528,40 +532,30 @@ public machine bind_evidence_forwarding_owners(
         rows: @mutable [EvidenceForwardingRow],
         forwarding_index: u64
     )
-        terminates?
+        requires forwarding_index <= rows.length
+        terminates by rows.length - forwarding_index
     {
-        transition forwarding_index >= rows.length {
+        transition forwarding_index == rows.length {
             true -> {
             },
             false -> {
                 let forwarding: EvidenceForwardingRow = rows[forwarding_index];
                 let root_slot: u64 = forwarding.machine_root_index as u64;
                 let has_machine: bool = root_slot < machine_table.length;
-                let updated_machine_symbol: u32 = match has_machine {
-                    false -> forwarding.machine_symbol,
+                let matched_state: u32 = match has_machine {
+                    false -> STAGE02_ABSENT,
                     true -> {
                         let machine_row: MachineRootSummary = machine_table[root_slot];
-                        let state_start: u64 = machine_row.state_start as u64;
-                        let state_end: u64 = state_start +% (machine_row.state_count as u64);
-                        let matched_state: u32 = find_state_symbol_in_range(state_table, state_start, state_end, forwarding.state_name_hash);
-                        match matched_state != STAGE02_ABSENT {
-                            true -> machine_row.machine_symbol,
-                            false -> forwarding.machine_symbol
-                        }
+                        find_state_symbol_in_range(state_table, machine_row.state_start as u64, machine_row.state_count as u64, forwarding.state_name_hash)
                     }
                 };
-                let updated_state_symbol: u32 = match has_machine {
-                    false -> forwarding.state_symbol,
-                    true -> {
-                        let machine_row: MachineRootSummary = machine_table[root_slot];
-                        let state_start: u64 = machine_row.state_start as u64;
-                        let state_end: u64 = state_start +% (machine_row.state_count as u64);
-                        let matched_state: u32 = find_state_symbol_in_range(state_table, state_start, state_end, forwarding.state_name_hash);
-                        match matched_state != STAGE02_ABSENT {
-                            true -> matched_state,
-                            false -> forwarding.state_symbol
-                        }
-                    }
+                let updated_machine_symbol: u32 = match has_machine && matched_state != STAGE02_ABSENT {
+                    true -> machine_table[root_slot].machine_symbol,
+                    false -> forwarding.machine_symbol
+                };
+                let updated_state_symbol: u32 = match matched_state != STAGE02_ABSENT {
+                    true -> matched_state,
+                    false -> forwarding.state_symbol
                 };
                 let is_incoming: bool = match has_machine {
                     false -> false,
@@ -569,11 +563,13 @@ public machine bind_evidence_forwarding_owners(
                         let machine_row: MachineRootSummary = machine_table[root_slot];
                         match machine_row.machine_symbol == updated_machine_symbol {
                             false -> false,
-                            true -> {
-                                let requirement_start: u64 = machine_row.requires_binding_start as u64;
-                                let requirement_end: u64 = requirement_start +% (machine_row.requires_binding_count as u64);
-                                has_requires_binding_in_range(requires_hashes, requirement_start, requirement_end, forwarding.source_name_hash)
-                            }
+                            true ->
+                                has_requires_binding_in_range(
+                                    requires_hashes,
+                                    machine_row.requires_binding_start as u64,
+                                    machine_row.requires_binding_count as u64,
+                                    forwarding.source_name_hash
+                                )
                         }
                     }
                 };
@@ -589,7 +585,7 @@ public machine bind_evidence_forwarding_owners(
                     state_symbol: updated_state_symbol,
                     source_conformance_symbol: updated_source_conformance
                 };
-                bind_step(machine_table, state_table, requires_hashes, aliases, rows, forwarding_index +% 1u64)
+                bind_step(machine_table, state_table, requires_hashes, aliases, rows, forwarding_index + 1u64)
             }
         }
     }

@@ -3,8 +3,7 @@ use member_and_public_namespaces.omg;
 
 public trait Stage02NamespaceValidationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_equal_u32(
@@ -41,7 +40,6 @@ machine assert_equal_bool(
 public machine test_member_namespace_collision_detection()
     satisfies Stage02NamespaceValidationTests::run
     crashes? Trap
-    terminates?
 {
     mutable members: [|member_and_public_namespaces|::DataMemberEntryRow; 4];
     // Attached domain `Signal::Ready` (start 40) collides with earlier `case Ready` (start 10) on owner 5.
@@ -84,7 +82,6 @@ public machine test_member_namespace_collision_detection()
 public machine test_public_interface_private_exposure_and_empty_fast_skip()
     satisfies Stage02NamespaceValidationTests::run
     crashes? Trap
-    terminates?
 {
     // Symbol 1: public generic Box (package 1)
     // Symbol 2: private Secret (package 1) -- bit 2 set in private bitmap
@@ -165,7 +162,6 @@ public machine test_public_interface_private_exposure_and_empty_fast_skip()
 public machine test_machine_entry_selection_and_build_import_filtering()
     satisfies Stage02NamespaceValidationTests::run
     crashes? Trap
-    terminates?
 {
     mutable states: [|evidence_and_imports|::MachineStateNameRow; 2];
     states[0u64] = |evidence_and_imports|::MachineStateNameRow { state_symbol: 10u32, state_name_hash: 100u64 };
@@ -189,7 +185,6 @@ public machine test_machine_entry_selection_and_build_import_filtering()
 public machine test_evidence_requirement_closure_and_child_alignment()
     satisfies Stage02NamespaceValidationTests::run
     crashes? Trap
-    terminates?
 {
     // Trait 0 (Child) refines Trait 1 (Base) and requires Trait 2 (Extra); both 1 and 2 require Trait 3 (Root).
     mutable traits: [|evidence_and_imports|::EvidenceTraitNode; 4];

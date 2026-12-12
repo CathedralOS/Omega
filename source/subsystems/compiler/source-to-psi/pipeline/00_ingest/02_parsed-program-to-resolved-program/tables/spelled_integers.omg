@@ -54,7 +54,7 @@ machine parse_decimal_bits(
     acc: u64
 ) -> u64
     requires i <= lim && lim <= SI_MAX_NAME_BYTES
-    terminates?
+    terminates by lim - i
 {
     transition i < lim {
         true -> {
@@ -83,29 +83,56 @@ machine parse_decimal_bits(
 machine si_insert_sorted_unique(
     si: @mutable SpelledIntegers,
     c: FixedIntCarrier
-)
-    terminates?
-{
+) {
     let len: u64 = match si.carrier_len <= SI_MAX_CARRIERS {
         true -> si.carrier_len,
         _ -> SI_MAX_CARRIERS
     };
-    let pos: u64 = find_pos(si, 0u64, len, c);
-    let dup: bool = match pos < len {
-        true -> carrier_eq(si.carriers[pos], c),
-        _ -> false
-    };
-    transition dup {
+    transition len == 0u64 {
         true -> {
+            si.carriers[0u64] = c;
+            si.carrier_len = 1u64;
         },
         _ -> {
-            transition len < SI_MAX_CARRIERS && pos <= len {
+            let last: FixedIntCarrier = si.carriers[len - 1u64];
+            transition carrier_lt(last, c) {
                 true -> {
-                    shift(si, pos, len);
-                    si.carriers[pos] = c;
-                    si.carrier_len = len + 1u64;
+                    transition len < SI_MAX_CARRIERS {
+                        true -> {
+                            si.carriers[len] = c;
+                            si.carrier_len = len + 1u64;
+                        },
+                        _ -> {
+                        }
+                    }
                 },
                 _ -> {
+                    transition carrier_eq(last, c) {
+                        true -> {
+                        },
+                        _ -> {
+                            let pos: u64 = find_pos(si, 0u64, len, c);
+                            let dup: bool = match pos < len {
+                                true -> carrier_eq(si.carriers[pos], c),
+                                _ -> false
+                            };
+                            transition dup {
+                                true -> {
+                                },
+                                _ -> {
+                                    transition len < SI_MAX_CARRIERS && pos <= len {
+                                        true -> {
+                                            shift(si, pos, len);
+                                            si.carriers[pos] = c;
+                                            si.carrier_len = len + 1u64;
+                                        },
+                                        _ -> {
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -119,7 +146,7 @@ machine si_insert_sorted_unique(
     ) -> u64
         requires i <= lim && lim <= SI_MAX_CARRIERS
         ensures result <= SI_MAX_CARRIERS
-        terminates?
+        terminates by lim - i
     {
         transition i < lim {
             true -> {
@@ -138,7 +165,7 @@ machine si_insert_sorted_unique(
         cur: u64
     )
         requires p <= cur && cur < SI_MAX_CARRIERS
-        terminates?
+        terminates by cur - p
     {
         transition cur > p {
             true -> {
@@ -159,9 +186,7 @@ public machine si_record_name(
     si: @mutable SpelledIntegers,
     buf: @[u8; 64],
     len: u64
-)
-    terminates?
-{
+) {
     let lim: u64 = match len <= SI_MAX_NAME_BYTES {
         true -> len,
         _ -> SI_MAX_NAME_BYTES

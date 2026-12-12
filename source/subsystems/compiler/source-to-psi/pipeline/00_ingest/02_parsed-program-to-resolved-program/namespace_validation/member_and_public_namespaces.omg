@@ -85,9 +85,7 @@ machine member_comes_before(
 public machine reject_member_collisions(
     members: @mutable [DataMemberEntryRow],
     collisions_out: @mutable [MemberCollisionDiagnostic]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let total_members: u64 = members.length;
     transition total_members <= 1u64 {
         true -> 0u32,
@@ -102,7 +100,7 @@ public machine reject_member_collisions(
         position: u64,
         candidate: DataMemberEntryRow
     )
-        terminates?
+        terminates by position
     {
         transition position == 0u64 || position >= table.length {
             true -> {
@@ -135,7 +133,8 @@ public machine reject_member_collisions(
         current_index: u64,
         total_count: u64
     )
-        terminates?
+        requires current_index <= total_count
+        terminates by total_count - current_index
     {
         transition current_index >= total_count || current_index >= table.length {
             true -> {
@@ -143,7 +142,7 @@ public machine reject_member_collisions(
             false -> {
                 let candidate: DataMemberEntryRow = table[current_index];
                 shift_insert(table, current_index, candidate);
-                insertion_sort_members(table, current_index +% 1u64, total_count)
+                insertion_sort_members(table, current_index + 1u64, total_count)
             }
         }
     }
@@ -155,7 +154,8 @@ public machine reject_member_collisions(
         output: @mutable [MemberCollisionDiagnostic],
         collision_count: u64
     ) -> u32
-        terminates?
+        requires current_index <= total_count
+        terminates by total_count - current_index
     {
         transition current_index == 0u64 || current_index >= total_count || current_index >= table.length {
             true -> clamp_u64_to_u32(collision_count),
@@ -172,11 +172,11 @@ public machine reject_member_collisions(
                             later_kind: current.member_kind,
                             later_source_start: current.source_start
                         };
-                        collision_count +% 1u64
+                        collision_count + 1u64
                     },
                     false -> collision_count
                 };
-                scan_adjacent_collisions(table, current_index +% 1u64, total_count, output, next_count)
+                scan_adjacent_collisions(table, current_index + 1u64, total_count, output, next_count)
             }
         }
     }
@@ -186,14 +186,15 @@ machine bitmap_has_any_bit(
     bitmap: @[u64],
     word_index: u64
 ) -> bool
-    terminates?
+    requires word_index <= bitmap.length
+    terminates by bitmap.length - word_index
 {
-    transition word_index >= bitmap.length {
+    transition word_index == bitmap.length {
         true -> false,
         false -> {
             transition bitmap[word_index] != 0u64 {
                 true -> true,
-                false -> bitmap_has_any_bit(bitmap, word_index +% 1u64)
+                false -> bitmap_has_any_bit(bitmap, word_index + 1u64)
             }
         }
     }
@@ -223,9 +224,7 @@ public machine reject_private_types_in_public_signatures(
     public_roots: @[PublicInterfaceRootRow],
     work_stack: @mutable [u32],
     exposures_out: @mutable [PrivateExposureDiagnostic]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let has_private_declarations: bool = bitmap_has_any_bit(private_symbol_bitmap, 0u64);
     transition !has_private_declarations {
         true -> 0u32,
@@ -253,7 +252,7 @@ public machine reject_private_types_in_public_signatures(
                             owner_symbol: owner_symbol,
                             exposed_private_symbol: candidate_symbol
                         };
-                        exposure_count +% 1u64
+                        exposure_count + 1u64
                     },
                     false -> exposure_count
                 }
@@ -264,23 +263,23 @@ public machine reject_private_types_in_public_signatures(
     machine push_arguments(
         arguments: @[u32],
         argument_index: u64,
-        argument_end: u64,
+        remaining_count: u64,
         stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates?
+        terminates by remaining_count
     {
-        transition argument_index >= argument_end || argument_index >= arguments.length {
+        transition remaining_count == 0u64 || argument_index >= arguments.length {
             true -> stack_depth,
             false -> {
                 let next_depth: u64 = match stack_depth < stack.length {
                     true -> {
                         stack[stack_depth] = arguments[argument_index];
-                        stack_depth +% 1u64
+                        stack_depth + 1u64
                     },
                     false -> stack_depth
                 };
-                push_arguments(arguments, argument_index +% 1u64, argument_end, stack, next_depth)
+                push_arguments(arguments, argument_index + 1u64, remaining_count - 1u64, stack, next_depth)
             }
         }
     }
@@ -295,11 +294,12 @@ public machine reject_private_types_in_public_signatures(
         stack: @mutable [u32],
         stack_depth: u64,
         output: @mutable [PrivateExposureDiagnostic],
-        exposure_count: u64
+        exposure_count: u64,
+        fuel: u64
     ) -> u64
-        terminates?
+        terminates by fuel
     {
-        transition stack_depth == 0u64 {
+        transition stack_depth == 0u64 || fuel == 0u64 {
             true -> exposure_count,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
@@ -320,7 +320,8 @@ public machine reject_private_types_in_public_signatures(
                                     stack,
                                     top_slot,
                                     output,
-                                    exposure_count
+                                    exposure_count,
+                                    fuel - 1u64
                                 ),
                             false -> {
                                 let node: PublicInterfaceTypeNode = nodes[node_slot];
@@ -338,18 +339,14 @@ public machine reject_private_types_in_public_signatures(
                                     false -> exposure_count
                                 };
                                 let next_depth: u64 = match node.node_kind == INTERFACE_TYPE_GENERIC {
-                                    true -> {
-                                        let argument_start: u64 = node.argument_start as u64;
-                                        let argument_end: u64 = argument_start +% (node.argument_count as u64);
-                                        push_arguments(arguments, argument_start, argument_end, stack, top_slot)
-                                    },
+                                    true -> push_arguments(arguments, node.argument_start as u64, node.argument_count as u64, stack, top_slot),
                                     false -> {
                                         let has_single_child: bool = node.node_kind == INTERFACE_TYPE_REFERENCE || node.node_kind == INTERFACE_TYPE_FIXED_ARRAY
                                             || node.node_kind == INTERFACE_TYPE_SLICE || node.node_kind == INTERFACE_TYPE_CONSTRAINED || node.node_kind == INTERFACE_TYPE_ALIAS_USE;
                                         match has_single_child && node.primary_child_node != NAMESPACE_ABSENT && top_slot < stack.length {
                                             true -> {
                                                 stack[top_slot] = node.primary_child_node;
-                                                top_slot +% 1u64
+                                                top_slot + 1u64
                                             },
                                             false -> top_slot
                                         }
@@ -365,7 +362,8 @@ public machine reject_private_types_in_public_signatures(
                                     stack,
                                     next_depth,
                                     output,
-                                    next_exposures
+                                    next_exposures,
+                                    fuel - 1u64
                                 )
                             }
                         }
@@ -386,9 +384,10 @@ public machine reject_private_types_in_public_signatures(
         output: @mutable [PrivateExposureDiagnostic],
         exposure_count: u64
     ) -> u32
-        terminates?
+        requires root_index <= roots.length
+        terminates by roots.length - root_index
     {
-        transition root_index >= roots.length {
+        transition root_index == roots.length {
             true -> clamp_u64_to_u32(exposure_count),
             false -> {
                 let root: PublicInterfaceRootRow = roots[root_index];
@@ -406,11 +405,12 @@ public machine reject_private_types_in_public_signatures(
                             stack,
                             1u64,
                             output,
-                            exposure_count
+                            exposure_count,
+                            65536u64
                         )
                     }
                 };
-                root_loop(private_bitmap, custody_table, nodes, arguments, roots, root_index +% 1u64, stack, output, next_exposures)
+                root_loop(private_bitmap, custody_table, nodes, arguments, roots, root_index + 1u64, stack, output, next_exposures)
             }
         }
     }

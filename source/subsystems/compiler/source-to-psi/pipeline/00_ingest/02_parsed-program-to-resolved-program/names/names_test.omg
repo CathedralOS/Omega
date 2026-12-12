@@ -10,15 +10,13 @@ public trait Stage02NamesTests {
     machine run(
         bufs: @mutable Stage02NamesBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data Stage02NamesTestFn = machine(bufs: @mutable Stage02NamesBufs) crashes? Trap terminates?;
+public data Stage02NamesTestFn = machine(bufs: @mutable Stage02NamesBufs) crashes? Trap;
 
 public machine with_stage02_names_bufs<const Test: Stage02NamesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: Stage02NamesBufs;
     Test(@mutable bufs);
@@ -28,19 +26,15 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
-    machine ok()
-        terminates?
-    {
+    machine ok() {
     }
     machine fail()
         crashes Trap
-        terminates?
     {
         crash Trap;
     }
@@ -51,7 +45,6 @@ public machine test_domain_projections_single_and_conflicting_publishers(
 )
     satisfies Stage02NamesTests::run
     crashes? Trap
-    terminates?
 {
     |dp|::dp_reset(@mutable bufs.projections);
     let d1: |dp|::SymKey = |dp|::SymKey { arena_index: 10u32, generation: 1u32 };
@@ -88,7 +81,6 @@ public machine test_template_subjects_tail_insert_and_last_wins(
 )
     satisfies Stage02NamesTests::run
     crashes? Trap
-    terminates?
 {
     // Pool: "Alpha" (0..5), "Gamma" (5..10), "Beta" (10..14), "Alpha" (14..19)
     let pool: [u8; 19] = "AlphaGammaBetaAlpha";
