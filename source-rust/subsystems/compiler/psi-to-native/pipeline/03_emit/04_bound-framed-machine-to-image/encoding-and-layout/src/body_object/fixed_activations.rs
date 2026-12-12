@@ -33,6 +33,12 @@ pub fn resolved_text<'a>(
     if fields.is_empty() && routines.is_empty() {
         return Ok(Cow::Borrowed(original));
     }
+    let fixed_call_indices: Vec<usize> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| is_fixed_activation_call(call))
+        .map(|(index, _)| index)
+        .collect();
     let arch = source.text().target.architecture;
     let align_slack = usize::from(arch == target::Architecture::Aarch64) * 3;
     let extra_capacity = routines.iter().try_fold(0usize, |acc, routine| {
@@ -60,10 +66,9 @@ pub fn resolved_text<'a>(
                 "local activation routine lost its selected boundary",
             ));
         };
-        if !calls
+        if !fixed_call_indices
             .iter()
-            .filter(|physical| is_fixed_activation_call(physical))
-            .any(|physical| &physical.binding == routine.binding())
+            .any(|&index| &calls[index].binding == routine.binding())
             || !source
                 .installation_authority()
                 .matches_frame(routine.physical_identity(), routine.frame())
@@ -208,18 +213,61 @@ pub fn resolved_text<'a>(
             retarget_call(arch, &mut resolved, offset, stub_start)?;
         }
     }
+    let fixed_call_index = if fields.len() > 1 && fixed_call_indices.len() > 8 {
+        let mut index: Vec<(semantic_vocabulary::MachineId, usize, usize)> = fixed_call_indices
+            .iter()
+            .map(|&idx| (calls[idx].machine, calls[idx].text_offset, idx))
+            .collect();
+        index.sort_unstable_by_key(|&(machine, text_offset, _)| (machine, text_offset));
+        Some(index)
+    } else {
+        None
+    };
     for field in fields {
         let offset = host(field.field_section_offset)?;
-        let mut matching = calls.iter().filter(|call| {
-            is_fixed_activation_call(call)
-                && call.machine == field.caller
-                && call.owner == target_vocabulary::CallSiteOwner::from(field.invocation_site)
-                && call.text_offset == offset
-        });
-        let (Some(call), None) = (matching.next(), matching.next()) else {
-            return Err(Error::Mismatch(
+        let expected_owner = target_vocabulary::CallSiteOwner::from(field.invocation_site);
+        let call = if let Some(index) = fixed_call_index.as_deref() {
+            let start = index.partition_point(|&(machine, text_offset, _)| {
+                (machine, text_offset) < (field.caller, offset)
+            });
+            let mut matched: Option<&ObjectForeignCall> = None;
+            let mut duplicate = false;
+            for &(machine, text_offset, call_idx) in &index[start..] {
+                if machine != field.caller || text_offset != offset {
+                    break;
+                }
+                let candidate = &calls[call_idx];
+                if candidate.owner == expected_owner {
+                    if matched.is_some() {
+                        duplicate = true;
+                        break;
+                    }
+                    matched = Some(candidate);
+                }
+            }
+            if duplicate {
+                return Err(Error::Mismatch(
+                    "fixed activation field lacks one reached call",
+                ));
+            }
+            matched.ok_or(Error::Mismatch(
                 "fixed activation field lacks one reached call",
-            ));
+            ))?
+        } else {
+            let mut matching = fixed_call_indices
+                .iter()
+                .map(|&index| &calls[index])
+                .filter(|call| {
+                    call.machine == field.caller
+                        && call.owner == expected_owner
+                        && call.text_offset == offset
+                });
+            let (Some(call), None) = (matching.next(), matching.next()) else {
+                return Err(Error::Mismatch(
+                    "fixed activation field lacks one reached call",
+                ));
+            };
+            call
         };
         let mut matching = routines
             .iter()

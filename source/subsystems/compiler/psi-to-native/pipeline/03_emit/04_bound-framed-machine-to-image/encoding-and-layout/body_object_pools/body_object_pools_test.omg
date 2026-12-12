@@ -1,5 +1,6 @@
 use body_object_pools.omg as bop;
 use descriptors_and_imports.omg as di;
+use private_and_fixed_activations.omg as pfa;
 
 public trait BodyObjectPoolsTests {
     machine run()
@@ -197,4 +198,141 @@ public machine test_code_descriptors_imports_and_o1_function_lookup()
     assert_true(i_res.error == |di|::BO_OK && i_res.placed_count == 2u64);
     assert_true(placed_imports[0u64].caller_symbol == 105u64 && placed_imports[0u64].locator_id == 99u64);
     assert_true(placed_imports[1u64].caller_symbol == 102u64 && placed_imports[1u64].locator_id == 88u64);
+}
+
+public machine test_private_addresses_and_fixed_activations()
+    satisfies BodyObjectPoolsTests::run
+    crashes? Trap
+{
+    // 1. Private function identity deduplication + caller namespace check.
+    let id1: |pfa|::PrivateFunctionId = |pfa|::PrivateFunctionId {
+        caller_vocab: 7u64,
+        caller_fp: 42u64,
+        placement_index: 0u64,
+        valid: true
+    };
+    let id2: |pfa|::PrivateFunctionId = |pfa|::PrivateFunctionId {
+        caller_vocab: 7u64,
+        caller_fp: 42u64,
+        placement_index: 1u64,
+        valid: true
+    };
+    let cbs: [|pfa|::PrivateFunctionId; 2] = [id1, id1];
+    let addrs: [|pfa|::PrivateAddressRow; 2] = [
+        |pfa|::PrivateAddressRow {
+            machine_id: 1u64,
+            operation_id: 10u64,
+            fields_kind: |bop|::FIELDS_X86_REL32,
+            patch_offset: 20u64,
+            page_offset_patch: 0u64,
+            target: id2,
+            is_private: true
+        },
+        |pfa|::PrivateAddressRow {
+            machine_id: 2u64,
+            operation_id: 11u64,
+            fields_kind: |bop|::FIELDS_AARCH64_PAGE_ADDR,
+            patch_offset: 32u64,
+            page_offset_patch: 36u64,
+            target: id1,
+            is_private: true
+        }
+    ];
+    mutable unique_ids: [|pfa|::PrivateFunctionId; 4];
+    let u_res: |pfa|::UniquePrivateResult = |pfa|::collect_unique_private_identities(@cbs[..], @addrs[..], 7u64, 42u64, @mutable unique_ids[..]);
+    assert_true(u_res.error == |pfa|::FA_OK && u_res.count == 2u64);
+    assert_true(unique_ids[0u64].placement_index == 0u64 && unique_ids[1u64].placement_index == 1u64);
+
+    // Caller namespace mismatch fails closed.
+    let bad_u: |pfa|::UniquePrivateResult = |pfa|::collect_unique_private_identities(@cbs[..], @addrs[..], 8u64, 42u64, @mutable unique_ids[..]);
+    assert_true(bad_u.error == |pfa|::FA_ERR_MISMATCH);
+
+    // 2. Private address relocation emission.
+    let decls: [|pfa|::DeclaredPrivateSymbol; 2] = [
+        |pfa|::DeclaredPrivateSymbol { id: id1, symbol_handle: 501u64, symbol_valid: true },
+        |pfa|::DeclaredPrivateSymbol { id: id2, symbol_handle: 502u64, symbol_valid: true }
+    ];
+    let fns: [|di|::FunctionLocationRow; 2] = [
+        |di|::FunctionLocationRow {
+            machine_id: 1u64,
+            symbol_handle: 101u64,
+            text_offset: 0u64,
+            byte_count: 16u64
+        },
+        |di|::FunctionLocationRow {
+            machine_id: 2u64,
+            symbol_handle: 102u64,
+            text_offset: 16u64,
+            byte_count: 16u64
+        }
+    ];
+    mutable relocs: [|bop|::AddressRelocRow; 4];
+    let r_res: |pfa|::PrivateRelocResult = |pfa|::emit_private_address_relocations(@addrs[..], @decls[..], @fns[..], 7u64, 42u64, @mutable relocs[..]);
+    assert_true(r_res.error == |pfa|::FA_OK && r_res.reloc_count == 3u64);
+    assert_true(relocs[0u64].offset == 20u64 && relocs[0u64].symbol_handle == 502u64);
+    assert_true(relocs[1u64].offset == 32u64 && relocs[1u64].symbol_handle == 501u64);
+    assert_true(relocs[2u64].offset == 36u64 && relocs[2u64].symbol_handle == 501u64);
+
+    // 3. x86-64 forward and backward fixed-activation call patching + mismatch preservation.
+    mutable x86_text: [u8; 13] = [
+        0x90u8,
+        0xe8u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0xc3u8,
+        0xe8u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0xc3u8
+    ];
+    assert_true(|pfa|::resolve_call(|pfa|::ARCH_X86_64, @mutable x86_text[..], 2u64, 7u64) == |pfa|::FA_OK);
+    assert_true(|pfa|::resolve_call(|pfa|::ARCH_X86_64, @mutable x86_text[..], 8u64, 0u64) == |pfa|::FA_OK);
+    // +1 LE = [1, 0, 0, 0]; -12 LE = [0xf4, 0xff, 0xff, 0xff].
+    assert_true(x86_text[2u64] == 1u8 && x86_text[3u64] == 0u8 && x86_text[4u64] == 0u8 && x86_text[5u64] == 0u8);
+    assert_true(x86_text[8u64] == 0xf4u8 && x86_text[9u64] == 0xffu8 && x86_text[10u64] == 0xffu8 && x86_text[11u64] == 0xffu8);
+    assert_true(x86_text[6u64] == 0xc3u8);
+
+    // Prepopulated field rejected without mutation.
+    mutable bad_x86: [u8; 5] = [0xe8u8, 1u8, 0u8, 0u8, 0u8];
+    assert_true(|pfa|::resolve_call(|pfa|::ARCH_X86_64, @mutable bad_x86[..], 1u64, 0u64) == |pfa|::FA_ERR_MISMATCH);
+    assert_true(bad_x86[1u64] == 1u8);
+
+    // 4. AArch64 bl forward/backward + b branch + call retargeting + full field patcher.
+    mutable arm_text: [u8; 16] = [
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x94u8,
+        0xc0u8,
+        0x03u8,
+        0x5fu8,
+        0xd6u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x94u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x14u8
+    ];
+    let fa_fields: [|pfa|::FixedActivationField; 1] = [|pfa|::FixedActivationField { caller_machine: 1u64, owner_id: 9u64, opcode_section_offset: 0u64, field_section_offset: 0u64, next_instruction_section_offset: 0u64, field_byte_width: 4u64, addend: 0i64 }];
+    let fa_calls: [|pfa|::FixedActivationCall; 1] = [|pfa|::FixedActivationCall { machine_id: 1u64, owner_id: 9u64, text_offset: 0u64, binding_id: 77u64, is_fixed_activation: true }];
+    let fa_routines: [|pfa|::FixedActivationRoutine; 1] = [|pfa|::FixedActivationRoutine { binding_id: 77u64, text_offset: 8u64 }];
+    assert_true(|pfa|::patch_fixed_activation_fields(|pfa|::ARCH_AARCH64, @mutable arm_text[..], 16u64, @fa_fields[..], @fa_calls[..], @fa_routines[..]) == |pfa|::FA_OK);
+    // 0 -> 8 (+2 words): 0x9400_0002 -> LE [0x02, 0x00, 0x00, 0x94]
+    assert_true(arm_text[0u64] == 0x02u8 && arm_text[1u64] == 0x00u8 && arm_text[2u64] == 0x00u8 && arm_text[3u64] == 0x94u8);
+    // 8 -> 0 (-2 words): 0x97ff_fffe -> LE [0xfe, 0xff, 0xff, 0x97]
+    assert_true(|pfa|::resolve_call(|pfa|::ARCH_AARCH64, @mutable arm_text[..], 8u64, 0u64) == |pfa|::FA_OK);
+    assert_true(arm_text[8u64] == 0xfeu8 && arm_text[9u64] == 0xffu8 && arm_text[10u64] == 0xffu8 && arm_text[11u64] == 0x97u8);
+    // 12 -> 0 (-3 words) branch `b`: 0x17ff_fffd -> LE [0xfd, 0xff, 0xff, 0x17]
+    assert_true(|pfa|::resolve_branch(|pfa|::ARCH_AARCH64, @mutable arm_text[..], 12u64, 0u64) == |pfa|::FA_OK);
+    assert_true(arm_text[12u64] == 0xfdu8 && arm_text[13u64] == 0xffu8 && arm_text[14u64] == 0xffu8 && arm_text[15u64] == 0x17u8);
+    // Retarget existing bl at 0 -> 12 (+3 words): 0x9400_0003
+    assert_true(|pfa|::retarget_call(|pfa|::ARCH_AARCH64, @mutable arm_text[..], 0u64, 12u64) == |pfa|::FA_OK);
+    assert_true(arm_text[0u64] == 0x03u8 && arm_text[3u64] == 0x94u8);
 }
