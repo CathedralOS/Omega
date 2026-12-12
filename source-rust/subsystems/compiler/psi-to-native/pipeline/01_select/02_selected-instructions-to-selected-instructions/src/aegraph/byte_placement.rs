@@ -20,7 +20,7 @@ pub(super) fn placement_floor(graph: &Graph, cutoffs: &str, copy: u32) -> Option
         return None;
     }
     let mut exposed = vec![false; graph.classes.len()];
-    let mut mandatory = Vec::new();
+    let mut required_input = vec![None; graph.classes.len()];
     let mut literal_premium = vec![None; graph.classes.len()];
     for (class, choices) in graph.classes.iter().enumerate() {
         for choice in choices {
@@ -30,7 +30,7 @@ pub(super) fn placement_floor(graph: &Graph, cutoffs: &str, copy: u32) -> Option
                     return None;
                 }
                 if choices.len() == 1 {
-                    mandatory.push(cutoff);
+                    required_input[class] = Some(cutoff);
                 }
                 exposed[class] = choices.len() == 1 && cutoff == 0;
                 if cutoff == 0
@@ -77,11 +77,17 @@ pub(super) fn placement_floor(graph: &Graph, cutoffs: &str, copy: u32) -> Option
     // In a parallel assignment of distinct inputs, at most k destinations
     // precede output k. If more than k+1 inputs can overlap that output
     // and all later ones, each additional input needs a preservation copy.
-    if mandatory.len() == graph.classes.len() && counted.iter().all(|&root| root) {
-        mandatory.sort_unstable();
-        for (index, cutoff) in mandatory.into_iter().enumerate() {
-            floor = floor.max(index.saturating_sub(cutoff) as u64 * u64::from(copy));
-        }
+    // Count only distinct roots forced to copy an external input. Extra
+    // computations or duplicate outputs cannot increase the k slots.
+    // Both bounds can charge the same move, so take their maximum.
+    let mut mandatory = required_input
+        .into_iter()
+        .zip(counted)
+        .filter_map(|(cutoff, root)| cutoff.filter(|_| root))
+        .collect::<Vec<_>>();
+    mandatory.sort_unstable();
+    for (index, cutoff) in mandatory.into_iter().enumerate() {
+        floor = floor.max(index.saturating_sub(cutoff) as u64 * u64::from(copy));
     }
     Some(floor)
 }
@@ -90,7 +96,12 @@ pub(super) fn placement_floor(graph: &Graph, cutoffs: &str, copy: u32) -> Option
 /// its home. Later destinations could reuse it too. A witness must finish
 /// all reads of that input before writing any such destination. The action
 /// doing the write may itself read the input first.
-pub(super) fn witness(graph: &Graph, solution: &Solution, cutoffs: &str) -> Option<Vec<usize>> {
+pub(super) fn witness(
+    graph: &Graph,
+    solution: &Solution,
+    cutoffs: &str,
+    saves: usize,
+) -> Option<(Vec<usize>, Vec<usize>)> {
     if graph.classes.len() > 64 || cutoffs.is_empty() {
         return None;
     }
@@ -117,41 +128,82 @@ pub(super) fn witness(graph: &Graph, solution: &Solution, cutoffs: &str) -> Opti
     for (position, &root) in graph.roots.iter().enumerate() {
         first[root].get_or_insert(position);
     }
+    // Enumerate which rooted inputs to save before any writes. Each
+    // saved input pays one extra copy, and its destination is filled
+    // from scratch after all raw reads. Exhaustion proves nothing.
+    let candidates = (0..inputs.len())
+        .filter(|&class| inputs[class].is_some() && first[class].is_some())
+        .collect::<Vec<_>>();
+    if saves > candidates.len() {
+        return None;
+    }
+    let mut indices = (0..saves).collect::<Vec<_>>();
+    for _ in 0..4096 {
+        let saved = indices
+            .iter()
+            .map(|&index| candidates[index])
+            .collect::<Vec<_>>();
+        if let Some(order) = direct_order(graph, solution, &inputs, &first, &saved) {
+            return Some((saved, order));
+        }
+        let pivot = (0..saves)
+            .rev()
+            .find(|&index| indices[index] < candidates.len() - saves + index)?;
+        indices[pivot] += 1;
+        for index in pivot + 1..saves {
+            indices[index] = indices[index - 1] + 1;
+        }
+    }
+    None
+}
+
+fn direct_order(
+    graph: &Graph,
+    solution: &Solution,
+    inputs: &[Option<usize>],
+    first: &[Option<usize>],
+    saved: &[usize],
+) -> Option<Vec<usize>> {
+    let mut written = vec![false; graph.classes.len()];
+    for &class in saved {
+        written[class] = true;
+    }
     let mut pending = Vec::new();
     for (class, &chosen) in solution.plan.iter().enumerate() {
         if let Some(index) = chosen
+            && !written[class]
             && (inputs[class].is_none() || first[class].is_some())
         {
-            let choice = &graph.classes[class][index];
-            let earliest = choice
-                .children
-                .iter()
-                .filter_map(|&child| inputs[child])
-                .chain(inputs[class])
-                .min();
-            pending.push((class, choice, earliest));
+            pending.push((class, &graph.classes[class][index]));
         }
     }
     // Issue a ready computation, or a copy from an external input into
     // its first destination. Every other result copy reads this live
     // destination after all raw inputs are consumed. The oracle already
     // charged these copies. A deadlock leaves the placement unproved.
-    let mut written = vec![false; graph.classes.len()];
     let mut order = Vec::with_capacity(pending.len());
     while !pending.is_empty() {
-        let ready = pending.iter().position(|&(class, choice, _)| {
+        let ready = pending.iter().position(|&(class, choice)| {
             choice
                 .children
                 .iter()
                 .all(|&child| inputs[child].is_some() || written[child])
-                && !pending.iter().any(|&(other, _, earliest)| {
+                && !pending.iter().any(|&(other, user)| {
+                    // A read of this very copy, or of an earlier live
+                    // output, no longer needs the original input home.
                     other != class
-                        && earliest
-                            .zip(first[class])
-                            .is_some_and(|(cutoff, position)| cutoff <= position)
+                        && std::iter::once(other)
+                            .chain(user.children.iter().copied())
+                            .any(|input| {
+                                input != class
+                                    && !written[input]
+                                    && inputs[input]
+                                        .zip(first[class])
+                                        .is_some_and(|(cutoff, position)| cutoff <= position)
+                            })
                 })
         })?;
-        let (class, _, _) = pending.remove(ready);
+        let (class, _) = pending.remove(ready);
         written[class] = true;
         order.push(class);
     }
@@ -191,11 +243,11 @@ fn an_input_must_be_read_before_an_overlapping_result() {
             .to_vec(),
     };
     let best = solve(&graph, 20).unwrap();
-    assert_eq!(witness(&graph, &best, ",0"), Some(vec![1, 0]));
-    assert_eq!(witness(&graph, &best, ",2"), Some(vec![0, 1]));
-    assert_eq!(witness(&graph, &best, ""), None);
+    assert_eq!(witness(&graph, &best, ",0", 0), Some((vec![], vec![1, 0])));
+    assert_eq!(witness(&graph, &best, ",2", 0), Some((vec![], vec![0, 1])));
+    assert_eq!(witness(&graph, &best, "", 0), None);
     graph.classes[0][0].name = "input~0".into();
-    assert_eq!(witness(&graph, &best, ",0,0"), None);
+    assert_eq!(witness(&graph, &best, ",0,0", 0), None);
     assert_eq!(placement_floor(&graph, ",0,0", 4), Some(4));
     assert_eq!(placement_floor(&graph, ",0,1", 4), Some(0));
     assert_eq!(placement_floor(&graph, ",0", 4), None);

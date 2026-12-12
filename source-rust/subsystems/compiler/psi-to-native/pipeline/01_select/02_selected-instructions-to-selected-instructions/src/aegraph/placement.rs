@@ -6,6 +6,7 @@ use super::{AeGraph, DpExtraction, EClassId, ENode, VirtualRegisterId};
 struct Action {
     predecessors: u64,
     dependencies: u64,
+    consumers: u64,
     destination_position: Option<usize>,
     input_last_use: Option<usize>,
 }
@@ -62,8 +63,10 @@ pub(super) fn schedule(
             continue;
         }
         pending |= 1 << index;
-        // A rooted input reads itself. Other actions read the raw inputs
-        // among their children and wait for each computed child.
+        // Only the copy must protect a rooted input. Earlier consumers
+        // can still read the source because the copy blocks every writer
+        // that might destroy it. Later ones read the live copy through
+        // class_vreg, even when that copy was made into a temporary.
         let mut earliest = action.input_last_use;
         let (children, count) = graph
             .node(dp.class_cost(graph, class)?.best_node)
@@ -71,7 +74,11 @@ pub(super) fn schedule(
         for &child in &children[..count] {
             let dependency = slot_of(child)?;
             if let Some(position) = actions[dependency].input_last_use {
-                earliest = Some(earliest.map_or(position, |prior| prior.min(position)));
+                if actions[dependency].destination_position.is_some() {
+                    actions[dependency].consumers |= 1 << index;
+                } else {
+                    earliest = Some(earliest.map_or(position, |prior| prior.min(position)));
+                }
             } else {
                 actions[index].dependencies |= 1 << dependency;
             }
@@ -108,10 +115,10 @@ pub(super) fn schedule(
                 .filter(|(index, _)| pending & (1 << index) != 0)
                 .fold(0u64, |mask, (_, action)| mask | action.predecessors);
             // A proved literal can remove a blocking copy's raw read.
-            // Other readers retain their own dependencies on that input.
+            // Keep the hazard if a consumer can still read the raw input.
             let blocking = |index| ready(index) && blockers & (1 << index) != 0;
             if let Some((reader, value)) = (0..actions.len())
-                .filter(|&index| blocking(index))
+                .filter(|&index| blocking(index) && actions[index].consumers & pending == 0)
                 .find_map(|index| {
                     let node = graph.node(dp.class_cost(graph, order[index])?.best_node);
                     let ENode::External(source) = node else {
@@ -126,7 +133,11 @@ pub(super) fn schedule(
                 }
                 continue;
             }
-            let index = (0..actions.len()).find(|&index| blocking(index))?;
+            // Preserve a late destination first. Earlier destinations
+            // overlap fewer raw inputs and can break the remaining cycle.
+            let index = (0..actions.len())
+                .filter(|&index| blocking(index))
+                .max_by_key(|&index| actions[index].destination_position)?;
             deferred[graph.find_const(order[index]).0 as usize] = true;
             index
         };
@@ -184,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn finish_raw_reads_before_a_rooted_input_copy_and_respect_computed_edges() {
+    fn consumers_can_read_before_or_after_a_rooted_input_copy() {
         let mut graph = AeGraph::with_capacity(4);
         let input = graph.add(ENode::External(VirtualRegisterId(0)));
         let other = graph.add(ENode::External(VirtualRegisterId(1)));
@@ -192,6 +203,10 @@ mod tests {
         let difference = graph.add(ENode::Sub(sum, sum));
         assert_eq!(
             placed(&graph, &[input, difference], &[Some(0), Some(1)]),
+            Some(vec![other, input, sum, difference])
+        );
+        assert_eq!(
+            placed(&graph, &[input, difference], &[Some(0), Some(0)]),
             Some(vec![other, sum, input, difference])
         );
     }
