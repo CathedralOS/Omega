@@ -58,9 +58,61 @@ pub struct BoundarySignatureGeometry {
     pub callback_binding_rows: HandleSpan<BoundaryCallbackBinding>,
 }
 
+pub(super) enum CompactSeenSet {
+    Inline { mask: u64, len: usize },
+    Heap(Vec<bool>),
+}
+
+impl CompactSeenSet {
+    pub(super) fn new(len: usize) -> Self {
+        if len <= 64 {
+            Self::Inline { mask: 0, len }
+        } else {
+            Self::Heap(vec![false; len])
+        }
+    }
+
+    /// Marks `index` seen, returning `None` if out of bounds, `Some(true)` if
+    /// already seen, or `Some(false)` if freshly marked.
+    #[inline]
+    pub(super) fn mark(&mut self, index: usize) -> Option<bool> {
+        match self {
+            Self::Inline { mask, len } => {
+                if index >= *len {
+                    return None;
+                }
+                let bit = 1u64 << index;
+                let was_set = (*mask & bit) != 0;
+                *mask |= bit;
+                Some(was_set)
+            }
+            Self::Heap(flags) => {
+                let slot = flags.get_mut(index)?;
+                Some(std::mem::replace(slot, true))
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn has_unseen(&self) -> bool {
+        match self {
+            Self::Inline { mask, len } => {
+                let expected = if *len == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << *len) - 1
+                };
+                *mask != expected
+            }
+            Self::Heap(flags) => flags.contains(&false),
+        }
+    }
+}
+
 pub struct NativeCallProjection<'geometry> {
     parameters: &'geometry [BoundaryNativeParameterGeometry],
     dispatch_only_formal: Option<u32>,
+    dispatch_only_native_ordinal: Option<usize>,
 }
 
 impl<'geometry> NativeCallProjection<'geometry> {
@@ -75,7 +127,8 @@ impl<'geometry> NativeCallProjection<'geometry> {
         if dispatch_only_formal.is_some_and(|formal| formal as usize >= semantic_parameter_count) {
             return Err("dispatch formal is outside the public semantic telescope".into());
         }
-        let mut semantic_seen = vec![false; semantic_parameter_count];
+        let mut semantic_seen = CompactSeenSet::new(semantic_parameter_count);
+        let mut dispatch_only_native_ordinal = None;
         for (ordinal, parameter) in parameters.iter().enumerate() {
             if usize::try_from(parameter.native_ordinal).ok() != Some(ordinal)
                 || parameters[..ordinal]
@@ -89,23 +142,26 @@ impl<'geometry> NativeCallProjection<'geometry> {
             if let BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal } =
                 parameter.origin
             {
-                let seen = semantic_seen
-                    .get_mut(
-                        usize::try_from(formal_ordinal)
-                            .map_err(|_| "semantic formal exceeds usize")?,
-                    )
+                let formal =
+                    usize::try_from(formal_ordinal).map_err(|_| "semantic formal exceeds usize")?;
+                let was_seen = semantic_seen
+                    .mark(formal)
                     .ok_or("native call projection has an out-of-range semantic formal")?;
-                if std::mem::replace(seen, true) {
+                if was_seen {
                     return Err("native call projection repeats a semantic formal".into());
+                }
+                if Some(formal_ordinal) == dispatch_only_formal {
+                    dispatch_only_native_ordinal = Some(ordinal);
                 }
             }
         }
-        if semantic_seen.contains(&false) {
+        if semantic_seen.has_unseen() {
             return Err("native call projection lost a public semantic formal".into());
         }
         Ok(Self {
             parameters,
             dispatch_only_formal,
+            dispatch_only_native_ordinal,
         })
     }
 
@@ -135,18 +191,14 @@ impl<'geometry> NativeCallProjection<'geometry> {
     pub fn parameter_ordinal(&self, public_ordinal: u32) -> Result<Option<usize>, String> {
         let ordinal =
             usize::try_from(public_ordinal).map_err(|_| "native ordinal exceeds usize")?;
-        let parameter = self
-            .parameters
-            .get(ordinal)
-            .ok_or("native ordinal is outside the public telescope")?;
-        if self.is_dispatch_only(parameter) {
-            return Ok(None);
+        if ordinal >= self.parameters.len() {
+            return Err("native ordinal is outside the public telescope".into());
         }
-        let omitted = self.parameters[..ordinal]
-            .iter()
-            .filter(|parameter| self.is_dispatch_only(parameter))
-            .count();
-        Ok(Some(ordinal - omitted))
+        match self.dispatch_only_native_ordinal {
+            Some(omitted) if ordinal == omitted => Ok(None),
+            Some(omitted) if ordinal > omitted => Ok(Some(ordinal - 1)),
+            _ => Ok(Some(ordinal)),
+        }
     }
 }
 

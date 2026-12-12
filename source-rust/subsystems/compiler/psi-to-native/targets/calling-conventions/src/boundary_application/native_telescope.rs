@@ -39,7 +39,14 @@ impl NativeParameterTelescope {
         callbacks: impl IntoIterator<Item = CallingDirectCallback>,
         target: NativeTarget,
     ) -> Result<Self, String> {
-        let mut parameters = Vec::<BoundaryNativeParameterGeometry>::new();
+        let semantic = semantic.into_iter();
+        let callbacks = callbacks.into_iter();
+        let mut parameters = Vec::<BoundaryNativeParameterGeometry>::with_capacity(
+            semantic
+                .size_hint()
+                .0
+                .saturating_add(callbacks.size_hint().0),
+        );
         for parameter in semantic {
             if !matches!(
                 parameter.origin,
@@ -129,15 +136,15 @@ impl crate::BoundaryCallingApplication {
             return Err("foreign frame scalar transport has an incomplete native telescope".into());
         }
         let mut result = vec![None; count];
-        let mut native_seen = vec![false; count];
-        let mut scalar_seen = vec![false; formals.len()];
+        let mut native_seen = super::CompactSeenSet::new(count);
+        let mut scalar_seen = super::CompactSeenSet::new(formals.len());
         for row in rows {
             let ordinal = usize::try_from(row.native_ordinal)
                 .map_err(|_| "foreign frame native ordinal overflows")?;
-            let seen = native_seen
-                .get_mut(ordinal)
+            let was_seen = native_seen
+                .mark(ordinal)
                 .ok_or("foreign frame native ordinal is outside its calling plan")?;
-            if std::mem::replace(seen, true) {
+            if was_seen {
                 return Err("foreign frame native ordinal is repeated".into());
             }
             let BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal } = row.origin
@@ -154,13 +161,13 @@ impl crate::BoundaryCallingApplication {
                 .enumerate()
                 .find(|(_, (position, _))| *position == formal)
             {
-                if std::mem::replace(&mut scalar_seen[index], true) {
+                if scalar_seen.mark(index).unwrap_or(true) {
                     return Err("foreign frame scalar formal has repeated native transport".into());
                 }
                 result[ordinal] = Some(*scalar);
             }
         }
-        if scalar_seen.contains(&false) {
+        if scalar_seen.has_unseen() {
             return Err("foreign frame lost a scalar formal's native transport".into());
         }
         Ok(result)
