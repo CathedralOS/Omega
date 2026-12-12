@@ -87,15 +87,17 @@ pub(crate) fn conservative_syscall_terminal_mechanism(
     }
     let number = u32::try_from(number)
         .map_err(|_| "direct syscall number does not fit the checked u32 domain".to_owned())?;
-    let declarations = plan
-        .boundary_machines
-        .iter()
-        .filter(|candidate| candidate.id == boundary)
-        .collect::<Vec<_>>();
-    let [declaration] = declarations.as_slice() else {
+    let mut declaration = None;
+    let mut declaration_count = 0usize;
+    for candidate in &plan.boundary_machines {
+        if candidate.id == boundary {
+            declaration.get_or_insert(candidate);
+            declaration_count += 1;
+        }
+    }
+    let Some(declaration) = declaration.filter(|_| declaration_count == 1) else {
         return Err(format!(
-            "direct syscall boundary {boundary:?} resolves to {} checked declarations",
-            declarations.len(),
+            "direct syscall boundary {boundary:?} resolves to {declaration_count} checked declarations",
         ));
     };
     if declaration.identity == terminal_psi::TerminalIdentityIndex::ABSENT {
@@ -108,42 +110,42 @@ pub(crate) fn conservative_syscall_terminal_mechanism(
         );
     }
 
-    let calls = plan
-        .operations()
-        .filter_map(|operation| {
-            let (abstract_operations::AbstractOperation::BoundaryCall {
-                boundary: called,
-                arguments,
-                structural_arguments,
-                ..
-            }
-            | abstract_operations::AbstractOperation::ExternalCompletion {
-                boundary: called,
-                arguments,
-                structural_arguments,
-                ..
-            }) = operation
-            else {
-                return None;
-            };
-            (*called == boundary).then_some((arguments, structural_arguments))
-        })
-        .collect::<Vec<_>>();
-    if calls.is_empty() {
-        return Err("direct syscall boundary has no checked call occurrence".to_owned());
-    }
-    if calls.iter().any(|(scalar, structural)| {
-        scalar.len() != declaration.scalar_parameters.len()
-            || structural.len() != declaration.structural_parameters.len()
-            || structural
+    let mut has_call = false;
+    for operation in plan.operations() {
+        let (abstract_operations::AbstractOperation::BoundaryCall {
+            boundary: called,
+            arguments,
+            structural_arguments,
+            ..
+        }
+        | abstract_operations::AbstractOperation::ExternalCompletion {
+            boundary: called,
+            arguments,
+            structural_arguments,
+            ..
+        }) = operation
+        else {
+            continue;
+        };
+        if *called != boundary {
+            continue;
+        }
+        has_call = true;
+        if arguments.len() != declaration.scalar_parameters.len()
+            || structural_arguments.len() != declaration.structural_parameters.len()
+            || structural_arguments
                 .iter()
                 .zip(&declaration.structural_parameters)
                 .any(|(argument, parameter)| argument.access != parameter.access)
-    }) {
-        return Err(
-            "direct syscall call occurrence does not match its checked argument contract"
-                .to_owned(),
-        );
+        {
+            return Err(
+                "direct syscall call occurrence does not match its checked argument contract"
+                    .to_owned(),
+            );
+        }
+    }
+    if !has_call {
+        return Err("direct syscall boundary has no checked call occurrence".to_owned());
     }
 
     let mut digest = DomainDigestEncoder::new(CONSERVATIVE_ARGUMENT_CONTRACT_DOMAIN);
@@ -184,16 +186,18 @@ pub(crate) fn conservative_syscall_terminal_mechanism(
                 "direct syscall structural parameter positions are not canonical".to_owned(),
             );
         }
-        let carriers = plan
-            .structural_types
-            .iter()
-            .filter(|candidate| candidate.id == parameter.structural_type)
-            .collect::<Vec<_>>();
-        let [carrier] = carriers.as_slice() else {
+        let mut carrier = None;
+        let mut carrier_count = 0usize;
+        for candidate in &plan.structural_types {
+            if candidate.id == parameter.structural_type {
+                carrier.get_or_insert(candidate);
+                carrier_count += 1;
+            }
+        }
+        let Some(carrier) = carrier.filter(|_| carrier_count == 1) else {
             return Err(format!(
-                "direct syscall structural carrier {:?} resolves to {} checked declarations",
+                "direct syscall structural carrier {:?} resolves to {carrier_count} checked declarations",
                 parameter.structural_type,
-                carriers.len(),
             ));
         };
         if carrier.identity == terminal_psi::TerminalIdentityIndex::ABSENT {
