@@ -6,6 +6,7 @@ use wire.omg as w;
 use structural_fields.omg as sf;
 use quotients.omg as qt;
 use content_projections.omg as cp;
+use integer_term_leaves.omg as leaf;
 
 public data FinalCodecsTestBufs {
     wire_a: [u8; 512];
@@ -46,6 +47,128 @@ machine assert_check(
         _ -> {
             crash Trap;
         }
+    }
+}
+
+// Adjacent operands of a Rust-encoded structural LessOrEqual clause.
+public machine test_integer_leaf_operands(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x03\x0b\0\0\0\0\0\0\0\x01\x1c\0\0\0\0\0\0\0\x02\x40\0";
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    mutable term: |leaf|::IntegerLeaf;
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(reader.offset == 25 && term.tag == |leaf|::LITERAL && term.low == 1 && term.high == 0);
+    assert_check(term.integer.sub_tag == 2 && term.integer.width_bits == 64 && term.segment_count == 0);
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(reader.offset == bytes.length && term.tag == |leaf|::CURRENT_FIELD && term.root == 1 && term.segment_count == 2);
+    assert_check(term.integer.sub_tag == 2 && term.integer.width_bits == 64);
+    assert_check(bufs.field_out.segments[0].tag == |sf|::SEG_CASE && bufs.field_out.segments[0].value == 11);
+    assert_check(bufs.field_out.segments[1].tag == |sf|::SEG_FIELD && bufs.field_out.segments[1].value == 28);
+}
+
+public machine test_compact_literal_ranges(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    let all: u64 = 18446744073709551615u64;
+    let top: u64 = 9223372036854775808u64;
+    let bad: u8 = |err|::CODEC_ERR_MALFORMED_PROPOSITION;
+    let ok: u8 = |err|::CODEC_OK;
+    check(bufs, 1, 1, 1, all, all, ok);
+    check(bufs, 1, 1, 1, 1, 0, bad);
+    check(bufs, 1, 64, 1, top, all, ok);
+    check(bufs, 1, 64, 1, top, 0, bad);
+    check(bufs, 1, 65, 1, 0, all, ok);
+    check(bufs, 1, 65, 1, all, all - 1, bad);
+    check(bufs, 2, 65, 2, all, 1, ok);
+    check(bufs, 2, 65, 2, 0, 2, bad);
+    check(bufs, 2, 127, 2, 0, top, bad);
+    check(bufs, 2, 128, 2, all, all, ok);
+    check(bufs, 1, 256, 1, 0, top, ok);
+    check(bufs, 3, 64, 2, all, 0, ok);
+    check(bufs, 3, 64, 2, 0, 1, bad);
+    check(bufs, 4, 0, 1, 0, top, ok);
+    check(bufs, 5, 0, 1, 0, 0, bad);
+    check(bufs, 2, 128, 1, 0, 0, bad);
+    check(bufs, 2, 128, 3, 0, 0, |err|::CODEC_ERR_INVALID_TAG);
+
+    machine check(
+        scratch: @mutable FinalCodecsTestBufs,
+        kind: u8,
+        width: u16,
+        sign: u8,
+        low: u64,
+        high: u64,
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable writer: |w|::WireWriter = |w|::writer_new();
+        assert_check(|w|::write_u32(@mutable writer, @mutable scratch.wire_a[..], 1) == |err|::CODEC_OK);
+        assert_check(|w|::write_u8(@mutable writer, @mutable scratch.wire_a[..], 3) == |err|::CODEC_OK);
+        assert_check(|w|::write_u8(@mutable writer, @mutable scratch.wire_a[..], kind) == |err|::CODEC_OK);
+        match kind <= 3 {
+            true -> assert_check(|w|::write_u16(@mutable writer, @mutable scratch.wire_a[..], width) == |err|::CODEC_OK),
+            false -> {
+            }
+        };
+        assert_check(|w|::write_u8(@mutable writer, @mutable scratch.wire_a[..], sign) == |err|::CODEC_OK);
+        assert_check(|w|::write_u64(@mutable writer, @mutable scratch.wire_a[..], low) == |err|::CODEC_OK);
+        assert_check(|w|::write_u64(@mutable writer, @mutable scratch.wire_a[..], high) == |err|::CODEC_OK);
+        mutable reader: |w|::WireReader = |w|::reader_new();
+        mutable term: |leaf|::IntegerLeaf;
+        assert_check(|leaf|::decode_integer_leaf(@mutable reader, @scratch.wire_a[..], @mutable scratch.field_out.segments[..], @mutable term) == expected);
+        match expected == |err|::CODEC_OK {
+            true -> assert_check(term.low == low && term.high == high && term.integer.width_bits == width && reader.offset == writer.offset),
+            false -> {
+            }
+        };
+    }
+}
+
+public machine test_integer_leaf_paths_and_refusals(
+    bufs: @mutable FinalCodecsTestBufs
+)
+    satisfies FinalCodecsTests::run
+    crashes? Trap
+{
+    let entry: @[u8] = "\x01\0\0\0\x2b\x09\0\0\0\0\0\0\0\x01\0\0\0\x04\x04";
+    let extent: @[u8] = "\x01\0\0\0\x24\x09\0\0\0\0\0\0\0\0\0\0\0\x02\x40\0";
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    mutable term: |leaf|::IntegerLeaf;
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(term.tag == |leaf|::ENTRY_FIELD && term.root == 9 && term.segment_count == 1 && reader.offset == entry.length);
+    assert_check(bufs.field_out.segments[0].tag == |sf|::SEG_REFERENT && term.integer.sub_tag == 4);
+    reader = |w|::reader_new();
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, extent, @mutable bufs.field_out.segments[..], @mutable term) == |err|::CODEC_OK);
+    assert_check(term.tag == |leaf|::VIEW_EXTENT && term.root == 9 && term.segment_count == 0 && reader.offset == extent.length);
+    reader = |w|::reader_new();
+    assert_check(|leaf|::decode_integer_leaf(@mutable reader, entry, @mutable bufs.field_out.segments[0..0], @mutable term) == |err|::CODEC_ERR_COLLECTION_TOO_LONG);
+    assert_check(term.tag == |leaf|::VIEW_EXTENT);
+    reject(bufs, "\0\0\0\0", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(bufs, "\x02\0\0\0\x03\x03", |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE);
+    reject(bufs, "\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x03\x02\x08\0\x02\0", |err|::CODEC_ERR_UNEXPECTED_END);
+    reject(bufs, "\x01\0\0\0\x23\0\0\0\0\0\0\0\0", |err|::CODEC_ERR_ZERO_IDENTITY);
+    reject(bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\xff", |err|::CODEC_ERR_INVALID_TAG);
+    reject(bufs, "\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\0\0\0\0\x03\x81\0", |err|::CODEC_ERR_MALFORMED_PROPOSITION);
+
+    machine reject(
+        scratch: @mutable FinalCodecsTestBufs,
+        bytes: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable r: |w|::WireReader = |w|::reader_new();
+        mutable row: |leaf|::IntegerLeaf;
+        assert_check(|leaf|::decode_integer_leaf(@mutable r, bytes, @mutable scratch.field_out.segments[..], @mutable row) == expected);
     }
 }
 
