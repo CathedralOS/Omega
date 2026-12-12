@@ -1,0 +1,842 @@
+// Whole-plan settlement roster admission, installed-provider call evidence
+// checks, structural/scalar ABI signature derivation, and borrowed-layout
+// lookup.
+// Mirrors `coordination/{settlement_roster.rs,installed_provider_calls.rs}`
+// and `function_signature/{structural_signature.rs,scalar_abi.rs,structural_type_lookup.rs}` 1:1.
+// Settlement roster validation error codes.
+public const SR_OK: u32 = 0u32;
+public const SR_ERR_DUPLICATE_SETTLEMENT: u32 = 1u32;
+public const SR_ERR_UNKNOWN_SETTLEMENT: u32 = 2u32;
+public const SR_ERR_OVERLAPS_INSTALLED: u32 = 3u32;
+public const SR_ERR_PARTIAL_INSTALLED: u32 = 4u32;
+public const SR_ERR_MISSING_SETTLEMENT: u32 = 5u32;
+public const SR_ERR_UNUSED_SETTLEMENT: u32 = 6u32;
+public const SR_ERR_CAPACITY: u32 = 7u32;
+
+// Installed provider call validation error codes.
+public const IPC_OK: u32 = 0u32;
+public const IPC_ERR_UNKNOWN_CALL: u32 = 1u32;
+public const IPC_ERR_EVIDENCE_MISMATCH: u32 = 2u32;
+public const IPC_ERR_UNKNOWN_BOUNDARY: u32 = 3u32;
+
+// Structural parameter access & lane tags.
+public const LANE_INTERNAL: u8 = 0u8;
+public const LANE_FOREIGN: u8 = 1u8;
+
+public const TL_ACCESS_OWNED: u8 = 0u8;
+public const TL_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const TL_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const TL_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+// ValueShape class tags matching calling-conventions.
+public const SHAPE_INTEGER: u8 = 0u8;
+public const SHAPE_FLOAT: u8 = 1u8;
+public const SHAPE_BORROWED_REF: u8 = 2u8;
+public const SHAPE_BORROWED_SCALAR_REF: u8 = 3u8;
+
+// Boundary result kind tags.
+public const BRES_UNIT: u8 = 0u8;
+public const BRES_SCALAR: u8 = 1u8;
+public const BRES_STRUCTURAL: u8 = 2u8;
+
+// Fixed-scalar ABI eligibility codes.
+public const SABI_ELIGIBLE: u32 = 0u32;
+public const SABI_INELIGIBLE: u32 = 1u32;
+public const SABI_ERR_MISSING_RESULT: u32 = 2u32;
+public const SABI_ERR_PARAM_COUNT_MISMATCH: u32 = 3u32;
+public const SABI_ERR_PARAM_SHAPE_MISMATCH: u32 = 4u32;
+
+public data BoundaryCallKey [copy] {
+    machine_id: u64;
+    site_id: u64;
+    boundary_id: u64;
+}
+
+public data SettlementOutcome [copy] {
+    status: u32;
+    machine_id: u64;
+    site_id: u64;
+    boundary_id: u64;
+}
+
+public data AbiShape [copy] {
+    class_kind: u8;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data InstalledCallEvidenceSpec [copy] {
+    is_external_completion: bool;
+    boundary_exists: bool;
+    boundary_id: u64;
+    provider_boundary_id: u64;
+    provider_is_candidate: bool;
+    actual_result_kind: u8;
+    actual_result_val_or_type: u64;
+    actual_result_meta_hash: u64;
+    installed_result_kind: u8;
+    installed_result_val_or_type: u64;
+    installed_result_meta_hash: u64;
+    declared_result_kind: u8;
+    declared_result_type: u64;
+    declared_result_meta_hash: u64;
+    scalar_args_match: bool;
+    structural_args_match: bool;
+    completion_claims_match: bool;
+    completion_receipts_match: bool;
+    completion_claims_empty: bool;
+    completion_receipts_empty: bool;
+}
+
+public data BorrowedLayoutRow [copy] {
+    structural_type: u64;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public machine shape_eq(
+    a: AbiShape,
+    b: AbiShape
+) -> bool {
+    a.class_kind == b.class_kind && a.byte_size == b.byte_size && a.alignment == b.alignment
+}
+
+machine call_key_lt(
+    a: BoundaryCallKey,
+    b: BoundaryCallKey
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.site_id < b.site_id || (a.site_id == b.site_id && a.boundary_id < b.boundary_id)))
+}
+
+machine call_key_eq(
+    a: BoundaryCallKey,
+    b: BoundaryCallKey
+) -> bool {
+    a.machine_id == b.machine_id && a.site_id == b.site_id && a.boundary_id == b.boundary_id
+}
+
+machine is_sorted_u64(
+    arr: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            transition idx > 0u64 && arr[idx] < arr[idx - 1u64] {
+                true -> false,
+                _ -> is_sorted_u64(arr, len, idx + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine insert_u64(
+    arr: @mutable [u64],
+    pos: u64
+)
+    requires pos < arr.length
+    terminates by pos
+{
+    transition pos > 0u64 {
+        true -> {
+            let prev: u64 = arr[pos - 1u64];
+            let cur: u64 = arr[pos];
+            transition cur < prev {
+                true -> {
+                    arr[pos - 1u64] = cur;
+                    arr[pos] = prev;
+                    insert_u64(arr, pos - 1u64)
+                },
+                _ -> {
+                }
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine sort_u64(
+    arr: @mutable [u64],
+    len: u64,
+    idx: u64
+)
+    requires len <= arr.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            insert_u64(arr, idx);
+            sort_u64(arr, len, idx + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine dedup_sorted_u64(
+    arr: @mutable [u64],
+    len: u64
+) -> u64
+    requires len <= arr.length
+    ensures result <= len
+{
+    transition len <= 1u64 {
+        true -> len,
+        _ -> walk(arr, len, 1u64, 1u64)
+    }
+
+    machine walk(
+        a: @mutable [u64],
+        n: u64,
+        r: u64,
+        w: u64
+    ) -> u64
+        requires n <= a.length && r <= n && w >= 1u64 && w <= r
+        ensures result <= n
+        terminates by n - r
+    {
+        transition r < n {
+            true -> {
+                let v: u64 = a[r];
+                transition v == a[w - 1u64] {
+                    true -> walk(a, n, r + 1u64, w),
+                    _ -> {
+                        a[w] = v;
+                        walk(a, n, r + 1u64, w + 1u64)
+                    }
+                }
+            },
+            _ -> w
+        }
+    }
+}
+
+machine contains_sorted_u64(
+    arr: @[u64],
+    len: u64,
+    target: u64
+) -> bool
+    requires len <= arr.length
+{
+    bsearch(arr, 0u64, len, target)
+
+    machine bsearch(
+        a: @[u64],
+        lo: u64,
+        hi: u64,
+        t: u64
+    ) -> bool
+        requires lo <= hi && hi <= a.length
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u64 = a[mid];
+                transition {
+                    cur == t -> true,
+                    cur < t -> {
+                        let next_lo: u64 = mid + 1u64;
+                        transition next_lo <= hi && hi - next_lo < hi - lo {
+                            true -> bsearch(a, next_lo, hi, t),
+                            _ -> false
+                        }
+                    },
+                    _ -> {
+                        transition mid >= lo && mid - lo < hi - lo {
+                            true -> bsearch(a, lo, mid, t),
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine contains_sorted_call_key(
+    arr: @[BoundaryCallKey],
+    len: u64,
+    target: BoundaryCallKey
+) -> bool
+    requires len <= arr.length
+{
+    bsearch(arr, 0u64, len, target)
+
+    machine bsearch(
+        a: @[BoundaryCallKey],
+        lo: u64,
+        hi: u64,
+        t: BoundaryCallKey
+    ) -> bool
+        requires lo <= hi && hi <= a.length
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: BoundaryCallKey = a[mid];
+                transition {
+                    call_key_eq(cur, t) -> true,
+                    call_key_lt(cur, t) -> {
+                        let next_lo: u64 = mid + 1u64;
+                        transition next_lo <= hi && hi - next_lo < hi - lo {
+                            true -> bsearch(a, next_lo, hi, t),
+                            _ -> false
+                        }
+                    },
+                    _ -> {
+                        transition mid >= lo && mid - lo < hi - lo {
+                            true -> bsearch(a, lo, mid, t),
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Validate settlement bindings against declared boundary machines (sorted in `declared_boundaries`),
+// rejecting duplicates and unknown boundaries, and emitting sorted `out_settlements`.
+public machine index_settlement_bindings(
+    declared_boundaries: @[u64],
+    settlement_boundaries: @[u64],
+    out_settlements: @mutable [u64]
+) -> SettlementOutcome {
+    transition settlement_boundaries.length > out_settlements.length {
+        true -> SettlementOutcome {
+                status: SR_ERR_CAPACITY,
+                machine_id: 0u64,
+                site_id: 0u64,
+                boundary_id: 0u64
+            },
+        _ -> check_and_copy(declared_boundaries, settlement_boundaries, out_settlements, 0u64)
+    }
+
+    machine check_and_copy(
+        decl: @[u64],
+        src: @[u64],
+        dst: @mutable [u64],
+        idx: u64
+    ) -> SettlementOutcome
+        requires idx <= src.length && src.length <= dst.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                let b: u64 = src[idx];
+                transition contains_sorted_u64(dst, idx, b) {
+                    true -> SettlementOutcome {
+                            status: SR_ERR_DUPLICATE_SETTLEMENT,
+                            machine_id: 0u64,
+                            site_id: 0u64,
+                            boundary_id: b
+                        },
+                    _ -> {
+                        transition contains_sorted_u64(decl, decl.length, b) {
+                            true -> {
+                                dst[idx] = b;
+                                insert_u64(dst, idx);
+                                check_and_copy(decl, src, dst, idx + 1u64)
+                            },
+                            _ -> SettlementOutcome {
+                                    status: SR_ERR_UNKNOWN_SETTLEMENT,
+                                    machine_id: 0u64,
+                                    site_id: 0u64,
+                                    boundary_id: b
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> SettlementOutcome {
+                    status: SR_OK,
+                    machine_id: 0u64,
+                    site_id: 0u64,
+                    boundary_id: 0u64
+                }
+        }
+    }
+}
+
+// Mirrors `settlement_roster.rs::validate_settlement_roster` 1:1.
+// `sorted_settlements[0..settlement_count]` must be sorted unique boundary IDs.
+// `sorted_installed_calls[0..installed_count]` must be sorted by `BoundaryCallKey`.
+public machine validate_settlement_roster(
+    sorted_settlements: @[u64],
+    settlement_count: u64,
+    sorted_installed_calls: @[BoundaryCallKey],
+    installed_count: u64,
+    boundary_calls: @[BoundaryCallKey],
+    scratch_installed_bounds: @mutable [u64],
+    scratch_required_bounds: @mutable [u64]
+) -> SettlementOutcome
+    requires settlement_count <= sorted_settlements.length && installed_count <= sorted_installed_calls.length
+{
+    transition installed_count > scratch_installed_bounds.length || boundary_calls.length > scratch_required_bounds.length {
+        true -> SettlementOutcome {
+                status: SR_ERR_CAPACITY,
+                machine_id: 0u64,
+                site_id: 0u64,
+                boundary_id: 0u64
+            },
+        _ -> {
+            // Fast path when there are no installed provider calls: skip overlap & partial checks.
+            let inst_bound_count: u64 = collect_installed_bounds(sorted_installed_calls, installed_count, scratch_installed_bounds);
+            let overlap: SettlementOutcome = check_overlap(sorted_settlements, settlement_count, @scratch_installed_bounds[..], inst_bound_count, 0u64);
+            transition overlap.status != SR_OK {
+                true -> overlap,
+                _ -> {
+                    let partial: SettlementOutcome = check_partial(
+                        boundary_calls,
+                        @scratch_installed_bounds[..],
+                        inst_bound_count,
+                        sorted_installed_calls,
+                        installed_count,
+                        0u64
+                    );
+                    transition partial.status != SR_OK {
+                        true -> partial,
+                        _ -> {
+                            let raw_req: u64 = collect_required(boundary_calls, sorted_installed_calls, installed_count, scratch_required_bounds, 0u64, 0u64);
+                            let req_count: u64 = sort_and_dedup(scratch_required_bounds, raw_req);
+                            let miss: SettlementOutcome = check_missing(@scratch_required_bounds[..], req_count, sorted_settlements, settlement_count, 0u64);
+                            transition miss.status != SR_OK {
+                                true -> miss,
+                                _ -> check_unused(sorted_settlements, settlement_count, @scratch_required_bounds[..], req_count, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_and_dedup(
+        buf: @mutable [u64],
+        len: u64
+    ) -> u64
+        requires len <= buf.length
+        ensures result <= len
+    {
+        transition len <= 1u64 {
+            true -> len,
+            _ -> {
+                match is_sorted_u64(@buf[..], len, 1u64) {
+                    true -> {
+                    },
+                    _ -> {
+                        sort_u64(buf, len, 1u64);
+                    }
+                };
+                dedup_sorted_u64(buf, len)
+            }
+        }
+    }
+
+    machine collect_installed_bounds(
+        icalls: @[BoundaryCallKey],
+        icount: u64,
+        buf: @mutable [u64]
+    ) -> u64
+        requires icount <= icalls.length && icount <= buf.length
+        ensures result <= icount
+    {
+        transition icount == 0u64 {
+            true -> 0u64,
+            _ -> {
+                copy_ib(icalls, icount, buf, 0u64);
+                sort_and_dedup(buf, icount)
+            }
+        }
+
+        machine copy_ib(
+            src: @[BoundaryCallKey],
+            n: u64,
+            dst: @mutable [u64],
+            idx: u64
+        )
+            requires n <= src.length && n <= dst.length && idx <= n
+            terminates by n - idx
+        {
+            transition idx < n {
+                true -> {
+                    dst[idx] = src[idx].boundary_id;
+                    copy_ib(src, n, dst, idx + 1u64)
+                },
+                _ -> {
+                }
+            }
+        }
+    }
+
+    machine check_overlap(
+        setts: @[u64],
+        scount: u64,
+        ibounds: @[u64],
+        ibcount: u64,
+        idx: u64
+    ) -> SettlementOutcome
+        requires scount <= setts.length && ibcount <= ibounds.length && idx <= scount
+        terminates by scount - idx
+    {
+        transition ibcount == 0u64 || idx >= scount {
+            true -> SettlementOutcome {
+                    status: SR_OK,
+                    machine_id: 0u64,
+                    site_id: 0u64,
+                    boundary_id: 0u64
+                },
+            _ -> {
+                let b: u64 = setts[idx];
+                transition contains_sorted_u64(ibounds, ibcount, b) {
+                    true -> SettlementOutcome {
+                            status: SR_ERR_OVERLAPS_INSTALLED,
+                            machine_id: 0u64,
+                            site_id: 0u64,
+                            boundary_id: b
+                        },
+                    _ -> check_overlap(setts, scount, ibounds, ibcount, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_partial(
+        bcalls: @[BoundaryCallKey],
+        ibounds: @[u64],
+        ibcount: u64,
+        icalls: @[BoundaryCallKey],
+        icount: u64,
+        idx: u64
+    ) -> SettlementOutcome
+        requires ibcount <= ibounds.length && icount <= icalls.length && idx <= bcalls.length
+        terminates by bcalls.length - idx
+    {
+        transition ibcount == 0u64 || idx >= bcalls.length {
+            true -> SettlementOutcome {
+                    status: SR_OK,
+                    machine_id: 0u64,
+                    site_id: 0u64,
+                    boundary_id: 0u64
+                },
+            _ -> {
+                let k: BoundaryCallKey = bcalls[idx];
+                transition contains_sorted_u64(ibounds, ibcount, k.boundary_id) && !contains_sorted_call_key(icalls, icount, k) {
+                    true -> SettlementOutcome {
+                            status: SR_ERR_PARTIAL_INSTALLED,
+                            machine_id: k.machine_id,
+                            site_id: k.site_id,
+                            boundary_id: k.boundary_id
+                        },
+                    _ -> check_partial(bcalls, ibounds, ibcount, icalls, icount, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_required(
+        bcalls: @[BoundaryCallKey],
+        icalls: @[BoundaryCallKey],
+        icount: u64,
+        dst: @mutable [u64],
+        idx: u64,
+        written: u64
+    ) -> u64
+        requires icount <= icalls.length && bcalls.length <= dst.length && idx <= bcalls.length && written <= idx
+        ensures result <= dst.length
+        terminates by bcalls.length - idx
+    {
+        transition idx < bcalls.length {
+            true -> {
+                let k: BoundaryCallKey = bcalls[idx];
+                transition contains_sorted_call_key(icalls, icount, k) {
+                    true -> collect_required(bcalls, icalls, icount, dst, idx + 1u64, written),
+                    _ -> {
+                        dst[written] = k.boundary_id;
+                        collect_required(bcalls, icalls, icount, dst, idx + 1u64, written + 1u64)
+                    }
+                }
+            },
+            _ -> written
+        }
+    }
+
+    machine check_missing(
+        reqs: @[u64],
+        rcount: u64,
+        setts: @[u64],
+        scount: u64,
+        idx: u64
+    ) -> SettlementOutcome
+        requires rcount <= reqs.length && scount <= setts.length && idx <= rcount
+        terminates by rcount - idx
+    {
+        transition idx < rcount {
+            true -> {
+                let b: u64 = reqs[idx];
+                transition contains_sorted_u64(setts, scount, b) {
+                    true -> check_missing(reqs, rcount, setts, scount, idx + 1u64),
+                    _ -> SettlementOutcome {
+                            status: SR_ERR_MISSING_SETTLEMENT,
+                            machine_id: 0u64,
+                            site_id: 0u64,
+                            boundary_id: b
+                        }
+                }
+            },
+            _ -> SettlementOutcome {
+                    status: SR_OK,
+                    machine_id: 0u64,
+                    site_id: 0u64,
+                    boundary_id: 0u64
+                }
+        }
+    }
+
+    machine check_unused(
+        setts: @[u64],
+        scount: u64,
+        reqs: @[u64],
+        rcount: u64,
+        idx: u64
+    ) -> SettlementOutcome
+        requires scount <= setts.length && rcount <= reqs.length && idx <= scount
+        terminates by scount - idx
+    {
+        transition idx < scount {
+            true -> {
+                let b: u64 = setts[idx];
+                transition contains_sorted_u64(reqs, rcount, b) {
+                    true -> check_unused(setts, scount, reqs, rcount, idx + 1u64),
+                    _ -> SettlementOutcome {
+                            status: SR_ERR_UNUSED_SETTLEMENT,
+                            machine_id: 0u64,
+                            site_id: 0u64,
+                            boundary_id: b
+                        }
+                }
+            },
+            _ -> SettlementOutcome {
+                    status: SR_OK,
+                    machine_id: 0u64,
+                    site_id: 0u64,
+                    boundary_id: 0u64
+                }
+        }
+    }
+}
+
+// Mirrors `installed_provider_calls.rs::validate_installed_provider_calls` per-call checks.
+public machine validate_installed_call_evidence(
+    spec: InstalledCallEvidenceSpec
+) -> u32 {
+    transition spec.is_external_completion {
+        true -> {
+            transition !spec.boundary_exists {
+                true -> IPC_ERR_UNKNOWN_BOUNDARY,
+                _ -> {
+                    let ok: bool = spec.installed_result_kind == BRES_UNIT && spec.scalar_args_match && spec.structural_args_match && spec.completion_claims_empty
+                        && spec.completion_receipts_empty && spec.provider_boundary_id == spec.boundary_id && spec.provider_is_candidate;
+                    match ok {
+                        true -> IPC_OK,
+                        _ -> IPC_ERR_EVIDENCE_MISMATCH
+                    }
+                }
+            }
+        },
+        _ -> {
+            let exact_res: bool = spec.actual_result_kind == spec.installed_result_kind && (spec.actual_result_kind == BRES_UNIT || (spec.actual_result_val_or_type == spec.installed_result_val_or_type
+                && spec.actual_result_meta_hash == spec.installed_result_meta_hash));
+            let decl_res: bool = spec.boundary_exists && spec.actual_result_kind == spec.declared_result_kind && (spec.actual_result_kind == BRES_UNIT
+                || (spec.actual_result_kind == BRES_SCALAR && spec.actual_result_val_or_type == spec.declared_result_type) || (spec.actual_result_kind == BRES_STRUCTURAL
+                && spec.actual_result_val_or_type == spec.declared_result_type && spec.actual_result_meta_hash == spec.declared_result_meta_hash));
+            let ok: bool = exact_res && decl_res && spec.scalar_args_match && spec.structural_args_match && spec.completion_claims_match && spec.completion_receipts_match
+                && spec.provider_boundary_id == spec.boundary_id && spec.provider_is_candidate;
+            match ok {
+                true -> IPC_OK,
+                _ -> IPC_ERR_EVIDENCE_MISMATCH
+            }
+        }
+    }
+}
+
+// Mirrors `structural_signature.rs::StructuralCallSignature::parameter_shape`.
+public machine derive_parameter_shape(
+    lane: u8,
+    has_opaque_borrow_transport: bool,
+    opaque_pointer_shape: AbiShape,
+    referent: AbiShape,
+    access: u8,
+    has_scalar_storage_type: bool
+) -> AbiShape {
+    transition {
+        has_opaque_borrow_transport -> opaque_pointer_shape,
+        access == TL_ACCESS_OWNED -> referent,
+        lane == LANE_INTERNAL && has_scalar_storage_type -> AbiShape {
+                class_kind: SHAPE_BORROWED_SCALAR_REF,
+                byte_size: 16u32,
+                alignment: 8u16
+            },
+        _ -> AbiShape {
+                class_kind: SHAPE_BORROWED_REF,
+                byte_size: referent.byte_size,
+                alignment: referent.alignment
+            }
+    }
+}
+
+// Mirrors `structural_signature.rs::StructuralCallSignature::bind_scalar_plan`.
+public machine bind_scalar_plan(
+    structural_count: u64,
+    target_policy: u8,
+    plan_policy: u8,
+    sig_params: @[AbiShape],
+    plan_params: @[AbiShape],
+    sig_has_result: bool,
+    sig_result: AbiShape,
+    plan_has_result: bool,
+    plan_result: AbiShape
+) -> bool {
+    let basic_ok: bool = structural_count == 0u64 && target_policy == plan_policy && sig_params.length == plan_params.length && sig_has_result == plan_has_result
+        && (!sig_has_result || shape_eq(sig_result, plan_result));
+    transition basic_ok {
+        true -> check_params(sig_params, plan_params, 0u64),
+        _ -> false
+    }
+
+    machine check_params(
+        a: @[AbiShape],
+        b: @[AbiShape],
+        idx: u64
+    ) -> bool
+        requires a.length == b.length && idx <= a.length
+        terminates by a.length - idx
+    {
+        transition idx < a.length {
+            true -> {
+                transition shape_eq(a[idx], b[idx]) {
+                    true -> check_params(a, b, idx + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Mirrors `scalar_abi.rs::derive_fixed_scalar_function_abi` eligibility & plan validation.
+public machine validate_fixed_scalar_abi_plan(
+    structural_param_count: u64,
+    entry_claim_count: u64,
+    has_scalar_result: bool,
+    expected_result: AbiShape,
+    plan_has_result: bool,
+    plan_result: AbiShape,
+    expected_params: @[AbiShape],
+    plan_params: @[AbiShape]
+) -> u32 {
+    transition {
+        structural_param_count > 0u64 || entry_claim_count > 0u64 -> SABI_INELIGIBLE,
+        has_scalar_result != plan_has_result || (has_scalar_result && !shape_eq(expected_result, plan_result)) -> SABI_ERR_MISSING_RESULT,
+        expected_params.length != plan_params.length -> SABI_ERR_PARAM_COUNT_MISMATCH,
+        _ -> check_shapes(expected_params, plan_params, 0u64)
+    }
+
+    machine check_shapes(
+        exp: @[AbiShape],
+        act: @[AbiShape],
+        idx: u64
+    ) -> u32
+        requires exp.length == act.length && idx <= exp.length
+        terminates by exp.length - idx
+    {
+        transition idx < exp.length {
+            true -> {
+                transition shape_eq(exp[idx], act[idx]) {
+                    true -> check_shapes(exp, act, idx + 1u64),
+                    _ -> SABI_ERR_PARAM_SHAPE_MISMATCH
+                }
+            },
+            _ -> SABI_ELIGIBLE
+        }
+    }
+}
+
+// O(log N) binary-search lookup when `rows` is sorted by `structural_type`,
+// falling back to linear scan otherwise (mirroring `StructuralTypeLookup::borrowed_layout`).
+public machine lookup_borrowed_layout(
+    rows: @[BorrowedLayoutRow],
+    is_sorted: bool,
+    root: u64
+) -> u64
+    ensures result <= rows.length
+{
+    transition is_sorted {
+        true -> bsearch(rows, 0u64, rows.length, root),
+        _ -> scan(rows, 0u64, root)
+    }
+
+    machine bsearch(
+        a: @[BorrowedLayoutRow],
+        lo: u64,
+        hi: u64,
+        t: u64
+    ) -> u64
+        requires lo <= hi && hi <= a.length
+        ensures result <= a.length
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u64 = a[mid].structural_type;
+                transition {
+                    cur == t -> mid,
+                    cur < t -> {
+                        let next_lo: u64 = mid + 1u64;
+                        transition next_lo <= hi && hi - next_lo < hi - lo {
+                            true -> bsearch(a, next_lo, hi, t),
+                            _ -> a.length
+                        }
+                    },
+                    _ -> {
+                        transition mid >= lo && mid - lo < hi - lo {
+                            true -> bsearch(a, lo, mid, t),
+                            _ -> a.length
+                        }
+                    }
+                }
+            },
+            _ -> a.length
+        }
+    }
+
+    machine scan(
+        a: @[BorrowedLayoutRow],
+        idx: u64,
+        t: u64
+    ) -> u64
+        requires idx <= a.length
+        ensures result <= a.length
+        terminates by a.length - idx
+    {
+        transition idx < a.length {
+            true -> {
+                transition a[idx].structural_type == t {
+                    true -> idx,
+                    _ -> scan(a, idx + 1u64, t)
+                }
+            },
+            _ -> a.length
+        }
+    }
+}

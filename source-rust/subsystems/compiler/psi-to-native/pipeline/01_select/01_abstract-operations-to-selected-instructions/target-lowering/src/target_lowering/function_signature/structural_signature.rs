@@ -73,7 +73,9 @@ impl StructuralCallSignature {
         declarations: &StructuralLayouts<'_>,
         policy: CallingPolicy,
     ) -> Result<Self, LoweringError> {
-        let mut shapes = scalar_shapes.to_vec();
+        let formals = formals.into_iter();
+        let mut shapes = Vec::with_capacity(scalar_shapes.len() + formals.size_hint().0);
+        shapes.extend_from_slice(scalar_shapes);
         for (structural_type, access) in formals {
             let referent = declarations
                 .formal_storage_shape(structural_type, access)
