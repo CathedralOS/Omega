@@ -32,6 +32,46 @@ machine main() crashes? Trap {
     program.assert_native_returns();
 }
 
+#[test]
+fn a_loop_carried_borrow_can_lend_an_embedded_referent_to_a_call() {
+    let program = Program::new(
+        r#"
+public data Payload { value: u64; }
+public data Envelope<'a> { tag: u64; payload: @'a Payload; }
+
+machine read(input: @Payload) -> u64 { input.value }
+
+machine select<'a>(first: @mutable Envelope<'a>, turns: u64) -> u64 {
+    walk(first, turns)
+
+    machine walk(left: @mutable Envelope<'a>, n: u64) -> u64
+        terminates by n
+    {
+        transition n > 0 {
+            true -> walk(left, n - 1),
+            false -> {
+                let answer: u64 = read(left.payload);
+                answer
+            }
+        }
+    }
+}
+
+machine main() crashes? Trap {
+    let a: Payload = Payload { value: 11 };
+    let b: Payload = Payload { value: 23 };
+    mutable left: Envelope = Envelope { tag: 7, payload: @a };
+    mutable right: Envelope = Envelope { tag: 9, payload: @b };
+    let first: u64 = select(@mutable left, 3);
+    let second: u64 = select(@mutable right, 4);
+    transition first == 11 && second == 23 { true -> {}, false -> { crash Trap; } }
+}"#,
+        &[],
+    );
+    program.assert_psi_returns();
+    program.assert_native_returns();
+}
+
 fn inspect(formation: &str, grants: &[&str]) -> Program {
     let source = format!(
         r#"
