@@ -1,0 +1,8 @@
+use baseline_and_domain_encoding_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "review_evidence_baseline_and_domain_encoding" };
+    _ = builder.tests.group::<|baseline_and_domain_encoding_test|::BaselineAndDomainEncodingTests::run>();
+}

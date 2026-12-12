@@ -374,22 +374,28 @@ pub(in crate::encoding::encode) fn domain_issuance_row(
 ) -> Result<(), PackageReviewEncodingError> {
     encoder.field_by("domain", &shape.identity, encode_nominal)?;
     encode_domain_issuance(encoder, shape.issuance.as_deref())?;
-    let restricted_atoms: Vec<_> = match &shape.requirements {
-        PackageReviewDomainRequirements::Legacy(_) => Vec::new(),
+    let atoms = match &shape.requirements {
+        PackageReviewDomainRequirements::Legacy(_) => &[][..],
         PackageReviewDomainRequirements::Inherited(atoms)
-        | PackageReviewDomainRequirements::Alias(atoms) => atoms
-            .iter()
-            .filter(|atom| atom.issuance.is_some())
-            .collect(),
+        | PackageReviewDomainRequirements::Alias(atoms) => atoms.as_slice(),
     };
-    encoder.sequence_field(
-        "restricted_requirements",
-        &restricted_atoms,
-        |encoder, atom| {
+    let restricted_count = atoms.iter().filter(|atom| atom.issuance.is_some()).count();
+    encoder.field("restricted_requirements", |encoder| {
+        if restricted_count == 0 {
+            return encoder.sequence_by_index(0, |_, _| Ok(()));
+        }
+        let cursor = std::cell::Cell::new(0usize);
+        encoder.sequence_by_index(restricted_count, |encoder, _| {
+            let mut index = cursor.get();
+            while index < atoms.len() && atoms[index].issuance.is_none() {
+                index += 1;
+            }
+            let atom = &atoms[index];
+            cursor.set(index + 1);
             encoder.field_by("declaration", &atom.declaration, encode_nominal)?;
             encode_domain_issuance(encoder, atom.issuance.as_deref())
-        },
-    )
+        })
+    })
 }
 
 fn encode_domain_uses(
