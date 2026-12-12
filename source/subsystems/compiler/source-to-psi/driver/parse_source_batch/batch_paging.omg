@@ -1,0 +1,421 @@
+/*
+source-to-psi/driver/parse_source_batch/batch_paging.omg:
+1:1 Omega port of source-batch page partitioning, page-directory overflow
+checking, lexical/parse/reuse error precedence, and sorted toolchain-parse
+store lookup/eviction from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/batch.rs`
+- `source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/toolchain_store.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const LAYOUT_SHARED: u8 = 0u8;
+public const LAYOUT_INDEPENDENT: u8 = 1u8;
+public const LAYOUT_REUSE: u8 = 2u8;
+
+public const ERROR_STAGE_NONE: u8 = 0u8;
+public const ERROR_STAGE_LEXICAL: u8 = 1u8;
+public const ERROR_STAGE_PARSE: u8 = 2u8;
+public const ERROR_STAGE_REUSE: u8 = 3u8;
+
+public const MAX_PAGE_ENDS: u64 = 16u64;
+public const MAX_RETAINED_STORE_UNITS: u64 = 8u64;
+public const MAX_PAGE_ID: u64 = 4294967295u64;
+
+public data PagePlanResult [copy] {
+    page_count: u64;
+    page_ends: [u64; 16];
+}
+
+public data PageErrorFlags [copy] {
+    has_lexical_error: bool;
+    has_parse_error: bool;
+    has_reuse_error: bool;
+}
+
+public data RetainedParseSlot [copy] {
+    key_digest: u64;
+    source_digest: u64;
+    unit_id: u64;
+}
+
+public data RetainedParseStore [copy] {
+    count: u64;
+    entries: [RetainedParseSlot; 8];
+}
+
+public data StoreLookupResult [copy] {
+    found: bool;
+    unit_id: u64;
+}
+
+// Mirrors `batch::page_ends`: returns the exclusive end of each page's file range
+// in input order, giving each retained file its own page and splitting fresh runs
+// into chunks of `files_per_page`.
+public machine plan_page_ends(
+    layout_mode: u8,
+    retained_flags: @[bool],
+    files_per_page: u64,
+    output: @mutable PagePlanResult
+)
+    reaches none
+    requires files_per_page > 0u64
+{
+    output.page_count = 0u64;
+    match retained_flags.length == 0u64 {
+        true -> {
+        },
+        false ->
+            match layout_mode == LAYOUT_INDEPENDENT {
+                true -> emit_independent(retained_flags.length, 0u64, output),
+                false -> walk_files(layout_mode, retained_flags, files_per_page, 0u64, 0u64, output)
+            }
+    }
+
+    machine push_end(
+        output: @mutable PagePlanResult,
+        end_index: u64
+    )
+        reaches none
+    {
+        match output.page_count < MAX_PAGE_ENDS {
+            true -> {
+                let write_index: u64 = output.page_count;
+                output.page_ends[write_index] = end_index;
+                output.page_count = write_index + 1u64;
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine emit_independent(
+        total_count: u64,
+        file_index: u64,
+        output: @mutable PagePlanResult
+    )
+        reaches none
+        requires file_index <= total_count
+        terminates by total_count - file_index
+    {
+        match file_index == total_count {
+            true -> {
+            },
+            false -> {
+                push_end(output, file_index + 1u64);
+                emit_independent(total_count, file_index + 1u64, output)
+            }
+        }
+    }
+
+    machine walk_files(
+        layout_mode: u8,
+        retained_flags: @[bool],
+        files_per_page: u64,
+        file_index: u64,
+        page_start: u64,
+        output: @mutable PagePlanResult
+    )
+        reaches none
+        requires file_index <= retained_flags.length
+        requires page_start <= file_index
+        terminates by retained_flags.length - file_index
+    {
+        match file_index == retained_flags.length {
+            true ->
+                match page_start < retained_flags.length {
+                    true -> {
+                        push_end(output, retained_flags.length);
+                    },
+                    false -> {
+                    }
+                },
+            false -> {
+                let is_retained: bool = layout_mode == LAYOUT_REUSE && retained_flags[file_index];
+                match is_retained && file_index > page_start {
+                    true -> {
+                        push_end(output, file_index);
+                    },
+                    false -> {
+                    }
+                };
+                let next_index: u64 = file_index + 1u64;
+                let reached_chunk: bool = is_retained || (next_index - page_start == files_per_page);
+                match reached_chunk {
+                    true -> {
+                        push_end(output, next_index);
+                        walk_files(layout_mode, retained_flags, files_per_page, next_index, next_index, output)
+                    },
+                    false -> walk_files(layout_mode, retained_flags, files_per_page, next_index, page_start, output)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors page-directory overflow guard in `batch::parse`.
+public machine page_directory_fits(
+    first_page: u64,
+    page_count: u64
+) -> bool
+    reaches none
+{
+    match first_page == 0u64 || first_page > MAX_PAGE_ID {
+        true -> false,
+        false ->
+            match page_count == 0u64 {
+                true -> true,
+                false -> (page_count - 1u64) <= (MAX_PAGE_ID - first_page)
+            }
+    }
+}
+
+// Mirrors lexical > parse > reuse error precedence across parsed pages.
+public machine select_page_error_stage(
+    pages: @[PageErrorFlags]
+) -> u8
+    reaches none
+{
+    match any_lexical(pages, 0u64) {
+        true -> ERROR_STAGE_LEXICAL,
+        false ->
+            match any_parse(pages, 0u64) {
+                true -> ERROR_STAGE_PARSE,
+                false ->
+                    match any_reuse(pages, 0u64) {
+                        true -> ERROR_STAGE_REUSE,
+                        false -> ERROR_STAGE_NONE
+                    }
+            }
+    }
+
+    machine any_lexical(
+        pages: @[PageErrorFlags],
+        page_index: u64
+    ) -> bool
+        reaches none
+        requires page_index <= pages.length
+        terminates by pages.length - page_index
+    {
+        match page_index == pages.length {
+            true -> false,
+            false ->
+                match pages[page_index].has_lexical_error {
+                    true -> true,
+                    false -> any_lexical(pages, page_index + 1u64)
+                }
+        }
+    }
+
+    machine any_parse(
+        pages: @[PageErrorFlags],
+        page_index: u64
+    ) -> bool
+        reaches none
+        requires page_index <= pages.length
+        terminates by pages.length - page_index
+    {
+        match page_index == pages.length {
+            true -> false,
+            false ->
+                match pages[page_index].has_parse_error {
+                    true -> true,
+                    false -> any_parse(pages, page_index + 1u64)
+                }
+        }
+    }
+
+    machine any_reuse(
+        pages: @[PageErrorFlags],
+        page_index: u64
+    ) -> bool
+        reaches none
+        requires page_index <= pages.length
+        terminates by pages.length - page_index
+    {
+        match page_index == pages.length {
+            true -> false,
+            false ->
+                match pages[page_index].has_reuse_error {
+                    true -> true,
+                    false -> any_reuse(pages, page_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors sorted binary-search lookup in `toolchain_store::load_retained_parses`.
+public machine lookup_retained_parse(
+    store: @RetainedParseStore,
+    key_digest: u64,
+    expected_source_digest: u64
+) -> StoreLookupResult
+    reaches none
+{
+    let bounded_count: u64 = match store.count <= MAX_RETAINED_STORE_UNITS {
+        true -> store.count,
+        false -> MAX_RETAINED_STORE_UNITS
+    };
+    walk(store, 0u64, bounded_count, key_digest, expected_source_digest)
+
+    machine walk(
+        store: @RetainedParseStore,
+        low_index: u64,
+        high_index: u64,
+        key_digest: u64,
+        expected_source_digest: u64
+    ) -> StoreLookupResult
+        reaches none
+        requires low_index <= high_index && high_index <= MAX_RETAINED_STORE_UNITS
+        terminates by high_index - low_index
+    {
+        match low_index >= high_index {
+            true -> StoreLookupResult { found: false, unit_id: 0u64 },
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let entry: RetainedParseSlot = store.entries[midpoint];
+                match entry.key_digest == key_digest {
+                    true ->
+                        match entry.source_digest == expected_source_digest {
+                            true -> StoreLookupResult { found: true, unit_id: entry.unit_id },
+                            false -> StoreLookupResult { found: false, unit_id: 0u64 }
+                        },
+                    false ->
+                        match entry.key_digest < key_digest {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high_index - next_low < high_index - low_index {
+                                    true -> walk(store, next_low, high_index, key_digest, expected_source_digest),
+                                    false -> StoreLookupResult { found: false, unit_id: 0u64 }
+                                }
+                            },
+                            false ->
+                                match midpoint - low_index < high_index - low_index {
+                                    true -> walk(store, low_index, midpoint, key_digest, expected_source_digest),
+                                    false -> StoreLookupResult { found: false, unit_id: 0u64 }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `toolchain_store::insert_retained_parse_sorted` with bounded capacity eviction.
+public machine insert_retained_parse_sorted(
+    store: @mutable RetainedParseStore,
+    slot: RetainedParseSlot
+)
+    reaches none
+{
+    let bounded_count: u64 = match store.count <= MAX_RETAINED_STORE_UNITS {
+        true -> store.count,
+        false -> MAX_RETAINED_STORE_UNITS
+    };
+    let pos: u64 = lower_bound(store, 0u64, bounded_count, slot.key_digest);
+    let already_present: bool = match pos < bounded_count {
+        true -> store.entries[pos].key_digest == slot.key_digest,
+        false -> false
+    };
+    match already_present {
+        true -> {
+        },
+        false ->
+            match bounded_count < MAX_RETAINED_STORE_UNITS {
+                true ->
+                    match pos <= bounded_count {
+                        true -> {
+                            shift_right(store, pos, bounded_count);
+                            store.entries[pos] = slot;
+                            store.count = bounded_count + 1u64;
+                        },
+                        false -> {
+                        }
+                    },
+                false -> {
+                    let target_pos: u64 = match pos == 0u64 {
+                        true -> 0u64,
+                        false ->
+                            match pos <= MAX_RETAINED_STORE_UNITS {
+                                true -> pos - 1u64,
+                                false -> MAX_RETAINED_STORE_UNITS - 1u64
+                            }
+                    };
+                    shift_left_prefix(store, 0u64, target_pos);
+                    store.entries[target_pos] = slot;
+                    store.count = MAX_RETAINED_STORE_UNITS;
+                }
+            }
+    }
+
+    machine lower_bound(
+        store: @RetainedParseStore,
+        low_index: u64,
+        high_index: u64,
+        key_digest: u64
+    ) -> u64
+        reaches none
+        requires low_index <= high_index && high_index <= MAX_RETAINED_STORE_UNITS
+        terminates by high_index - low_index
+    {
+        match low_index >= high_index {
+            true -> low_index,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                match store.entries[midpoint].key_digest < key_digest {
+                    true -> {
+                        let next_low: u64 = midpoint + 1u64;
+                        match high_index - next_low < high_index - low_index {
+                            true -> lower_bound(store, next_low, high_index, key_digest),
+                            false -> low_index
+                        }
+                    },
+                    false ->
+                        match midpoint - low_index < high_index - low_index {
+                            true -> lower_bound(store, low_index, midpoint, key_digest),
+                            false -> low_index
+                        }
+                }
+            }
+        }
+    }
+
+    machine shift_right(
+        store: @mutable RetainedParseStore,
+        insert_pos: u64,
+        write_pos: u64
+    )
+        reaches none
+        requires insert_pos <= write_pos && write_pos < MAX_RETAINED_STORE_UNITS
+        terminates by write_pos - insert_pos
+    {
+        match write_pos == insert_pos {
+            true -> {
+            },
+            false -> {
+                let prev_pos: u64 = write_pos - 1u64;
+                store.entries[write_pos] = store.entries[prev_pos];
+                shift_right(store, insert_pos, prev_pos)
+            }
+        }
+    }
+
+    machine shift_left_prefix(
+        store: @mutable RetainedParseStore,
+        read_pos: u64,
+        stop_pos: u64
+    )
+        reaches none
+        requires read_pos <= stop_pos && stop_pos < MAX_RETAINED_STORE_UNITS
+        terminates by stop_pos - read_pos
+    {
+        match read_pos == stop_pos {
+            true -> {
+            },
+            false -> {
+                store.entries[read_pos] = store.entries[read_pos + 1u64];
+                shift_left_prefix(store, read_pos + 1u64, stop_pos)
+            }
+        }
+    }
+}

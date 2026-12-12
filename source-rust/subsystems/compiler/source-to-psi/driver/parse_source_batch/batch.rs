@@ -224,16 +224,18 @@ pub(super) fn parse(
 /// the fresh pages only where they interrupt them instead of turning every
 /// fresh file into a single-file page.
 fn page_ends(count: usize, layout: &Layout<'_, '_>) -> Vec<usize> {
+    if count == 0 {
+        return Vec::new();
+    }
+    if matches!(layout, Layout::Independent) {
+        return (1..=count).collect();
+    }
     let retained = |index: usize| matches!(layout, Layout::Reuse(units) if units[index].is_some());
     let fresh = (0..count).filter(|&index| !retained(index)).count();
-    let files_per_page = if matches!(layout, Layout::Independent) {
-        1
-    } else {
-        let pages = fresh
-            .min(worker_budget::current_workers().saturating_mul(4))
-            .max(1);
-        fresh.max(1).div_ceil(pages)
-    };
+    let pages = fresh
+        .min(worker_budget::current_workers().saturating_mul(4))
+        .max(1);
+    let files_per_page = fresh.max(1).div_ceil(pages);
     // Each retained file adds its own page and may end one fresh page early.
     let mut ends = Vec::with_capacity(fresh.div_ceil(files_per_page) + 2 * (count - fresh));
     let mut page_start = 0;

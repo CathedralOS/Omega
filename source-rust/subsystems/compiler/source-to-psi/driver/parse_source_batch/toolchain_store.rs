@@ -44,27 +44,45 @@ fn parse_key_with_identities(compiler_id: &str, toolchain_id: &str, source: &str
     )
 }
 
+fn insert_retained_parse_sorted(
+    entries: &mut Vec<([u8; 32], Arc<RetainedSourceParse>)>,
+    key: [u8; 32],
+    unit: Arc<RetainedSourceParse>,
+) {
+    match entries.binary_search_by_key(&key, |(entry_key, _)| *entry_key) {
+        Ok(_) => {}
+        Err(insert_index) => {
+            if entries.len() >= MAX_IN_PROCESS_UNITS {
+                entries.remove(0);
+                let adjusted_index = insert_index.saturating_sub(1);
+                entries.insert(adjusted_index, (key, unit));
+            } else {
+                entries.insert(insert_index, (key, unit));
+            }
+        }
+    }
+}
+
 pub(super) fn load_retained_parses(
     requests: &[(usize, Option<SourceOrigin>, &str)],
     units: &mut [Option<Arc<RetainedSourceParse>>],
 ) {
-    let toolchain_positions: Vec<(usize, &str)> = requests
-        .iter()
-        .filter_map(|&(slot, origin, source)| {
-            (origin.is_some_and(SourceOrigin::is_toolchain) && units[slot].is_none())
-                .then_some((slot, source))
-        })
-        .collect();
-    if toolchain_positions.is_empty() {
+    let has_toolchain = requests.iter().any(|&(slot, origin, _)| {
+        origin.is_some_and(SourceOrigin::is_toolchain) && units[slot].is_none()
+    });
+    if !has_toolchain {
         return;
     }
     let compiler_id = core_store::compiler_binary_identity();
     let Some(toolchain_id) = core_store::toolchain_identity() else {
         return;
     };
-    let keyed: Vec<(usize, [u8; 32], &str)> = toolchain_positions
-        .into_iter()
-        .map(|(slot, source)| {
+    let keyed: Vec<(usize, [u8; 32], &str)> = requests
+        .iter()
+        .filter(|&&(slot, origin, _)| {
+            origin.is_some_and(SourceOrigin::is_toolchain) && units[slot].is_none()
+        })
+        .map(|&(slot, _, source)| {
             (
                 slot,
                 parse_key_with_identities(compiler_id, &toolchain_id, source),
@@ -76,10 +94,10 @@ pub(super) fn load_retained_parses(
     let mut disk_needed: Vec<(usize, [u8; 32], &str)> = Vec::new();
     if let Ok(guard) = retained_parses().lock() {
         for &(slot, key, source) in &keyed {
-            if let Some((_, unit)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
-                && unit.source().as_ref() == source
+            if let Ok(entry_index) = guard.binary_search_by_key(&key, |(entry_key, _)| *entry_key)
+                && guard[entry_index].1.source().as_ref() == source
             {
-                units[slot] = Some(Arc::clone(unit));
+                units[slot] = Some(Arc::clone(&guard[entry_index].1));
             } else {
                 disk_needed.push((slot, key, source));
             }
@@ -132,13 +150,7 @@ pub(super) fn load_retained_parses(
         && let Ok(mut guard) = retained_parses().lock()
     {
         for (key, unit) in newly_loaded {
-            if guard.iter().any(|(entry_key, _)| *entry_key == key) {
-                continue;
-            }
-            if guard.len() >= MAX_IN_PROCESS_UNITS {
-                guard.remove(0);
-            }
-            guard.push((key, unit));
+            insert_retained_parse_sorted(&mut guard, key, unit);
         }
     }
 }
@@ -146,24 +158,20 @@ pub(super) fn load_retained_parses(
 pub(super) fn store_retained_parses(
     items: &[(Option<SourceOrigin>, &str, &Arc<RetainedSourceParse>)],
 ) {
-    let toolchain_items: Vec<(&str, &Arc<RetainedSourceParse>)> = items
+    let has_toolchain = items
         .iter()
-        .filter_map(|&(origin, source, unit)| {
-            origin
-                .is_some_and(SourceOrigin::is_toolchain)
-                .then_some((source, unit))
-        })
-        .collect();
-    if toolchain_items.is_empty() {
+        .any(|&(origin, _, _)| origin.is_some_and(SourceOrigin::is_toolchain));
+    if !has_toolchain {
         return;
     }
     let compiler_id = core_store::compiler_binary_identity();
     let Some(toolchain_id) = core_store::toolchain_identity() else {
         return;
     };
-    let keyed: Vec<([u8; 32], &Arc<RetainedSourceParse>)> = toolchain_items
-        .into_iter()
-        .map(|(source, unit)| {
+    let keyed: Vec<([u8; 32], &Arc<RetainedSourceParse>)> = items
+        .iter()
+        .filter(|&&(origin, _, _)| origin.is_some_and(SourceOrigin::is_toolchain))
+        .map(|&(_, source, unit)| {
             (
                 parse_key_with_identities(compiler_id, &toolchain_id, source),
                 unit,
@@ -172,13 +180,7 @@ pub(super) fn store_retained_parses(
         .collect();
     if let Ok(mut guard) = retained_parses().lock() {
         for &(key, unit) in &keyed {
-            if guard.iter().any(|(entry_key, _)| *entry_key == key) {
-                continue;
-            }
-            if guard.len() >= MAX_IN_PROCESS_UNITS {
-                guard.remove(0);
-            }
-            guard.push((key, Arc::clone(unit)));
+            insert_retained_parse_sorted(&mut guard, key, Arc::clone(unit));
         }
     }
     let Some(backend) = core_store::backend() else {

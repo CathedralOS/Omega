@@ -253,69 +253,57 @@ impl SourceInput {
         timings: &mut CompileTimings,
         units: Vec<Option<std::sync::Arc<RetainedSourceParse>>>,
     ) -> Result<ParsedSources, Vec<Diagnostic>> {
-        enum Slot {
+        enum EagerSlot {
             Owned(Box<ParsedUnit>),
-            Shared(std::sync::Arc<RetainedSourceParse>),
+            SharedIndex(usize),
             Fresh,
         }
         let files = self.0.sources.span_or_empty(self.0.batch);
-        let mut slots: Vec<Slot> = files
-            .iter()
-            .zip(units)
-            .map(|(file, unit)| match unit {
+        let mut shared_keepalive: Vec<std::sync::Arc<RetainedSourceParse>> = Vec::new();
+        let mut slots: Vec<EagerSlot> = Vec::with_capacity(files.len());
+        for (file, unit) in files.iter().zip(units) {
+            let slot = match unit {
                 Some(arc) if arc.source() == &file.source => {
                     match std::sync::Arc::try_unwrap(arc) {
                         Ok(owned) => match owned.into_parsed_unit() {
-                            Ok(unit) => Slot::Owned(Box::new(unit)),
-                            Err(_) => Slot::Fresh,
+                            Ok(unit) => EagerSlot::Owned(Box::new(unit)),
+                            Err(_) => EagerSlot::Fresh,
                         },
                         Err(shared) => {
                             if shared.parsed_unit().is_ok() {
-                                Slot::Shared(shared)
+                                let shared_index = shared_keepalive.len();
+                                shared_keepalive.push(shared);
+                                EagerSlot::SharedIndex(shared_index)
                             } else {
-                                Slot::Fresh
+                                EagerSlot::Fresh
                             }
                         }
                     }
                 }
-                _ => Slot::Fresh,
-            })
-            .collect();
-        let mut shared_keepalive: Vec<std::sync::Arc<RetainedSourceParse>> = Vec::new();
-        let mut owned_slots: Vec<Option<Box<ParsedUnit>>> = Vec::with_capacity(slots.len());
-        let mut shared_indices: Vec<Option<usize>> = Vec::with_capacity(slots.len());
-        for slot in slots.drain(..) {
-            match slot {
-                Slot::Owned(unit) => {
-                    owned_slots.push(Some(unit));
-                    shared_indices.push(None);
-                }
-                Slot::Shared(arc) => {
-                    let idx = shared_keepalive.len();
-                    shared_keepalive.push(arc);
-                    owned_slots.push(None);
-                    shared_indices.push(Some(idx));
-                }
-                Slot::Fresh => {
-                    owned_slots.push(None);
-                    shared_indices.push(None);
-                }
-            }
+                _ => EagerSlot::Fresh,
+            };
+            slots.push(slot);
         }
-        let mut reusable: Vec<Option<ReusableUnit<'_>>> = owned_slots
+        let mut has_reusable = false;
+        let mut reusable: Vec<Option<ReusableUnit<'_>>> = slots
             .into_iter()
-            .zip(shared_indices)
-            .map(|(owned, shared_idx)| match (owned, shared_idx) {
-                (Some(unit), _) => Some(ReusableUnit::Owned(unit)),
-                (None, Some(idx)) => Some(ReusableUnit::Borrowed(
-                    shared_keepalive[idx]
-                        .parsed_unit()
-                        .expect("verified decoded above"),
-                )),
-                (None, None) => None,
+            .map(|slot| match slot {
+                EagerSlot::Owned(unit) => {
+                    has_reusable = true;
+                    Some(ReusableUnit::Owned(unit))
+                }
+                EagerSlot::SharedIndex(shared_index) => {
+                    has_reusable = true;
+                    Some(ReusableUnit::Borrowed(
+                        shared_keepalive[shared_index]
+                            .parsed_unit()
+                            .expect("verified decoded above"),
+                    ))
+                }
+                EagerSlot::Fresh => None,
             })
             .collect();
-        let layout = if reusable.iter().any(Option::is_some) {
+        let layout = if has_reusable {
             Layout::Reuse(&mut reusable)
         } else {
             Layout::Shared
