@@ -1,0 +1,83 @@
+use {omega}/language/core/process/arguments.omg as options;
+
+machine require(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine main()
+    crashes? Trap
+{
+    let arguments: [@[u8]; 13] = [
+        "--workers",
+        "8",
+        "--verbose",
+        "--no=false",
+        "--flag=",
+        "--jobs=0",
+        "--name=a=b",
+        "--other",
+        "--other",
+        "--big=18446744073709551616",
+        "--max=18446744073709551615",
+        "--neg=-1",
+        "--missing-value"
+    ];
+    let tokens: @[@[u8]] = @arguments[..];
+    require(|options|::parse_bool(tokens, "flag") in |options|::BoolArgument::Invalid);
+    require(|options|::parse_bool(tokens, "other") in |options|::BoolArgument::Duplicate);
+    require(|options|::parse_bool(tokens, "miss") in |options|::BoolArgument::Missing);
+    require(|options|::parse_u64(tokens, "big") in |options|::U64Argument::Overflow);
+    require(|options|::parse_u64(tokens, "neg") in |options|::U64Argument::Invalid);
+    require(|options|::parse_u64(tokens, "missing-value") in |options|::U64Argument::Invalid);
+    require(|options|::parse_u64(tokens, "other") in |options|::U64Argument::Duplicate);
+    require(|options|::parse_u64(tokens, "work") in |options|::U64Argument::Missing);
+    check_flag(|options|::parse_bool(tokens, "verbose"), true);
+    check_flag(|options|::parse_bool(tokens, "no"), false);
+    check_number(|options|::parse_u64(tokens, "max"), 18446744073709551615u64);
+    check_number(|options|::parse_u64(tokens, "workers"), 8);
+    check_number(|options|::parse_u64(tokens, "jobs"), 0);
+    transition |options|::lookup(tokens, "name") {
+        |options|::OptionValue::Value { bytes } -> require(bytes.length == 3 && bytes[1] == 61),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_number(
+    parsed: |options|::U64Argument,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition parsed {
+        |options|::U64Argument::Parsed { value } -> require(value == expected),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_flag(
+    parsed: |options|::BoolArgument,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition parsed {
+        |options|::BoolArgument::Parsed { value } -> require(value == expected),
+        _ -> {
+            crash Trap;
+        }
+    }
+}

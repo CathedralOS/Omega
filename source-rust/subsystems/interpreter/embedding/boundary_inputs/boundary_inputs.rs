@@ -53,6 +53,8 @@ pub struct TerminalStructuralInputs<'input> {
     pub projected_host_atoms: &'input [TerminalProjectedHostAtom],
     pub contents: &'input [contents::TerminalStructuralContents],
     pub zero_initialized_arguments: &'input [u32],
+    /// Complete immutable sequences replacing empty top-level view fields.
+    pub zero_initialized_sequence_overrides: &'input [contents::TerminalStructuralContents],
     pub zero_initialized_scalar_overrides: &'input [TerminalStructuralScalarFieldValue],
     pub established_erased_fields: &'input [TerminalEstablishedErasedField],
     pub scalar_fields: &'input [TerminalStructuralScalarFieldValue],
@@ -116,6 +118,10 @@ impl TerminalExecution<'_> {
                 inputs.zero_initialized_arguments,
             )?;
         }
+        self.bind_zeroed_sequences(
+            inputs.zero_initialized_arguments,
+            inputs.zero_initialized_sequence_overrides,
+        )?;
         self.bind_structural_contents(inputs.contents)?;
         let mut initialized_arguments =
             Vec::with_capacity(inputs.zero_initialized_arguments.len() + inputs.contents.len());

@@ -70,6 +70,10 @@ impl NamedSource {
 #[derive(Clone, Copy)]
 pub enum CapturedBuildEntry<'source> {
     Initial(&'source Path),
+    Profile {
+        path: &'source Path,
+        name: &'source str,
+    },
     Successor {
         path: &'source Path,
         previous_build_files: &'source [PathBuf],
@@ -81,7 +85,7 @@ pub enum CapturedBuildEntry<'source> {
 impl<'a> CapturedBuildEntry<'a> {
     pub(crate) fn path(self) -> &'a Path {
         match self {
-            Self::Initial(path) | Self::Successor { path, .. } => path,
+            Self::Initial(path) | Self::Profile { path, .. } | Self::Successor { path, .. } => path,
         }
     }
 
@@ -135,6 +139,86 @@ impl<'a> CapturedBuildEntry<'a> {
     }
 }
 
+/// Listing reads only the named source and uses the same syntax as selection.
+/// It must never run the Build just to find out which profiles exist.
+pub fn list_build_profiles(root: &Path) -> Result<Vec<String>, Vec<Diagnostic>> {
+    let path = if root.is_dir() {
+        let build = root.join("build.omg");
+        if build.is_file() {
+            build
+        } else {
+            root.join("main.omg")
+        }
+    } else {
+        root.to_owned()
+    };
+    let source = std::fs::read_to_string(&path)
+        .map_err(|error| profile_error(format!("cannot read {}: {error}", path.display())))?;
+    let syntax = parse_entry(&path, source.into())?;
+    let profiles = build_profiles(&syntax, &path)?;
+    Ok(profiles
+        .into_iter()
+        .map(|(name, _)| name.to_owned())
+        .collect())
+}
+
+fn parse_entry(path: &Path, source: Arc<str>) -> Result<RetainedSourceParse, Vec<Diagnostic>> {
+    let unit = LoadedSource {
+        source_id: SourceId(usize::MAX),
+        path: path.to_owned(),
+        source,
+        origin: None,
+        scope: DependencyScope::Build,
+    };
+    SourceInput([unit].into_iter().collect())
+        .into_parsed_units(&mut CompileTimings::default())?
+        .pop()
+        .ok_or_else(|| {
+            vec![
+                Diagnostic::error("parser lost the selected source")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
+        })
+}
+
+fn profile_error(message: String) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+    ]
+}
+
+fn build_profiles<'source>(
+    syntax: &'source RetainedSourceParse,
+    path: &Path,
+) -> Result<Vec<(&'source str, Option<source_text::Span>)>, Vec<Diagnostic>> {
+    let mut defaults = syntax.free_machines("build");
+    let default = defaults.next();
+    if defaults.next().is_some() {
+        return Err(profile_error(format!(
+            "multiple free build machines in {}",
+            path.display()
+        )));
+    }
+    let mut profiles = vec![("default", default)];
+    // A standalone Product may have arbitrary helper names.
+    if default.is_some() {
+        for (machine, span) in syntax.free_machine_declarations() {
+            let Some(name) = machine.strip_prefix("build_profile_") else {
+                continue;
+            };
+            if name.is_empty() || profiles.iter().any(|(prior, _)| *prior == name) {
+                return Err(profile_error(format!(
+                    "invalid or duplicate Build profile `{name}` in {}",
+                    path.display()
+                )));
+            }
+            profiles.push((name, Some(span)));
+        }
+    }
+    Ok(profiles)
+}
+
 /// Source roots for this Build and the Product it can open.
 pub(crate) struct StageRoots {
     pub build: Option<(PathBuf, source_text::Span)>,
@@ -183,36 +267,27 @@ impl StageRoots {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
-        let unit = LoadedSource {
-            source_id: SourceId(usize::MAX),
-            path: path.clone(),
-            source,
-            origin: None,
-            scope: DependencyScope::Build,
+        let syntax = parse_entry(&path, source)?;
+        let requested = match entry {
+            CapturedBuildEntry::Profile { name, .. } => name,
+            _ => "default",
         };
-        let syntax = SourceInput([unit].into_iter().collect())
-            .into_parsed_units(&mut CompileTimings::default())?
-            .pop()
+        let profiles = build_profiles(&syntax, &path)?;
+        let build_name = profiles
+            .iter()
+            .find(|(name, _)| *name == requested)
+            .map(|(_, span)| *span)
             .ok_or_else(|| {
-                vec![
-                    Diagnostic::error("parser lost the selected source")
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                ]
+                let names = profiles
+                    .iter()
+                    .map(|(name, _)| *name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                profile_error(format!(
+                    "unknown Build profile `{requested}` in {} (available: {names})",
+                    path.display()
+                ))
             })?;
-        let build_name = {
-            let mut names = syntax.free_machines("build");
-            let first = names.next();
-            if names.next().is_some() {
-                return Err(vec![
-                    Diagnostic::error(format!(
-                        "multiple free build machines in {}",
-                        path.display()
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                ]);
-            }
-            first
-        };
         if successor && build_name.is_none() {
             return Err(vec![
                 Diagnostic::error(format!(

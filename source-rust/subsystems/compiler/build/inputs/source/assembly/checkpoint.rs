@@ -471,7 +471,7 @@ impl ImmutableSourceParseCheckpoint {
         }
         let project = StageRoots::prepare(entry, &mut source_storage)?;
         let predecessors = match entry {
-            CapturedBuildEntry::Initial(_) => &[][..],
+            CapturedBuildEntry::Initial(_) | CapturedBuildEntry::Profile { .. } => &[][..],
             CapturedBuildEntry::Successor {
                 previous_build_files,
                 ..

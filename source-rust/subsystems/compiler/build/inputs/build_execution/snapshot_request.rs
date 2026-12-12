@@ -1,10 +1,12 @@
-//! Immutable source and output grants for one Build activation.
+//! Initial entry selection, immutable arguments, source and output grants for one Build activation.
 
 use crate::BuildSourceCaptureRequest;
 use diagnostics::Diagnostic;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildSnapshotRequest {
+    profile_name: Option<String>,
+    arguments: std::sync::Arc<[String]>,
     directories: super::BuildDirectoryMappings,
     delegated_filesystem: Option<super::DelegatedFilesystem>,
     required_outputs: Vec<Vec<u8>>,
@@ -32,6 +34,8 @@ impl BuildSnapshotRequest {
 
     pub fn new(capture: BuildSnapshotCapture) -> Self {
         Self {
+            profile_name: None,
+            arguments: Default::default(),
             required_outputs: Vec::new(),
             capture,
             directories: Default::default(),
@@ -45,12 +49,30 @@ impl BuildSnapshotRequest {
         capture: BuildSourceCaptureRequest,
     ) -> Self {
         Self {
+            profile_name: None,
+            arguments: Default::default(),
             required_outputs: required_outputs.into_iter().collect(),
             capture: BuildSnapshotCapture::Scoped(capture),
             directories: Default::default(),
             delegated_filesystem: None,
             product_source_directory: None,
         }
+    }
+
+    /// Select a root entry independently of the target profile. Neither
+    /// this selection nor its inputs are inherited by other activations.
+    pub fn with_invocation(mut self, profile_name: Option<String>, arguments: Vec<String>) -> Self {
+        self.profile_name = profile_name;
+        self.arguments = arguments.into();
+        self
+    }
+
+    pub fn profile_name(&self) -> Option<&str> {
+        self.profile_name.as_deref()
+    }
+
+    pub fn arguments(&self) -> std::sync::Arc<[String]> {
+        self.arguments.clone()
     }
 
     /// Extra live directories belong only to this Build activation.
@@ -90,8 +112,9 @@ impl BuildSnapshotRequest {
         mut self,
         directory: Vec<u8>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&directory, true)
-        {
+        if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
+            &directory, true,
+        ) {
             return Err(vec![
                 Diagnostic::error(
                     "Product source directory must be relative to the activation's private staging",

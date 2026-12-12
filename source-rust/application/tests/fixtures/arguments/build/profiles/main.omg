@@ -1,0 +1,43 @@
+use {system}/arguments.omg as process_args;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/arguments.omg as options;
+
+machine main()
+    reaches |process|::ProcessArguments
+    crashes? Trap
+{
+    mutable buffer: [u8; 16];
+    transition |process_args|::ProcessArgumentReader::read_argument(1, @mutable buffer[..]) {
+        |process_args|::ArgumentRead::Ok { length } ->
+            match length <= 16 {
+                true -> verify(@buffer[..length]),
+                false -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify(
+    token: @[u8]
+)
+    crashes? Trap
+{
+    let tokens: [@[u8]; 1] = [token];
+    transition |options|::parse_u64(@tokens[..], "workers") {
+        |options|::U64Argument::Parsed { value } ->
+            match value == 3 {
+                true -> {
+                },
+                false -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    }
+}

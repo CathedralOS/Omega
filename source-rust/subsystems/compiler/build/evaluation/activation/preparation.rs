@@ -25,6 +25,7 @@ use package_compilation::build_declarations::BuildRequest;
 use std::sync::Arc;
 
 pub struct PreparedBuildExecution {
+    arguments: Arc<[String]>,
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
     pub(crate) programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
     original_sources: Option<Arc<super::OriginalBuildSources>>,
@@ -47,6 +48,7 @@ impl PreparedBuildExecution {
         admitted: AdmittedBuildProgram,
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
         original_sources: Option<Arc<super::OriginalBuildSources>>,
+        arguments: Arc<[String]>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let AdmittedBuildProgram {
             network,
@@ -87,6 +89,7 @@ impl PreparedBuildExecution {
             .begin_invocation(measurement, INVOCATION_WORK)
             .map_err(|error| refuse(error.to_string()))?;
         Ok(Self {
+            arguments,
             network,
             programs,
             original_sources,
@@ -125,6 +128,7 @@ impl PreparedBuildExecution {
             self.default_source,
             self.default_sources.clone(),
             self.original_sources.clone(),
+            self.arguments.clone(),
         )
         .map_err(|reason| self.refuse(&reason))
     }

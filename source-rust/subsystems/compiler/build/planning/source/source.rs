@@ -338,7 +338,19 @@ pub fn prepare(
     mut timings: CompileTimings,
 ) -> Result<PreparedPlanningStage, CompileFailure> {
     use package_compilation::source_assembly::CapturedBuildEntry;
-    let mut entry = CapturedBuildEntry::Initial(request.root);
+    let requested_profile = request
+        .execution
+        .snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.profile_name())
+        .map(str::to_owned);
+    let mut entry = match requested_profile.as_deref() {
+        Some(name) => CapturedBuildEntry::Profile {
+            path: request.root,
+            name,
+        },
+        None => CapturedBuildEntry::Initial(request.root),
+    };
     let mut preparations = super::super::BuildPreparations::default();
     let successor_source;
     let successor_owner;

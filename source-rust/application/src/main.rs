@@ -123,6 +123,7 @@ fn run_on_execution_budget(
             worker_budget::spawn(compiler::warm_integer_proof_prefix);
         }
         match invocation {
+            Invocation::ListProfiles(path) => commands::compile::list_profiles(&path),
             Invocation::Compile(request) => commands::compile::run(request, output),
             Invocation::Run(request) => commands::run::run(request, output),
             Invocation::Analyze(request) => commands::analyze::run(request, output),

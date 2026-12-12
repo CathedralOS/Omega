@@ -29,7 +29,7 @@ omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <roo
 omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]
 ```
 
-These forms show command routing rather than an exhaustive list of options. `omega build` and `omega run` share [initial entry selection](#build-first-entry-selection). `--allow Network` lets the root Build use an admitted live network provider; without it, the root stays offline. For the fixed UDP provider, `--network-peer <ip:port>` sets the numeric destination and `--network-max-datagram <bytes>` caps each datagram. Each dependency Build needs explicit [delegation at registration](scoped_execution.md#live-networking-in-a-build). `--allow ProgramLaunch` lets the root Build invoke the [specific program bindings](program_launch.md#grant-and-delegation) supplied by the caller. `omega build --compare-tests` runs [native/Psi comparison of registered tests](testing.md#comparing-native-and-psi-tests).
+These forms show command routing rather than an exhaustive list of options. See [Build profiles](#build-profiles) and [argument forwarding](#build-arguments) for project-defined input. `omega build` and `omega run` share [initial entry selection](#build-first-entry-selection). `--allow Network` lets the root Build use an admitted live network provider; without it, the root stays offline. For the fixed UDP provider, `--network-peer <ip:port>` sets the numeric destination and `--network-max-datagram <bytes>` caps each datagram. Each dependency Build needs explicit [delegation at registration](scoped_execution.md#live-networking-in-a-build). `--allow ProgramLaunch` lets the root Build invoke the [specific program bindings](program_launch.md#grant-and-delegation) supplied by the caller. `omega build --compare-tests` runs [native/Psi comparison of registered tests](testing.md#comparing-native-and-psi-tests).
 
 `--emit-psi` writes the compiled Psi artifact within the destination's capacity. Pass `--max-psi-output-bytes` to set an inclusive output byte limit, and pass `--max-psi-input-bytes` on the receiving host to set an inclusive input byte limit when it [loads the artifact](embedding.md#loading-and-preparation). Both flags take a nonnegative decimal byte count; omitting a flag leaves that limit uncapped.
 
@@ -78,7 +78,7 @@ machine build_profile_shipping(builder: @mutable BuildPlan) {
 ```text
 omega build --list-profiles build.omg
 omega build --profile shipping build.omg
-omega run --profile shipping build.omg -- --fullscreen
+omega run --profile shipping build.omg --build-args --version 1.2.3 -- --fullscreen
 ```
 
 - `--list-profiles` takes just the initial source path. It parses that file
@@ -95,13 +95,54 @@ omega run --profile shipping build.omg -- --fullscreen
   attached and nested machines never introduce profiles.
 - The selected machine has the same signature, checking, grants and
   publication obligations as `build`. Selection changes the initial
-  declaration identity. It adds no parameter or authority. Omitting
+  declaration identity. It uses the same plan parameter and grants. Omitting
   `--profile` selects `default`. There are no built-in optimization presets.
 - A profile can call another like any other machine. Only explicit calls
   compose settings, in program order. A profile can choose an interpreted
   successor entry. That stage follows the ordinary handoff, and dependency
   Builds select their own defaults. Profile names never propagate by
   ambient lookup. Target selection remains independent.
+
+## Build arguments
+
+```text
+omega build [options] [--profile <name>] <root.omg> [--build-args <argument>...]
+omega build [options] [--profile <name>] <root.omg> [-- <argument>...]
+omega run [options] [--profile <name>] <root.omg> [--build-args <argument>...] [-- <guest-argument>...]
+```
+
+After the source path, `--build-args` ends compiler option processing. On
+`omega build` the remaining tokens belong to Build. A single `--` can start
+the same section. On `omega run` the first `--` starts the interpreted
+program's arguments, even when the Build section is absent. Saved Psi has
+no Build activation and rejects a Build section.
+
+```text
+omega run build.omg --build-args --renderer vulkan -- --fullscreen
+```
+
+Here the root Build receives two arguments, `--renderer` and `vulkan`.
+Only the program receives `--fullscreen`. Each Build argument is one
+NUL-free UTF-8 byte slice. Preserve order, duplicates, spaces, empty strings
+and option-looking tokens verbatim. There is no program name in this list.
+An absent or empty section supplies an empty list.
+
+The root Build receives `builder.arguments` as an immutable slice of
+immutable byte slices backed for the activation. These inputs participate
+in Build evaluation identity, including argument boundaries. They grant no
+authority. No Build option grants a service, selects a target or forwards
+itself to the program. Dependency Builds and successor entries start with an empty list.
+The caller may pass slices to ordinary helpers. The list itself is absent
+from the published plan.
+
+The optional shared [argument library](../../../source/library/core/process/arguments.omg)
+accepts the same slice shape from any caller. Named queries take the name
+without dashes and recognize exact, case-sensitive `--name value` and
+`--name=value` options. A bare boolean flag means true. Explicit boolean
+values are `true` or `false`. Unsigned numbers use nonempty decimal digits.
+Queries distinguish absence, duplicate names and invalid values, and report
+numeric overflow separately. No automatic coercion, fallback or trap
+occurs. Authored code chooses its own defaults and handles failures.
 
 ## Local Build inputs
 

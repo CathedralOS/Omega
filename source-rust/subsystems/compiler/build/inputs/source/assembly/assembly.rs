@@ -9,7 +9,7 @@ mod scoped_sources;
 mod tests;
 mod toolchain;
 
-pub use crate::source::entry::CapturedBuildEntry;
+pub use crate::source::entry::{CapturedBuildEntry, list_build_profiles};
 pub use build_entry::BuildSourceSelection;
 pub use checkpoint::ProductEntrySources;
 

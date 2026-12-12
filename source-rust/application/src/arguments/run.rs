@@ -4,6 +4,8 @@ pub(crate) struct RunArguments {
     pub(crate) build_directories: platform_custody::directory_mappings::DirectoryMappings,
     pub(crate) run_directories: platform_custody::directory_mappings::DirectoryMappings,
     pub(crate) run_programs: super::build_grants::RunProgramLaunchConfig,
+    pub(crate) profile_name: Option<String>,
+    pub(crate) build_arguments: Vec<String>,
     pub(crate) guest_arguments: Vec<String>,
     pub(crate) build_inputs: Option<package_compilation::BuildSourceCaptureRequest>,
     pub(crate) psi_work_budget: Option<std::num::NonZeroU64>,
@@ -20,7 +22,7 @@ pub(crate) struct RunArguments {
 
 macro_rules! run_help {
     (synopsis) => {
-        "omega run [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>] [--run-program-artifact-store <dir>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [-- <guest-arg>...]"
+        "omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>] [--run-program-artifact-store <dir>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]"
     };
     (host_packages) => {
         "For saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest."
@@ -38,7 +40,7 @@ pub(super) const USAGE: &str = concat!(
     run_help!(work_budget),
     "\n",
     run_help!(host_packages),
-    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch and --run-program* grant program launch exclusively to the runtime Product, never to build.omg.\nArguments after `--` are passed to the guest program's command line.\nFor a single run, --outputs <new-dir> writes raw stdout, stderr and termination.tsv. The command succeeds when it records a completed execution, including a guest crash or nonzero exit.\n--target selects the target environment for interpretation.",
+    "\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch and --run-program* grant program launch exclusively to the runtime Product, never to build.omg.\nOn source runs, --build-args forwards arguments to the root Build up to `--`. Arguments after `--` are passed to the guest program's command line.\nFor a single run, --outputs <new-dir> writes raw stdout, stderr and termination.tsv. The command succeeds when it records a completed execution, including a guest crash or nonzero exit.\n--target selects the target environment for interpretation.",
 );
 
 pub(super) fn parse_arguments(
@@ -48,6 +50,8 @@ pub(super) fn parse_arguments(
     let mut build_directories = Default::default();
     let mut run_directories = Default::default();
     let mut run_programs = super::build_grants::ProgramGrantArguments::default();
+    let mut profile_name = None;
+    let mut build_arguments = None;
     let mut guest_arguments = Vec::new();
     let mut psi_work_budget = None;
     let mut help = false;
@@ -62,25 +66,22 @@ pub(super) fn parse_arguments(
     let mut trusted_artifact = None;
     let mut max_psi_input_bytes = None;
     while let Some(argument) = arguments.next_argument() {
-        if argument == "--" {
-            while let Some(raw) = arguments.next_value() {
-                let index = guest_arguments.len();
-                let text = raw
-                    .into_string()
-                    .map_err(|_| format!("guest argument {index} after `--` must be UTF-8"))?;
-                if text.contains('\0') {
-                    return Err(format!(
-                        "guest argument {index} after `--` cannot contain NUL"
-                    ));
-                }
-                guest_arguments.push(text);
+        if argument == "--build-args" {
+            if main_path.is_none() {
+                return Err("--build-args must follow the Build source path".into());
             }
+            build_arguments = Some(arguments.take_section("Build", "--build-args", true)?);
+            continue;
+        }
+        if argument == "--" {
+            guest_arguments = arguments.take_section("guest", "--", false)?;
             break;
         }
         if run_programs.take_run(&argument, arguments)? {
             continue;
         }
         match argument.to_str() {
+            Some("--profile") => super::take_profile(arguments, &mut profile_name)?,
             Some(flag @ ("--build-directories-readonly" | "--build-directories-readwrite")) => {
                 super::parse_directory(arguments, flag, &mut build_directories)?;
             }
@@ -172,6 +173,12 @@ pub(super) fn parse_arguments(
     let saved = main_path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"));
+    if saved && profile_name.is_some() {
+        return Err("--profile requires a source Build".into());
+    }
+    if saved && build_arguments.is_some() {
+        return Err("--build-args requires a source Build".into());
+    }
     if run_tests && (saved || cases) {
         return Err(
             "--tests requires Omega source and cannot be combined with runtime input cases".into(),
@@ -197,6 +204,8 @@ pub(super) fn parse_arguments(
         build_directories,
         run_directories,
         run_programs,
+        profile_name,
+        build_arguments: build_arguments.unwrap_or_default(),
         guest_arguments,
         psi_work_budget,
         keep,

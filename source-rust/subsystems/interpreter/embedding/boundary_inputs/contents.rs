@@ -46,6 +46,87 @@ impl ContentsOrigin {
 }
 
 impl TerminalExecution<'_> {
+    /// Only replace empty views issued by zero initialization. Keep the
+    /// complete-contents checks for each element and the parent memberships.
+    pub(super) fn bind_zeroed_sequences(
+        &mut self,
+        initialized: &[u32],
+        overrides: &[TerminalStructuralContents],
+    ) -> Result<(), TerminalInterpretError> {
+        use crate::boundary::values::StructuralRuntimePlace;
+        use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
+        use terminal_psi::{StructuralFieldType, StructuralPathSegment, StructuralTypeShape};
+
+        if overrides.is_empty() {
+            return Ok(());
+        }
+        let mut staged = ConstructorStorage::new(self.account.as_ref());
+        let mut cursor = self.local_structural_identities.cursor();
+        for argument in overrides {
+            let argument_index = argument.argument_index;
+            let invalid = |reason| TerminalInterpretError::StructuralContentsArgumentInvalid {
+                argument_index,
+                reason,
+            };
+            if !initialized.contains(&argument_index) {
+                return Err(invalid(
+                    "sequence override requires a zero-initialized argument",
+                ));
+            }
+            let parameter = self
+                .program
+                .machine(self.current_machine)?
+                .structural_parameters
+                .get(argument_index as usize)
+                .ok_or_else(|| invalid("missing sequence receiver"))?;
+            let root = self.structural_value(parameter.place)?.clone();
+            let StructuralTypeShape::Record { fields, .. } =
+                &self.structural_declaration(root.structural_type)?.shape
+            else {
+                return Err(invalid("sequence override requires a record"));
+            };
+            for value in &argument.values {
+                let ([Path::Field(id)], TerminalStorageContents::Elements { length, values }) =
+                    (value.path.as_slice(), &value.contents)
+                else {
+                    return Err(invalid("expected complete sequence field contents"));
+                };
+                let field = fields
+                    .iter()
+                    .find(|field| field.id == *id && !field.relevance.is_erased())
+                    .ok_or_else(|| invalid("missing sequence field"))?;
+                let StructuralFieldType::Structural(declaration) = field.field_type else {
+                    return Err(invalid("expected a sequence field"));
+                };
+                let mut home = self.immutable_contents_root(&root, &value.path)?;
+                home.structural_type = declaration;
+                home.path.push(StructuralPathSegment::Field(field.identity));
+                let destination = StructuralRuntimePlace::from(&home);
+                if self
+                    .structural_element_view_fields
+                    .get(&destination)
+                    .is_none_or(|view| view.len() != 0)
+                {
+                    return Err(invalid("missing empty sequence backing"));
+                }
+                self.stage_immutable_sequence_contents(
+                    ContentsOrigin {
+                        argument_index: Some(argument_index),
+                        place: parameter.place,
+                    },
+                    &home,
+                    *length,
+                    values,
+                    &mut staged,
+                    &mut cursor,
+                )?;
+            }
+        }
+        staged.publish(self)?;
+        self.local_structural_identities.commit_cursor(cursor);
+        Ok(())
+    }
+
     pub(crate) fn bind_structural_contents(
         &mut self,
         arguments: &[TerminalStructuralContents],

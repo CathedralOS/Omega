@@ -942,30 +942,34 @@ impl RetainedSourceParse {
         &'a self,
         name: &'a str,
     ) -> impl Iterator<Item = source_text::Span> + 'a {
-        let spans: Vec<source_text::Span> = if let Some(summary) = &self.summary {
+        self.free_machine_declarations()
+            .filter_map(move |(candidate, span)| (candidate == name).then_some(span))
+    }
+
+    /// Free machine names in declaration order, excluding attached and local machines.
+    pub fn free_machine_declarations(&self) -> impl Iterator<Item = (&str, source_text::Span)> {
+        let retained = self.summary.iter().flat_map(|summary| {
             summary
                 .free_machines
                 .iter()
-                .filter_map(|(machine_name, span)| (machine_name == name).then_some(*span))
-                .collect()
-        } else if let Ok(unit) = self.parsed_unit() {
+                .map(|(name, span)| (name.as_str(), *span))
+        });
+        let parsed = if self.summary.is_none() {
+            self.parsed_unit().ok()
+        } else {
+            None
+        };
+        retained.chain(parsed.into_iter().flat_map(|unit| {
             let syntax = &unit.syntax;
             unit.root_items()
                 .iter()
-                .filter_map(|item| match syntax.root_item(*item) {
-                    Item::Machine(machine)
-                        if machine.attached_data.is_none()
-                            && machine.name.as_str(syntax) == name =>
-                    {
-                        Some(machine.name.source_span().span)
+                .filter_map(move |item| match syntax.root_item(*item) {
+                    Item::Machine(machine) if machine.attached_data.is_none() => {
+                        Some((machine.name.as_str(syntax), machine.name.source_span().span))
                     }
                     _ => None,
                 })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        spans.into_iter()
+        }))
     }
 
     pub fn declares_operator_family(&self) -> bool {

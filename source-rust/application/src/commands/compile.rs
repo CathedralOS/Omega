@@ -57,6 +57,22 @@ impl Timeline {
     }
 }
 
+pub(crate) fn list_profiles(path: &Path) {
+    match package_compilation::source_assembly::list_build_profiles(path) {
+        Ok(names) => {
+            for name in names {
+                println!("{name}");
+            }
+        }
+        Err(diagnostics) => {
+            for diagnostic in diagnostics {
+                eprintln!("{diagnostic}");
+            }
+            std::process::exit(1);
+        }
+    }
+}
+
 pub(crate) fn run(arguments: CompileArguments, output: DiagnosticOutput) {
     if arguments
         .root_path
@@ -113,6 +129,8 @@ fn project_request(arguments: &CompileArguments) -> ProjectBuildRequest {
         test_selection: arguments.test_selection.clone(),
         programs: arguments.programs.clone(),
         network: arguments.network,
+        profile_name: arguments.profile_name.clone(),
+        build_arguments: arguments.build_arguments.clone(),
         build_inputs: arguments.build_inputs.clone(),
         build_directories: arguments.build_directories.clone(),
         optimization_rollback: arguments.optimization_rollback.clone(),

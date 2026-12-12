@@ -30,6 +30,7 @@ than a callback loop:
    settlement.
 */
 
+mod arguments;
 pub(crate) mod preparation;
 mod project;
 mod provider_installation;
@@ -290,6 +291,7 @@ impl ReturnedBuild {
 }
 
 pub struct TerminalBuildHost {
+    arguments: Arc<[String]>,
     original_sources: Option<Arc<OriginalBuildSources>>,
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     produced: Arc<ProducedTerminalProgram>,
@@ -325,6 +327,7 @@ impl TerminalBuildHost {
         default_source: bool,
         default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
         original_sources: Option<Arc<OriginalBuildSources>>,
+        arguments: Arc<[String]>,
     ) -> Result<Arc<Self>, String> {
         let artifact = produced.view();
         let parameter = machine.receiver_for(artifact.module())?;
@@ -399,6 +402,7 @@ impl TerminalBuildHost {
             requests.reflected_services(),
         )?;
         Ok(Arc::new(Self {
+            arguments,
             original_sources,
             execution_purpose,
             produced,
@@ -466,6 +470,8 @@ impl TerminalBuildHost {
             .map_err(|error| error.to_string())?;
         let proof_override =
             default_proof_policy_override(&program, self.original.structural_type)?;
+        let argument_override =
+            arguments::initial_values(&program, self.original.structural_type, &self.arguments)?;
         let mut instance = program
             .instantiate(TerminalInstantiation {
                 float_evaluation:
@@ -473,6 +479,7 @@ impl TerminalBuildHost {
                 structural_inputs: TerminalStructuralInputs {
                     arguments: std::slice::from_ref(&self.original),
                     zero_initialized_arguments: &[0],
+                    zero_initialized_sequence_overrides: argument_override.as_slice(),
                     zero_initialized_scalar_overrides: proof_override.as_slice(),
                     ..Default::default()
                 },
