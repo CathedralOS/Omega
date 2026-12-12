@@ -7,8 +7,6 @@ use crate::source_state::operator::OperatorDefinition;
 use crate::source_state::signature::StateSignature;
 use crate::source_state::trait_definition::TraitDefinition;
 
-use arena::HandleKeyMap as HashMap;
-
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
 )]
@@ -129,6 +127,149 @@ impl<T: record_storage::Record> record_storage::Record for SharedValue<T> {
     }
 }
 
+const EMPTY_SLOT: u32 = u32::MAX;
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+#[inline]
+fn mix_u32(hash: u64, value: u32) -> u64 {
+    (hash ^ u64::from(value)).wrapping_mul(FNV_PRIME)
+}
+
+#[inline]
+fn mix_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+#[inline]
+fn hash_str(text: &str) -> u64 {
+    let hash = mix_u32(FNV_OFFSET_BASIS, text.len() as u32);
+    mix_bytes(hash, text.as_bytes())
+}
+
+fn hash_result_dispatch(dispatch: &NormalizedResultDispatchSet) -> u64 {
+    let mut hash = mix_u32(FNV_OFFSET_BASIS, dispatch.terms().len() as u32);
+    for term in dispatch.terms() {
+        let (tag, text) = match term {
+            super::NormalizedDomainTerm::Arithmetic(text) => (1u32, text.as_str()),
+            super::NormalizedDomainTerm::Compiler(text) => (2u32, text.as_str()),
+            super::NormalizedDomainTerm::Declared(text) => (3u32, text.as_str()),
+        };
+        hash = mix_u32(hash, tag);
+        hash = mix_u32(hash, text.len() as u32);
+        hash = mix_bytes(hash, text.as_bytes());
+    }
+    hash
+}
+
+#[inline]
+fn hash_record_key(
+    path: CallablePathId,
+    parameters: CallableParametersId,
+    result_dispatch: CallableResultDispatchId,
+) -> u64 {
+    let hash = mix_u32(FNV_OFFSET_BASIS, path.0);
+    let hash = mix_u32(hash, parameters.0);
+    mix_u32(hash, result_dispatch.0)
+}
+
+fn hash_boundary_operator_key(
+    path: CallablePathId,
+    parameter_types: &[TypeIdentityId],
+    result_type: TypeIdentityId,
+) -> u64 {
+    let mut hash = mix_u32(FNV_OFFSET_BASIS, path.0);
+    hash = mix_u32(hash, parameter_types.len() as u32);
+    for parameter in parameter_types {
+        let raw = parameter
+            .storage_index()
+            .map_or(0, |index| index as u32 + 1);
+        hash = mix_u32(hash, raw);
+    }
+    let result_raw = result_type
+        .storage_index()
+        .map_or(0, |index| index as u32 + 1);
+    mix_u32(hash, result_raw)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+struct SlotBucket {
+    hash: u64,
+    slot: u32,
+}
+
+impl Default for SlotBucket {
+    fn default() -> Self {
+        Self {
+            hash: 0,
+            slot: EMPTY_SLOT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+struct SlotIndex {
+    buckets: Vec<SlotBucket>,
+    len: u32,
+}
+
+impl SlotIndex {
+    fn find(&self, hash: u64, mut matches: impl FnMut(usize) -> bool) -> Option<usize> {
+        let cap = self.buckets.len();
+        if cap == 0 || !cap.is_power_of_two() {
+            return None;
+        }
+        let mask = cap - 1;
+        let mut cursor = (hash as usize) & mask;
+        for _ in 0..cap {
+            let bucket = self.buckets[cursor];
+            if bucket.slot == EMPTY_SLOT {
+                return None;
+            }
+            if bucket.hash == hash && matches(bucket.slot as usize) {
+                return Some(bucket.slot as usize);
+            }
+            cursor = (cursor + 1) & mask;
+        }
+        None
+    }
+
+    fn insert(&mut self, hash: u64, slot: usize) {
+        if (self.len as usize + 1) * 10 > self.buckets.len() * 7 {
+            let new_len = if self.buckets.is_empty() {
+                16
+            } else {
+                self.buckets.len() * 2
+            };
+            let old = std::mem::replace(&mut self.buckets, vec![SlotBucket::default(); new_len]);
+            let mask = new_len - 1;
+            for bucket in old {
+                if bucket.slot == EMPTY_SLOT {
+                    continue;
+                }
+                let mut cursor = (bucket.hash as usize) & mask;
+                while self.buckets[cursor].slot != EMPTY_SLOT {
+                    cursor = (cursor + 1) & mask;
+                }
+                self.buckets[cursor] = bucket;
+            }
+        }
+        let mask = self.buckets.len() - 1;
+        let mut cursor = (hash as usize) & mask;
+        while self.buckets[cursor].slot != EMPTY_SLOT {
+            cursor = (cursor + 1) & mask;
+        }
+        self.buckets[cursor] = SlotBucket {
+            hash,
+            slot: slot as u32,
+        };
+        self.len += 1;
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, record_storage::Record)]
 struct CallableIdentityRecord {
     path: CallablePathId,
@@ -137,68 +278,60 @@ struct CallableIdentityRecord {
     text: Box<str>,
 }
 
+#[derive(Clone, PartialEq, Eq, record_storage::Record)]
+struct BoundaryOperatorRecord {
+    path: CallablePathId,
+    parameter_types: Vec<TypeIdentityId>,
+    result_type: TypeIdentityId,
+    identity: CallableIdentityId,
+}
+
 #[derive(Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct CallableIdentityTable {
     paths: arena::RetainedRows<Box<str>>,
-    path_slots: SharedValue<HashMap<SharedValue<Box<str>>, CallablePathId>>,
+    path_slots: SharedValue<SlotIndex>,
     parameters: arena::RetainedRows<Box<str>>,
-    parameter_slots: SharedValue<HashMap<SharedValue<Box<str>>, CallableParametersId>>,
+    parameter_slots: SharedValue<SlotIndex>,
     result_dispatches: arena::RetainedRows<NormalizedResultDispatchSet>,
-    result_dispatch_slots:
-        SharedValue<HashMap<SharedValue<NormalizedResultDispatchSet>, CallableResultDispatchId>>,
+    result_dispatch_slots: SharedValue<SlotIndex>,
     records: arena::RetainedRows<CallableIdentityRecord>,
-    record_slots: SharedValue<
-        HashMap<
-            (
-                CallablePathId,
-                CallableParametersId,
-                CallableResultDispatchId,
-            ),
-            CallableIdentityId,
-        >,
-    >,
-    boundary_operator_slots: SharedValue<
-        HashMap<
-            SharedValue<(CallablePathId, Vec<TypeIdentityId>, TypeIdentityId)>,
-            CallableIdentityId,
-        >,
-    >,
+    record_slots: SharedValue<SlotIndex>,
+    boundary_operators: arena::RetainedRows<BoundaryOperatorRecord>,
+    boundary_operator_slots: SharedValue<SlotIndex>,
 }
 
-fn intern_boxed_text<I: Copy, S: std::hash::BuildHasher + Clone>(
+fn intern_boxed_text<I: Copy>(
     text: &str,
     texts: &mut arena::RetainedRows<Box<str>>,
-    slots: &mut SharedValue<std::collections::HashMap<SharedValue<Box<str>>, I, S>>,
+    slots: &mut SharedValue<SlotIndex>,
     mint: impl Fn(usize) -> I,
 ) -> I {
-    if let Some(interned) = slots.get(text) {
-        return *interned;
+    let hash = hash_str(text);
+    if let Some(slot) = slots.find(hash, |slot| {
+        texts.get(slot).is_some_and(|existing| &**existing == text)
+    }) {
+        return mint(slot);
     }
-    let interned = mint(texts.len());
-    let text: Box<str> = text.into();
-    texts.push(text.clone());
-    slots.insert(text.into(), interned);
+    let slot = texts.len();
+    let interned = mint(slot);
+    texts.push(text.into());
+    slots.insert(hash, slot);
     interned
 }
 
-fn intern_owned<K, I: Copy, S: std::hash::BuildHasher + Clone>(
-    value: K,
-    values: &mut arena::RetainedRows<K>,
-    slots: &mut SharedValue<std::collections::HashMap<SharedValue<K>, I, S>>,
-    mint: impl Fn(usize) -> I,
-) -> I
-where
-    K: Eq + std::hash::Hash + Clone,
-{
-    if let Some(interned) = slots.get(&value) {
-        return *interned;
-    }
-    let interned = mint(values.len());
-    values.push(value.clone());
-    slots.insert(value.into(), interned);
-    interned
-}
 impl CallableIdentityTable {
+    #[cfg(test)]
+    fn lookup_path(&self, path: &str) -> Option<CallablePathId> {
+        let hash = hash_str(path);
+        self.path_slots
+            .find(hash, |slot| {
+                self.paths
+                    .get(slot)
+                    .is_some_and(|existing| &**existing == path)
+            })
+            .map(CallablePathId::from_slot)
+    }
+
     fn intern_path(&mut self, path: &str) -> CallablePathId {
         intern_boxed_text(
             path,
@@ -221,21 +354,33 @@ impl CallableIdentityTable {
         &mut self,
         result_dispatch: NormalizedResultDispatchSet,
     ) -> CallableResultDispatchId {
-        intern_owned(
-            result_dispatch,
-            &mut self.result_dispatches,
-            &mut self.result_dispatch_slots,
-            CallableResultDispatchId::from_slot,
-        )
+        let hash = hash_result_dispatch(&result_dispatch);
+        if let Some(slot) = self.result_dispatch_slots.find(hash, |slot| {
+            self.result_dispatches
+                .get(slot)
+                .is_some_and(|existing| existing == &result_dispatch)
+        }) {
+            return CallableResultDispatchId::from_slot(slot);
+        }
+        let slot = self.result_dispatches.len();
+        self.result_dispatches.push(result_dispatch);
+        self.result_dispatch_slots.insert(hash, slot);
+        CallableResultDispatchId::from_slot(slot)
     }
 
     fn intern(&mut self, parts: CallableIdentityParts) -> CallableIdentityId {
         let path = self.intern_path(&parts.path);
         let parameters = self.intern_parameters(&parts.parameters);
         let result_dispatch = self.intern_result_dispatch(parts.result_dispatch);
-        let slot = (path, parameters, result_dispatch);
-        if let Some(interned) = self.record_slots.get(&slot) {
-            return *interned;
+        let hash = hash_record_key(path, parameters, result_dispatch);
+        if let Some(slot) = self.record_slots.find(hash, |slot| {
+            self.records.get(slot).is_some_and(|record| {
+                record.path == path
+                    && record.parameters == parameters
+                    && record.result_dispatch == result_dispatch
+            })
+        }) {
+            return CallableIdentityId::from_slot(slot);
         }
         let dispatch_text = result_dispatch
             .slot()
@@ -251,14 +396,15 @@ impl CallableIdentityTable {
             ],
         )
         .into();
-        let interned = CallableIdentityId::from_slot(self.records.len());
+        let slot = self.records.len();
+        let interned = CallableIdentityId::from_slot(slot);
         self.records.push(CallableIdentityRecord {
             path,
             parameters,
             result_dispatch,
             text,
         });
-        self.record_slots.insert(slot, interned);
+        self.record_slots.insert(hash, slot);
         interned
     }
 
@@ -267,9 +413,15 @@ impl CallableIdentityTable {
         parts: BoundaryOperatorIdentityParts,
     ) -> CallableIdentityId {
         let path = self.intern_path(&parts.path);
-        let key = (path, parts.parameter_types, parts.result_type);
-        if let Some(identity) = self.boundary_operator_slots.get(&key) {
-            return *identity;
+        let hash = hash_boundary_operator_key(path, &parts.parameter_types, parts.result_type);
+        if let Some(slot) = self.boundary_operator_slots.find(hash, |slot| {
+            self.boundary_operators.get(slot).is_some_and(|entry| {
+                entry.path == path
+                    && entry.result_type == parts.result_type
+                    && entry.parameter_types == parts.parameter_types
+            })
+        }) {
+            return self.boundary_operators[slot].identity;
         }
         let parameters = self.intern_parameters(&parts.parameters);
         let result_dispatch = self.intern_result_dispatch(parts.result_dispatch);
@@ -281,7 +433,14 @@ impl CallableIdentityTable {
             result_dispatch,
             text,
         });
-        self.boundary_operator_slots.insert(key.into(), identity);
+        let entry_slot = self.boundary_operators.len();
+        self.boundary_operators.push(BoundaryOperatorRecord {
+            path,
+            parameter_types: parts.parameter_types,
+            result_type: parts.result_type,
+            identity,
+        });
+        self.boundary_operator_slots.insert(hash, entry_slot);
         identity
     }
 
@@ -335,11 +494,60 @@ mod ownership_tests {
             original.with(|table| &table.paths[0] as *const _),
             fork.with(|table| &table.paths[0] as *const _)
         );
-        assert!(original.with(|table| table.path_slots.get("second").is_none()));
+        assert!(original.with(|table| table.lookup_path("second").is_none()));
         assert!(original.with(|table| table.record(second).is_none()));
         assert_eq!(
             original.with(|table| table.record(first).unwrap().text.clone()),
             fork.with(|table| table.record(first).unwrap().text.clone())
+        );
+    }
+
+    #[test]
+    fn flat_slot_index_grows_deduplicates_and_roundtrips_record_storage() {
+        let mut table = CallableIdentityTable::default();
+        let mut ids = Vec::new();
+        for index in 0..40usize {
+            let id = table.intern(CallableIdentityParts {
+                path: format!("pkg::m_{index}"),
+                parameters: format!("(x{}: u64)", index % 5),
+                result_dispatch: NormalizedResultDispatchSet {
+                    terms: vec![super::super::NormalizedDomainTerm::Declared(format!(
+                        "Dom{}",
+                        index % 3
+                    ))],
+                },
+            });
+            ids.push(id);
+        }
+        assert_eq!(table.records.len(), 40);
+        assert_eq!(table.parameters.len(), 5);
+        assert_eq!(table.result_dispatches.len(), 3);
+        for (index, &expected) in ids.iter().enumerate() {
+            let again = table.intern(CallableIdentityParts {
+                path: format!("pkg::m_{index}"),
+                parameters: format!("(x{}: u64)", index % 5),
+                result_dispatch: NormalizedResultDispatchSet {
+                    terms: vec![super::super::NormalizedDomainTerm::Declared(format!(
+                        "Dom{}",
+                        index % 3
+                    ))],
+                },
+            });
+            assert_eq!(again, expected);
+        }
+        let limits = record_storage::RecordLimits::default();
+        let encoded = record_storage::encode(&table, limits).unwrap();
+        let mut decoded: CallableIdentityTable = record_storage::decode(&encoded, limits).unwrap();
+        assert!(decoded == table);
+        assert_eq!(
+            decoded.intern(CallableIdentityParts {
+                path: "pkg::m_17".into(),
+                parameters: "(x2: u64)".into(),
+                result_dispatch: NormalizedResultDispatchSet {
+                    terms: vec![super::super::NormalizedDomainTerm::Declared("Dom2".into())],
+                },
+            }),
+            ids[17]
         );
     }
 }

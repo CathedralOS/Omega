@@ -5,6 +5,9 @@
 */
 
 public const INVALID_CALLABLE_ID: u32 = 0u32;
+public const EMPTY_SLOT: u32 = 4294967295u32;
+public const FNV_OFFSET_BASIS: u64 = 14695981039346656037u64;
+public const FNV_PRIME: u64 = 1099511628211u64;
 
 public const PARAM_KIND_TYPE: u8 = 1u8;
 public const PARAM_KIND_CONST: u8 = 2u8;
@@ -22,6 +25,16 @@ public data CallableSlotRow [copy] {
     text_rendered: bool;
 }
 
+public data SlotBucket [copy] {
+    hash: u64;
+    slot: u32;
+}
+
+public data SlotProbe [copy] {
+    found: bool;
+    pos: u64;
+}
+
 public data InternCallableResult [copy] {
     id: u32;
     new_len: u64;
@@ -32,6 +45,188 @@ public data RequirementParamSpec [copy] {
     kind: u8;
     multiplicity: u8;
     carrier_len: u32;
+}
+
+public machine mix_u32(
+    hash: u64,
+    value: u32
+) -> u64 {
+    (hash ^ (value as u64)) *% FNV_PRIME
+}
+
+public machine hash_callable_record_key(
+    path_id: u32,
+    params_id: u32,
+    dispatch_id: u32
+) -> u64 {
+    let h0: u64 = mix_u32(FNV_OFFSET_BASIS, path_id);
+    let h1: u64 = mix_u32(h0, params_id);
+    mix_u32(h1, dispatch_id)
+}
+
+machine slot_index_clear_loop(
+    buckets: @mutable [SlotBucket],
+    idx: u64
+)
+    requires idx <= buckets.length
+    terminates by buckets.length - idx
+{
+    match idx < buckets.length {
+        false -> {
+        },
+        true -> {
+            buckets[idx] = SlotBucket { hash: 0u64, slot: EMPTY_SLOT };
+            slot_index_clear_loop(buckets, idx + 1u64)
+        }
+    }
+}
+
+public machine slot_index_clear(
+    buckets: @mutable [SlotBucket]
+) {
+    slot_index_clear_loop(buckets, 0u64);
+}
+
+machine slot_index_probe_loop(
+    records: @[CallableSlotRow],
+    len: u64,
+    buckets: @[SlotBucket],
+    path_id: u32,
+    params_id: u32,
+    dispatch_id: u32,
+    hash: u64,
+    start: u64,
+    step: u64
+) -> SlotProbe
+    requires len <= records.length
+    requires start < buckets.length
+    requires step <= buckets.length
+    terminates by buckets.length - step
+{
+    match step < buckets.length {
+        false -> SlotProbe { found: false, pos: buckets.length },
+        true -> {
+            let tail: u64 = buckets.length - start;
+            let cursor: u64 = match step < tail {
+                true -> start + step,
+                false -> step - tail
+            };
+            let bucket: SlotBucket = buckets[cursor];
+            match bucket.slot == EMPTY_SLOT {
+                true -> SlotProbe { found: false, pos: cursor },
+                false -> {
+                    let slot: u64 = bucket.slot as u64;
+                    let matched: bool = bucket.hash == hash && slot < len && records[slot].path_id == path_id && records[slot].params_id == params_id
+                        && records[slot].dispatch_id == dispatch_id;
+                    match matched {
+                        true -> SlotProbe { found: true, pos: slot },
+                        false -> slot_index_probe_loop(records, len, buckets, path_id, params_id, dispatch_id, hash, start, step + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Open-addressed linear-probing lookup over `buckets` matching Rust
+    `SlotIndex::find`: returns `(found=true, pos=record_slot)` on hit,
+    `(found=false, pos=empty_bucket)` on miss, or `(found=false, pos=buckets.length)`
+    when the bucket table is full or empty.
+*/
+public machine slot_index_probe_with_hash(
+    records: @[CallableSlotRow],
+    len: u64,
+    buckets: @[SlotBucket],
+    path_id: u32,
+    params_id: u32,
+    dispatch_id: u32,
+    hash: u64
+) -> SlotProbe
+    requires len <= records.length
+{
+    match buckets.length == 0u64 {
+        true -> SlotProbe { found: false, pos: 0u64 },
+        false -> {
+            let start: u64 = hash % buckets.length;
+            slot_index_probe_loop(records, len, buckets, path_id, params_id, dispatch_id, hash, start, 0u64)
+        }
+    }
+}
+
+public machine slot_index_probe(
+    records: @[CallableSlotRow],
+    len: u64,
+    buckets: @[SlotBucket],
+    path_id: u32,
+    params_id: u32,
+    dispatch_id: u32
+) -> SlotProbe
+    requires len <= records.length
+{
+    let hash: u64 = hash_callable_record_key(path_id, params_id, dispatch_id);
+    slot_index_probe_with_hash(records, len, buckets, path_id, params_id, dispatch_id, hash)
+}
+
+/*
+    Intern `(path_id, params_id, dispatch_id)` into `records` backed by a flat
+    open-addressed `buckets` index (`CallableIdentityTable::intern` + `SlotIndex`).
+*/
+public machine intern_callable_record_indexed_with_hash(
+    records: @mutable [CallableSlotRow],
+    len: u64,
+    buckets: @mutable [SlotBucket],
+    path_id: u32,
+    params_id: u32,
+    dispatch_id: u32,
+    hash: u64
+) -> InternCallableResult
+    requires len <= records.length
+    requires records.length < 4294967295u64
+    ensures result.new_len <= records.length
+{
+    let probe: SlotProbe = slot_index_probe_with_hash(records, len, buckets, path_id, params_id, dispatch_id, hash);
+    match probe.found {
+        true ->
+            match probe.pos < len {
+                true -> InternCallableResult { id: (probe.pos as u32) + 1u32, new_len: len, cache_hit: true },
+                false -> InternCallableResult { id: INVALID_CALLABLE_ID, new_len: len, cache_hit: false }
+            },
+        false ->
+            match len < records.length && probe.pos < buckets.length {
+                false -> InternCallableResult { id: INVALID_CALLABLE_ID, new_len: len, cache_hit: false },
+                true -> {
+                    records[len] = CallableSlotRow {
+                        path_id: path_id,
+                        params_id: params_id,
+                        dispatch_id: dispatch_id,
+                        text_rendered: true
+                    };
+                    buckets[probe.pos] = SlotBucket { hash: hash, slot: len as u32 };
+                    InternCallableResult {
+                        id: (len as u32) + 1u32,
+                        new_len: len + 1u64,
+                        cache_hit: false
+                    }
+                }
+            }
+    }
+}
+
+public machine intern_callable_record_indexed(
+    records: @mutable [CallableSlotRow],
+    len: u64,
+    buckets: @mutable [SlotBucket],
+    path_id: u32,
+    params_id: u32,
+    dispatch_id: u32
+) -> InternCallableResult
+    requires len <= records.length
+    requires records.length < 4294967295u64
+    ensures result.new_len <= records.length
+{
+    let hash: u64 = hash_callable_record_key(path_id, params_id, dispatch_id);
+    intern_callable_record_indexed_with_hash(records, len, buckets, path_id, params_id, dispatch_id, hash)
 }
 
 machine find_callable_slot_loop(
