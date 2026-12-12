@@ -1,0 +1,8 @@
+use provider_choices_test.omg as choice_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_provider_choices" };
+    _ = builder.tests.group::<|choice_tests|::CompilerDriverProviderChoicesTests::run>();
+}

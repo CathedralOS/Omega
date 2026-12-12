@@ -186,23 +186,55 @@ struct SourceDeclaration<'a> {
     provider: Provider,
     provider_symbol: SymbolHandle,
 }
-impl SourceDeclaration<'_> {
-    fn slots(&self, available: &[Slot]) -> Vec<Slot> {
-        match &self.application {
-            Some(application) => vec![(self.slot, Some(application.clone()))],
-            None => {
-                let matched = available
-                    .iter()
-                    .filter(|slot| slot.0 == self.slot)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                if matched.is_empty() {
-                    vec![(self.slot, None)]
-                } else {
-                    matched
-                }
+fn expand_slots(slot: (u32, u32), application: Option<&str>, available: &[Slot]) -> Vec<Slot> {
+    match application {
+        Some(application) => vec![(slot, Some(application.to_owned()))],
+        None => {
+            let start = available.partition_point(|candidate| candidate.0 < slot);
+            let end = available[start..].partition_point(|candidate| candidate.0 == slot) + start;
+            if start == end {
+                vec![(slot, None)]
+            } else {
+                available[start..end].to_vec()
             }
         }
+    }
+}
+
+fn slot_matches_declaration(
+    slot: (u32, u32),
+    application: Option<&str>,
+    available: &[Slot],
+    target_slot: &Slot,
+) -> bool {
+    if slot != target_slot.0 {
+        return false;
+    }
+    match (application, target_slot.1.as_deref()) {
+        (Some(application), Some(target_application)) => application == target_application,
+        (Some(_), None) => false,
+        (None, None) => {
+            let start = available.partition_point(|candidate| candidate.0 < slot);
+            available
+                .get(start)
+                .is_none_or(|candidate| candidate.0 != slot)
+        }
+        (None, Some(_)) => available.binary_search(target_slot).is_ok(),
+    }
+}
+
+impl SourceDeclaration<'_> {
+    fn slots(&self, available: &[Slot]) -> Vec<Slot> {
+        expand_slots(self.slot, self.application.as_deref(), available)
+    }
+
+    fn matches_slot(&self, available: &[Slot], target_slot: &Slot) -> bool {
+        slot_matches_declaration(
+            self.slot,
+            self.application.as_deref(),
+            available,
+            target_slot,
+        )
     }
 }
 
@@ -537,15 +569,17 @@ pub(crate) fn prepare_in_scope(
         providers.push((provider, scope, identity.application_identity.clone()));
     }
     let mut candidates = Vec::new();
-    for (provider, root, provider_application) in providers {
-        if !root.declaration.is_boundary {
-            continue;
-        }
-        for subject in &subjects {
+    let has_boundary_provider = providers
+        .iter()
+        .any(|(_, root, _)| root.declaration.is_boundary);
+    let mut subject_schemas = Vec::new();
+    if has_boundary_provider && !subjects.is_empty() {
+        subject_schemas.reserve(subjects.len());
+        for &subject in &subjects {
             let mut matches = typed
                 .traits()
                 .iter()
-                .filter(|schema| key(schema.symbol) == *subject);
+                .filter(|schema| key(schema.symbol) == subject);
             let Some(schema) = matches.next() else {
                 continue;
             };
@@ -555,6 +589,14 @@ pub(crate) fn prepare_in_scope(
                     "provider policy has an ambiguous source schema declaration",
                 ));
             }
+            subject_schemas.push(schema);
+        }
+    }
+    for (provider, root, provider_application) in providers {
+        if !root.declaration.is_boundary {
+            continue;
+        }
+        for &schema in &subject_schemas {
             let Some(scope) = root.declaring_scope(typed, schema.symbol) else {
                 continue;
             };
@@ -668,7 +710,7 @@ pub(crate) fn prepare_in_scope(
                 .iter()
                 .map(|row| (SupplyAuthority::TargetDefault, row))
                 .chain(overrides.iter().map(|row| (SupplyAuthority::Build, row)))
-                .filter(|(_, row)| applies(row) && row.slots(&available).contains(&slot))
+                .filter(|(_, row)| applies(row) && row.matches_slot(&available, &slot))
                 .collect::<Vec<_>>();
             let supplies = declarations
                 .iter()
@@ -787,6 +829,7 @@ pub(crate) fn prepare_in_scope(
                     "selected provider does not cover its complete source schema",
                 ));
             }
+            let mut candidate_has_calling_policy: Option<bool> = None;
             for &previous in &selected_candidates {
                 let previous = &candidates[previous];
                 if previous.slot != candidate.slot
@@ -795,14 +838,23 @@ pub(crate) fn prepare_in_scope(
                         &candidate.boundary_receivers,
                     )
                     && !has_calling_policy(source, &previous.scope)?
-                    && !has_calling_policy(source, &candidate.scope)?
                 {
-                    return Err(diagnostic(
-                        DriverRefusalKind::ConflictingProviders,
-                        format!(
-                            "conflicting providers on target `{target}`: selected slots share an inherited boundary receiver under the default calling convention",
-                        ),
-                    ));
+                    let candidate_calling = match candidate_has_calling_policy {
+                        Some(present) => present,
+                        None => {
+                            let present = has_calling_policy(source, &candidate.scope)?;
+                            candidate_has_calling_policy = Some(present);
+                            present
+                        }
+                    };
+                    if !candidate_calling {
+                        return Err(diagnostic(
+                            DriverRefusalKind::ConflictingProviders,
+                            format!(
+                                "conflicting providers on target `{target}`: selected slots share an inherited boundary receiver under the default calling convention",
+                            ),
+                        ));
+                    }
                 }
             }
             selected_candidates.push(index);
@@ -836,4 +888,49 @@ pub(crate) fn prepare_in_scope(
         declaration_roots: roots,
         calling_applications: applications,
     })
+}
+
+#[cfg(test)]
+mod slot_matching_tests {
+    use super::{Slot, expand_slots, shares_source_receiver, slot_matches_declaration};
+
+    #[test]
+    fn matches_slot_agrees_with_slots_contains_for_applied_and_bare_declarations() {
+        let mut available: Vec<Slot> = vec![
+            ((1, 1), Some("AppA".to_owned())),
+            ((1, 1), Some("AppB".to_owned())),
+            ((3, 1), Some("AppC".to_owned())),
+        ];
+        available.sort();
+
+        let declarations: [((u32, u32), Option<&str>); 3] =
+            [((1, 1), None), ((2, 1), None), ((1, 1), Some("AppB"))];
+        let probes: Vec<Slot> = vec![
+            ((1, 1), None),
+            ((1, 1), Some("AppA".to_owned())),
+            ((1, 1), Some("AppB".to_owned())),
+            ((1, 1), Some("AppZ".to_owned())),
+            ((2, 1), None),
+            ((2, 1), Some("AppA".to_owned())),
+            ((3, 1), Some("AppC".to_owned())),
+        ];
+        for (slot, application) in declarations {
+            let expanded = expand_slots(slot, application, &available);
+            for probe in &probes {
+                assert_eq!(
+                    slot_matches_declaration(slot, application, &available, probe),
+                    expanded.contains(probe),
+                    "mismatch for probe {probe:?}"
+                );
+            }
+        }
+        assert!(shares_source_receiver(
+            &["RecvA".to_owned(), "RecvB".to_owned()],
+            &["RecvB".to_owned()],
+        ));
+        assert!(!shares_source_receiver(
+            &["RecvA".to_owned()],
+            &["RecvC".to_owned()],
+        ));
+    }
 }

@@ -1,0 +1,460 @@
+/*
+source-to-psi/driver/provider_choices/provider_choices.omg:
+1:1 Omega port of source-normalized Build provider choice preparation from:
+- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_choices/provider_choices.rs`
+
+Covers operand-application metadata validation, direct supplier export
+preparation, binary-searched slot matching on sorted available slots,
+unique candidate matching with completeness checks, and inherited
+boundary-receiver conflict detection under default calling policies.
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+public const CHOICE_OK: u8 = 0u8;
+public const CHOICE_LOST_APPLICATION: u8 = 1u8;
+public const CHOICE_CHANGED_APPLICATION: u8 = 2u8;
+public const CHOICE_CONFLICTING_BARE_METADATA: u8 = 3u8;
+public const CHOICE_EXPORT_NOT_BOUNDARY_TRAIT: u8 = 4u8;
+public const CHOICE_EXPORT_NO_SATISFACTION: u8 = 5u8;
+public const CHOICE_EXPORT_UNCOVERED_REQUIREMENT: u8 = 6u8;
+public const CHOICE_EXPORT_APPLICATION_MISMATCH: u8 = 7u8;
+public const CHOICE_UNKNOWN_SLOT: u8 = 8u8;
+public const CHOICE_NON_UNIQUE_CANDIDATE: u8 = 9u8;
+public const CHOICE_INCOMPLETE_COVERAGE: u8 = 10u8;
+public const CHOICE_CONFLICTING_RECEIVER: u8 = 11u8;
+
+public const MAX_RECEIVERS: u64 = 4u64;
+
+public data ChoiceSymbolKey [copy] {
+    arena_index: u64;
+    generation: u64;
+}
+
+public data SlotKey [copy] {
+    symbol: ChoiceSymbolKey;
+    has_application: bool;
+    application_id: u64;
+}
+
+public data ProviderKey [copy] {
+    symbol: ChoiceSymbolKey;
+    has_application: bool;
+    application_id: u64;
+}
+
+public data OperandApplicationCheck [copy] {
+    is_applied: bool;
+    has_valid_application_handle: bool;
+    has_application_identity: bool;
+    expected_role_id: u64;
+    retained_role_id: u64;
+    identity_symbol: ChoiceSymbolKey;
+    retained_declaration: ChoiceSymbolKey;
+    retained_argument_symbol: ChoiceSymbolKey;
+    has_actual_identity: bool;
+    actual_identity_id: u64;
+    expected_identity_id: u64;
+    retained_scope_valid: bool;
+}
+
+public data ExportChoiceCheck [copy] {
+    subject_is_boundary_trait: bool;
+    provider_has_closed_satisfaction: bool;
+    declaring_scope_present: bool;
+    slot_has_expected_application: bool;
+    slot_expected_application_id: u64;
+    scope_application_id: u64;
+}
+
+public data SourceCandidateRow [copy] {
+    slot: SlotKey;
+    provider_key: ProviderKey;
+    target_id: u64;
+    is_complete: bool;
+    has_calling_policy: bool;
+    receiver_count: u64;
+    boundary_receivers: [u64; 4];
+}
+
+public data CandidateSelectionResult [copy] {
+    status: u8;
+    candidate_index: u64;
+}
+
+public machine symbol_key_equals(
+    left: ChoiceSymbolKey,
+    right: ChoiceSymbolKey
+) -> bool
+    reaches none
+{
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+machine symbol_key_less_than(
+    left: ChoiceSymbolKey,
+    right: ChoiceSymbolKey
+) -> bool
+    reaches none
+{
+    left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
+}
+
+public machine slot_key_equals(
+    left: SlotKey,
+    right: SlotKey
+) -> bool
+    reaches none
+{
+    symbol_key_equals(left.symbol, right.symbol) && left.has_application == right.has_application && (!left.has_application || left.application_id == right.application_id)
+}
+
+public machine slot_key_less_than(
+    left: SlotKey,
+    right: SlotKey
+) -> bool
+    reaches none
+{
+    match !symbol_key_equals(left.symbol, right.symbol) {
+        true -> symbol_key_less_than(left.symbol, right.symbol),
+        false ->
+            match left.has_application != right.has_application {
+                true -> !left.has_application,
+                false -> left.has_application && left.application_id < right.application_id
+            }
+    }
+}
+
+public machine provider_key_equals(
+    left: ProviderKey,
+    right: ProviderKey
+) -> bool
+    reaches none
+{
+    symbol_key_equals(left.symbol, right.symbol) && left.has_application == right.has_application && (!left.has_application || left.application_id == right.application_id)
+}
+
+// Mirrors `validate_operand_application`.
+public machine validate_operand_application(
+    check: OperandApplicationCheck
+) -> u8
+    reaches none
+{
+    match check.is_applied {
+        false ->
+            match check.has_valid_application_handle || check.has_application_identity {
+                true -> CHOICE_CONFLICTING_BARE_METADATA,
+                false -> CHOICE_OK
+            },
+        true ->
+            match !check.has_valid_application_handle {
+                true -> CHOICE_LOST_APPLICATION,
+                false -> {
+                    let matches_retained: bool = check.retained_role_id == check.expected_role_id && symbol_key_equals(
+                        check.retained_declaration,
+                        check.identity_symbol
+                    ) && symbol_key_equals(check.retained_argument_symbol, check.identity_symbol) && check.has_actual_identity && check.has_application_identity
+                        && check.actual_identity_id == check.expected_identity_id && check.retained_scope_valid;
+                    match matches_retained {
+                        true -> CHOICE_OK,
+                        false -> CHOICE_CHANGED_APPLICATION
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `prepare_export`.
+public machine validate_export_choice(
+    export_check: ExportChoiceCheck
+) -> u8
+    reaches none
+{
+    match !export_check.subject_is_boundary_trait {
+        true -> CHOICE_EXPORT_NOT_BOUNDARY_TRAIT,
+        false ->
+            match !export_check.provider_has_closed_satisfaction {
+                true -> CHOICE_EXPORT_NO_SATISFACTION,
+                false ->
+                    match !export_check.declaring_scope_present {
+                        true -> CHOICE_EXPORT_UNCOVERED_REQUIREMENT,
+                        false ->
+                            match export_check.slot_has_expected_application && export_check.scope_application_id != export_check.slot_expected_application_id {
+                                true -> CHOICE_EXPORT_APPLICATION_MISMATCH,
+                                false -> CHOICE_OK
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors binary search on sorted `available: &[Slot]`.
+public machine available_contains_slot(
+    available: @[SlotKey],
+    target_slot: SlotKey
+) -> bool
+    reaches none
+{
+    walk(available, 0u64, available.length, target_slot)
+
+    machine walk(
+        available: @[SlotKey],
+        low_index: u64,
+        high_index: u64,
+        target_slot: SlotKey
+    ) -> bool
+        reaches none
+        requires low_index <= high_index && high_index <= available.length
+        terminates by high_index - low_index
+    {
+        match low_index >= high_index {
+            true -> false,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let current: SlotKey = available[midpoint];
+                match slot_key_equals(current, target_slot) {
+                    true -> true,
+                    false ->
+                        match slot_key_less_than(current, target_slot) {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high_index - next_low < high_index - low_index {
+                                    true -> walk(available, next_low, high_index, target_slot),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match midpoint - low_index < high_index - low_index {
+                                    true -> walk(available, low_index, midpoint, target_slot),
+                                    false -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine available_has_symbol(
+    available: @[SlotKey],
+    symbol: ChoiceSymbolKey
+) -> bool
+    reaches none
+{
+    walk(available, 0u64, available.length, symbol)
+
+    machine walk(
+        available: @[SlotKey],
+        low_index: u64,
+        high_index: u64,
+        symbol: ChoiceSymbolKey
+    ) -> bool
+        reaches none
+        requires low_index <= high_index && high_index <= available.length
+        terminates by high_index - low_index
+    {
+        match low_index >= high_index {
+            true -> false,
+            false -> {
+                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
+                let current_symbol: ChoiceSymbolKey = available[midpoint].symbol;
+                match symbol_key_equals(current_symbol, symbol) {
+                    true -> true,
+                    false ->
+                        match symbol_key_less_than(current_symbol, symbol) {
+                            true -> {
+                                let next_low: u64 = midpoint + 1u64;
+                                match high_index - next_low < high_index - low_index {
+                                    true -> walk(available, next_low, high_index, symbol),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match midpoint - low_index < high_index - low_index {
+                                    true -> walk(available, low_index, midpoint, symbol),
+                                    false -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `SourceDeclaration::matches_slot` on sorted `available`.
+public machine declaration_matches_slot(
+    declaration_slot: SlotKey,
+    available: @[SlotKey],
+    target_slot: SlotKey
+) -> bool
+    reaches none
+{
+    match !symbol_key_equals(declaration_slot.symbol, target_slot.symbol) {
+        true -> false,
+        false ->
+            match declaration_slot.has_application {
+                true -> target_slot.has_application && declaration_slot.application_id == target_slot.application_id,
+                false ->
+                    match target_slot.has_application {
+                        false -> !available_has_symbol(available, declaration_slot.symbol),
+                        true -> available_contains_slot(available, target_slot)
+                    }
+            }
+    }
+}
+
+public machine shares_source_receiver(
+    left: SourceCandidateRow,
+    right: SourceCandidateRow
+) -> bool
+    reaches none
+    requires left.receiver_count <= MAX_RECEIVERS && right.receiver_count <= MAX_RECEIVERS
+{
+    scan_left(left, right, left.receiver_count)
+
+    machine right_contains(
+        right: SourceCandidateRow,
+        remaining: u64,
+        receiver_id: u64
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_RECEIVERS
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let right_index: u64 = remaining - 1u64;
+                match right.boundary_receivers[right_index] == receiver_id {
+                    true -> true,
+                    false -> right_contains(right, right_index, receiver_id)
+                }
+            }
+        }
+    }
+
+    machine scan_left(
+        left: SourceCandidateRow,
+        right: SourceCandidateRow,
+        remaining: u64
+    ) -> bool
+        reaches none
+        requires remaining <= MAX_RECEIVERS && right.receiver_count <= MAX_RECEIVERS
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let left_index: u64 = remaining - 1u64;
+                match right_contains(right, right.receiver_count, left.boundary_receivers[left_index]) {
+                    true -> true,
+                    false -> scan_left(left, right, left_index)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors candidate lookup, completeness verification, and receiver conflict check
+// against already-selected candidates on `target_id`.
+public machine select_unique_candidate_for_target(
+    available: @[SlotKey],
+    candidates: @[SourceCandidateRow],
+    selected_indices: @[u64],
+    slot: SlotKey,
+    provider_key: ProviderKey,
+    target_id: u64
+) -> CandidateSelectionResult
+    reaches none
+{
+    match !available_contains_slot(available, slot) {
+        true -> CandidateSelectionResult { status: CHOICE_UNKNOWN_SLOT, candidate_index: 0u64 },
+        false -> {
+            let match_result: CandidateSelectionResult = find_unique(candidates, 0u64, slot, provider_key, target_id, false, 0u64);
+            match match_result.status != CHOICE_OK {
+                true -> match_result,
+                false ->
+                    match match_result.candidate_index >= candidates.length {
+                        true -> CandidateSelectionResult { status: CHOICE_NON_UNIQUE_CANDIDATE, candidate_index: 0u64 },
+                        false -> {
+                            let chosen: SourceCandidateRow = candidates[match_result.candidate_index];
+                            match !chosen.is_complete {
+                                true -> CandidateSelectionResult { status: CHOICE_INCOMPLETE_COVERAGE, candidate_index: 0u64 },
+                                false ->
+                                    match chosen.receiver_count <= MAX_RECEIVERS && has_receiver_conflict(candidates, selected_indices, 0u64, chosen) {
+                                        true -> CandidateSelectionResult { status: CHOICE_CONFLICTING_RECEIVER, candidate_index: 0u64 },
+                                        false -> match_result
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine find_unique(
+        candidates: @[SourceCandidateRow],
+        candidate_index: u64,
+        slot: SlotKey,
+        provider_key: ProviderKey,
+        target_id: u64,
+        has_found: bool,
+        found_index: u64
+    ) -> CandidateSelectionResult
+        reaches none
+        requires candidate_index <= candidates.length
+        terminates by candidates.length - candidate_index
+    {
+        match candidate_index == candidates.length {
+            true ->
+                match has_found {
+                    true -> CandidateSelectionResult { status: CHOICE_OK, candidate_index: found_index },
+                    false -> CandidateSelectionResult { status: CHOICE_NON_UNIQUE_CANDIDATE, candidate_index: 0u64 }
+                },
+            false -> {
+                let candidate: SourceCandidateRow = candidates[candidate_index];
+                let matches_row: bool = slot_key_equals(candidate.slot, slot) && provider_key_equals(candidate.provider_key, provider_key) && (candidate.target_id == 0u64
+                    || candidate.target_id == target_id);
+                match matches_row {
+                    false -> find_unique(candidates, candidate_index + 1u64, slot, provider_key, target_id, has_found, found_index),
+                    true ->
+                        match has_found {
+                            true -> CandidateSelectionResult { status: CHOICE_NON_UNIQUE_CANDIDATE, candidate_index: 0u64 },
+                            false -> find_unique(candidates, candidate_index + 1u64, slot, provider_key, target_id, true, candidate_index)
+                        }
+                }
+            }
+        }
+    }
+
+    machine has_receiver_conflict(
+        candidates: @[SourceCandidateRow],
+        selected_indices: @[u64],
+        selected_pos: u64,
+        chosen: SourceCandidateRow
+    ) -> bool
+        reaches none
+        requires selected_pos <= selected_indices.length
+        requires chosen.receiver_count <= MAX_RECEIVERS
+        terminates by selected_indices.length - selected_pos
+    {
+        match selected_pos == selected_indices.length {
+            true -> false,
+            false -> {
+                let previous_index: u64 = selected_indices[selected_pos];
+                let conflicts: bool = match previous_index < candidates.length {
+                    false -> false,
+                    true -> {
+                        let previous: SourceCandidateRow = candidates[previous_index];
+                        previous.receiver_count <= MAX_RECEIVERS && !slot_key_equals(previous.slot, chosen.slot) && shares_source_receiver(previous, chosen)
+                            && !previous.has_calling_policy && !chosen.has_calling_policy
+                    }
+                };
+                match conflicts {
+                    true -> true,
+                    false -> has_receiver_conflict(candidates, selected_indices, selected_pos + 1u64, chosen)
+                }
+            }
+        }
+    }
+}
