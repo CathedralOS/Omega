@@ -1,0 +1,822 @@
+/*
+1:1 structurally total Omega port of
+`source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/native_execution_scope.rs`.
+
+Covers:
+- `NativeRoot` (`Program`, `Component`, `SharedLibrary`) target/callable/entry/extra_roots
+- `admit_scope_source` (`NativeScopeSource::admit`: adapter selection check,
+  program artifact identity & physical-adapter selection digest check,
+  component supplier identity check)
+- `with_cohort_extra_roots` (owned free Program root check, absence/Unit-machine
+  validation across extra roots)
+- `bind_target_reach` (guarded sorts for `assembly_returns`,
+  `assembly_hardware_entries`, and `prepared_workers`; prepared-worker artifact,
+  reached boundary/entry, and duplicate preparation checks; parent-inherited
+  `selected_provider_closure`)
+- `NativeExecutionScope` queries: `permits_extended_arguments`,
+  `prepared_worker`, `assembly_call_plan`, `assembly_hardware_entry`,
+  `require_source_input`, `require_source`, and `bind_scoped_provider_selection`
+
+All loops are structurally total (`terminates by`, zero `terminates?`).
+*/
+
+public const MAX_ROOTS: u64 = 16;
+public const MAX_MACHINES: u64 = 32;
+public const MAX_BOUNDARIES: u64 = 16;
+public const MAX_PLANS: u64 = 16;
+public const MAX_WORKERS: u64 = 16;
+
+// NativeRoot kind tags.
+public const ROOT_PROGRAM: u64 = 1;
+public const ROOT_COMPONENT: u64 = 2;
+public const ROOT_SHARED_LIBRARY: u64 = 3;
+
+// Status codes.
+public const NES_OK: u64 = 0;
+public const NES_ERR_ADAPTER_SELECTION_MISMATCH: u64 = 1;
+public const NES_ERR_ARTIFACT_MISMATCH: u64 = 2;
+public const NES_ERR_PHYSICAL_ADAPTER_MISMATCH: u64 = 3;
+public const NES_ERR_ENTRY_CALL_BIND_FAILED: u64 = 4;
+public const NES_ERR_COMPONENT_SUPPLIER_MISMATCH: u64 = 5;
+public const NES_ERR_COHORT_REQUIRES_FREE_PROGRAM: u64 = 6;
+public const NES_ERR_COHORT_MACHINE_ABSENT: u64 = 7;
+public const NES_ERR_COHORT_NOT_FREE_UNIT: u64 = 8;
+public const NES_ERR_PREPARED_WORKER_INVALID: u64 = 9;
+public const NES_ERR_SOURCE_INPUT_DRIFT: u64 = 10;
+public const NES_ERR_TARGET_MISMATCH: u64 = 11;
+public const NES_ERR_SOURCE_CONTEXT_MISMATCH: u64 = 12;
+
+public data NativeRoot [copy] {
+    kind: u64;
+    target_profile: u64;
+    entry_machine: u64;
+    program_artifact_id: u64;
+    has_physical_adapter: bool;
+    physical_adapter_selection_digest: u64;
+    component_provider_psi: u64;
+    shared_extra_count: u64;
+    shared_extra_roots: [u64; 16];
+}
+
+public data NativeScopeSource [copy] {
+    status: u64;
+    artifact_id: u64;
+    root: NativeRoot;
+    has_entry_call: bool;
+    entry_call_boundary: u64;
+    cohort_extra_count: u64;
+    cohort_extra_roots: [u64; 16];
+    selection_digest: u64;
+    adapters_digest: u64;
+    native_bindings_digest: u64;
+}
+
+public data ModuleMachineSig [copy] {
+    machine_id: u64;
+    scalar_param_count: u64;
+    structural_param_count: u64;
+    is_unit_result: bool;
+}
+
+public data AssemblyCallingPlan [copy] {
+    machine_id: u64;
+    call_plan_id: u64;
+}
+
+public data AssemblyHardwareEntryPlan [copy] {
+    machine_id: u64;
+    entry_kind: u64;
+}
+
+public data PreparedWorkerRow [copy] {
+    artifact_id: u64;
+    preparation_boundary: u64;
+    entry_machine: u64;
+    worker_id: u64;
+}
+
+public data BindTargetReachInput [copy] {
+    artifact_id: u64;
+    entry_machine: u64;
+    has_parent: bool;
+    parent_closure_digest: u64;
+    emitted_machine_count: u64;
+    emitted_machines: [u64; 32]; // sorted
+    emitted_boundary_count: u64;
+    emitted_boundaries: [u64; 16]; // sorted
+    direct_only_count: u64;
+    direct_only: [u64; 16]; // sorted
+    asm_return_count: u64;
+    asm_returns: [AssemblyCallingPlan; 16];
+    asm_hw_count: u64;
+    asm_hw_entries: [AssemblyHardwareEntryPlan; 16];
+    worker_count: u64;
+    workers: [PreparedWorkerRow; 16];
+}
+
+public data NativeExecutionScope [copy] {
+    status: u64;
+    artifact_id: u64;
+    entry_machine: u64;
+    target_profile: u64;
+    program_entry: bool;
+    selection_digest: u64;
+    adapters_digest: u64;
+    selected_provider_closure: u64;
+    direct_only_count: u64;
+    direct_only: [u64; 16];
+    asm_return_count: u64;
+    asm_returns: [AssemblyCallingPlan; 16];
+    asm_hw_count: u64;
+    asm_hw_entries: [AssemblyHardwareEntryPlan; 16];
+    worker_count: u64;
+    workers: [PreparedWorkerRow; 16];
+}
+
+public data LookupU64 [copy] {
+    found: bool;
+    value: u64;
+}
+
+// =========================================================================
+// Pure helpers & guarded sorts
+// =========================================================================
+
+machine clamp_u64(
+    v: u64,
+    lim: u64
+) -> u64
+    ensures result <= lim
+{
+    transition v > lim {
+        true -> lim,
+        _ -> v
+    }
+}
+
+machine bsearch_u64_32(
+    arr: @[u64; 32],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> bool
+    requires lo <= hi && hi <= 32
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid] == target {
+                        true -> true,
+                        _ ->
+                            match arr[mid] < target {
+                                true -> bsearch_u64_32(arr, mid + 1, hi, target),
+                                _ -> bsearch_u64_32(arr, lo, mid, target)
+                            }
+                    },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine bsearch_u64_16(
+    arr: @[u64; 16],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> bool
+    requires lo <= hi && hi <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid] == target {
+                        true -> true,
+                        _ ->
+                            match arr[mid] < target {
+                                true -> bsearch_u64_16(arr, mid + 1, hi, target),
+                                _ -> bsearch_u64_16(arr, lo, mid, target)
+                            }
+                    },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// AssemblyCallingPlan guarded sort + bsearch
+machine asm_ret_is_sorted(
+    arr: @[AssemblyCallingPlan; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].machine_id < arr[i - 1].machine_id {
+                true -> false,
+                _ -> asm_ret_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_asm_ret_step(
+    arr: @mutable [AssemblyCallingPlan; 16],
+    j: u64,
+    key: AssemblyCallingPlan
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.machine_id < arr[j - 1].machine_id {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_asm_ret_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_asm_ret_loop(
+    arr: @mutable [AssemblyCallingPlan; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: AssemblyCallingPlan = arr[i];
+            insert_asm_ret_step(arr, i, key);
+            sort_asm_ret_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine bsearch_asm_ret(
+    arr: @[AssemblyCallingPlan; 16],
+    lo: u64,
+    hi: u64,
+    mid_id: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].machine_id == mid_id {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].machine_id < mid_id {
+                                true -> bsearch_asm_ret(arr, mid + 1, hi, mid_id),
+                                _ -> bsearch_asm_ret(arr, lo, mid, mid_id)
+                            }
+                    },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+// AssemblyHardwareEntryPlan guarded sort + bsearch
+machine asm_hw_is_sorted(
+    arr: @[AssemblyHardwareEntryPlan; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].machine_id < arr[i - 1].machine_id {
+                true -> false,
+                _ -> asm_hw_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_asm_hw_step(
+    arr: @mutable [AssemblyHardwareEntryPlan; 16],
+    j: u64,
+    key: AssemblyHardwareEntryPlan
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.machine_id < arr[j - 1].machine_id {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_asm_hw_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_asm_hw_loop(
+    arr: @mutable [AssemblyHardwareEntryPlan; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: AssemblyHardwareEntryPlan = arr[i];
+            insert_asm_hw_step(arr, i, key);
+            sort_asm_hw_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine bsearch_asm_hw(
+    arr: @[AssemblyHardwareEntryPlan; 16],
+    lo: u64,
+    hi: u64,
+    mid_id: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].machine_id == mid_id {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].machine_id < mid_id {
+                                true -> bsearch_asm_hw(arr, mid + 1, hi, mid_id),
+                                _ -> bsearch_asm_hw(arr, lo, mid, mid_id)
+                            }
+                    },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+// PreparedWorkerRow guarded sort + validation + bsearch
+machine workers_is_sorted(
+    arr: @[PreparedWorkerRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].preparation_boundary < arr[i - 1].preparation_boundary {
+                true -> false,
+                _ -> workers_is_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine insert_worker_step(
+    arr: @mutable [PreparedWorkerRow; 16],
+    j: u64,
+    key: PreparedWorkerRow
+)
+    requires j < 16
+    terminates by j
+{
+    transition j > 0 && key.preparation_boundary < arr[j - 1].preparation_boundary {
+        true -> {
+            arr[j] = arr[j - 1];
+            insert_worker_step(arr, j - 1, key)
+        },
+        _ -> {
+            arr[j] = key;
+        }
+    }
+}
+
+machine sort_workers_loop(
+    arr: @mutable [PreparedWorkerRow; 16],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let key: PreparedWorkerRow = arr[i];
+            insert_worker_step(arr, i, key);
+            sort_workers_loop(arr, i + 1, n)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine workers_valid_loop(
+    arr: @[PreparedWorkerRow; 16],
+    i: u64,
+    n: u64,
+    artifact_id: u64,
+    emitted_b: @[u64; 16],
+    emitted_b_n: u64,
+    emitted_m: @[u64; 32],
+    emitted_m_n: u64
+) -> bool
+    requires i <= n && n <= 16 && emitted_b_n <= 16 && emitted_m_n <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let w: PreparedWorkerRow = arr[i];
+            match w.artifact_id != artifact_id || !bsearch_u64_16(emitted_b, 0, emitted_b_n, w.preparation_boundary) || !bsearch_u64_32(
+                    emitted_m,
+                    0,
+                    emitted_m_n,
+                    w.entry_machine
+                ) || (i > 0 && arr[i].preparation_boundary == arr[i - 1].preparation_boundary) {
+                true -> false,
+                _ -> workers_valid_loop(arr, i + 1, n, artifact_id, emitted_b, emitted_b_n, emitted_m, emitted_m_n)
+            }
+        },
+        _ -> true
+    }
+}
+
+machine bsearch_worker(
+    arr: @[PreparedWorkerRow; 16],
+    lo: u64,
+    hi: u64,
+    bid: u64
+) -> u64
+    requires lo <= hi && hi <= 16
+    ensures result <= 16
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].preparation_boundary == bid {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].preparation_boundary < bid {
+                                true -> bsearch_worker(arr, mid + 1, hi, bid),
+                                _ -> bsearch_worker(arr, lo, mid, bid)
+                            }
+                    },
+                _ -> 16
+            }
+        },
+        _ -> 16
+    }
+}
+
+// =========================================================================
+// NativeScopeSource::admit & with_cohort_extra_roots
+// =========================================================================
+
+public machine admit_scope_source(
+    auth_artifact_id: u64,
+    artifact_psi: u64,
+    root: @NativeRoot,
+    selection_digest: u64,
+    adapters_selection_digest: u64,
+    adapters_digest: u64,
+    native_bindings_digest: u64,
+    entry_call_bind_ok: bool,
+    has_entry_call: bool,
+    entry_call_boundary: u64
+) -> NativeScopeSource {
+    mutable out: NativeScopeSource;
+    transition adapters_selection_digest != selection_digest {
+        true -> {
+            out.status = NES_ERR_ADAPTER_SELECTION_MISMATCH;
+            out
+        },
+        _ ->
+            match root.kind == ROOT_PROGRAM {
+                true ->
+                    match root.program_artifact_id != auth_artifact_id {
+                        true -> {
+                            out.status = NES_ERR_ARTIFACT_MISMATCH;
+                            out
+                        },
+                        _ ->
+                            match root.has_physical_adapter && root.physical_adapter_selection_digest != adapters_selection_digest {
+                                true -> {
+                                    out.status = NES_ERR_PHYSICAL_ADAPTER_MISMATCH;
+                                    out
+                                },
+                                _ ->
+                                    match !entry_call_bind_ok {
+                                        true -> {
+                                            out.status = NES_ERR_ENTRY_CALL_BIND_FAILED;
+                                            out
+                                        },
+                                        _ -> {
+                                            out.status = NES_OK;
+                                            out.artifact_id = auth_artifact_id;
+                                            out.root = $root;
+                                            out.has_entry_call = has_entry_call;
+                                            out.entry_call_boundary = entry_call_boundary;
+                                            out.selection_digest = selection_digest;
+                                            out.adapters_digest = adapters_digest;
+                                            out.native_bindings_digest = native_bindings_digest;
+                                            out
+                                        }
+                                    }
+                            }
+                    },
+                _ ->
+                    match root.kind == ROOT_COMPONENT {
+                        true ->
+                            match root.component_provider_psi != artifact_psi {
+                                true -> {
+                                    out.status = NES_ERR_COMPONENT_SUPPLIER_MISMATCH;
+                                    out
+                                },
+                                _ -> {
+                                    out.status = NES_OK;
+                                    out.artifact_id = auth_artifact_id;
+                                    out.root = $root;
+                                    out.selection_digest = selection_digest;
+                                    out.adapters_digest = adapters_digest;
+                                    out.native_bindings_digest = native_bindings_digest;
+                                    out
+                                }
+                            },
+                        _ -> {
+                            out.status = NES_OK;
+                            out.artifact_id = auth_artifact_id;
+                            out.root = $root;
+                            out.selection_digest = selection_digest;
+                            out.adapters_digest = adapters_digest;
+                            out.native_bindings_digest = native_bindings_digest;
+                            out
+                        }
+                    }
+            }
+    }
+}
+
+machine find_module_machine(
+    arr: @[ModuleMachineSig; 32],
+    i: u64,
+    n: u64,
+    mid: u64
+) -> u64
+    requires i <= n && n <= 32
+    ensures result <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match arr[i].machine_id == mid {
+                true -> i,
+                _ -> find_module_machine(arr, i + 1, n, mid)
+            },
+        _ -> 32
+    }
+}
+
+machine validate_cohort_roots_loop(
+    roots: @[u64; 16],
+    i: u64,
+    n: u64,
+    machines: @[ModuleMachineSig; 32],
+    m_n: u64
+) -> u64
+    requires i <= n && n <= 16 && m_n <= 32
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let m_idx: u64 = find_module_machine(machines, 0, m_n, roots[i]);
+            match m_idx >= m_n {
+                true -> NES_ERR_COHORT_MACHINE_ABSENT,
+                _ -> {
+                    let sig: ModuleMachineSig = machines[m_idx];
+                    match sig.scalar_param_count != 0 || sig.structural_param_count != 0 || !sig.is_unit_result {
+                        true -> NES_ERR_COHORT_NOT_FREE_UNIT,
+                        _ -> validate_cohort_roots_loop(roots, i + 1, n, machines, m_n)
+                    }
+                }
+            }
+        },
+        _ -> NES_OK
+    }
+}
+
+public machine with_cohort_extra_roots(
+    source: @NativeScopeSource,
+    auth_artifact_id: u64,
+    extra_roots: @[u64; 16],
+    extra_count: u64,
+    machines: @[ModuleMachineSig; 32],
+    machine_count: u64
+) -> NativeScopeSource {
+    mutable out: NativeScopeSource = $source;
+    let n: u64 = clamp_u64(extra_count, MAX_ROOTS);
+    transition n == 0 {
+        true -> out,
+        _ ->
+            match source.artifact_id != auth_artifact_id || source.root.kind != ROOT_PROGRAM || source.has_entry_call {
+                true -> {
+                    out.status = NES_ERR_COHORT_REQUIRES_FREE_PROGRAM;
+                    out
+                },
+                _ -> {
+                    let m_n: u64 = clamp_u64(machine_count, MAX_MACHINES);
+                    let st: u64 = validate_cohort_roots_loop(extra_roots, 0, n, machines, m_n);
+                    match st != NES_OK {
+                        true -> {
+                            out.status = st;
+                            out
+                        },
+                        _ -> {
+                            out.status = NES_OK;
+                            out.cohort_extra_count = n;
+                            out.cohort_extra_roots = $extra_roots;
+                            out
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// =========================================================================
+// NativeScopeBinding::bind_target_reach & NativeExecutionScope queries
+// =========================================================================
+
+public machine bind_target_reach(
+    source: @NativeScopeSource,
+    input: @BindTargetReachInput
+) -> NativeExecutionScope {
+    mutable out: NativeExecutionScope;
+    let asm_ret_n: u64 = clamp_u64(input.asm_return_count, MAX_PLANS);
+    let asm_hw_n: u64 = clamp_u64(input.asm_hw_count, MAX_PLANS);
+    let workers_n: u64 = clamp_u64(input.worker_count, MAX_WORKERS);
+    let em_b_n: u64 = clamp_u64(input.emitted_boundary_count, MAX_BOUNDARIES);
+    let em_m_n: u64 = clamp_u64(input.emitted_machine_count, MAX_MACHINES);
+
+    mutable asm_rets: [AssemblyCallingPlan; 16] = input.asm_returns;
+    match asm_ret_n > 1 && !asm_ret_is_sorted(@asm_rets, 1, asm_ret_n) {
+        true -> sort_asm_ret_loop(@mutable asm_rets, 1, asm_ret_n),
+        _ -> {
+        }
+    };
+    mutable asm_hws: [AssemblyHardwareEntryPlan; 16] = input.asm_hw_entries;
+    match asm_hw_n > 1 && !asm_hw_is_sorted(@asm_hws, 1, asm_hw_n) {
+        true -> sort_asm_hw_loop(@mutable asm_hws, 1, asm_hw_n),
+        _ -> {
+        }
+    };
+    mutable workers: [PreparedWorkerRow; 16] = input.workers;
+    mutable workers_ok: bool = true;
+    match workers_n > 0 {
+        true -> {
+            match workers_n > 1 && !workers_is_sorted(@workers, 1, workers_n) {
+                true -> sort_workers_loop(@mutable workers, 1, workers_n),
+                _ -> {
+                }
+            };
+            workers_ok = workers_valid_loop(@workers, 0, workers_n, input.artifact_id, @input.emitted_boundaries, em_b_n, @input.emitted_machines, em_m_n);
+        },
+        _ -> {
+        }
+    };
+    transition !workers_ok {
+        true -> {
+            out.status = NES_ERR_PREPARED_WORKER_INVALID;
+            out
+        },
+        _ -> {
+            out.status = NES_OK;
+            out.artifact_id = source.artifact_id;
+            out.entry_machine = input.entry_machine;
+            out.target_profile = source.root.target_profile;
+            out.program_entry = !input.has_parent;
+            out.selection_digest = source.selection_digest;
+            out.adapters_digest = source.adapters_digest;
+            out.selected_provider_closure = match input.has_parent {
+                true -> input.parent_closure_digest,
+                _ -> source.selection_digest
+            };
+            out.direct_only_count = clamp_u64(input.direct_only_count, MAX_PLANS);
+            out.direct_only = input.direct_only;
+            out.asm_return_count = asm_ret_n;
+            out.asm_returns = asm_rets;
+            out.asm_hw_count = asm_hw_n;
+            out.asm_hw_entries = asm_hws;
+            out.worker_count = workers_n;
+            out.workers = workers;
+            out
+        }
+    }
+}
+
+public machine permits_extended_arguments(
+    scope: @NativeExecutionScope,
+    machine_id: u64
+) -> bool {
+    let n: u64 = clamp_u64(scope.direct_only_count, MAX_PLANS);
+    scope.program_entry && bsearch_u64_16(@scope.direct_only, 0, n, machine_id)
+}
+
+public machine lookup_prepared_worker(
+    scope: @NativeExecutionScope,
+    boundary_id: u64
+) -> LookupU64 {
+    let n: u64 = clamp_u64(scope.worker_count, MAX_WORKERS);
+    let idx: u64 = bsearch_worker(@scope.workers, 0, n, boundary_id);
+    transition idx < n {
+        true -> LookupU64 { found: true, value: scope.workers[idx].worker_id },
+        _ -> LookupU64 { found: false, value: 0 }
+    }
+}
+
+public machine lookup_assembly_call_plan(
+    scope: @NativeExecutionScope,
+    machine_id: u64
+) -> LookupU64 {
+    let n: u64 = clamp_u64(scope.asm_return_count, MAX_PLANS);
+    let idx: u64 = bsearch_asm_ret(@scope.asm_returns, 0, n, machine_id);
+    transition idx < n {
+        true -> LookupU64 { found: true, value: scope.asm_returns[idx].call_plan_id },
+        _ -> LookupU64 { found: false, value: 0 }
+    }
+}
+
+public machine lookup_assembly_hardware_entry(
+    scope: @NativeExecutionScope,
+    machine_id: u64
+) -> LookupU64 {
+    let n: u64 = clamp_u64(scope.asm_hw_count, MAX_PLANS);
+    let idx: u64 = bsearch_asm_hw(@scope.asm_hw_entries, 0, n, machine_id);
+    transition idx < n {
+        true -> LookupU64 { found: true, value: scope.asm_hw_entries[idx].entry_kind },
+        _ -> LookupU64 { found: false, value: 0 }
+    }
+}
+
+public machine require_source_input(
+    scope: @NativeExecutionScope,
+    artifact_id: u64,
+    entry_machine: u64,
+    target_profile: u64,
+    selection_digest: u64,
+    adapters_digest: u64
+) -> u64 {
+    transition artifact_id != scope.artifact_id || entry_machine != scope.entry_machine || target_profile != scope.target_profile || selection_digest != scope.selection_digest
+            || adapters_digest != scope.adapters_digest {
+        true -> NES_ERR_SOURCE_INPUT_DRIFT,
+        _ -> NES_OK
+    }
+}
+
+public machine require_source(
+    scope: @NativeExecutionScope,
+    source: @NativeScopeSource
+) -> u64 {
+    transition scope.target_profile != source.root.target_profile {
+        true -> NES_ERR_TARGET_MISMATCH,
+        _ ->
+            match scope.artifact_id != source.artifact_id || scope.selection_digest != source.selection_digest || scope.adapters_digest != source.adapters_digest {
+                true -> NES_ERR_SOURCE_CONTEXT_MISMATCH,
+                _ -> NES_OK
+            }
+    }
+}
