@@ -118,9 +118,7 @@ public machine enc_add_imm(
     rd: u32,
     rn: u32,
     imm12: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_add_imm(rd, rn, imm12)
 }
 public machine enc_sub_reg(
@@ -356,9 +354,7 @@ public machine enc_b(
 }
 public machine enc_bl(
     simm26: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_bl(simm26)
 }
 public machine enc_b_cond(
@@ -387,31 +383,23 @@ public machine enc_cbnz(
 }
 public machine enc_br(
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_br(rn)
 }
 public machine enc_blr(
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_blr(rn)
 }
 public machine enc_ret(
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_ret()
 }
 public machine enc_ldr_uimm(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_ldr_uimm(rt, rn, byte_off)
 }
 public machine enc_str_uimm(
@@ -424,15 +412,11 @@ public machine enc_str_uimm(
     |enc|::enc_str_uimm(rt, rn, byte_off)
 }
 public machine enc_stp_fp_lr_pre(
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_stp_fp_lr_pre()
 }
 public machine enc_ldp_fp_lr_post(
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_ldp_fp_lr_post()
 }
 public machine enc_stp_uimm(
@@ -479,9 +463,7 @@ public machine enc_movz(
     rd: u32,
     imm16: u32,
     hw: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_movz(rd, imm16, hw)
 }
 public machine enc_movn(
@@ -505,23 +487,17 @@ public machine enc_movk(
 public machine enc_adrp(
     rd: u32,
     page_delta: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_adrp(rd, page_delta)
 }
 public machine enc_svc(
     imm16: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_svc(imm16)
 }
 public machine enc_brk(
     imm16: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     |enc|::enc_brk(imm16)
 }
 public machine enc_csel(

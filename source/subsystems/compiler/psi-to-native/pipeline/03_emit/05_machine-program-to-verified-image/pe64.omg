@@ -2384,8 +2384,8 @@ machine pe_copy_pool_view(
         dst: u64,
         i: u64
     ) -> bool
-        requires dst <= PE_MAX_LINKED_RVA, po <= PE_POOL_CAP, pl <= PE_POOL_CAP, i <= la
-        terminates by la - i
+        requires dst <= PE_MAX_LINKED_RVA, po <= PE_POOL_CAP, pl <= PE_POOL_CAP, i <= pl
+        terminates by pl - i
     {
         transition i < pl && po + i < PE_POOL_CAP {
             true -> step(spec, po, pl, img, b, dst, i),
@@ -2435,7 +2435,8 @@ machine pe_export_name_lt(
         lb: u64,
         i: u64
     ) -> bool
-        requires oa <= PE_POOL_CAP, la <= PE_POOL_CAP - oa, ob <= PE_POOL_CAP, lb <= PE_POOL_CAP - ob
+        requires oa <= PE_POOL_CAP, la <= PE_POOL_CAP - oa, ob <= PE_POOL_CAP, lb <= PE_POOL_CAP - ob, i <= la
+        terminates by la - i
     {
         let shorter: bool = la < lb;
         transition i < la && i < lb {

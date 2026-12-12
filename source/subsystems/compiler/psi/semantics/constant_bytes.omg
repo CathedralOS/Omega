@@ -52,7 +52,7 @@ machine view_window(
     range: RequestedRange
 ) -> ByteWindow
     requires before_index <= |psi|::MAX_INSTS
-    terminates by before_index * 8u64
+    terminates by before_index
 {
     let producer_index: u64 = |psi|::view_producer(body, value_id, block_first_inst, before_index);
     transition producer_index > 0 && producer_index < before_index && producer_index < |psi|::MAX_INSTS {
@@ -67,7 +67,7 @@ machine view_window(
         range: RequestedRange
     ) -> ByteWindow
         requires instruction_index < |psi|::MAX_INSTS
-        terminates by instruction_index * 8u64 + 4u64
+        terminates by instruction_index
     {
         transition instruction.op == |psi|::OP_MAKE_SLICE {
             true -> resolve_whole_array(array_window(body, instruction.arg0), instruction.imm, range),
@@ -99,7 +99,7 @@ machine view_window(
         range: RequestedRange
     ) -> ByteWindow
         requires instruction_index < |psi|::MAX_INSTS
-        terminates by instruction_index * 8u64 + 3u64
+        terminates by instruction_index
     {
         let low_const_index: u64 = constant_instruction(body, (instruction.imm >> 16) & 65535, instruction_index);
         let high_const_index: u64 = constant_instruction(body, instruction.imm & 65535, instruction_index);
@@ -127,7 +127,7 @@ machine view_window(
         range: RequestedRange
     ) -> ByteWindow
         requires instruction_index < |psi|::MAX_INSTS
-        terminates by instruction_index * 8u64 + 2u64
+        terminates by instruction_index
     {
         transition {
             low_offset > high_offset -> ByteWindow { backing_place: 0, start_offset: 0, end_offset: 0 },
@@ -166,7 +166,7 @@ machine view_window(
         range: RequestedRange
     ) -> ByteWindow
         requires instruction_index < |psi|::MAX_INSTS
-        terminates by instruction_index * 8u64 + 1u64
+        terminates by instruction_index
     {
         let array_win: ByteWindow = array_window(body, place_id);
         transition array_win.backing_place > 0 {
