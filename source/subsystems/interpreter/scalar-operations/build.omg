@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_scalar_operations" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../compiler/foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../compiler/psi" }));
     _ = builder.tests.group::<|sotest|::InterpreterScalarOperationsTests::run>();
 }

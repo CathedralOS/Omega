@@ -1,0 +1,129 @@
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/bit_ranges.omg as ranges;
+use {compiler_foundation}/semantic-records/integer_types.omg as integers;
+use {compiler_psi}/psi.omg;
+
+public data IntegerResult [copy] {
+    trapped: bool;
+    value: u64;
+}
+
+machine integer_type(
+    type_id: u16
+) -> |integers|::IntegerType {
+    let width: u64 = |psi|::int_bit_width(type_id);
+    let sign: u8 = match |psi|::is_signed_type(type_id) {
+        true -> |carrier|::SIGN_SIGNED,
+        _ -> |carrier|::SIGN_UNSIGNED
+    };
+    transition {
+        type_id == |psi|::TY_ADDRESS -> |integers|::int_type_supported_address(),
+        width > 0 && width <= 64 -> {
+            let fixed: |integers|::OptIntegerType = |integers|::int_type_new(sign, width as u16);
+            fixed.value
+        },
+        _ -> |integers|::int_type_width_binder()
+    }
+}
+
+machine result(
+    integer_type: |integers|::IntegerType,
+    computed: |integers|::OptIntegerVal
+) -> IntegerResult {
+    let mask: u64 = |ranges|::bit_width_mask_u64(integer_type.width.bits as u64);
+    IntegerResult { trapped: !computed.some, value: |integers|::int_val_bits(computed.value) & mask }
+}
+
+public machine ordered(
+    inclusive: bool,
+    type_id: u16,
+    left_bits: u64,
+    right_bits: u64
+) -> bool {
+    let format: |integers|::IntegerType = integer_type(type_id);
+    let left: |integers|::OptIntegerVal = |integers|::int_type_from_bits(format, left_bits);
+    let right: |integers|::OptIntegerVal = |integers|::int_type_from_bits(format, right_bits);
+    let order: u8 = |integers|::int_type_compare_with(format, left.value, format, right.value);
+    order == |integers|::INT_CMP_LT || (inclusive && order == |integers|::INT_CMP_EQ)
+}
+
+public machine arithmetic(
+    operation: u8,
+    type_id: u16,
+    policy: u64,
+    left_bits: u64,
+    right_bits: u64
+) -> IntegerResult {
+    let format: |integers|::IntegerType = integer_type(type_id);
+    let left: |integers|::OptIntegerVal = |integers|::int_type_from_bits(format, left_bits);
+    let right: |integers|::OptIntegerVal = |integers|::int_type_from_bits(format, right_bits);
+    let wrapping: bool = policy == |psi|::ARITH_WRAP;
+    let saturating: bool = policy == |psi|::ARITH_SAT;
+    transition {
+        operation == |psi|::OP_ADD_TRAP -> {
+            let sum: |integers|::OptIntegerVal = match {
+                wrapping -> |integers|::int_type_wrapping_add(format, left.value, right.value),
+                saturating -> |integers|::int_type_saturating_add(format, left.value, right.value),
+                _ -> |integers|::int_type_exact_add(format, left.value, right.value)
+            };
+            result(format, sum)
+        },
+        operation == |psi|::OP_SUB_TRAP -> {
+            let difference: |integers|::OptIntegerVal = match {
+                wrapping -> |integers|::int_type_wrapping_sub(format, left.value, right.value),
+                saturating -> |integers|::int_type_saturating_sub(format, left.value, right.value),
+                _ -> |integers|::int_type_exact_sub(format, left.value, right.value)
+            };
+            result(format, difference)
+        },
+        operation == |psi|::OP_MUL_TRAP -> {
+            let product: |integers|::OptIntegerVal = match wrapping {
+                true -> |integers|::int_type_from_bits(format, left_bits *% right_bits),
+                _ -> |integers|::int_type_exact_mul(format, left.value, right.value)
+            };
+            transition {
+                product.some || !saturating -> result(format, product),
+                (left.value.signed_val < 0i64) != (right.value.signed_val < 0i64) -> result(format, |integers|::int_type_minimum_value(format)),
+                _ -> result(format, |integers|::int_type_maximum_value(format))
+            }
+        },
+        operation == |psi|::OP_DIV_TRAP || operation == |psi|::OP_MOD_TRAP -> {
+            let remainder: bool = operation == |psi|::OP_MOD_TRAP;
+            let divided: |integers|::OptIntegerVal = |integers|::int_type_exact_div_rem(format, left.value, right.value, remainder);
+            // The only defined overflow adaptation is MIN divided by -1.
+            transition {
+                divided.some || (!wrapping && !saturating) || |integers|::int_val_bits(right.value) == 0 -> result(format, divided),
+                remainder -> IntegerResult { trapped: false, value: 0 },
+                wrapping -> result(format, left),
+                _ -> result(format, |integers|::int_type_maximum_value(format))
+            }
+        },
+        _ -> IntegerResult { trapped: true, value: 0 }
+    }
+}
+
+public machine shift(
+    left_shift: bool,
+    type_id: u16,
+    policy: u64,
+    value_bits: u64,
+    count_type_id: u16,
+    count_bits: u64
+) -> IntegerResult {
+    let format: |integers|::IntegerType = integer_type(type_id);
+    let count_type: |integers|::IntegerType = integer_type(count_type_id);
+    let operand: |integers|::OptIntegerVal = |integers|::int_type_from_bits(format, value_bits);
+    let count: |integers|::OptIntegerVal = |integers|::int_type_from_bits(count_type, count_bits);
+    let computed: |integers|::OptIntegerVal = match {
+        left_shift && policy == |psi|::ARITH_WRAP -> |integers|::int_type_wrapping_shift_left(format, operand.value, count_type, count.value),
+        policy == |psi|::ARITH_WRAP -> |integers|::int_type_wrapping_shift_right(format, operand.value, count_type, count.value),
+        left_shift -> |integers|::int_type_exact_shift_left(format, operand.value, count_type, count.value),
+        _ -> |integers|::int_type_exact_shift_right(format, operand.value, count_type, count.value)
+    };
+    transition {
+        computed.some || !left_shift || policy != |psi|::ARITH_SAT -> result(format, computed),
+        |integers|::int_val_bits(count.value) >= (format.width.bits as u64) -> result(format, computed),
+        operand.value.signed_val < 0i64 -> result(format, |integers|::int_type_minimum_value(format)),
+        _ -> result(format, |integers|::int_type_maximum_value(format))
+    }
+}

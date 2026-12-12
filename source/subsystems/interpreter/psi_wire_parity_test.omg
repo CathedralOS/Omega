@@ -227,6 +227,62 @@ machine process_exit_preserves_prior_output(
     require_true(module.err_code == |pw_cod|::PSI_ERR_UNCHECKED && module.machine_count == 0);
 }
 
+machine saved_integer_policies(
+    program: @mutable |pops|::ProgramArena,
+    body: @mutable |psi|::TerminalMachine,
+    check: @mutable |cst|::CheckState,
+    module: @mutable |pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState
+)
+    satisfies PsiParityTests::run
+    crashes? Trap
+{
+    // Identical count bits mean -1 or 255. The shift must retain that
+    // distinction across publication, encoding and decoding.
+    let width13: u16 = |psi|::width_int_tid(false, 13);
+    verify(program, body, check, module, state, |psi|::OP_SHL, |psi|::ARITH_WRAP, width13, 1, |psi|::TY_I8, 255, 4096, false);
+    verify(program, body, check, module, state, |psi|::OP_SHL, |psi|::ARITH_WRAP, width13, 1, |psi|::TY_U8, 255, 256, false);
+    verify(program, body, check, module, state, |psi|::OP_SHL, |psi|::ARITH_TRAP, width13, 4096, |psi|::TY_U8, 1, 0, true);
+    verify(program, body, check, module, state, |psi|::OP_DIV_TRAP, |psi|::ARITH_SAT, |psi|::TY_I8, 128, |psi|::TY_I8, 255, 127, false);
+    verify(program, body, check, module, state, |psi|::OP_MOD_TRAP, |psi|::ARITH_WRAP, |psi|::TY_I8, 128, |psi|::TY_I8, 255, 0, false);
+
+    machine verify(
+        program: @mutable |pops|::ProgramArena,
+        body: @mutable |psi|::TerminalMachine,
+        check: @mutable |cst|::CheckState,
+        module: @mutable |pw_cod|::PsiModule,
+        state: @mutable |pw_cod|::PsiExecState,
+        operation: u8,
+        policy: u64,
+        type_id: u16,
+        left: u64,
+        right_type: u16,
+        right: u64,
+        expected: u64,
+        traps: bool
+    )
+        crashes? Trap
+    {
+        reset_clean(program, body, check, module, 1, type_id);
+        let first: u64 = add_c(body, type_id, left);
+        let second: u64 = add_c(body, right_type, right);
+        let destination: u64 = add_v(body, |psi|::VAL_OP_RESULT, type_id);
+        _ = |psi|::push_inst(body, |psi|::Inst { op: operation, type_id: type_id, dst: destination, arg0: first, arg1: second, imm: policy, src_tok: 0 }, 0);
+        let terminal: u64 = |psi|::push_inst(body, |psi|::Inst { op: |psi|::OP_RETURN, type_id: type_id, dst: 0, arg0: destination, arg1: 0, imm: 0, src_tok: 0 }, 0);
+        _ = |psi|::push_block(body, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+        module.entry_machine_id = 1;
+        require_true(|psi_wire|::append_checked_ir_to_psi(program, body, check, module));
+        mutable bytes: |pw_cod|::PsiBuffer;
+        require_true(|psi_wire|::encode_psi_module(program, module, @mutable bytes));
+        require_true(|psi_wire|::decode_psi_module(@mutable bytes, |pw_cod|::PSI_MAX_BYTES, module));
+        let observed: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(module, 1000, state);
+        match traps {
+            true -> require_true(observed.outcome == |pw_cod|::PSI_OUTCOME_FAULTED),
+            _ -> require_true(observed.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && observed.exit_code == expected)
+        };
+    }
+}
+
 machine signed_integer_float_conversion(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
