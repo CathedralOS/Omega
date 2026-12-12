@@ -124,38 +124,41 @@ machine extent_dfs_step(
     sp: u64,
     apps: @mutable [u32],
     apps_len: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> ExtentDepsResult
     requires types_len <= types.length
     requires types_len <= visit.length
     requires sp <= stack.length
+    requires stack.length <= 64u64
+    requires rem_unvisited <= 64u64
     requires apps_len <= apps.length
-    terminates by fuel
+    terminates by 65u64 * rem_unvisited + sp
 {
-    transition fuel == 0u64 {
-        true -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: apps_len },
+    transition sp == 0u64 {
+        true -> ExtentDepsResult { status: CS_OK, count: apps_len },
         false -> {
-            transition sp == 0u64 {
-                true -> ExtentDepsResult { status: CS_OK, count: apps_len },
-                false -> {
-                    let top: DfsEntry = stack[sp - 1u64];
-                    let next_sp: u64 = sp - 1u64;
-                    transition top.type_idx < types_len {
-                        false -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, count: apps_len },
+            let top: DfsEntry = stack[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            transition top.type_idx < types_len {
+                false -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, count: apps_len },
+                true -> {
+                    transition top.is_finish {
                         true -> {
-                            transition top.is_finish {
-                                true -> {
-                                    visit[top.type_idx] = VISIT_COMPLETE;
-                                    extent_dfs_step(types, types_len, fields, visit, stack, next_sp, apps, apps_len, fuel - 1u64)
-                                },
+                            visit[top.type_idx] = VISIT_COMPLETE;
+                            extent_dfs_step(types, types_len, fields, visit, stack, next_sp, apps, apps_len, rem_unvisited)
+                        },
+                        false -> {
+                            let st: u8 = visit[top.type_idx];
+                            transition st == VISIT_COMPLETE {
+                                true -> extent_dfs_step(types, types_len, fields, visit, stack, next_sp, apps, apps_len, rem_unvisited),
                                 false -> {
-                                    let st: u8 = visit[top.type_idx];
-                                    transition st == VISIT_COMPLETE {
-                                        true -> extent_dfs_step(types, types_len, fields, visit, stack, next_sp, apps, apps_len, fuel - 1u64),
+                                    transition st == VISIT_ACTIVE {
+                                        true -> ExtentDepsResult { status: CS_ERR_CYCLE, count: apps_len },
                                         false -> {
-                                            transition st == VISIT_ACTIVE {
-                                                true -> ExtentDepsResult { status: CS_ERR_CYCLE, count: apps_len },
+                                            transition rem_unvisited == 0u64 {
+                                                true -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: apps_len },
                                                 false -> {
+                                                    let next_rem: u64 = rem_unvisited - 1u64;
                                                     let row: CallingTypeRow = types[top.type_idx];
                                                     visit[top.type_idx] = VISIT_ACTIVE;
                                                     stack[next_sp] = DfsEntry { is_finish: true, type_idx: top.type_idx };
@@ -179,7 +182,7 @@ machine extent_dfs_step(
                                                                                 sp1 + 1u64,
                                                                                 apps,
                                                                                 apps_len,
-                                                                                fuel - 1u64
+                                                                                next_rem
                                                                             )
                                                                         }
                                                                     }
@@ -207,7 +210,7 @@ machine extent_dfs_step(
                                                                                                 sp1,
                                                                                                 apps,
                                                                                                 apps_len,
-                                                                                                fuel - 1u64
+                                                                                                next_rem
                                                                                             ),
                                                                                         false -> {
                                                                                             transition row.shape == CS_SHAPE_FIXED_ARRAY {
@@ -247,7 +250,7 @@ machine extent_dfs_step(
                                                                                                                                 sp1 + 1u64,
                                                                                                                                 apps,
                                                                                                                                 apps_len,
-                                                                                                                                fuel - 1u64
+                                                                                                                                next_rem
                                                                                                                             ),
                                                                                                                         true -> {
                                                                                                                             transition apps_len < apps.length {
@@ -267,7 +270,7 @@ machine extent_dfs_step(
                                                                                                                                         sp1 + 1u64,
                                                                                                                                         apps,
                                                                                                                                         apps_len + 1u64,
-                                                                                                                                        fuel - 1u64
+                                                                                                                                        next_rem
                                                                                                                                     )
                                                                                                                                 }
                                                                                                                             }
@@ -309,7 +312,8 @@ machine extent_dfs_step(
                                                                                                                                 count: apps_len
                                                                                                                             },
                                                                                                                         false -> {
-                                                                                                                            transition pushed.count <= stack.length {
+                                                                                                                            transition pushed.count <= stack.length
+                                                                                                                                    && 65u64 * next_rem + pushed.count < 65u64 * rem_unvisited + sp {
                                                                                                                                 false ->
                                                                                                                                     ExtentDepsResult {
                                                                                                                                         status: CS_ERR_CAPACITY,
@@ -325,7 +329,7 @@ machine extent_dfs_step(
                                                                                                                                         pushed.count,
                                                                                                                                         apps,
                                                                                                                                         apps_len,
-                                                                                                                                        fuel - 1u64
+                                                                                                                                        next_rem
                                                                                                                                     )
                                                                                                                             }
                                                                                                                         }
@@ -374,10 +378,11 @@ machine walk_roots_step(
 ) -> ExtentDepsResult
     requires types_len <= types.length
     requires types_len <= visit.length
+    requires types_len <= 64u64
     requires ridx <= roots_len
     requires roots_len <= roots.length
     requires apps_len <= apps.length
-    requires stack.length >= 1u64
+    requires stack.length >= 1u64 && stack.length <= 64u64
     terminates by roots_len - ridx
 {
     transition ridx == roots_len {
@@ -388,7 +393,7 @@ machine walk_roots_step(
                 false -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, count: apps_len },
                 true -> {
                     stack[0u64] = DfsEntry { is_finish: false, type_idx: tidx };
-                    let sub: ExtentDepsResult = extent_dfs_step(types, types_len, fields, visit, stack, 1u64, apps, apps_len, 1024u64);
+                    let sub: ExtentDepsResult = extent_dfs_step(types, types_len, fields, visit, stack, 1u64, apps, apps_len, types_len);
                     transition sub.status != CS_OK {
                         true -> sub,
                         false -> {
@@ -567,6 +572,22 @@ machine cb_active_contains_step(
     }
 }
 
+machine count_calling_fields_step(
+    types: @[CallingTypeRow],
+    idx: u64,
+    types_len: u64,
+    acc: u64
+) -> u64
+    requires idx <= types_len
+    requires types_len <= types.length
+    terminates by types_len - idx
+{
+    transition idx == types_len {
+        true -> acc,
+        false -> count_calling_fields_step(types, idx + 1u64, types_len, acc +% types[idx].fields_len)
+    }
+}
+
 machine cb_slots_dfs_step(
     types: @[CallingTypeRow],
     types_len: u64,
@@ -574,32 +595,37 @@ machine cb_slots_dfs_step(
     clear: @mutable [bool],
     frames: @mutable [CbFrame],
     sp: u64,
-    fuel: u64
+    rem_unvisited: u64,
+    rem_fields: u64
 ) -> u8
     requires types_len <= types.length
     requires types_len <= clear.length
     requires sp <= frames.length
-    terminates by fuel
+    requires frames.length <= 64u64
+    requires rem_unvisited <= 64u64
+    requires rem_fields <= 1000000u64
+    terminates by 2u64 * rem_unvisited + rem_fields + sp
 {
-    transition fuel == 0u64 {
-        true -> CB_ERR_CYCLE,
+    transition sp == 0u64 {
+        true -> CB_NO_SLOTS,
         false -> {
-            transition sp == 0u64 {
-                true -> CB_NO_SLOTS,
-                false -> {
-                    let top_idx: u64 = sp - 1u64;
-                    let top: CbFrame = frames[top_idx];
-                    transition top.next_field >= top.end_field {
+            let top_idx: u64 = sp - 1u64;
+            let top: CbFrame = frames[top_idx];
+            transition top.next_field >= top.end_field {
+                true -> {
+                    transition top.type_idx < types_len {
                         true -> {
-                            transition top.type_idx < types_len {
-                                true -> {
-                                    clear[top.type_idx] = true;
-                                    cb_slots_dfs_step(types, types_len, fields, clear, frames, top_idx, fuel - 1u64)
-                                },
-                                false -> CB_ERR_MISSING_DECL
-                            }
+                            clear[top.type_idx] = true;
+                            cb_slots_dfs_step(types, types_len, fields, clear, frames, top_idx, rem_unvisited, rem_fields)
                         },
+                        false -> CB_ERR_MISSING_DECL
+                    }
+                },
+                false -> {
+                    transition rem_fields == 0u64 {
+                        true -> CB_ERR_CYCLE,
                         false -> {
+                            let next_fields: u64 = rem_fields - 1u64;
                             transition top.next_field < fields.length {
                                 false -> CB_ERR_MISSING_DECL,
                                 true -> {
@@ -610,7 +636,7 @@ machine cb_slots_dfs_step(
                                         end_field: top.end_field
                                     };
                                     transition f.is_erased || !f.is_structural {
-                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, fuel - 1u64),
+                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, rem_unvisited, next_fields),
                                         false -> {
                                             let cidx: u64 = find_type_idx_step(types, 0u64, types_len, f.child_type_id);
                                             transition cidx < types_len {
@@ -618,18 +644,28 @@ machine cb_slots_dfs_step(
                                                 true -> {
                                                     let child: CallingTypeRow = types[cidx];
                                                     transition child.shape != CS_SHAPE_RECORD {
-                                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, fuel - 1u64),
+                                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, rem_unvisited, next_fields),
                                                         false -> {
                                                             transition cb_active_contains_step(frames, 0u64, sp, cidx) {
                                                                 true -> CB_ERR_CYCLE,
                                                                 false -> {
                                                                     transition clear[cidx] {
-                                                                        true -> cb_slots_dfs_step(types, types_len, fields, clear, frames, sp, fuel - 1u64),
+                                                                        true ->
+                                                                            cb_slots_dfs_step(
+                                                                                types,
+                                                                                types_len,
+                                                                                fields,
+                                                                                clear,
+                                                                                frames,
+                                                                                sp,
+                                                                                rem_unvisited,
+                                                                                next_fields
+                                                                            ),
                                                                         false -> {
                                                                             transition child.has_private_cb_demands {
                                                                                 true -> CB_HAS_SLOTS,
                                                                                 false -> {
-                                                                                    transition sp < frames.length {
+                                                                                    transition sp < frames.length && rem_unvisited > 0u64 {
                                                                                         false -> CB_ERR_CYCLE,
                                                                                         true -> {
                                                                                             transition child.fields_start <= fields.length {
@@ -650,7 +686,8 @@ machine cb_slots_dfs_step(
                                                                                                                 clear,
                                                                                                                 frames,
                                                                                                                 sp + 1u64,
-                                                                                                                fuel - 1u64
+                                                                                                                rem_unvisited - 1u64,
+                                                                                                                next_fields
                                                                                                             )
                                                                                                         }
                                                                                                     }
@@ -709,14 +746,29 @@ public machine callback_storage_has_slots(
                                             transition root.fields_len <= fields.length - root.fields_start {
                                                 false -> CB_ERR_MISSING_DECL,
                                                 true -> {
-                                                    mutable clear: [bool; 64];
-                                                    mutable frames: [CbFrame; 64];
-                                                    frames[0u64] = CbFrame {
-                                                        type_idx: ridx,
-                                                        next_field: root.fields_start,
-                                                        end_field: root.fields_start + root.fields_len
-                                                    };
-                                                    cb_slots_dfs_step(types, types_len, fields, @mutable clear[..], @mutable frames[..], 1u64, 1024u64)
+                                                    let total_fields: u64 = count_calling_fields_step(types, 0u64, types_len, 0u64);
+                                                    transition total_fields <= 1000000u64 {
+                                                        false -> CB_ERR_CYCLE,
+                                                        true -> {
+                                                            mutable clear: [bool; 64];
+                                                            mutable frames: [CbFrame; 64];
+                                                            frames[0u64] = CbFrame {
+                                                                type_idx: ridx,
+                                                                next_field: root.fields_start,
+                                                                end_field: root.fields_start + root.fields_len
+                                                            };
+                                                            cb_slots_dfs_step(
+                                                                types,
+                                                                types_len,
+                                                                fields,
+                                                                @mutable clear[..],
+                                                                @mutable frames[..],
+                                                                1u64,
+                                                                types_len,
+                                                                total_fields
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

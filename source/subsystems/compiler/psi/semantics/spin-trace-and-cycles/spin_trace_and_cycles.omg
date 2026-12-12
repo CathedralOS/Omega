@@ -141,6 +141,37 @@ machine resolve_block_slot_linear(
     }
 }
 
+machine count_cfg_edges_loop(
+    blocks: @[BlockSpec],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx >= blocks.length {
+        true -> acc,
+        false -> {
+            let b: BlockSpec = blocks[idx];
+            let deg: u64 = match b.term_kind == TERM_JUMP {
+                true -> 1u64,
+                false ->
+                    match b.term_kind == TERM_CONDITIONAL {
+                        true -> 2u64,
+                        false ->
+                            match b.term_kind == TERM_CASE {
+                                true -> b.case_count,
+                                false -> 0u64
+                            }
+                    }
+            };
+            count_cfg_edges_loop(blocks, idx + 1u64, acc +% deg)
+        }
+    }
+}
+
 // Mirrors `has_control_cycle`: 3-color iterative DFS over CFG with dense-first slot lookup.
 public machine has_control_cycle(
     blocks: @[BlockSpec],
@@ -153,13 +184,16 @@ public machine has_control_cycle(
     requires
     blocks.length <= stack.length
 {
-    match blocks.length == 0u64 {
+    match blocks.length == 0u64 || blocks.length > 1000000u64 || stack.length > 1000000u64 {
         true -> false,
         false -> {
             let dense: bool = is_dense_blocks(blocks);
             clear_colors_loop(colors, blocks.length, 0u64);
-            let fuel: u64 = (blocks.length +% 1u64) *% (case_targets.length +% 4u64);
-            has_control_cycle_outer(blocks, case_targets, dense, colors, stack, 0u64, fuel)
+            let total_edges: u64 = count_cfg_edges_loop(blocks, 0u64, 0u64);
+            match total_edges > 1000000u64 {
+                true -> false,
+                false -> has_control_cycle_outer(blocks, case_targets, dense, colors, stack, 0u64, total_edges)
+            }
         }
     }
 }
@@ -190,12 +224,16 @@ machine has_control_cycle_outer(
     colors: @mutable [u8],
     stack: @mutable [DfsFrame],
     start: u64,
-    fuel: u64
+    total_edges: u64
 ) -> bool
     requires
     blocks.length <= colors.length
     requires
     blocks.length <= stack.length
+    requires
+    blocks.length <= 1000000u64
+    requires stack.length <= 1000000u64
+    requires total_edges <= 1000000u64
     requires start <=
     blocks.length
     terminates by
@@ -205,13 +243,13 @@ machine has_control_cycle_outer(
         true -> false,
         false ->
             match colors[start] != COLOR_UNVISITED {
-                true -> has_control_cycle_outer(blocks, case_targets, dense, colors, stack, start + 1u64, fuel),
+                true -> has_control_cycle_outer(blocks, case_targets, dense, colors, stack, start + 1u64, total_edges),
                 false -> {
                     colors[start] = COLOR_ACTIVE;
                     stack[0u64] = DfsFrame { slot: start, next_edge: 0u64 };
-                    match dfs_cycle_loop(blocks, case_targets, dense, colors, stack, 1u64, fuel) {
+                    match dfs_cycle_loop(blocks, case_targets, dense, colors, stack, 1u64, blocks.length, total_edges) {
                         true -> true,
-                        false -> has_control_cycle_outer(blocks, case_targets, dense, colors, stack, start + 1u64, fuel)
+                        false -> has_control_cycle_outer(blocks, case_targets, dense, colors, stack, start + 1u64, total_edges)
                     }
                 }
             }
@@ -225,16 +263,20 @@ machine dfs_cycle_loop(
     colors: @mutable [u8],
     stack: @mutable [DfsFrame],
     sp: u64,
-    fuel: u64
+    rem_uncolored: u64,
+    rem_edges: u64
 ) -> bool
     requires
     blocks.length <= colors.length
     requires
     blocks.length <= stack.length
     requires sp <= stack.length
-    terminates by fuel
+    requires stack.length <= 1000000u64
+    requires rem_uncolored <= 1000000u64
+    requires rem_edges <= 1000000u64
+    terminates by 2u64 * rem_uncolored + rem_edges + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> false,
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -243,33 +285,47 @@ machine dfs_cycle_loop(
                 true -> {
                     let target: LookupSlot = terminator_target_at(blocks[frame.slot], case_targets, frame.next_edge);
                     match target.found {
-                        true -> {
-                            stack[top_idx] = DfsFrame { slot: frame.slot, next_edge: frame.next_edge +% 1u64 };
-                            let target_slot: LookupSlot = resolve_block_slot(blocks, dense, target.slot);
-                            match target_slot.found && target_slot.slot < blocks.length {
-                                true ->
-                                    match colors[target_slot.slot] == COLOR_ACTIVE {
-                                        true -> true,
-                                        false ->
-                                            match colors[target_slot.slot] == COLOR_UNVISITED && sp < stack.length {
-                                                true -> {
-                                                    colors[target_slot.slot] = COLOR_ACTIVE;
-                                                    stack[sp] = DfsFrame { slot: target_slot.slot, next_edge: 0u64 };
-                                                    dfs_cycle_loop(blocks, case_targets, dense, colors, stack, sp + 1u64, fuel - 1u64)
-                                                },
-                                                false -> dfs_cycle_loop(blocks, case_targets, dense, colors, stack, sp, fuel - 1u64)
-                                            }
-                                    },
-                                false -> dfs_cycle_loop(blocks, case_targets, dense, colors, stack, sp, fuel - 1u64)
-                            }
-                        },
+                        true ->
+                            match rem_edges == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let next_edges: u64 = rem_edges - 1u64;
+                                    stack[top_idx] = DfsFrame { slot: frame.slot, next_edge: frame.next_edge +% 1u64 };
+                                    let target_slot: LookupSlot = resolve_block_slot(blocks, dense, target.slot);
+                                    match target_slot.found && target_slot.slot < blocks.length {
+                                        true ->
+                                            match colors[target_slot.slot] == COLOR_ACTIVE {
+                                                true -> true,
+                                                false ->
+                                                    match colors[target_slot.slot] == COLOR_UNVISITED && sp < stack.length && rem_uncolored > 0u64 {
+                                                        true -> {
+                                                            colors[target_slot.slot] = COLOR_ACTIVE;
+                                                            stack[sp] = DfsFrame { slot: target_slot.slot, next_edge: 0u64 };
+                                                            dfs_cycle_loop(
+                                                                blocks,
+                                                                case_targets,
+                                                                dense,
+                                                                colors,
+                                                                stack,
+                                                                sp + 1u64,
+                                                                rem_uncolored - 1u64,
+                                                                next_edges
+                                                            )
+                                                        },
+                                                        false -> dfs_cycle_loop(blocks, case_targets, dense, colors, stack, sp, rem_uncolored, next_edges)
+                                                    }
+                                            },
+                                        false -> dfs_cycle_loop(blocks, case_targets, dense, colors, stack, sp, rem_uncolored, next_edges)
+                                    }
+                                }
+                            },
                         false -> {
                             colors[frame.slot] = COLOR_FINISHED;
-                            dfs_cycle_loop(blocks, case_targets, dense, colors, stack, top_idx, fuel - 1u64)
+                            dfs_cycle_loop(blocks, case_targets, dense, colors, stack, top_idx, rem_uncolored, rem_edges)
                         }
                     }
                 },
-                false -> dfs_cycle_loop(blocks, case_targets, dense, colors, stack, top_idx, fuel - 1u64)
+                false -> dfs_cycle_loop(blocks, case_targets, dense, colors, stack, top_idx, rem_uncolored, rem_edges)
             }
         }
     }
@@ -292,13 +348,16 @@ public machine block_reaches(
 {
     match blocks.length == 0u64 {
         true -> start_id == goal_id,
-        false -> {
-            let dense: bool = is_dense_blocks(blocks);
-            clear_bools_loop(visited, blocks.length, 0u64);
-            worklist[0u64] = start_id;
-            let fuel: u64 = (blocks.length +% 1u64) *% (case_targets.length +% 4u64);
-            reach_dfs_loop(blocks, case_targets, dense, goal_id, stop_on_pending_provider, visited, worklist, 1u64, fuel)
-        }
+        false ->
+            match blocks.length > 1000000u64 || worklist.length > 1000000u64 {
+                true -> false,
+                false -> {
+                    let dense: bool = is_dense_blocks(blocks);
+                    clear_bools_loop(visited, blocks.length, 0u64);
+                    worklist[0u64] = start_id;
+                    reach_dfs_loop(blocks, case_targets, dense, goal_id, stop_on_pending_provider, visited, worklist, 1u64, blocks.length)
+                }
+            }
     }
 }
 
@@ -381,16 +440,18 @@ machine reach_dfs_loop(
     visited: @mutable [bool],
     worklist: @mutable [u64],
     sp: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> bool
     requires
     blocks.length <= visited.length
     requires
     blocks.length <= worklist.length
     requires sp <= worklist.length
-    terminates by fuel
+    requires worklist.length <= 1000000u64
+    requires rem_unvisited <= 1000000u64
+    terminates by 1000001u64 * rem_unvisited + sp
 {
-    match sp == 0u64 || fuel == 0u64 {
+    match sp == 0u64 {
         true -> false,
         false -> {
             let next_sp: u64 = sp - 1u64;
@@ -402,52 +463,62 @@ machine reach_dfs_loop(
                     match slot.found && slot.slot < blocks.length {
                         true ->
                             match visited[slot.slot] {
-                                true -> reach_dfs_loop(blocks, case_targets, dense, goal_id, stop_on_pending_provider, visited, worklist, next_sp, fuel - 1u64),
-                                false -> {
-                                    visited[slot.slot] = true;
-                                    let blk: BlockSpec = blocks[slot.slot];
-                                    match stop_on_pending_provider && blk.defers_to_pending_provider {
-                                        true ->
-                                            reach_dfs_loop(
-                                                blocks,
-                                                case_targets,
-                                                dense,
-                                                goal_id,
-                                                stop_on_pending_provider,
-                                                visited,
-                                                worklist,
-                                                next_sp,
-                                                fuel - 1u64
-                                            ),
+                                true ->
+                                    reach_dfs_loop(blocks, case_targets, dense, goal_id, stop_on_pending_provider, visited, worklist, next_sp, rem_unvisited),
+                                false ->
+                                    match rem_unvisited == 0u64 {
+                                        true -> false,
                                         false -> {
-                                            let max_edges: u64 = case_targets.length +% 2u64;
-                                            let pushed_sp: u64 = push_successors_loop(
-                                                blk,
-                                                blocks,
-                                                case_targets,
-                                                dense,
-                                                visited,
-                                                worklist,
-                                                next_sp,
-                                                0u64,
-                                                max_edges
-                                            );
-                                            reach_dfs_loop(
-                                                blocks,
-                                                case_targets,
-                                                dense,
-                                                goal_id,
-                                                stop_on_pending_provider,
-                                                visited,
-                                                worklist,
-                                                pushed_sp,
-                                                fuel - 1u64
-                                            )
+                                            let next_rem: u64 = rem_unvisited - 1u64;
+                                            visited[slot.slot] = true;
+                                            let blk: BlockSpec = blocks[slot.slot];
+                                            match stop_on_pending_provider && blk.defers_to_pending_provider {
+                                                true ->
+                                                    reach_dfs_loop(
+                                                        blocks,
+                                                        case_targets,
+                                                        dense,
+                                                        goal_id,
+                                                        stop_on_pending_provider,
+                                                        visited,
+                                                        worklist,
+                                                        next_sp,
+                                                        next_rem
+                                                    ),
+                                                false -> {
+                                                    let max_edges: u64 = case_targets.length +% 2u64;
+                                                    let pushed_sp: u64 = push_successors_loop(
+                                                        blk,
+                                                        blocks,
+                                                        case_targets,
+                                                        dense,
+                                                        visited,
+                                                        worklist,
+                                                        next_sp,
+                                                        0u64,
+                                                        max_edges
+                                                    );
+                                                    match 1000001u64 * next_rem + pushed_sp < 1000001u64 * rem_unvisited + sp {
+                                                        true ->
+                                                            reach_dfs_loop(
+                                                                blocks,
+                                                                case_targets,
+                                                                dense,
+                                                                goal_id,
+                                                                stop_on_pending_provider,
+                                                                visited,
+                                                                worklist,
+                                                                pushed_sp,
+                                                                next_rem
+                                                            ),
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             },
-                        false -> reach_dfs_loop(blocks, case_targets, dense, goal_id, stop_on_pending_provider, visited, worklist, next_sp, fuel - 1u64)
+                        false -> reach_dfs_loop(blocks, case_targets, dense, goal_id, stop_on_pending_provider, visited, worklist, next_sp, rem_unvisited)
                     }
                 }
             }

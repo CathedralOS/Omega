@@ -271,12 +271,12 @@ machine all_bit_patterns_dfs_loop(
     pending: @mutable [u64],
     stack_len: u64,
     visited: @mutable [bool],
-    fuel: u64
+    rem_unvisited: u64
 ) -> TotalCheckResult
-    requires stack_len <= pending.length
-    terminates by fuel
+    requires stack_len <= pending.length && pending.length <= 1000000u64 && rem_unvisited <= 1000000u64
+    terminates by 1000001u64 * rem_unvisited + stack_len
 {
-    match fuel == 0u64 || stack_len == 0u64 {
+    match stack_len == 0u64 {
         true -> TotalCheckResult { status: ERR_OK, is_total: true },
         false -> {
             let top_idx: u64 = stack_len - 1u64;
@@ -285,55 +285,64 @@ machine all_bit_patterns_dfs_loop(
                 false -> TotalCheckResult { status: ERR_MISSING_TYPE, is_total: false },
                 true ->
                     match visited[cur] {
-                        true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, fuel - 1u64),
-                        false -> {
-                            visited[cur] = true;
-                            let t: TypeRow = types[cur];
-                            match t.shape == SHAPE_SUM_ZERO_SENTINEL {
-                                true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, fuel - 1u64),
-                                false ->
-                                    match t.owns_linear_claim || t.has_scalar_restriction || t.has_requires {
-                                        true -> TotalCheckResult { status: ERR_OK, is_total: false },
+                        true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, rem_unvisited),
+                        false ->
+                            match rem_unvisited == 0u64 {
+                                true -> TotalCheckResult { status: ERR_OK, is_total: true },
+                                false -> {
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    visited[cur] = true;
+                                    let t: TypeRow = types[cur];
+                                    match t.shape == SHAPE_SUM_ZERO_SENTINEL {
+                                        true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, next_rem),
                                         false ->
-                                            match t.shape == SHAPE_PRIMITIVE_TOTAL {
-                                                true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, fuel - 1u64),
+                                            match t.owns_linear_claim || t.has_scalar_restriction || t.has_requires {
+                                                true -> TotalCheckResult { status: ERR_OK, is_total: false },
                                                 false ->
-                                                    match t.shape == SHAPE_FIXED_ARRAY {
-                                                        true -> {
-                                                            pending[top_idx] = t.child_type;
-                                                            all_bit_patterns_dfs_loop(types, fields, pending, top_idx + 1u64, visited, fuel - 1u64)
-                                                        },
+                                                    match t.shape == SHAPE_PRIMITIVE_TOTAL {
+                                                        true -> all_bit_patterns_dfs_loop(types, fields, pending, top_idx, visited, next_rem),
                                                         false ->
-                                                            match t.shape == SHAPE_RECORD {
-                                                                false -> TotalCheckResult { status: ERR_OK, is_total: false },
+                                                            match t.shape == SHAPE_FIXED_ARRAY {
                                                                 true -> {
-                                                                    let pushed: PushFieldsResult = push_record_total_fields_loop(
-                                                                        fields,
-                                                                        t.field_start,
-                                                                        t.field_len,
-                                                                        0u64,
-                                                                        pending,
-                                                                        top_idx
-                                                                    );
-                                                                    match pushed.ok {
+                                                                    pending[top_idx] = t.child_type;
+                                                                    all_bit_patterns_dfs_loop(types, fields, pending, top_idx + 1u64, visited, next_rem)
+                                                                },
+                                                                false ->
+                                                                    match t.shape == SHAPE_RECORD {
                                                                         false -> TotalCheckResult { status: ERR_OK, is_total: false },
-                                                                        true ->
-                                                                            all_bit_patterns_dfs_loop(
-                                                                                types,
+                                                                        true -> {
+                                                                            let pushed: PushFieldsResult = push_record_total_fields_loop(
                                                                                 fields,
+                                                                                t.field_start,
+                                                                                t.field_len,
+                                                                                0u64,
                                                                                 pending,
-                                                                                pushed.stack_len,
-                                                                                visited,
-                                                                                fuel - 1u64
-                                                                            )
+                                                                                top_idx
+                                                                            );
+                                                                            match pushed.ok {
+                                                                                false -> TotalCheckResult { status: ERR_OK, is_total: false },
+                                                                                true ->
+                                                                                    match 1000001u64 * next_rem + pushed.stack_len < 1000001u64 * rem_unvisited + stack_len {
+                                                                                        true ->
+                                                                                            all_bit_patterns_dfs_loop(
+                                                                                                types,
+                                                                                                fields,
+                                                                                                pending,
+                                                                                                pushed.stack_len,
+                                                                                                visited,
+                                                                                                next_rem
+                                                                                            ),
+                                                                                        false -> TotalCheckResult { status: ERR_OK, is_total: true }
+                                                                                    }
+                                                                            }
+                                                                        }
                                                                     }
-                                                                }
                                                             }
                                                     }
                                             }
                                     }
+                                }
                             }
-                        }
                     }
             }
         }
@@ -350,8 +359,14 @@ public machine all_bit_patterns_are_valid(
 ) -> TotalCheckResult
     requires pending.length > 0u64
 {
-    pending[0u64] = root;
-    all_bit_patterns_dfs_loop(types, fields, pending, 1u64, visited, fuel)
+    let _ignored_fuel: u64 = fuel;
+    match pending.length <= 1000000u64 && types.length <= 1000000u64 {
+        false -> TotalCheckResult { status: ERR_OK, is_total: false },
+        true -> {
+            pending[0u64] = root;
+            all_bit_patterns_dfs_loop(types, fields, pending, 1u64, visited, types.length)
+        }
+    }
 }
 
 // =========================================================================
@@ -405,12 +420,12 @@ machine view_layouts_dfs_loop(
     has_inputs: bool,
     inputs_hash: u64,
     app_count: u64,
-    fuel: u64
+    rem_unvisited: u64
 ) -> LayoutScanResult
-    requires stack_len <= pending_ty.length && pending_ty.length == pending_outer.length
-    terminates by fuel
+    requires stack_len <= pending_ty.length && pending_ty.length == pending_outer.length && pending_ty.length <= 1000000u64 && rem_unvisited <= 2000000u64
+    terminates by 1000001u64 * rem_unvisited + stack_len
 {
-    match fuel == 0u64 || stack_len == 0u64 {
+    match stack_len == 0u64 {
         true -> LayoutScanResult {
                 status: ERR_OK,
                 has_inputs: has_inputs,
@@ -446,77 +461,107 @@ machine view_layouts_dfs_loop(
                                 has_inputs,
                                 inputs_hash,
                                 app_count,
-                                fuel - 1u64
+                                rem_unvisited
                             ),
-                        false -> {
-                            match is_outer {
-                                true -> {
-                                    visited_outer[cur] = true;
-                                },
-                                false -> {
-                                    visited_inner[cur] = true;
-                                }
-                            };
-                            let t: TypeRow = types[cur];
-                            match t.has_target_layout && !t.target_inputs_nonempty {
+                        false ->
+                            match rem_unvisited == 0u64 {
                                 true -> LayoutScanResult {
-                                        status: ERR_EMPTY_TARGET_INPUTS,
-                                        has_inputs: false,
-                                        inputs_hash: 0u64,
-                                        app_count: 0u64
+                                        status: ERR_OK,
+                                        has_inputs: has_inputs,
+                                        inputs_hash: inputs_hash,
+                                        app_count: app_count
                                     },
-                                false ->
-                                    match t.has_target_layout && is_outer && has_inputs && inputs_hash != t.target_inputs_hash {
+                                false -> {
+                                    let next_rem: u64 = rem_unvisited - 1u64;
+                                    match is_outer {
+                                        true -> {
+                                            visited_outer[cur] = true;
+                                        },
+                                        false -> {
+                                            visited_inner[cur] = true;
+                                        }
+                                    };
+                                    let t: TypeRow = types[cur];
+                                    match t.has_target_layout && !t.target_inputs_nonempty {
                                         true -> LayoutScanResult {
-                                                status: ERR_DIFFERENT_TARGET_INPUTS,
+                                                status: ERR_EMPTY_TARGET_INPUTS,
                                                 has_inputs: false,
                                                 inputs_hash: 0u64,
                                                 app_count: 0u64
                                             },
-                                        false -> {
-                                            let next_has_inputs: bool = has_inputs || (t.has_target_layout && is_outer);
-                                            let next_hash: u64 = match t.has_target_layout && is_outer {
-                                                true -> t.target_inputs_hash,
-                                                false -> inputs_hash
-                                            };
-                                            let next_outer: bool = match t.has_target_layout && is_outer {
-                                                true -> false,
-                                                false -> is_outer
-                                            };
-                                            let next_apps: u64 = match t.has_target_layout {
-                                                true -> app_count +% 1u64,
-                                                false -> app_count
-                                            };
-                                            let s1: u64 = match (t.shape == SHAPE_FIXED_ARRAY || t.shape == SHAPE_REFERENCE) && top_idx < pending_ty.length {
-                                                true -> {
-                                                    pending_ty[top_idx] = t.child_type;
-                                                    pending_outer[top_idx] = next_outer;
-                                                    top_idx + 1u64
-                                                },
-                                                false -> top_idx
-                                            };
-                                            let s2: u64 = match t.shape == SHAPE_RECORD {
+                                        false ->
+                                            match t.has_target_layout && is_outer && has_inputs && inputs_hash != t.target_inputs_hash {
                                                 true ->
-                                                    push_layout_fields_loop(fields, t.field_start, t.field_len, 0u64, next_outer, pending_ty, pending_outer, s1),
-                                                false -> s1
-                                            };
-                                            view_layouts_dfs_loop(
-                                                types,
-                                                fields,
-                                                pending_ty,
-                                                pending_outer,
-                                                s2,
-                                                visited_outer,
-                                                visited_inner,
-                                                next_has_inputs,
-                                                next_hash,
-                                                next_apps,
-                                                fuel - 1u64
-                                            )
-                                        }
+                                                    LayoutScanResult {
+                                                        status: ERR_DIFFERENT_TARGET_INPUTS,
+                                                        has_inputs: false,
+                                                        inputs_hash: 0u64,
+                                                        app_count: 0u64
+                                                    },
+                                                false -> {
+                                                    let next_has_inputs: bool = has_inputs || (t.has_target_layout && is_outer);
+                                                    let next_hash: u64 = match t.has_target_layout && is_outer {
+                                                        true -> t.target_inputs_hash,
+                                                        false -> inputs_hash
+                                                    };
+                                                    let next_outer: bool = match t.has_target_layout && is_outer {
+                                                        true -> false,
+                                                        false -> is_outer
+                                                    };
+                                                    let next_apps: u64 = match t.has_target_layout {
+                                                        true -> app_count +% 1u64,
+                                                        false -> app_count
+                                                    };
+                                                    let s1: u64 = match (t.shape == SHAPE_FIXED_ARRAY || t.shape == SHAPE_REFERENCE) && top_idx < pending_ty.length {
+                                                        true -> {
+                                                            pending_ty[top_idx] = t.child_type;
+                                                            pending_outer[top_idx] = next_outer;
+                                                            top_idx + 1u64
+                                                        },
+                                                        false -> top_idx
+                                                    };
+                                                    let s2: u64 = match t.shape == SHAPE_RECORD {
+                                                        true ->
+                                                            push_layout_fields_loop(
+                                                                fields,
+                                                                t.field_start,
+                                                                t.field_len,
+                                                                0u64,
+                                                                next_outer,
+                                                                pending_ty,
+                                                                pending_outer,
+                                                                s1
+                                                            ),
+                                                        false -> s1
+                                                    };
+                                                    match 1000001u64 * next_rem + s2 < 1000001u64 * rem_unvisited + stack_len {
+                                                        true ->
+                                                            view_layouts_dfs_loop(
+                                                                types,
+                                                                fields,
+                                                                pending_ty,
+                                                                pending_outer,
+                                                                s2,
+                                                                visited_outer,
+                                                                visited_inner,
+                                                                next_has_inputs,
+                                                                next_hash,
+                                                                next_apps,
+                                                                next_rem
+                                                            ),
+                                                        false ->
+                                                            LayoutScanResult {
+                                                                status: ERR_OK,
+                                                                has_inputs: next_has_inputs,
+                                                                inputs_hash: next_hash,
+                                                                app_count: next_apps
+                                                            }
+                                                    }
+                                                }
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -537,11 +582,22 @@ public machine collect_view_layouts(
 ) -> LayoutScanResult
     requires pending_ty.length >= 2u64 && pending_ty.length == pending_outer.length
 {
-    pending_ty[0u64] = source;
-    pending_outer[0u64] = true;
-    pending_ty[1u64] = referent;
-    pending_outer[1u64] = true;
-    view_layouts_dfs_loop(types, fields, pending_ty, pending_outer, 2u64, visited_outer, visited_inner, false, 0u64, 0u64, fuel)
+    let _ignored_fuel: u64 = fuel;
+    match pending_ty.length <= 1000000u64 && types.length <= 1000000u64 {
+        false -> LayoutScanResult {
+                status: ERR_OK,
+                has_inputs: false,
+                inputs_hash: 0u64,
+                app_count: 0u64
+            },
+        true -> {
+            pending_ty[0u64] = source;
+            pending_outer[0u64] = true;
+            pending_ty[1u64] = referent;
+            pending_outer[1u64] = true;
+            view_layouts_dfs_loop(types, fields, pending_ty, pending_outer, 2u64, visited_outer, visited_inner, false, 0u64, 0u64, 2u64 * types.length)
+        }
+    }
 }
 
 // =========================================================================
