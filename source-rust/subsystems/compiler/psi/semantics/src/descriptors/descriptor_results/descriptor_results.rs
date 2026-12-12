@@ -1547,23 +1547,58 @@ impl DescriptorResultSlot {
         &self,
         path: &[DescriptorPathSegment],
     ) -> Option<Vec<&DescriptorStoredOrigin>> {
+        // An exact lookup already knows the final size, even for a singleton.
+        if self.path == path {
+            return Some(self.origins.iter().collect());
+        }
+        let mut origins = Vec::new();
+        self.visit_origin_slices(path, &mut |selected| {
+            origins.extend(selected);
+            Some(())
+        })?;
+        Some(origins)
+    }
+
+    pub(crate) fn has_roster_origins_at(&self, path: &[DescriptorPathSegment]) -> bool {
+        self.visit_origin_slices(path, &mut |selected| {
+            selected
+                .iter()
+                .all(|origin| {
+                    matches!(
+                        origin,
+                        DescriptorStoredOrigin::Carried { .. } | DescriptorStoredOrigin::Empty
+                    )
+                })
+                .then_some(())
+        }) == Some(true)
+    }
+
+    /// Visit matching leaves in declaration order. An exact slot may be
+    /// empty (Some(false)), but each indexed selection needs at least one
+    /// origin across its alternatives. An unresolved branch fails the walk.
+    fn visit_origin_slices<'slot>(
+        &'slot self,
+        path: &[DescriptorPathSegment],
+        visit: &mut impl FnMut(&'slot [DescriptorStoredOrigin]) -> Option<()>,
+    ) -> Option<bool> {
         let suffix = path.strip_prefix(self.path.as_slice())?;
         if suffix.is_empty() {
-            return Some(self.origins.iter().collect());
+            visit(&self.origins)?;
+            return Some(!self.origins.is_empty());
         }
         let (DescriptorPathSegment::FixedIndex(ordinal), suffix) = suffix.split_first()? else {
             return None;
         };
-        let mut origins = Vec::new();
+        let ordinal = usize::try_from(*ordinal).ok()?;
+        let mut found = false;
         for origin in &self.origins {
             let DescriptorStoredOrigin::Carried { elements, .. } = origin else {
                 return None;
             };
-            let slots = elements.get(usize::try_from(*ordinal).ok()?)?;
-            let slot = Self::matching(slots, suffix)?;
-            origins.extend(slot.origins_at(suffix)?);
+            let slot = Self::matching(elements.get(ordinal)?, suffix)?;
+            found |= slot.visit_origin_slices(suffix, visit)?;
         }
-        (!origins.is_empty()).then_some(origins)
+        found.then_some(true)
     }
 
     pub(crate) fn merge(&mut self, other: Self) -> Option<()> {

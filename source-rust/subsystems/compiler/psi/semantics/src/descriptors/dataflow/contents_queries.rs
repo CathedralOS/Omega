@@ -16,21 +16,12 @@ impl DescriptorDataflow<'_> {
             .path
             .iter()
             .position(|segment| matches!(segment, DescriptorPathSegment::FixedIndex(_)))?;
-        let roster = DescriptorLocation {
-            root: location.root,
-            path: location.path[..index].to_vec(),
-        };
-        let (position, origins) = self.returned_roster_origins(machine, &roster, completed)?;
-        if origins.is_empty()
-            || !origins.iter().all(|origin| {
-                matches!(
-                    origin,
-                    DescriptorStoredOrigin::Carried { .. } | DescriptorStoredOrigin::Empty
-                )
-            })
-        {
-            return None;
-        }
+        let position = self.returned_roster_position(
+            machine,
+            location.root,
+            &location.path[..index],
+            completed,
+        )?;
         Some((machine.id, (position.0, position.1.checked_add(1)?)))
     }
 
@@ -46,17 +37,19 @@ impl DescriptorDataflow<'_> {
                 .sequence_construction_indexed(&self.type_index, location.root, completed)
                 .is_some())
             || self
-                .returned_roster_origins(machine, location, completed)
-                .is_some_and(|(_, origins)| {
-                    !origins.is_empty()
-                        && origins.iter().all(|origin| {
-                            matches!(
-                                origin,
-                                DescriptorStoredOrigin::Carried { .. }
-                                    | DescriptorStoredOrigin::Empty
-                            )
-                        })
-                })
+                .returned_roster_position(machine, location.root, &location.path, completed)
+                .is_some()
+    }
+
+    fn returned_roster_position(
+        &self,
+        machine: &DescriptorMachine,
+        root: PlaceId,
+        path: &[DescriptorPathSegment],
+        completed: Option<(MachineId, DescriptorPosition)>,
+    ) -> Option<DescriptorPosition> {
+        let (position, slot, suffix) = self.returned_roster_slot(machine, root, path, completed)?;
+        slot.has_roster_origins_at(suffix).then_some(position)
     }
 
     pub(crate) fn returned_roster_origins<'dataflow>(
@@ -65,31 +58,42 @@ impl DescriptorDataflow<'_> {
         location: &DescriptorLocation,
         completed: Option<(MachineId, DescriptorPosition)>,
     ) -> Option<(DescriptorPosition, Vec<&'dataflow DescriptorStoredOrigin>)> {
+        let (position, slot, suffix) =
+            self.returned_roster_slot(machine, location.root, &location.path, completed)?;
+        Some((position, slot.origins_at(suffix)?))
+    }
+
+    fn returned_roster_slot<'path>(
+        &self,
+        machine: &DescriptorMachine,
+        root: PlaceId,
+        path: &'path [DescriptorPathSegment],
+        completed: Option<(MachineId, DescriptorPosition)>,
+    ) -> Option<(
+        DescriptorPosition,
+        &DescriptorResultSlot,
+        &'path [DescriptorPathSegment],
+    )> {
         if !std::ptr::eq(self.machine(machine.id)?, machine)
             || completed.is_some_and(|(owner, _)| owner != machine.id)
         {
             return None;
         }
-        let captured = completed.and_then(|(_, (block, index))| {
-            let position = (block, index.checked_sub(1)?);
-            (machine.producer(location.root) == Some(position)).then_some(position)
-        });
-        let position = captured.or_else(|| machine.producer(location.root))?;
+        let position = machine.producer(root)?;
         let call = machine.direct_call(position)?;
         let result = call.result.as_ref()?;
-        let suffix = location.path.strip_prefix(result.path.as_slice())?;
-        if result.root != location.root {
+        if result.root != root {
             return None;
         }
+        let suffix = path.strip_prefix(result.path.as_slice())?;
         // A public contract remains its own result account. A body that
         // merely implements it cannot supply narrower caller origins.
         let DescriptorInvocationTarget::Machine(callee) = call.target else {
             return None;
         };
         let summary = self.summaries.get(&callee).and_then(Option::as_ref)?;
-        let slots = summary.result.slots()?;
-        let slot = DescriptorResultSlot::matching(slots, suffix)?;
-        Some((position, slot.origins_at(suffix)?))
+        let slot = DescriptorResultSlot::matching(summary.result.slots()?, suffix)?;
+        Some((position, slot, suffix))
     }
 
     pub(crate) fn resolved_location(
@@ -2130,6 +2134,92 @@ impl DescriptorDataflow<'_> {
 mod tests {
     use super::*;
     use semantic_vocabulary::{BlockId, PlaceId};
+
+    fn result_slot(origins: Vec<DescriptorStoredOrigin>) -> DescriptorResultSlot {
+        DescriptorResultSlot {
+            path: Vec::new(),
+            origins,
+        }
+    }
+
+    fn carried(slots: Vec<DescriptorResultSlot>) -> DescriptorStoredOrigin {
+        DescriptorStoredOrigin::Carried {
+            element: StructuralTypeId::new(1).unwrap(),
+            elements: vec![slots],
+        }
+    }
+
+    #[test]
+    fn roster_validation_distinguishes_absent_empty_and_unrelated_origins() {
+        let missing = result_slot(Vec::new());
+        assert!(missing.origins_at(&[]).unwrap().is_empty());
+        assert!(!missing.has_roster_origins_at(&[]));
+        let mut roster = result_slot(vec![DescriptorStoredOrigin::Empty]);
+        assert!(roster.has_roster_origins_at(&[]));
+        roster.origins.extend((0..8).map(|_| carried(Vec::new())));
+        assert!(roster.has_roster_origins_at(&[]));
+        roster.origins.push(DescriptorStoredOrigin::IncomingSlot {
+            position: 0,
+            path: Vec::new(),
+        });
+        assert!(!roster.has_roster_origins_at(&[]));
+        assert_eq!(roster.origins_at(&[]).unwrap().len(), 10);
+    }
+
+    #[test]
+    fn indexed_rosters_select_the_longest_recorded_prefix() {
+        let index = DescriptorPathSegment::FixedIndex(0);
+        let referent = DescriptorPathSegment::Referent;
+        let mut selected = result_slot(vec![DescriptorStoredOrigin::Empty]);
+        selected.path.push(referent);
+        let roster = result_slot(vec![carried(vec![result_slot(Vec::new()), selected])]);
+        assert!(roster.has_roster_origins_at(&[index, referent]));
+        assert!(matches!(
+            roster.origins_at(&[index, referent]).unwrap().as_slice(),
+            [DescriptorStoredOrigin::Empty]
+        ));
+        assert!(!roster.has_roster_origins_at(&[index]));
+        assert!(roster.origins_at(&[index]).is_none());
+    }
+
+    #[test]
+    fn indexed_rosters_keep_origin_order_and_validate_every_branch() {
+        let index = DescriptorPathSegment::FixedIndex(0);
+        let empty_leaf = carried(vec![result_slot(Vec::new())]);
+        let explicit_empty = carried(vec![result_slot(vec![DescriptorStoredOrigin::Empty])]);
+        let nested = carried(vec![result_slot(vec![carried(Vec::new())])]);
+        let mut roster = result_slot(vec![empty_leaf.clone(), explicit_empty.clone(), nested]);
+        assert!(roster.has_roster_origins_at(&[index]));
+        assert!(matches!(
+            roster.origins_at(&[index]).unwrap().as_slice(),
+            [
+                DescriptorStoredOrigin::Empty,
+                DescriptorStoredOrigin::Carried { .. }
+            ]
+        ));
+        assert!(
+            roster
+                .origins_at(&[DescriptorPathSegment::FixedIndex(1)])
+                .is_none()
+        );
+        assert!(
+            roster
+                .origins_at(&[DescriptorPathSegment::Referent])
+                .is_none()
+        );
+        roster.origins.push(DescriptorStoredOrigin::Empty);
+        assert!(roster.origins_at(&[index]).is_none());
+        assert!(!roster.has_roster_origins_at(&[index]));
+
+        // A successful first branch cannot mask a later indexed
+        // selection that found no origins at its own level.
+        let nested = result_slot(vec![
+            carried(vec![result_slot(vec![explicit_empty])]),
+            carried(vec![result_slot(vec![empty_leaf])]),
+        ]);
+        assert!(nested.origins_at(&[index, index]).is_none());
+        assert!(!nested.has_roster_origins_at(&[index, index]));
+    }
 
     #[test]
     fn empty_and_frozen_target_sets_reject_the_whole_write() {
