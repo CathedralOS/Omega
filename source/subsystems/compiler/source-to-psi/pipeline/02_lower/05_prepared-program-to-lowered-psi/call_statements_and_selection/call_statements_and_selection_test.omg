@@ -3,8 +3,7 @@ use statements.omg as st;
 
 public trait Stage05CallStatementsAndSelectionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -42,7 +41,6 @@ machine default_mode(
 public machine test_call_mode_and_statement_routing()
     satisfies Stage05CallStatementsAndSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // Runtime call without static dispatch/evidence succeeds; adding target fails.
     mutable rt: |st|::CallModeInput = default_mode();
@@ -116,7 +114,6 @@ public machine test_call_mode_and_statement_routing()
 public machine test_call_expression_routing_and_private_layout()
     satisfies Stage05CallStatementsAndSelectionTests::run
     crashes? Trap
-    terminates?
 {
     let base_expr: |st|::CallExpressionInput = |st|::CallExpressionInput {
         layout_query_kind: |st|::LAYOUT_NONE,
@@ -199,7 +196,6 @@ public machine test_call_expression_routing_and_private_layout()
 public machine test_build_designation_and_requirement_call_selection()
     satisfies Stage05CallStatementsAndSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // ProviderReadiness on toolchain SELECTION_PROTOCOL awaits readiness service.
     let pr_res: |sel|::DesignateResult = |sel|::check_designate(|sel|::DesignateInput {
@@ -277,7 +273,6 @@ public machine test_build_designation_and_requirement_call_selection()
 public machine test_selected_call_equality_evidence_and_named_call_boundary_guard()
     satisfies Stage05CallStatementsAndSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // Equality evidence comparison promotes termination to Promised and crashes to DeclaredNone.
     let eq_res: |sel|::SelectedCallResult = |sel|::validate_selected_call(|sel|::SelectedCallInput {

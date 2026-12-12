@@ -4,8 +4,7 @@ use canonical_forms.omg as canon;
 
 public trait Stage05LoweringCoreTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -26,7 +25,6 @@ machine require_true(
 public machine test_policy_suffixes_and_operations()
     satisfies Stage05LoweringCoreTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|pol|::suffix(|pol|::DOMAIN_EXACT) == |pol|::SUFFIX_UNWRITTEN);
     require_true(|pol|::suffix(|pol|::DOMAIN_WRAPPING) == |pol|::SUFFIX_TOTAL_WRAPPING);
@@ -257,7 +255,6 @@ machine check_signed_width(
 public machine test_saturating_shift_left_dag_matches_clamping()
     satisfies Stage05LoweringCoreTests::run
     crashes? Trap
-    terminates?
 {
     let z: |pol|::ShiftDagNode = |pol|::empty_shift_node();
     mutable nodes: [|pol|::ShiftDagNode; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
@@ -282,7 +279,6 @@ public machine test_saturating_shift_left_dag_matches_clamping()
 public machine test_unserved_refusal_and_callback_witness()
     satisfies Stage05LoweringCoreTests::run
     crashes? Trap
-    terminates?
 {
     let witness: |uns|::CallbackWitness = |uns|::callback_witness(10u32, 20u32, 30u32, true, 40u32);
     require_true(witness.parameter == 10u32 && witness.has_requirement_target && witness.requirement_target == 40u32);
@@ -303,7 +299,6 @@ public machine test_unserved_refusal_and_callback_witness()
 public machine test_canonical_clauses_and_float_sources()
     satisfies Stage05LoweringCoreTests::run
     crashes? Trap
-    terminates?
 {
     let pair: |canon|::OrderedPair = |canon|::canonicalize_equality_pair(8u64, 3u64);
     require_true(pair.left == 3u64 && pair.right == 8u64);

@@ -3,8 +3,7 @@ use formations_and_static.omg as fs;
 
 public trait CallablesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -39,7 +38,6 @@ machine assert_true(
 public machine test_namespace_bindings_and_generation_checks()
     satisfies CallablesTests::run
     crashes? Trap
-    terminates?
 {
     mutable envelopes: [|ns|::EnvelopeSlot; 4] = [
         |ns|::empty_envelope_slot(),
@@ -108,7 +106,6 @@ public machine test_namespace_bindings_and_generation_checks()
 public machine test_callable_catalog_publication()
     satisfies CallablesTests::run
     crashes? Trap
-    terminates?
 {
     mutable envelopes: [|ns|::EnvelopeSlot; 4] = [
         |ns|::empty_envelope_slot(),
@@ -231,7 +228,6 @@ public machine test_callable_catalog_publication()
 public machine test_bound_callable_shape_formations()
     satisfies CallablesTests::run
     crashes? Trap
-    terminates?
 {
     let required_params: [|fs|::SignatureParameterSpec; 3] = [
         |fs|::SignatureParameterSpec {
@@ -411,7 +407,6 @@ public machine test_bound_callable_shape_formations()
 public machine test_static_contracts_index_and_invocations()
     satisfies CallablesTests::run
     crashes? Trap
-    terminates?
 {
     let formed: [|fs|::FormedConformanceRow; 3] = [
         |fs|::FormedConformanceRow {
