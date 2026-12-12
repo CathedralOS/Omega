@@ -162,6 +162,63 @@ machine search_import_states(
     }
 }
 
+machine lookup_import_state(
+    pool: @[u8],
+    states: @[ImportStateEntry],
+    target: ScopedPathKey
+) -> SearchResult
+    requires target.path_start <= pool.length
+    requires target.path_len <= pool.length - target.path_start
+{
+    let count: u64 = states.length;
+    match count == 0u64 {
+        true -> SearchResult { found: false, index: 0u64 },
+        false -> {
+            let first: ScopedPathKey = states[0u64].key;
+            match first.path_start <= pool.length && first.path_len <= pool.length - first.path_start {
+                false -> SearchResult { found: false, index: 0u64 },
+                true -> {
+                    let first_ord: i8 = compare_scoped_key(pool, first, target);
+                    match first_ord == 0i8 {
+                        true -> SearchResult { found: true, index: 0u64 },
+                        false ->
+                            match first_ord > 0i8 {
+                                true -> SearchResult { found: false, index: 0u64 },
+                                false -> {
+                                    let last_idx: u64 = count - 1u64;
+                                    match last_idx == 0u64 {
+                                        true -> SearchResult { found: false, index: 1u64 },
+                                        false -> {
+                                            let last: ScopedPathKey = states[last_idx].key;
+                                            match last.path_start <= pool.length && last.path_len <= pool.length - last.path_start {
+                                                false -> SearchResult { found: false, index: 0u64 },
+                                                true -> {
+                                                    let last_ord: i8 = compare_scoped_key(pool, last, target);
+                                                    match last_ord == 0i8 {
+                                                        true -> SearchResult { found: true, index: last_idx },
+                                                        false ->
+                                                            match last_ord < 0i8 {
+                                                                true -> SearchResult { found: false, index: count },
+                                                                false ->
+                                                                    match last_idx == 1u64 {
+                                                                        true -> SearchResult { found: false, index: 1u64 },
+                                                                        false -> search_import_states(pool, states, target, 1u64, last_idx - 1u64)
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine shift_states_right(
     states: @mutable [ImportStateEntry],
     insert_at: u64,
@@ -195,7 +252,7 @@ public machine queue_seed(
     requires key.path_start <= pool.length
     requires key.path_len <= pool.length - key.path_start
 {
-    let search: SearchResult = search_import_states(pool, @states[0u64..states_len], key, 0u64, states_len);
+    let search: SearchResult = lookup_import_state(pool, @states[0u64..states_len], key);
     match search.found {
         true -> SeedQueueResult {
                 status: QUEUE_ALREADY_PRESENT,
@@ -233,7 +290,7 @@ public machine queue_mark_loaded(
     requires key.path_start <= pool.length
     requires key.path_len <= pool.length - key.path_start
 {
-    let search: SearchResult = search_import_states(pool, @states[0u64..states_len], key, 0u64, states_len);
+    let search: SearchResult = lookup_import_state(pool, @states[0u64..states_len], key);
     match search.found {
         true ->
             match search.index < states_len {
@@ -276,7 +333,7 @@ machine filter_frontier_step(
             let item: ScopedPathKey = pending[read_idx];
             match item.path_start <= pool.length && item.path_len <= pool.length - item.path_start {
                 true -> {
-                    let found: SearchResult = search_import_states(pool, @states[0u64..states_len], item, 0u64, states_len);
+                    let found: SearchResult = lookup_import_state(pool, @states[0u64..states_len], item);
                     match found.found && found.index < states_len && states[found.index].state == SOURCE_CAPTURED_FILE && write_idx < out.length {
                         true -> {
                             out[write_idx] = item;
@@ -354,6 +411,63 @@ machine search_generated_keys(
     }
 }
 
+machine lookup_generated_key(
+    pool: @[u8],
+    occupied: @[ScopedPathKey],
+    target: ScopedPathKey
+) -> SearchResult
+    requires target.path_start <= pool.length
+    requires target.path_len <= pool.length - target.path_start
+{
+    let count: u64 = occupied.length;
+    match count == 0u64 {
+        true -> SearchResult { found: false, index: 0u64 },
+        false -> {
+            let first: ScopedPathKey = occupied[0u64];
+            match first.path_start <= pool.length && first.path_len <= pool.length - first.path_start {
+                false -> SearchResult { found: false, index: 0u64 },
+                true -> {
+                    let first_ord: i8 = compare_scoped_key(pool, first, target);
+                    match first_ord == 0i8 {
+                        true -> SearchResult { found: true, index: 0u64 },
+                        false ->
+                            match first_ord > 0i8 {
+                                true -> SearchResult { found: false, index: 0u64 },
+                                false -> {
+                                    let last_idx: u64 = count - 1u64;
+                                    match last_idx == 0u64 {
+                                        true -> SearchResult { found: false, index: 1u64 },
+                                        false -> {
+                                            let last: ScopedPathKey = occupied[last_idx];
+                                            match last.path_start <= pool.length && last.path_len <= pool.length - last.path_start {
+                                                false -> SearchResult { found: false, index: 0u64 },
+                                                true -> {
+                                                    let last_ord: i8 = compare_scoped_key(pool, last, target);
+                                                    match last_ord == 0i8 {
+                                                        true -> SearchResult { found: true, index: last_idx },
+                                                        false ->
+                                                            match last_ord < 0i8 {
+                                                                true -> SearchResult { found: false, index: count },
+                                                                false ->
+                                                                    match last_idx == 1u64 {
+                                                                        true -> SearchResult { found: false, index: 1u64 },
+                                                                        false -> search_generated_keys(pool, occupied, target, 1u64, last_idx - 1u64)
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine shift_keys_right(
     occupied: @mutable [ScopedPathKey],
     insert_at: u64,
@@ -388,7 +502,7 @@ public machine mount_generated_file(
     match exists_on_disk {
         true -> MountGeneratedResult { status: GEN_COLLISION, new_len: len },
         false -> {
-            let search: SearchResult = search_generated_keys(pool, @occupied[0u64..len], key, 0u64, len);
+            let search: SearchResult = lookup_generated_key(pool, @occupied[0u64..len], key);
             match search.found {
                 true -> MountGeneratedResult { status: GEN_COLLISION, new_len: len },
                 false ->
@@ -579,6 +693,64 @@ machine bsearch_sorted_paths(
     }
 }
 
+machine contains_sorted_path(
+    pool: @[u8],
+    sorted_paths: @[PathSlice],
+    target: PathSlice
+) -> bool
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+{
+    let count: u64 = sorted_paths.length;
+    transition count == 0u64 {
+        true -> false,
+        false -> {
+            let first: PathSlice = sorted_paths[0u64];
+            match first.start <= pool.length && first.len <= pool.length - first.start {
+                false -> false,
+                true -> {
+                    let first_ord: i8 = compare_bytes_at(pool, first.start, first.len, target.start, target.len, 0u64);
+                    match first_ord == 0i8 {
+                        true -> true,
+                        false ->
+                            match first_ord > 0i8 {
+                                true -> false,
+                                false -> {
+                                    let last_idx: u64 = count - 1u64;
+                                    transition last_idx == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let last: PathSlice = sorted_paths[last_idx];
+                                            match last.start <= pool.length && last.len <= pool.length - last.start {
+                                                false -> false,
+                                                true -> {
+                                                    let last_ord: i8 = compare_bytes_at(pool, last.start, last.len, target.start, target.len, 0u64);
+                                                    match last_ord == 0i8 {
+                                                        true -> true,
+                                                        false ->
+                                                            match last_ord < 0i8 {
+                                                                true -> false,
+                                                                false -> {
+                                                                    transition last_idx > 1u64 {
+                                                                        true -> bsearch_sorted_paths(pool, sorted_paths, target, 1u64, last_idx - 1u64),
+                                                                        false -> false
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine filter_subject_step(
     pool: @[u8],
     captured: @[PathSlice],
@@ -600,8 +772,12 @@ machine filter_subject_step(
             transition path.start <= pool.length && path.len <= pool.length - path.start {
                 false -> filter_subject_step(pool, captured, sorted_build_units, nested_packages, out, read_idx + 1u64, write_idx),
                 true -> {
-                    let keep: bool = ends_with_omg(pool, path) && !bsearch_sorted_paths(pool, sorted_build_units, path, 0u64, sorted_build_units.length)
-                        && !in_any_nested_package(pool, path, nested_packages, 0u64);
+                    let keep: bool = ends_with_omg(pool, path) && !contains_sorted_path(pool, sorted_build_units, path) && !in_any_nested_package(
+                        pool,
+                        path,
+                        nested_packages,
+                        0u64
+                    );
                     transition keep && write_idx < out.length {
                         true -> {
                             out[write_idx] = path;
@@ -685,6 +861,65 @@ machine lower_bound_sorted_paths(
     }
 }
 
+machine lookup_sorted_path(
+    pool: @[u8],
+    sorted_paths: @[PathSlice],
+    target: PathSlice
+) -> SearchResult
+    requires target.start <= pool.length
+    requires target.len <= pool.length - target.start
+    ensures result.index <= sorted_paths.length
+{
+    let count: u64 = sorted_paths.length;
+    transition count == 0u64 {
+        true -> SearchResult { found: false, index: 0u64 },
+        false -> {
+            let first: PathSlice = sorted_paths[0u64];
+            match first.start <= pool.length && first.len <= pool.length - first.start {
+                false -> SearchResult { found: false, index: 0u64 },
+                true -> {
+                    let first_ord: i8 = compare_bytes_at(pool, first.start, first.len, target.start, target.len, 0u64);
+                    match first_ord == 0i8 {
+                        true -> SearchResult { found: true, index: 0u64 },
+                        false ->
+                            match first_ord > 0i8 {
+                                true -> SearchResult { found: false, index: 0u64 },
+                                false -> {
+                                    let last_idx: u64 = count - 1u64;
+                                    transition last_idx == 0u64 {
+                                        true -> SearchResult { found: false, index: 1u64 },
+                                        false -> {
+                                            let last: PathSlice = sorted_paths[last_idx];
+                                            match last.start <= pool.length && last.len <= pool.length - last.start {
+                                                false -> SearchResult { found: false, index: 0u64 },
+                                                true -> {
+                                                    let last_ord: i8 = compare_bytes_at(pool, last.start, last.len, target.start, target.len, 0u64);
+                                                    match last_ord == 0i8 {
+                                                        true -> SearchResult { found: true, index: last_idx },
+                                                        false ->
+                                                            match last_ord < 0i8 {
+                                                                true -> SearchResult { found: false, index: count },
+                                                                false -> {
+                                                                    transition last_idx == 1u64 {
+                                                                        true -> SearchResult { found: false, index: 1u64 },
+                                                                        false -> lower_bound_sorted_paths(pool, sorted_paths, target, 1u64, last_idx - 1u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine shift_paths_right(
     paths: @mutable [PathSlice],
     insert_at: u64,
@@ -716,7 +951,7 @@ public machine contains_sorted_build_file(
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
 {
-    bsearch_sorted_paths(pool, @build_files[0u64..len], target, 0u64, len)
+    contains_sorted_path(pool, @build_files[0u64..len], target)
 }
 
 // Mirrors `RegisteredPackageRoot::insert_build_file` in `frontier.rs`:
@@ -732,7 +967,7 @@ public machine insert_sorted_build_file(
     requires path.len <= pool.length - path.start
     ensures result.new_len <= build_files.length
 {
-    let search: SearchResult = lower_bound_sorted_paths(pool, @build_files[0u64..len], path, 0u64, len);
+    let search: SearchResult = lookup_sorted_path(pool, @build_files[0u64..len], path);
     match search.found {
         true -> InsertPathResult { inserted: false, new_len: len },
         false ->
@@ -912,6 +1147,65 @@ machine lower_bound_root_cache(
     }
 }
 
+machine lookup_root_cache(
+    pool: @[u8],
+    cache: @[RootExclusionCacheRow],
+    root: PathSlice
+) -> SearchResult
+    requires root.start <= pool.length
+    requires root.len <= pool.length - root.start
+    ensures result.index <= cache.length
+{
+    let count: u64 = cache.length;
+    transition count == 0u64 {
+        true -> SearchResult { found: false, index: 0u64 },
+        false -> {
+            let first: PathSlice = cache[0u64].root;
+            match first.start <= pool.length && first.len <= pool.length - first.start {
+                false -> SearchResult { found: false, index: 0u64 },
+                true -> {
+                    let first_ord: i8 = compare_bytes_at(pool, first.start, first.len, root.start, root.len, 0u64);
+                    match first_ord == 0i8 {
+                        true -> SearchResult { found: true, index: 0u64 },
+                        false ->
+                            match first_ord > 0i8 {
+                                true -> SearchResult { found: false, index: 0u64 },
+                                false -> {
+                                    let last_idx: u64 = count - 1u64;
+                                    transition last_idx == 0u64 {
+                                        true -> SearchResult { found: false, index: 1u64 },
+                                        false -> {
+                                            let last: PathSlice = cache[last_idx].root;
+                                            match last.start <= pool.length && last.len <= pool.length - last.start {
+                                                false -> SearchResult { found: false, index: 0u64 },
+                                                true -> {
+                                                    let last_ord: i8 = compare_bytes_at(pool, last.start, last.len, root.start, root.len, 0u64);
+                                                    match last_ord == 0i8 {
+                                                        true -> SearchResult { found: true, index: last_idx },
+                                                        false ->
+                                                            match last_ord < 0i8 {
+                                                                true -> SearchResult { found: false, index: count },
+                                                                false -> {
+                                                                    transition last_idx == 1u64 {
+                                                                        true -> SearchResult { found: false, index: 1u64 },
+                                                                        false -> lower_bound_root_cache(pool, cache, root, 1u64, last_idx - 1u64)
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine shift_root_cache_right(
     cache: @mutable [RootExclusionCacheRow],
     insert_at: u64,
@@ -946,7 +1240,7 @@ public machine lookup_or_insert_root_exclusions(
     requires root.len <= pool.length - root.start
     ensures result.new_len <= cache.length
 {
-    let search: SearchResult = lower_bound_root_cache(pool, @cache[0u64..len], root, 0u64, len);
+    let search: SearchResult = lookup_root_cache(pool, @cache[0u64..len], root);
     match search.found {
         true -> RootCacheLookupResult { hit: true, index: search.index, new_len: len },
         false ->

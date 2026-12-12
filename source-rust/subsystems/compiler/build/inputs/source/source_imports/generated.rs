@@ -68,7 +68,8 @@ impl<'source> GeneratedFiles<'source> {
                         std::cmp::Ordering::Less => Err(self.occupied.len()),
                         std::cmp::Ordering::Equal => Ok(self.occupied.len() - 1),
                         std::cmp::Ordering::Greater => {
-                            self.occupied.binary_search_by(|&existing| {
+                            let last_index = self.occupied.len() - 1;
+                            search_sorted_by(&self.occupied[..last_index], |&existing| {
                                 let entry = &self.entries[existing];
                                 entry
                                     .logical_path
@@ -150,14 +151,31 @@ impl<'source> GeneratedFiles<'source> {
                 && !handoff.sources().is_empty()
             {
                 let dep_root = dependency.inputs.root();
-                let is_new = if mounted.last().is_some_and(|&last| last < dep_root) {
-                    mounted.push(dep_root);
-                    true
-                } else if let Err(insert_at) = mounted.binary_search(&dep_root) {
-                    mounted.insert(insert_at, dep_root);
-                    true
-                } else {
-                    false
+                let is_new = match mounted.last() {
+                    Some(&last) => match last.cmp(&dep_root) {
+                        std::cmp::Ordering::Less => {
+                            mounted.push(dep_root);
+                            true
+                        }
+                        std::cmp::Ordering::Equal => false,
+                        std::cmp::Ordering::Greater => {
+                            let last_index = mounted.len() - 1;
+                            if let Err(insert_at) =
+                                search_sorted_by(&mounted[..last_index], |existing| {
+                                    existing.cmp(&dep_root)
+                                })
+                            {
+                                mounted.insert(insert_at, dep_root);
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    },
+                    None => {
+                        mounted.push(dep_root);
+                        true
+                    }
                 };
                 if is_new {
                     files.mount(
@@ -171,6 +189,37 @@ impl<'source> GeneratedFiles<'source> {
             }
         }
         Ok(files)
+    }
+}
+
+fn search_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search_by(compare) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
+            }
+        }
     }
 }
 

@@ -150,12 +150,14 @@ public machine test_provider_source_queue_and_root_exclusion_cache()
     satisfies SourceImportsTests::run
     crashes? Trap
 {
-    // Pool: "p2.omg"(0..6) + "p1.omg"(6..12) + "/pkg/b"(12..18) + "/pkg/a"(18..24)
-    let pool: [u8; 24] = "p2.omgp1.omg/pkg/b/pkg/a";
+    // Pool: "p2.omg"(0..6) + "p1.omg"(6..12) + "/pkg/b"(12..18) + "/pkg/a"(18..24) + "/pkg/c"(24..30) + "/pkg/m"(30..36)
+    let pool: [u8; 36] = "p2.omgp1.omg/pkg/b/pkg/a/pkg/c/pkg/m";
     let p2: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 6u64 };
     let p1: |iq|::PathSlice = |iq|::PathSlice { start: 6u64, len: 6u64 };
     let root_b: |iq|::PathSlice = |iq|::PathSlice { start: 12u64, len: 6u64 };
     let root_a: |iq|::PathSlice = |iq|::PathSlice { start: 18u64, len: 6u64 };
+    let root_c: |iq|::PathSlice = |iq|::PathSlice { start: 24u64, len: 6u64 };
+    let root_m: |iq|::PathSlice = |iq|::PathSlice { start: 30u64, len: 6u64 };
     let empty_path: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 0u64 };
     let empty_key: |iq|::ScopedPathKey = |iq|::ScopedPathKey { path_start: 0u64, path_len: 0u64, scope: 0u8 };
     let empty_state: |iq|::ImportStateEntry = |iq|::ImportStateEntry { key: empty_key, state: 0u8 };
@@ -194,15 +196,22 @@ public machine test_provider_source_queue_and_root_exclusion_cache()
     );
     require_true(!pass2.added_any && pass2.new_queued_len == 2u64 && pass2.new_pending_len == 2u64);
 
-    // Per-root exclusion cache keeps roots sorted and hits on repeated frontier entries.
+    // Per-root exclusion cache keeps roots sorted across front, tail, and interior inserts/hits.
     let empty_cache: |iq|::RootExclusionCacheRow = |iq|::RootExclusionCacheRow { root: empty_path, excluded_start: 0u64, excluded_len: 0u64 };
     mutable cache: [|iq|::RootExclusionCacheRow; 4] = [empty_cache, empty_cache, empty_cache, empty_cache];
-    let c1: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], 0u64, root_b, 0u64, 2u64);
+    let c1: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], 0u64, root_m, 0u64, 2u64);
     require_true(!c1.hit && c1.index == 0u64 && c1.new_len == 1u64);
     let c2: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], c1.new_len, root_a, 2u64, 1u64);
     require_true(!c2.hit && c2.index == 0u64 && c2.new_len == 2u64);
-    let c3: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], c2.new_len, root_b, 99u64, 99u64);
-    require_true(c3.hit && c3.index == 1u64 && c3.new_len == 2u64);
-    require_true(cache[0u64].root.start == 18u64 && cache[0u64].excluded_start == 2u64 && cache[0u64].excluded_len == 1u64);
-    require_true(cache[1u64].root.start == 12u64 && cache[1u64].excluded_start == 0u64 && cache[1u64].excluded_len == 2u64);
+    let c3: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], c2.new_len, root_c, 3u64, 4u64);
+    require_true(!c3.hit && c3.index == 1u64 && c3.new_len == 3u64);
+    let c4: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], c3.new_len, root_b, 5u64, 6u64);
+    require_true(!c4.hit && c4.index == 1u64 && c4.new_len == 4u64);
+    let c_hit_first: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], c4.new_len, root_a, 99u64, 99u64);
+    require_true(c_hit_first.hit && c_hit_first.index == 0u64 && c_hit_first.new_len == 4u64);
+    let c_hit_mid: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], c4.new_len, root_c, 99u64, 99u64);
+    require_true(c_hit_mid.hit && c_hit_mid.index == 2u64 && c_hit_mid.new_len == 4u64);
+    let c_hit_last: |iq|::RootCacheLookupResult = |iq|::lookup_or_insert_root_exclusions(@pool[..], @mutable cache[..], c4.new_len, root_m, 99u64, 99u64);
+    require_true(c_hit_last.hit && c_hit_last.index == 3u64 && c_hit_last.new_len == 4u64);
+    require_true(cache[0u64].root.start == 18u64 && cache[1u64].root.start == 12u64 && cache[2u64].root.start == 24u64 && cache[3u64].root.start == 30u64);
 }

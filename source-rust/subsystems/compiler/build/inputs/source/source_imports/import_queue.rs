@@ -43,13 +43,16 @@ impl ImportQueue {
                 std::cmp::Ordering::Less => Err(self.sources.len()),
                 std::cmp::Ordering::Equal => Ok(self.sources.len() - 1),
                 std::cmp::Ordering::Greater => {
-                    self.sources
-                        .binary_search_by(|((existing_path, existing_scope), _)| {
+                    let last_index = self.sources.len() - 1;
+                    search_sorted_by(
+                        &self.sources[..last_index],
+                        |((existing_path, existing_scope), _)| {
                             existing_path
                                 .as_path()
                                 .cmp(path)
                                 .then_with(|| existing_scope.cmp(&scope))
-                        })
+                        },
+                    )
                 }
             },
             None => Err(0),
@@ -69,9 +72,7 @@ impl ImportQueue {
     pub fn take_frontier(&mut self) -> Option<Vec<(PathBuf, DependencyScope)>> {
         let mut pending = std::mem::take(&mut self.pending);
         pending.retain(|file| {
-            self.sources
-                .binary_search_by(|(key, _)| key.cmp(file))
-                .ok()
+            lookup_sorted_by(&self.sources, |(key, _)| key.cmp(file))
                 .is_some_and(|index| matches!(self.sources[index].1, ImportSource::CapturedFile))
         });
         (!pending.is_empty()).then_some(pending)
@@ -84,6 +85,65 @@ impl ImportQueue {
                 self.pending.push((path.clone(), scope));
                 self.sources
                     .insert(index, ((path, scope), ImportSource::CapturedFile));
+            }
+        }
+    }
+}
+
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Some(last_index),
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Greater => (last_index > 1)
+            .then(|| {
+                slice[1..last_index]
+                    .binary_search_by(compare)
+                    .ok()
+                    .map(|offset| 1 + offset)
+            })
+            .flatten(),
+    }
+}
+
+fn search_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Result<usize, usize> {
+    let Some(first) = slice.first() else {
+        return Err(0);
+    };
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Ok(0),
+        std::cmp::Ordering::Greater => return Err(0),
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return Err(1);
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => Ok(last_index),
+        std::cmp::Ordering::Less => Err(slice.len()),
+        std::cmp::Ordering::Greater => {
+            if last_index == 1 {
+                return Err(1);
+            }
+            match slice[1..last_index].binary_search_by(compare) {
+                Ok(offset) => Ok(1 + offset),
+                Err(offset) => Err(1 + offset),
             }
         }
     }
