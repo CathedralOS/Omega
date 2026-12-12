@@ -169,10 +169,27 @@ fn collect_generated_accessor_boundaries(
         }
     }
     if boundaries.len() > 1 {
-        boundaries.sort_unstable();
+        if !boundaries.is_sorted() {
+            boundaries.sort_unstable();
+        }
         boundaries.dedup();
     }
     boundaries
+}
+
+fn lookup_implementation(
+    implementations: &[CallableBoundaryImplementation],
+    implementations_sorted: bool,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> Option<&CallableBoundaryImplementation> {
+    if implementations_sorted {
+        implementations
+            .binary_search_by_key(&boundary, |row| row.boundary)
+            .ok()
+            .map(|position| &implementations[position])
+    } else {
+        implementations.iter().find(|row| row.boundary == boundary)
+    }
 }
 
 fn insert_sorted<T: Ord>(values: &mut Vec<T>, value: T) -> bool {
@@ -315,15 +332,17 @@ pub fn check_provider_reach(
     if policy.edges.is_empty() && !check_unsafe {
         return Ok(admitted_paths);
     }
+    let implementations_sorted =
+        implementations.len() > 16 && implementations.is_sorted_by_key(|row| row.boundary);
     let root = match entry {
         Callable::Machine(id) => id,
-        Callable::Boundary(id) => implementations
-            .iter()
-            .find(|row| row.boundary == id)
-            .map(|row| row.machine)
-            .ok_or_else(|| {
-                error("dependency reach needs the installed body of the package entry")
-            })?,
+        Callable::Boundary(id) => {
+            lookup_implementation(implementations, implementations_sorted, id)
+                .map(|row| row.machine)
+                .ok_or_else(|| {
+                    error("dependency reach needs the installed body of the package entry")
+                })?
+        }
     };
     // The call graph, the reached invocations and the body service rows all
     // read one copy of the module's callable values.
@@ -389,9 +408,8 @@ pub fn check_provider_reach(
                         insert_sorted(&mut roots, machine);
                     }
                     Callable::Boundary(boundary) => {
-                        if let Some(body) = implementations
-                            .iter()
-                            .find(|body| body.boundary == boundary)
+                        if let Some(body) =
+                            lookup_implementation(implementations, implementations_sorted, boundary)
                         {
                             insert_sorted(&mut roots, body.machine);
                             record_call(
@@ -454,7 +472,7 @@ pub fn check_provider_reach(
         .iter()
         .map(|(_, header)| (header.declaration, header))
         .collect::<Vec<_>>();
-    if !declarations.is_sorted_by_key(|&(decl, _)| decl) {
+    if declarations.len() > 1 && !declarations.is_sorted_by_key(|&(decl, _)| decl) {
         declarations.sort_unstable_by_key(|&(decl, _)| decl);
     }
     let mut headers = CallableHeaders::new();
@@ -467,6 +485,18 @@ pub fn check_provider_reach(
             let header = scope
                 .callable_declaration(callable)
                 .and_then(|symbol| {
+                    let raw = symbol.0 as usize;
+                    if let Some(&(decl, header)) = declarations.get(raw)
+                        && decl == symbol
+                    {
+                        return Some(header);
+                    }
+                    if let Some(one_based) = raw.checked_sub(1)
+                        && let Some(&(decl, header)) = declarations.get(one_based)
+                        && decl == symbol
+                    {
+                        return Some(header);
+                    }
                     declarations
                         .binary_search_by_key(&symbol, |&(declaration, _)| declaration)
                         .ok()
@@ -476,19 +506,6 @@ pub fn check_provider_reach(
             headers.insert(callable, header);
         }
     }
-    let mut raw_registered: Vec<(
-        (
-            Option<semantic_vocabulary::PackageKeyIdentity>,
-            semantic_vocabulary::PackageKeyIdentity,
-        ),
-        &str,
-    )> = policy
-        .edges
-        .iter()
-        .map(|edge| ((edge.requester, edge.package), edge.alias.as_str()))
-        .collect();
-    raw_registered.sort_unstable();
-    raw_registered.dedup();
     let mut registered: Vec<(
         (
             Option<semantic_vocabulary::PackageKeyIdentity>,
@@ -496,13 +513,40 @@ pub fn check_provider_reach(
         ),
         Vec<&str>,
     )> = Vec::new();
-    for (key, alias) in raw_registered {
-        if let Some((_, aliases)) = registered.last_mut().filter(|(k, _)| *k == key) {
-            aliases.push(alias);
-        } else {
-            registered.push((key, vec![alias]));
+    if !policy.edges.is_empty() {
+        let mut raw_registered: Vec<(
+            (
+                Option<semantic_vocabulary::PackageKeyIdentity>,
+                semantic_vocabulary::PackageKeyIdentity,
+            ),
+            &str,
+        )> = policy
+            .edges
+            .iter()
+            .map(|edge| ((edge.requester, edge.package), edge.alias.as_str()))
+            .collect();
+        if raw_registered.len() > 1 {
+            if !raw_registered.is_sorted() {
+                raw_registered.sort_unstable();
+            }
+            raw_registered.dedup();
+        }
+        for (key, alias) in raw_registered {
+            if let Some((_, aliases)) = registered.last_mut().filter(|(k, _)| *k == key) {
+                aliases.push(alias);
+            } else {
+                registered.push((key, vec![alias]));
+            }
         }
     }
+    let atom_services: Vec<(UnsafeAtom, semantic_vocabulary::ServiceId)> = if check_unsafe {
+        unsafe_services
+            .iter()
+            .filter_map(|(service, value)| value.map(|atom| (atom, service)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // The Product itself must opt in even when no package edge is crossed.
     // Each actual dependency use must satisfy its edge and that package's own Build.
     let mut pending = VecDeque::new();
@@ -598,9 +642,8 @@ pub fn check_provider_reach(
                         .boundary_machine(id)
                         .ok_or_else(|| error("dependency reach lost a called boundary"))?;
                     if boundary.service_reach_is_installation_bound
-                        && implementations
-                            .iter()
-                            .any(|provider| provider.boundary == id)
+                        && lookup_implementation(implementations, implementations_sorted, id)
+                            .is_some()
                     {
                         (&[], &[], None)
                     } else {
@@ -618,8 +661,17 @@ pub fn check_provider_reach(
                         .map_err(error)?
                     {
                         for &atom in atoms {
-                            let (service, _) = unsafe_services.iter().find(|(_, value)| **value == Some(atom))
-                                .ok_or_else(|| error(format!("native operation `{name}` lacks its installed core {} service", atom.name())))?;
+                            let service = atom_services
+                                .iter()
+                                .find_map(|&(known_atom, service)| {
+                                    (known_atom == atom).then_some(service)
+                                })
+                                .ok_or_else(|| {
+                                    error(format!(
+                                        "native operation `{name}` lacks its installed core {} service",
+                                        atom.name()
+                                    ))
+                                })?;
                             if !intrinsic.contains(&(service, name)) {
                                 intrinsic.push((service, name));
                             }

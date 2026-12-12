@@ -832,3 +832,51 @@ public machine test_dense_predecessor_table_and_path_reconstruction(
     let plen2: u64 = |cp|::dense_call_path(@bufs.dense_paths, @bufs.dense_roots, b1, @mutable bufs.path_out[..]);
     require_true(plen2 == 1u64 && |cp|::callable_eq(bufs.path_out[0u64], b1));
 }
+
+public machine test_dependency_reach_lookup_and_accessor_fast_paths(
+    _bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap
+{
+    // 1. normalize_accessor_boundaries handles both unsorted duplicates and already-sorted input.
+    mutable acc: [u32; 5] = [9u32, 3u32, 9u32, 1u32, 3u32];
+    let n1: u64 = |dr|::normalize_accessor_boundaries(@mutable acc[..], 5u64);
+    require_true(n1 == 3u64 && acc[0u64] == 1u32 && acc[1u64] == 3u32 && acc[2u64] == 9u32);
+    let n2: u64 = |dr|::normalize_accessor_boundaries(@mutable acc[..], n1);
+    require_true(n2 == 3u64 && |dr|::is_generated_accessor_boundary_sorted(@acc[0u64..n2], 3u32));
+
+    // 2. Adaptive sorted vs unsorted implementation lookup.
+    let sorted_impls: [|dr|::ImplementationBinding; 3] = [
+        |dr|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 },
+        |dr|::ImplementationBinding { boundary_id: 5u32, machine_id: 50u32 },
+        |dr|::ImplementationBinding { boundary_id: 9u32, machine_id: 90u32 }
+    ];
+    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 5u32) == 1u64);
+    require_true(|dr|::lookup_implementation_boundary(@sorted_impls[..], true, 7u32) == 3u64);
+    let unsorted_impls: [|dr|::ImplementationBinding; 2] = [
+        |dr|::ImplementationBinding { boundary_id: 9u32, machine_id: 90u32 },
+        |dr|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 }
+    ];
+    require_true(|dr|::lookup_implementation_boundary(@unsorted_impls[..], false, 2u32) == 1u64);
+
+    // 3. Compact UnsafeAtom -> ServiceId lookup.
+    let atoms: [|dr|::AtomServiceEntry; 2] = [
+        |dr|::AtomServiceEntry { atom_tag: 1u8, service_id: 11u32 },
+        |dr|::AtomServiceEntry { atom_tag: 3u8, service_id: 33u32 }
+    ];
+    let a_hit: u64 = |dr|::lookup_atom_service(@atoms[..], 3u8);
+    require_true(a_hit == 1u64 && atoms[a_hit].service_id == 33u32);
+    require_true(|dr|::lookup_atom_service(@atoms[..], 2u8) == 2u64);
+
+    // 4. O(1) dense probe (0-based and 1-based) + binary-search fallback on declaration headers.
+    let decls: [|dr|::DeclarationHeaderEntry; 3] = [
+        |dr|::DeclarationHeaderEntry { declaration_id: 1u32, header_index: 10u32 },
+        |dr|::DeclarationHeaderEntry { declaration_id: 2u32, header_index: 20u32 },
+        |dr|::DeclarationHeaderEntry { declaration_id: 7u32, header_index: 70u32 }
+    ];
+    require_true(|dr|::lookup_declaration_header(@decls[..], 1u32) == 0u64);
+    require_true(|dr|::lookup_declaration_header(@decls[..], 2u32) == 1u64);
+    require_true(|dr|::lookup_declaration_header(@decls[..], 7u32) == 2u64);
+    require_true(|dr|::lookup_declaration_header(@decls[..], 4u32) == 3u64);
+}
