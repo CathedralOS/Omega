@@ -329,6 +329,27 @@ machine push_sort_node(
     push_node(terms, term_len, |tw|::TermNode { tag: |tw|::TERM_SORT, payload: sort_kind as u32, c0: level, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
+machine pair_seen(
+    seen_l: @[u32],
+    seen_r: @[u32],
+    len: u64,
+    l: u32,
+    r: u32,
+    idx: u64
+) -> bool
+    requires len <= seen_l.length && len <= seen_r.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        _ ->
+            match seen_l[idx] == l && seen_r[idx] == r {
+                true -> true,
+                _ -> pair_seen(seen_l, seen_r, len, l, r, idx + 1u64)
+            }
+    }
+}
+
 // Structural DAG equality over flat `TermNode` and `LevelNode` arenas.
 // Mirrors `TermArena::structurally_equal_dag` 1:1 with zero heap allocation.
 public machine terms_structurally_equal(
@@ -348,9 +369,58 @@ public machine terms_structurally_equal(
             };
             mutable stack_l: [u32; 64];
             mutable stack_r: [u32; 64];
+            mutable seen_l: [u32; 256];
+            mutable seen_r: [u32; 256];
             zero_u32_buf(@mutable stack_l[..], 0u64);
             zero_u32_buf(@mutable stack_r[..], 0u64);
-            walk(terms, eff, levels, level_len, left, right, @mutable stack_l[..], @mutable stack_r[..], 0u64, 256u32)
+            zero_u32_buf(@mutable seen_l[..], 0u64);
+            zero_u32_buf(@mutable seen_r[..], 0u64);
+            walk(
+                terms,
+                eff,
+                levels,
+                level_len,
+                left,
+                right,
+                @mutable stack_l[..],
+                @mutable stack_r[..],
+                0u64,
+                @mutable seen_l[..],
+                @mutable seen_r[..],
+                0u64,
+                256u64
+            )
+        }
+    }
+
+    machine push_rest(
+        ln: |tw|::TermNode,
+        rn: |tw|::TermNode,
+        idx: u64,
+        cc: u64,
+        stack_l: @mutable [u32],
+        stack_r: @mutable [u32],
+        top: u64
+    ) -> u64
+        requires stack_l.length == 64u64 && stack_r.length == 64u64 && idx <= cc && cc <= 4u64 && top <= 64u64 && top + (cc - idx) <= 64u64
+        ensures result <= 64u64
+        terminates by cc - idx
+    {
+        match idx >= cc {
+            true -> top,
+            _ -> {
+                stack_l[top] = match idx {
+                    1u64 -> ln.c1,
+                    2u64 -> ln.c2,
+                    _ -> ln.c3
+                };
+                stack_r[top] = match idx {
+                    1u64 -> rn.c1,
+                    2u64 -> rn.c2,
+                    _ -> rn.c3
+                };
+                push_rest(ln, rn, idx + 1u64, cc, stack_l, stack_r, top + 1u64)
+            }
         }
     }
 
@@ -364,92 +434,121 @@ public machine terms_structurally_equal(
         stack_l: @mutable [u32],
         stack_r: @mutable [u32],
         top: u64,
-        fuel: u32
+        seen_l: @mutable [u32],
+        seen_r: @mutable [u32],
+        seen_len: u64,
+        rem_seen: u64
     ) -> bool
-        requires eff <= terms.length && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64
-        terminates by fuel
+        requires eff <= terms.length
+            && stack_l.length == 64u64
+            && stack_r.length == 64u64
+            && top <= 64u64
+            && seen_l.length == 256u64
+            && seen_r.length == 256u64
+            && seen_len <= 256u64
+            && rem_seen <= 256u64
+        terminates by 65u64 * rem_seen + top
     {
-        transition fuel == 0u32 {
-            true -> false,
-            _ ->
-                match cur_l == cur_r {
-                    true ->
-                        match top == 0u64 {
-                            true -> true,
-                            _ -> {
-                                let nt: u64 = top - 1u64;
-                                walk(terms, eff, levels, level_len, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, fuel - 1u32)
-                            }
-                        },
+        match cur_l == cur_r || pair_seen(@seen_l[..], @seen_r[..], seen_len, cur_l, cur_r, 0u64) {
+            true ->
+                match top == 0u64 {
+                    true -> true,
                     _ -> {
-                        let li: u64 = cur_l as u64;
-                        let ri: u64 = cur_r as u64;
-                        match li >= eff || ri >= eff {
+                        let nt: u64 = top - 1u64;
+                        walk(terms, eff, levels, level_len, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, seen_l, seen_r, seen_len, rem_seen)
+                    }
+                },
+            _ -> {
+                let li: u64 = cur_l as u64;
+                let ri: u64 = cur_r as u64;
+                match li >= eff || ri >= eff {
+                    true -> false,
+                    _ -> {
+                        let ln: |tw|::TermNode = terms[li];
+                        let rn: |tw|::TermNode = terms[ri];
+                        match ln.tag != rn.tag {
                             true -> false,
-                            _ -> {
-                                let ln: |tw|::TermNode = terms[li];
-                                let rn: |tw|::TermNode = terms[ri];
-                                match ln.tag != rn.tag {
-                                    true -> false,
+                            _ ->
+                                match ln.tag == |tw|::TERM_SORT {
+                                    true -> {
+                                        let ls: |lv|::Sort = |lv|::Sort {
+                                            kind: match ln.payload == 0u32 {
+                                                true -> |lv|::SORT_TYPE,
+                                                _ -> |lv|::SORT_STRICT
+                                            },
+                                            level: ln.c0
+                                        };
+                                        let rs: |lv|::Sort = |lv|::Sort {
+                                            kind: match rn.payload == 0u32 {
+                                                true -> |lv|::SORT_TYPE,
+                                                _ -> |lv|::SORT_STRICT
+                                            },
+                                            level: rn.c0
+                                        };
+                                        match |lv|::sorts_equal(levels, level_len, ls, rs) {
+                                            false -> false,
+                                            _ ->
+                                                match top == 0u64 {
+                                                    true -> true,
+                                                    _ -> {
+                                                        let nt: u64 = top - 1u64;
+                                                        walk(
+                                                            terms,
+                                                            eff,
+                                                            levels,
+                                                            level_len,
+                                                            stack_l[nt],
+                                                            stack_r[nt],
+                                                            stack_l,
+                                                            stack_r,
+                                                            nt,
+                                                            seen_l,
+                                                            seen_r,
+                                                            seen_len,
+                                                            rem_seen
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                    },
                                     _ ->
-                                        match ln.tag == |tw|::TERM_SORT {
-                                            true -> {
-                                                let ls: |lv|::Sort = |lv|::Sort {
-                                                    kind: match ln.payload == 0u32 {
-                                                        true -> |lv|::SORT_TYPE,
-                                                        _ -> |lv|::SORT_STRICT
-                                                    },
-                                                    level: ln.c0
-                                                };
-                                                let rs: |lv|::Sort = |lv|::Sort {
-                                                    kind: match rn.payload == 0u32 {
-                                                        true -> |lv|::SORT_TYPE,
-                                                        _ -> |lv|::SORT_STRICT
-                                                    },
-                                                    level: rn.c0
-                                                };
-                                                match |lv|::sorts_equal(levels, level_len, ls, rs) {
-                                                    false -> false,
-                                                    _ ->
+                                        match ln.payload != rn.payload {
+                                            true -> false,
+                                            _ -> {
+                                                let cc: u64 = |tw|::term_child_count(ln.tag);
+                                                match cc == 0u64 {
+                                                    true ->
                                                         match top == 0u64 {
                                                             true -> true,
                                                             _ -> {
                                                                 let nt: u64 = top - 1u64;
-                                                                walk(terms, eff, levels, level_len, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, fuel - 1u32)
+                                                                walk(
+                                                                    terms,
+                                                                    eff,
+                                                                    levels,
+                                                                    level_len,
+                                                                    stack_l[nt],
+                                                                    stack_r[nt],
+                                                                    stack_l,
+                                                                    stack_r,
+                                                                    nt,
+                                                                    seen_l,
+                                                                    seen_r,
+                                                                    seen_len,
+                                                                    rem_seen
+                                                                )
                                                             }
-                                                        }
-                                                }
-                                            },
-                                            _ ->
-                                                match ln.payload != rn.payload {
-                                                    true -> false,
-                                                    _ -> {
-                                                        let cc: u64 = |tw|::term_child_count(ln.tag);
-                                                        match cc == 0u64 {
-                                                            true ->
-                                                                match top == 0u64 {
-                                                                    true -> true,
-                                                                    _ -> {
-                                                                        let nt: u64 = top - 1u64;
-                                                                        walk(
-                                                                            terms,
-                                                                            eff,
-                                                                            levels,
-                                                                            level_len,
-                                                                            stack_l[nt],
-                                                                            stack_r[nt],
-                                                                            stack_l,
-                                                                            stack_r,
-                                                                            nt,
-                                                                            fuel - 1u32
-                                                                        )
-                                                                    }
-                                                                },
-                                                            _ ->
-                                                                match top + (cc - 1u64) > 64u64 {
-                                                                    true -> false,
-                                                                    _ -> {
-                                                                        let new_top: u64 = push_rest(ln, rn, 1u64, cc, stack_l, stack_r, top);
+                                                        },
+                                                    _ ->
+                                                        match seen_len >= 256u64 || rem_seen == 0u64 || cc > 4u64 || top + (cc - 1u64) > 64u64 {
+                                                            true -> false,
+                                                            _ -> {
+                                                                seen_l[seen_len] = cur_l;
+                                                                seen_r[seen_len] = cur_r;
+                                                                let new_top: u64 = push_rest(ln, rn, 1u64, cc, stack_l, stack_r, top);
+                                                                let next_rem: u64 = rem_seen - 1u64;
+                                                                match 65u64 * next_rem + new_top < 65u64 * rem_seen + top {
+                                                                    true ->
                                                                         walk(
                                                                             terms,
                                                                             eff,
@@ -460,49 +559,29 @@ public machine terms_structurally_equal(
                                                                             stack_l,
                                                                             stack_r,
                                                                             new_top,
-                                                                            fuel - 1u32
-                                                                        )
-                                                                    }
+                                                                            seen_l,
+                                                                            seen_r,
+                                                                            seen_len + 1u64,
+                                                                            next_rem
+                                                                        ),
+                                                                    _ -> false
                                                                 }
+                                                            }
                                                         }
-                                                    }
                                                 }
+                                            }
                                         }
                                 }
-                            }
                         }
                     }
                 }
-        }
-    }
-
-    machine push_rest(
-        ln: |tw|::TermNode,
-        rn: |tw|::TermNode,
-        child_index: u64,
-        cc: u64,
-        stack_l: @mutable [u32],
-        stack_r: @mutable [u32],
-        top: u64
-    ) -> u64
-        requires child_index <= cc && cc <= 4u64 && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64 && top + (cc - child_index) <= 64u64
-        ensures result <= 64u64
-        terminates by cc - child_index
-    {
-        transition child_index < cc {
-            true -> {
-                stack_l[top] = |tw|::term_child_at(ln, child_index);
-                stack_r[top] = |tw|::term_child_at(rn, child_index);
-                push_rest(ln, rn, child_index + 1u64, cc, stack_l, stack_r, top + 1u64)
-            },
-            _ -> top
+            }
         }
     }
 }
 
 // Fast-path congruence under single-step unfolding of value-shaped definitions
-// (`Apply` or `Constant` bodies) with a lazy stack (zero stack pushes unless
-// matching `Apply`/`Apply` nodes). Mirrors `comparison.rs::try_delta_congruent` 1:1.
+// (`Apply` or `Constant` bodies). Mirrors `comparison.rs::try_delta_congruent` 1:1.
 public machine try_delta_congruent(
     terms: @[|tw|::TermNode],
     term_len: u32,
@@ -519,9 +598,30 @@ public machine try_delta_congruent(
     };
     mutable stack_l: [u32; 64];
     mutable stack_r: [u32; 64];
+    mutable seen_l: [u32; 256];
+    mutable seen_r: [u32; 256];
     zero_u32_buf(@mutable stack_l[..], 0u64);
     zero_u32_buf(@mutable stack_r[..], 0u64);
-    step(terms, eff, term_len, levels, level_len, decls, left, right, @mutable stack_l[..], @mutable stack_r[..], 0u64, budget, 256u32)
+    zero_u32_buf(@mutable seen_l[..], 0u64);
+    zero_u32_buf(@mutable seen_r[..], 0u64);
+    step(
+        terms,
+        eff,
+        term_len,
+        levels,
+        level_len,
+        decls,
+        left,
+        right,
+        @mutable stack_l[..],
+        @mutable stack_r[..],
+        0u64,
+        @mutable seen_l[..],
+        @mutable seen_r[..],
+        0u64,
+        256u64,
+        budget.remaining_steps as u64
+    )
 
     machine is_value_body(
         terms: @[|tw|::TermNode],
@@ -577,61 +677,139 @@ public machine try_delta_congruent(
         stack_l: @mutable [u32],
         stack_r: @mutable [u32],
         top: u64,
-        budget: |tw|::Budget,
-        fuel: u32
+        seen_l: @mutable [u32],
+        seen_r: @mutable [u32],
+        seen_len: u64,
+        rem_seen: u64,
+        rem_steps: u64
     ) -> JudgmentResult
-        requires eff <= terms.length && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64
-        terminates by fuel
+        requires eff <= terms.length
+            && stack_l.length == 64u64
+            && stack_r.length == 64u64
+            && top <= 64u64
+            && seen_l.length == 256u64
+            && seen_r.length == 256u64
+            && seen_len <= 256u64
+            && rem_seen <= 256u64
+            && rem_steps <= 4294967295u64
+        terminates by 16705u64 * rem_steps + 65u64 * rem_seen + top
     {
-        transition fuel == 0u32 {
-            true -> JudgmentResult {
-                    status: TYPE_OK,
-                    term: 0u32,
-                    converted: false,
-                    next_term_len: term_len,
-                    next_level_len: level_len,
-                    budget: budget
-                },
-            _ ->
-                match terms_structurally_equal(terms, term_len, levels, level_len, cur_l, cur_r) {
+        let cur_budget: |tw|::Budget = |tw|::Budget { remaining_steps: rem_steps as u32 };
+        match terms_structurally_equal(terms, term_len, levels, level_len, cur_l, cur_r) || pair_seen(@seen_l[..], @seen_r[..], seen_len, cur_l, cur_r, 0u64) {
+            true ->
+                match top == 0u64 {
                     true ->
-                        match top == 0u64 {
-                            true ->
-                                JudgmentResult {
-                                    status: TYPE_OK,
-                                    term: 0u32,
-                                    converted: true,
-                                    next_term_len: term_len,
-                                    next_level_len: level_len,
-                                    budget: budget
-                                },
-                            _ -> {
-                                let nt: u64 = top - 1u64;
-                                step(terms, eff, term_len, levels, level_len, decls, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, budget, fuel - 1u32)
-                            }
+                        JudgmentResult {
+                            status: TYPE_OK,
+                            term: 0u32,
+                            converted: true,
+                            next_term_len: term_len,
+                            next_level_len: level_len,
+                            budget: cur_budget
                         },
                     _ -> {
-                        let li: u64 = cur_l as u64;
-                        let ri: u64 = cur_r as u64;
-                        match li >= eff || ri >= eff {
+                        let nt: u64 = top - 1u64;
+                        step(
+                            terms,
+                            eff,
+                            term_len,
+                            levels,
+                            level_len,
+                            decls,
+                            stack_l[nt],
+                            stack_r[nt],
+                            stack_l,
+                            stack_r,
+                            nt,
+                            seen_l,
+                            seen_r,
+                            seen_len,
+                            rem_seen,
+                            rem_steps
+                        )
+                    }
+                },
+            _ -> {
+                let li: u64 = cur_l as u64;
+                let ri: u64 = cur_r as u64;
+                match li >= eff || ri >= eff {
+                    true ->
+                        JudgmentResult {
+                            status: TYPE_OK,
+                            term: 0u32,
+                            converted: false,
+                            next_term_len: term_len,
+                            next_level_len: level_len,
+                            budget: cur_budget
+                        },
+                    _ -> {
+                        let ln: |tw|::TermNode = terms[li];
+                        let rn: |tw|::TermNode = terms[ri];
+                        match ln.tag == |tw|::TERM_APPLY && rn.tag == |tw|::TERM_APPLY {
                             true ->
-                                JudgmentResult {
-                                    status: TYPE_OK,
-                                    term: 0u32,
-                                    converted: false,
-                                    next_term_len: term_len,
-                                    next_level_len: level_len,
-                                    budget: budget
+                                match top >= 64u64 || seen_len >= 256u64 || rem_seen == 0u64 {
+                                    true -> err_result(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, cur_budget),
+                                    _ -> {
+                                        seen_l[seen_len] = cur_l;
+                                        seen_r[seen_len] = cur_r;
+                                        stack_l[top] = ln.c1;
+                                        stack_r[top] = rn.c1;
+                                        let next_rem_seen: u64 = rem_seen - 1u64;
+                                        let next_top: u64 = top + 1u64;
+                                        step(
+                                            terms,
+                                            eff,
+                                            term_len,
+                                            levels,
+                                            level_len,
+                                            decls,
+                                            ln.c0,
+                                            rn.c0,
+                                            stack_l,
+                                            stack_r,
+                                            next_top,
+                                            seen_l,
+                                            seen_r,
+                                            seen_len + 1u64,
+                                            next_rem_seen,
+                                            rem_steps
+                                        )
+                                    }
                                 },
                             _ -> {
-                                let ln: |tw|::TermNode = terms[li];
-                                let rn: |tw|::TermNode = terms[ri];
-                                match ln.tag == |tw|::TERM_APPLY && rn.tag == |tw|::TERM_APPLY {
+                                let l_idx: u64 = ln.payload as u64;
+                                let r_idx: u64 = rn.payload as u64;
+                                let l_body: u32 = match ln.tag == |tw|::TERM_CONSTANT && l_idx < decls.length {
+                                    true -> decls[l_idx].body,
+                                    _ -> 0u32
+                                };
+                                let r_body: u32 = match rn.tag == |tw|::TERM_CONSTANT && r_idx < decls.length {
+                                    true -> decls[r_idx].body,
+                                    _ -> 0u32
+                                };
+                                let l_has: bool = ln.tag == |tw|::TERM_CONSTANT && l_idx < decls.length && decls[l_idx].has_body && is_value_body(
+                                    terms,
+                                    eff,
+                                    l_body
+                                );
+                                let r_has: bool = rn.tag == |tw|::TERM_CONSTANT && r_idx < decls.length && decls[r_idx].has_body && is_value_body(
+                                    terms,
+                                    eff,
+                                    r_body
+                                );
+                                match l_has && r_has {
                                     true ->
-                                        match top < 64u64 {
-                                            true -> {
-                                                stack_l[top] = ln.c1;
-                                                stack_r[top] = rn.c1;
+                                        match rem_steps == 0u64 {
+                                            true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, cur_budget),
+                                            _ -> {
+                                                let next_l: u32 = match ln.payload >= rn.payload {
+                                                    true -> l_body,
+                                                    _ -> cur_l
+                                                };
+                                                let next_r: u32 = match ln.payload >= rn.payload {
+                                                    true -> cur_r,
+                                                    _ -> r_body
+                                                };
                                                 step(
                                                     terms,
                                                     eff,
@@ -639,46 +817,27 @@ public machine try_delta_congruent(
                                                     levels,
                                                     level_len,
                                                     decls,
-                                                    ln.c0,
-                                                    rn.c0,
+                                                    next_l,
+                                                    next_r,
                                                     stack_l,
                                                     stack_r,
-                                                    top + 1u64,
-                                                    budget,
-                                                    fuel - 1u32
+                                                    top,
+                                                    seen_l,
+                                                    seen_r,
+                                                    seen_len,
+                                                    rem_seen,
+                                                    rem_steps - 1u64
                                                 )
-                                            },
-                                            _ -> err_result(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget)
+                                            }
                                         },
-                                    _ -> {
-                                        let l_idx: u64 = ln.payload as u64;
-                                        let r_idx: u64 = rn.payload as u64;
-                                        let l_body: u32 = match ln.tag == |tw|::TERM_CONSTANT && l_idx < decls.length {
-                                            true -> decls[l_idx].body,
-                                            _ -> 0u32
-                                        };
-                                        let r_body: u32 = match rn.tag == |tw|::TERM_CONSTANT && r_idx < decls.length {
-                                            true -> decls[r_idx].body,
-                                            _ -> 0u32
-                                        };
-                                        let l_has: bool = ln.tag == |tw|::TERM_CONSTANT && l_idx < decls.length && decls[l_idx].has_body && is_value_body(
-                                            terms,
-                                            eff,
-                                            l_body
-                                        );
-                                        let r_has: bool = rn.tag == |tw|::TERM_CONSTANT && r_idx < decls.length && decls[r_idx].has_body && is_value_body(
-                                            terms,
-                                            eff,
-                                            r_body
-                                        );
-                                        match l_has && r_has {
+                                    _ ->
+                                        match l_has {
                                             true ->
-                                                match budget.remaining_steps == 0u32 {
-                                                    true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, budget),
-                                                    _ -> {
-                                                        let nb: |tw|::Budget = |tw|::Budget { remaining_steps: budget.remaining_steps - 1u32 };
-                                                        match ln.payload >= rn.payload {
-                                                            true ->
+                                                match can_align(terms, eff, term_len, levels, level_len, l_body, cur_r) {
+                                                    true ->
+                                                        match rem_steps == 0u64 {
+                                                            true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, cur_budget),
+                                                            _ ->
                                                                 step(
                                                                     terms,
                                                                     eff,
@@ -691,36 +850,30 @@ public machine try_delta_congruent(
                                                                     stack_l,
                                                                     stack_r,
                                                                     top,
-                                                                    nb,
-                                                                    fuel - 1u32
-                                                                ),
-                                                            _ ->
-                                                                step(
-                                                                    terms,
-                                                                    eff,
-                                                                    term_len,
-                                                                    levels,
-                                                                    level_len,
-                                                                    decls,
-                                                                    cur_l,
-                                                                    r_body,
-                                                                    stack_l,
-                                                                    stack_r,
-                                                                    top,
-                                                                    nb,
-                                                                    fuel - 1u32
+                                                                    seen_l,
+                                                                    seen_r,
+                                                                    seen_len,
+                                                                    rem_seen,
+                                                                    rem_steps - 1u64
                                                                 )
+                                                        },
+                                                    _ ->
+                                                        JudgmentResult {
+                                                            status: TYPE_OK,
+                                                            term: 0u32,
+                                                            converted: false,
+                                                            next_term_len: term_len,
+                                                            next_level_len: level_len,
+                                                            budget: cur_budget
                                                         }
-                                                    }
                                                 },
                                             _ ->
-                                                match l_has {
-                                                    true -> {
-                                                        let lb: u32 = l_body;
-                                                        match can_align(terms, eff, term_len, levels, level_len, lb, cur_r) {
+                                                match r_has {
+                                                    true ->
+                                                        match can_align(terms, eff, term_len, levels, level_len, r_body, cur_l) {
                                                             true ->
-                                                                match budget.remaining_steps == 0u32 {
-                                                                    true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, budget),
+                                                                match rem_steps == 0u64 {
+                                                                    true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, cur_budget),
                                                                     _ ->
                                                                         step(
                                                                             terms,
@@ -729,13 +882,16 @@ public machine try_delta_congruent(
                                                                             levels,
                                                                             level_len,
                                                                             decls,
-                                                                            lb,
-                                                                            cur_r,
+                                                                            cur_l,
+                                                                            r_body,
                                                                             stack_l,
                                                                             stack_r,
                                                                             top,
-                                                                            |tw|::Budget { remaining_steps: budget.remaining_steps - 1u32 },
-                                                                            fuel - 1u32
+                                                                            seen_l,
+                                                                            seen_r,
+                                                                            seen_len,
+                                                                            rem_seen,
+                                                                            rem_steps - 1u64
                                                                         )
                                                                 },
                                                             _ ->
@@ -745,64 +901,26 @@ public machine try_delta_congruent(
                                                                     converted: false,
                                                                     next_term_len: term_len,
                                                                     next_level_len: level_len,
-                                                                    budget: budget
+                                                                    budget: cur_budget
                                                                 }
-                                                        }
-                                                    },
+                                                        },
                                                     _ ->
-                                                        match r_has {
-                                                            true -> {
-                                                                let rb: u32 = r_body;
-                                                                match can_align(terms, eff, term_len, levels, level_len, rb, cur_l) {
-                                                                    true ->
-                                                                        match budget.remaining_steps == 0u32 {
-                                                                            true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, budget),
-                                                                            _ ->
-                                                                                step(
-                                                                                    terms,
-                                                                                    eff,
-                                                                                    term_len,
-                                                                                    levels,
-                                                                                    level_len,
-                                                                                    decls,
-                                                                                    cur_l,
-                                                                                    rb,
-                                                                                    stack_l,
-                                                                                    stack_r,
-                                                                                    top,
-                                                                                    |tw|::Budget { remaining_steps: budget.remaining_steps - 1u32 },
-                                                                                    fuel - 1u32
-                                                                                )
-                                                                        },
-                                                                    _ ->
-                                                                        JudgmentResult {
-                                                                            status: TYPE_OK,
-                                                                            term: 0u32,
-                                                                            converted: false,
-                                                                            next_term_len: term_len,
-                                                                            next_level_len: level_len,
-                                                                            budget: budget
-                                                                        }
-                                                                }
-                                                            },
-                                                            _ ->
-                                                                JudgmentResult {
-                                                                    status: TYPE_OK,
-                                                                    term: 0u32,
-                                                                    converted: false,
-                                                                    next_term_len: term_len,
-                                                                    next_level_len: level_len,
-                                                                    budget: budget
-                                                                }
+                                                        JudgmentResult {
+                                                            status: TYPE_OK,
+                                                            term: 0u32,
+                                                            converted: false,
+                                                            next_term_len: term_len,
+                                                            next_level_len: level_len,
+                                                            budget: cur_budget
                                                         }
                                                 }
                                         }
-                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
         }
     }
 }
@@ -2909,8 +3027,7 @@ public machine drive_judgment(
         true,
         init_op,
         empty_val(),
-        budget,
-        512u32
+        budget.remaining_steps
     )
 
     machine copy_ctx(
@@ -2945,78 +3062,25 @@ public machine drive_judgment(
         is_step: bool,
         op: OperationState,
         val: ValueState,
-        budget: |tw|::Budget,
-        fuel: u32
+        rem_steps: u32
     ) -> JudgmentResult
         requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
-        terminates by fuel
+        terminates by rem_steps
     {
-        transition fuel == 0u32 {
-            true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, budget),
-            _ ->
+        let cur_budget: |tw|::Budget = |tw|::Budget { remaining_steps: rem_steps };
+        transition rem_steps == 0u32 {
+            true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, cur_budget),
+            _ -> {
+                let step_budget: |tw|::Budget = |tw|::Budget { remaining_steps: rem_steps - 1u32 };
                 match is_step {
                     true -> {
-                        let s: DriverStep = step_op_once(terms, term_len, levels, level_len, decls, ctx, ctx_len, level_arity, frames, top, op, budget);
+                        let s: DriverStep = step_op_once(terms, term_len, levels, level_len, decls, ctx, ctx_len, level_arity, frames, top, op, step_budget);
+                        let next_rem: u32 = s.budget.remaining_steps;
                         match s.kind {
                             0u8 ->
-                                drive_loop(
-                                    terms,
-                                    s.next_term_len,
-                                    levels,
-                                    s.next_level_len,
-                                    decls,
-                                    ctx,
-                                    s.next_ctx_len,
-                                    level_arity,
-                                    frames,
-                                    s.next_top,
-                                    true,
-                                    s.op,
-                                    empty_val(),
-                                    s.budget,
-                                    fuel - 1u32
-                                ),
-                            1u8 ->
-                                drive_loop(
-                                    terms,
-                                    s.next_term_len,
-                                    levels,
-                                    s.next_level_len,
-                                    decls,
-                                    ctx,
-                                    s.next_ctx_len,
-                                    level_arity,
-                                    frames,
-                                    s.next_top,
-                                    false,
-                                    empty_op(),
-                                    s.val,
-                                    s.budget,
-                                    fuel - 1u32
-                                ),
-                            _ -> err_result(s.err_status, s.next_term_len, s.next_level_len, s.budget)
-                        }
-                    },
-                    _ ->
-                        match top == 0u64 {
-                            true ->
-                                JudgmentResult {
-                                    status: TYPE_OK,
-                                    term: val.term,
-                                    converted: val.flag,
-                                    next_term_len: term_len,
-                                    next_level_len: level_len,
-                                    budget: budget
-                                },
-                            _ -> {
-                                let nt: u64 = top - 1u64;
-                                let fr: JudgmentFrame = frames[nt];
-                                let s: DriverStep = match fr.kind <= 19u8 {
-                                    true -> resume_inferred_once(terms, term_len, levels, level_len, decls, ctx, ctx_len, frames, nt, fr, val, budget),
-                                    _ -> resume_conv_once(terms, term_len, @levels[..], level_len, decls, ctx, ctx_len, frames, nt, fr, val, budget)
-                                };
-                                match s.kind {
-                                    0u8 ->
+                                match next_rem < rem_steps {
+                                    false -> err_result(TYPE_ERR_STEP_CEILING, s.next_term_len, s.next_level_len, s.budget),
+                                    _ ->
                                         drive_loop(
                                             terms,
                                             s.next_term_len,
@@ -3031,10 +3095,13 @@ public machine drive_judgment(
                                             true,
                                             s.op,
                                             empty_val(),
-                                            s.budget,
-                                            fuel - 1u32
-                                        ),
-                                    1u8 ->
+                                            next_rem
+                                        )
+                                },
+                            1u8 ->
+                                match next_rem < rem_steps {
+                                    false -> err_result(TYPE_ERR_STEP_CEILING, s.next_term_len, s.next_level_len, s.budget),
+                                    _ ->
                                         drive_loop(
                                             terms,
                                             s.next_term_len,
@@ -3049,14 +3116,80 @@ public machine drive_judgment(
                                             false,
                                             empty_op(),
                                             s.val,
-                                            s.budget,
-                                            fuel - 1u32
-                                        ),
+                                            next_rem
+                                        )
+                                },
+                            _ -> err_result(s.err_status, s.next_term_len, s.next_level_len, s.budget)
+                        }
+                    },
+                    _ ->
+                        match top == 0u64 {
+                            true ->
+                                JudgmentResult {
+                                    status: TYPE_OK,
+                                    term: val.term,
+                                    converted: val.flag,
+                                    next_term_len: term_len,
+                                    next_level_len: level_len,
+                                    budget: cur_budget
+                                },
+                            _ -> {
+                                let nt: u64 = top - 1u64;
+                                let fr: JudgmentFrame = frames[nt];
+                                let s: DriverStep = match fr.kind <= 19u8 {
+                                    true -> resume_inferred_once(terms, term_len, levels, level_len, decls, ctx, ctx_len, frames, nt, fr, val, step_budget),
+                                    _ -> resume_conv_once(terms, term_len, @levels[..], level_len, decls, ctx, ctx_len, frames, nt, fr, val, step_budget)
+                                };
+                                let next_rem: u32 = s.budget.remaining_steps;
+                                match s.kind {
+                                    0u8 ->
+                                        match next_rem < rem_steps {
+                                            false -> err_result(TYPE_ERR_STEP_CEILING, s.next_term_len, s.next_level_len, s.budget),
+                                            _ ->
+                                                drive_loop(
+                                                    terms,
+                                                    s.next_term_len,
+                                                    levels,
+                                                    s.next_level_len,
+                                                    decls,
+                                                    ctx,
+                                                    s.next_ctx_len,
+                                                    level_arity,
+                                                    frames,
+                                                    s.next_top,
+                                                    true,
+                                                    s.op,
+                                                    empty_val(),
+                                                    next_rem
+                                                )
+                                        },
+                                    1u8 ->
+                                        match next_rem < rem_steps {
+                                            false -> err_result(TYPE_ERR_STEP_CEILING, s.next_term_len, s.next_level_len, s.budget),
+                                            _ ->
+                                                drive_loop(
+                                                    terms,
+                                                    s.next_term_len,
+                                                    levels,
+                                                    s.next_level_len,
+                                                    decls,
+                                                    ctx,
+                                                    s.next_ctx_len,
+                                                    level_arity,
+                                                    frames,
+                                                    s.next_top,
+                                                    false,
+                                                    empty_op(),
+                                                    s.val,
+                                                    next_rem
+                                                )
+                                        },
                                     _ -> err_result(s.err_status, s.next_term_len, s.next_level_len, s.budget)
                                 }
                             }
                         }
                 }
+            }
         }
     }
 }
