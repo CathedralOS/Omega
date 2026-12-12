@@ -548,3 +548,267 @@ public machine check_shared_owner_view(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// 5. Flat CSR reverse-edge propagation for reference-bearing structural types
+//    (`structural_type_lookup.rs::compute_reference_bearing_types`)
+// ---------------------------------------------------------------------------
+
+public const MAX_TYPE_EDGES: u64 = 64u64;
+
+public data TypeChildEdge [copy] {
+    parent_slot: u32;
+    child_slot: u32;
+}
+
+public data ReferenceBearingPropagationResult [copy] {
+    marked: [bool; 16];
+    marked_count: u64;
+}
+
+public machine propagate_reference_bearing_types_csr(
+    type_count: u64,
+    is_direct_seed: @[bool],
+    edges: @[TypeChildEdge]
+) -> ReferenceBearingPropagationResult {
+    mutable result: ReferenceBearingPropagationResult;
+    result.marked_count = 0u64;
+    match type_count <= MAX_TYPES && type_count <= is_direct_seed.length && edges.length <= MAX_TYPE_EDGES {
+        true -> {
+            mutable worklist: [u32; 16];
+            let seed_count: u64 = seed_initial_worklist(type_count, is_direct_seed, @mutable result.marked, @mutable worklist, 0u64, 0u64);
+            match seed_count == 0u64 {
+                true -> result,
+                _ -> {
+                    mutable reverse_offsets: [u64; 17];
+                    zero_u64_prefix(@mutable reverse_offsets, type_count + 1u64, 0u64);
+                    count_reverse_degrees(edges, type_count, @mutable reverse_offsets, 0u64);
+                    mutable write_cursors: [u64; 16];
+                    prefix_sum_reverse_offsets(@mutable reverse_offsets, @mutable write_cursors, type_count, 0u64);
+                    mutable reverse_parents: [u32; 64];
+                    scatter_reverse_parents(edges, type_count, @mutable write_cursors, @mutable reverse_parents, 0u64);
+                    let final_count: u64 = bfs_propagate(
+                        type_count,
+                        @reverse_offsets,
+                        @reverse_parents,
+                        @mutable result.marked,
+                        @mutable worklist,
+                        0u64,
+                        seed_count
+                    );
+                    result.marked_count = final_count;
+                    result
+                }
+            }
+        },
+        _ -> result
+    }
+
+    machine seed_initial_worklist(
+        n: u64,
+        seeds: @[bool],
+        marked: @mutable [bool; 16],
+        worklist: @mutable [u32; 16],
+        slot_index: u64,
+        tail_index: u64
+    ) -> u64
+        requires n <= MAX_TYPES && n <= seeds.length && slot_index <= n && tail_index <= slot_index
+        ensures result <= n
+        terminates by n - slot_index
+    {
+        transition slot_index < n {
+            true ->
+                match seeds[slot_index] {
+                    true -> {
+                        marked[slot_index] = true;
+                        worklist[tail_index] = slot_index as u32;
+                        seed_initial_worklist(n, seeds, marked, worklist, slot_index + 1u64, tail_index + 1u64)
+                    },
+                    _ -> {
+                        marked[slot_index] = false;
+                        seed_initial_worklist(n, seeds, marked, worklist, slot_index + 1u64, tail_index)
+                    }
+                },
+            _ -> tail_index
+        }
+    }
+
+    machine zero_u64_prefix(
+        offsets: @mutable [u64; 17],
+        limit: u64,
+        slot_index: u64
+    )
+        requires limit <= 17u64 && slot_index <= limit
+        terminates by limit - slot_index
+    {
+        transition slot_index < limit {
+            true -> {
+                offsets[slot_index] = 0u64;
+                zero_u64_prefix(offsets, limit, slot_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine count_reverse_degrees(
+        edge_rows: @[TypeChildEdge],
+        n: u64,
+        offsets: @mutable [u64; 17],
+        edge_index: u64
+    )
+        requires n <= MAX_TYPES && edge_rows.length <= MAX_TYPE_EDGES && edge_index <= edge_rows.length
+        terminates by edge_rows.length - edge_index
+    {
+        transition edge_index < edge_rows.length {
+            true -> {
+                let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
+                let parent_slot: u64 = edge_rows[edge_index].parent_slot as u64;
+                match child_slot < n && child_slot < MAX_TYPES && parent_slot < n {
+                    true -> {
+                        let offset_slot: u64 = child_slot + 1u64;
+                        match offset_slot < 17u64 {
+                            true -> {
+                                let current_degree: u64 = offsets[offset_slot];
+                                match current_degree < MAX_TYPE_EDGES {
+                                    true -> {
+                                        offsets[offset_slot] = current_degree + 1u64;
+                                        count_reverse_degrees(edge_rows, n, offsets, edge_index + 1u64)
+                                    },
+                                    _ -> count_reverse_degrees(edge_rows, n, offsets, edge_index + 1u64)
+                                }
+                            },
+                            _ -> count_reverse_degrees(edge_rows, n, offsets, edge_index + 1u64)
+                        }
+                    },
+                    _ -> count_reverse_degrees(edge_rows, n, offsets, edge_index + 1u64)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine prefix_sum_reverse_offsets(
+        offsets: @mutable [u64; 17],
+        cursors: @mutable [u64; 16],
+        n: u64,
+        slot_index: u64
+    )
+        requires n <= MAX_TYPES && slot_index <= n
+        terminates by n - slot_index
+    {
+        transition slot_index < n {
+            true -> {
+                let start_offset: u64 = offsets[slot_index];
+                let degree: u64 = offsets[slot_index + 1u64];
+                cursors[slot_index] = start_offset;
+                let next_offset: u64 = match start_offset <= MAX_TYPE_EDGES && degree <= MAX_TYPE_EDGES - start_offset {
+                    true -> start_offset + degree,
+                    _ -> MAX_TYPE_EDGES
+                };
+                offsets[slot_index + 1u64] = next_offset;
+                prefix_sum_reverse_offsets(offsets, cursors, n, slot_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine scatter_reverse_parents(
+        edge_rows: @[TypeChildEdge],
+        n: u64,
+        cursors: @mutable [u64; 16],
+        parents: @mutable [u32; 64],
+        edge_index: u64
+    )
+        requires n <= MAX_TYPES && edge_rows.length <= MAX_TYPE_EDGES && edge_index <= edge_rows.length
+        terminates by edge_rows.length - edge_index
+    {
+        transition edge_index < edge_rows.length {
+            true -> {
+                let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
+                let parent_slot: u64 = edge_rows[edge_index].parent_slot as u64;
+                match child_slot < n && child_slot < MAX_TYPES && parent_slot < n {
+                    true -> {
+                        let dst_index: u64 = cursors[child_slot];
+                        match dst_index < MAX_TYPE_EDGES {
+                            true -> {
+                                parents[dst_index] = parent_slot as u32;
+                                cursors[child_slot] = dst_index + 1u64;
+                                scatter_reverse_parents(edge_rows, n, cursors, parents, edge_index + 1u64)
+                            },
+                            _ -> scatter_reverse_parents(edge_rows, n, cursors, parents, edge_index + 1u64)
+                        }
+                    },
+                    _ -> scatter_reverse_parents(edge_rows, n, cursors, parents, edge_index + 1u64)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine bfs_propagate(
+        n: u64,
+        offsets: @[u64; 17],
+        parents: @[u32; 64],
+        marked: @mutable [bool; 16],
+        worklist: @mutable [u32; 16],
+        head_index: u64,
+        tail_index: u64
+    ) -> u64
+        requires n <= MAX_TYPES && head_index <= tail_index && tail_index <= n
+        terminates by n - head_index
+    {
+        transition head_index < tail_index {
+            true -> {
+                let child_slot: u64 = worklist[head_index] as u64;
+                match child_slot < n {
+                    true -> {
+                        let edge_start: u64 = offsets[child_slot];
+                        let edge_end: u64 = offsets[child_slot + 1u64];
+                        match edge_start <= edge_end && edge_end <= MAX_TYPE_EDGES {
+                            true -> {
+                                let next_tail: u64 = visit_parents(n, parents, marked, worklist, edge_start, edge_end, tail_index);
+                                bfs_propagate(n, offsets, parents, marked, worklist, head_index + 1u64, next_tail)
+                            },
+                            _ -> bfs_propagate(n, offsets, parents, marked, worklist, head_index + 1u64, tail_index)
+                        }
+                    },
+                    _ -> bfs_propagate(n, offsets, parents, marked, worklist, head_index + 1u64, tail_index)
+                }
+            },
+            _ -> tail_index
+        }
+    }
+
+    machine visit_parents(
+        n: u64,
+        parents: @[u32; 64],
+        marked: @mutable [bool; 16],
+        worklist: @mutable [u32; 16],
+        edge_index: u64,
+        edge_end: u64,
+        tail_index: u64
+    ) -> u64
+        requires n <= MAX_TYPES && edge_index <= edge_end && edge_end <= MAX_TYPE_EDGES && tail_index <= n
+        ensures result >= tail_index && result <= n
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            true -> {
+                let parent_slot: u64 = parents[edge_index] as u64;
+                match parent_slot < n && !marked[parent_slot] && tail_index < n {
+                    true -> {
+                        marked[parent_slot] = true;
+                        worklist[tail_index] = parent_slot as u32;
+                        visit_parents(n, parents, marked, worklist, edge_index + 1u64, edge_end, tail_index + 1u64)
+                    },
+                    _ -> visit_parents(n, parents, marked, worklist, edge_index + 1u64, edge_end, tail_index)
+                }
+            },
+            _ -> tail_index
+        }
+    }
+}
