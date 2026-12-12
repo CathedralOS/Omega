@@ -214,16 +214,14 @@ fn table_selectors(dst: u8, indices: u8) -> [Insn; 6] {
     ]
 }
 
-/// Exact AArch64 `tbl.16b Vd, {t0, t1}, idx` semantics on x86-64 AVX/SSSE3:
-/// lane `i` yields `t0[k]` if `k < 16`, `t1[k - 16]` if `16 <= k < 32`, else `0`.
-fn table_lookup_2_u8x16_seq(
+fn append_table_lookup_2_u8x16(
+    instructions: &mut Vec<Insn>,
     first_table_xmm: u8,
     second_table_xmm: u8,
     indices_xmm: u8,
     destination_xmm: u8,
     [first_lookup_xmm, second_indices_xmm, second_lookup_xmm]: [u8; 3],
-) -> Vec<Insn> {
-    let mut instructions = Vec::with_capacity(21);
+) {
     instructions.extend(table_selectors(first_lookup_xmm, indices_xmm));
     instructions.push(Insn::Vpshufb {
         destination_xmm: first_lookup_xmm,
@@ -270,94 +268,116 @@ fn table_lookup_2_u8x16_seq(
         left_xmm: first_lookup_xmm,
         right_xmm: second_lookup_xmm,
     });
+}
+
+/// Exact AArch64 `tbl.16b Vd, {t0, t1}, idx` semantics on x86-64 AVX/SSSE3:
+/// lane `i` yields `t0[k]` if `k < 16`, `t1[k - 16]` if `16 <= k < 32`, else `0`.
+fn table_lookup_2_u8x16_seq(
+    first_table_xmm: u8,
+    second_table_xmm: u8,
+    indices_xmm: u8,
+    destination_xmm: u8,
+    scratches: [u8; 3],
+) -> Vec<Insn> {
+    let mut instructions = Vec::with_capacity(21);
+    append_table_lookup_2_u8x16(
+        &mut instructions,
+        first_table_xmm,
+        second_table_xmm,
+        indices_xmm,
+        destination_xmm,
+        scratches,
+    );
     instructions
 }
 
-fn fast_shuffle_mem(pattern: Fast) -> Vec<Insn> {
-    fast_shuffle_reg(pattern, 0, 0, 1)
+fn push_fast_shuffle(out: &mut Vec<Insn>, pattern: Fast, d: u8, l: u8, r: u8) {
+    match pattern {
+        Fast::InterleaveLowWords => out.push(Insn::Vpunpcklwd {
+            destination_xmm: d,
+            left_xmm: l,
+            right_xmm: r,
+        }),
+        Fast::InterleaveHighWords => out.push(Insn::Vpunpckhwd {
+            destination_xmm: d,
+            left_xmm: l,
+            right_xmm: r,
+        }),
+        Fast::InterleaveLowDoublewords => out.push(Insn::Vpunpckldq {
+            destination_xmm: d,
+            left_xmm: l,
+            right_xmm: r,
+        }),
+        Fast::InterleaveHighDoublewords => out.push(Insn::Vpunpckhdq {
+            destination_xmm: d,
+            left_xmm: l,
+            right_xmm: r,
+        }),
+        Fast::InterleaveLowQuadwords => out.push(Insn::Vpunpcklqdq {
+            destination_xmm: d,
+            left_xmm: l,
+            right_xmm: r,
+        }),
+        Fast::InterleaveHighQuadwords => out.push(Insn::Vpunpckhqdq {
+            destination_xmm: d,
+            left_xmm: l,
+            right_xmm: r,
+        }),
+        Fast::LowPairDuplicateLow => out.extend([
+            Insn::Vpunpckldq {
+                destination_xmm: d,
+                left_xmm: l,
+                right_xmm: r,
+            },
+            Insn::Vpunpcklqdq {
+                destination_xmm: d,
+                left_xmm: d,
+                right_xmm: d,
+            },
+        ]),
+        Fast::LowPairDuplicateHigh => out.extend([
+            Insn::Vpunpckldq {
+                destination_xmm: d,
+                left_xmm: l,
+                right_xmm: r,
+            },
+            Insn::Vpunpckhqdq {
+                destination_xmm: d,
+                left_xmm: d,
+                right_xmm: d,
+            },
+        ]),
+        Fast::HighPairDuplicateLow => out.extend([
+            Insn::Vpunpckhdq {
+                destination_xmm: d,
+                left_xmm: l,
+                right_xmm: r,
+            },
+            Insn::Vpunpcklqdq {
+                destination_xmm: d,
+                left_xmm: d,
+                right_xmm: d,
+            },
+        ]),
+        Fast::HighPairDuplicateHigh => out.extend([
+            Insn::Vpunpckhdq {
+                destination_xmm: d,
+                left_xmm: l,
+                right_xmm: r,
+            },
+            Insn::Vpunpckhqdq {
+                destination_xmm: d,
+                left_xmm: d,
+                right_xmm: d,
+            },
+        ]),
+    }
 }
 
 fn fast_shuffle_reg(pattern: Fast, d: u8, l: u8, r: u8) -> Vec<Insn> {
-    match pattern {
-        Fast::InterleaveLowWords => vec![Insn::Vpunpcklwd {
-            destination_xmm: d,
-            left_xmm: l,
-            right_xmm: r,
-        }],
-        Fast::InterleaveHighWords => vec![Insn::Vpunpckhwd {
-            destination_xmm: d,
-            left_xmm: l,
-            right_xmm: r,
-        }],
-        Fast::InterleaveLowDoublewords => vec![Insn::Vpunpckldq {
-            destination_xmm: d,
-            left_xmm: l,
-            right_xmm: r,
-        }],
-        Fast::InterleaveHighDoublewords => vec![Insn::Vpunpckhdq {
-            destination_xmm: d,
-            left_xmm: l,
-            right_xmm: r,
-        }],
-        Fast::InterleaveLowQuadwords => vec![Insn::Vpunpcklqdq {
-            destination_xmm: d,
-            left_xmm: l,
-            right_xmm: r,
-        }],
-        Fast::InterleaveHighQuadwords => vec![Insn::Vpunpckhqdq {
-            destination_xmm: d,
-            left_xmm: l,
-            right_xmm: r,
-        }],
-        Fast::LowPairDuplicateLow => vec![
-            Insn::Vpunpckldq {
-                destination_xmm: d,
-                left_xmm: l,
-                right_xmm: r,
-            },
-            Insn::Vpunpcklqdq {
-                destination_xmm: d,
-                left_xmm: d,
-                right_xmm: d,
-            },
-        ],
-        Fast::LowPairDuplicateHigh => vec![
-            Insn::Vpunpckldq {
-                destination_xmm: d,
-                left_xmm: l,
-                right_xmm: r,
-            },
-            Insn::Vpunpckhqdq {
-                destination_xmm: d,
-                left_xmm: d,
-                right_xmm: d,
-            },
-        ],
-        Fast::HighPairDuplicateLow => vec![
-            Insn::Vpunpckhdq {
-                destination_xmm: d,
-                left_xmm: l,
-                right_xmm: r,
-            },
-            Insn::Vpunpcklqdq {
-                destination_xmm: d,
-                left_xmm: d,
-                right_xmm: d,
-            },
-        ],
-        Fast::HighPairDuplicateHigh => vec![
-            Insn::Vpunpckhdq {
-                destination_xmm: d,
-                left_xmm: l,
-                right_xmm: r,
-            },
-            Insn::Vpunpckhqdq {
-                destination_xmm: d,
-                left_xmm: d,
-                right_xmm: d,
-            },
-        ],
-    }
+    let mut out = Vec::with_capacity(2);
+    push_fast_shuffle(&mut out, pattern, d, l, r);
+    out
 }
 
 fn spec(
@@ -1151,7 +1171,8 @@ fn spec(
                 operands,
                 3,
             )?;
-            let mut instructions = vec![
+            let mut instructions = Vec::with_capacity(6);
+            instructions.extend([
                 Insn::VmovdquLoad {
                     destination_xmm: 0,
                     base: left,
@@ -1162,7 +1183,7 @@ fn spec(
                     base: right,
                     disp: 0,
                 },
-            ];
+            ]);
             instructions.extend(carryless_fold(0, 1, 2, 0));
             instructions.push(Insn::VmovdquStore {
                 base: dst,
@@ -1317,7 +1338,8 @@ fn spec(
                     operands,
                     3,
                 )?;
-                let mut ops = vec![
+                let mut ops = Vec::with_capacity(12);
+                ops.extend([
                     Insn::VmovdquLoad {
                         destination_xmm: 3,
                         base: left,
@@ -1328,7 +1350,7 @@ fn spec(
                         base: right,
                         disp: 0,
                     },
-                ];
+                ]);
                 ops.extend(unsigned_dot(3, 4, 0, [0, 1, 2]));
                 ops.push(Insn::VmovdquStore {
                     source_xmm: 0,
@@ -1650,11 +1672,12 @@ fn spec(
         Kind::PackedTblU8x16 => {
             let [table, indices, dst] =
                 loop_regs::<3>(physical, alternative, Family::PackedTblU8x16, operands, 3)?;
-            let mut instructions = vec![Insn::VmovdquLoad {
+            let mut instructions = Vec::with_capacity(10);
+            instructions.push(Insn::VmovdquLoad {
                 destination_xmm: 1,
                 base: indices,
                 disp: 0,
-            }];
+            });
             instructions.extend(table_selectors(0, 1));
             instructions.extend([
                 Insn::VmovdquLoad {
@@ -1684,7 +1707,8 @@ fn spec(
                 operands,
                 4,
             )?;
-            let mut instructions = vec![
+            let mut instructions = Vec::with_capacity(25);
+            instructions.extend([
                 Insn::VmovdquLoad {
                     destination_xmm: 0,
                     base: t0_ptr,
@@ -1700,8 +1724,8 @@ fn spec(
                     base: idx_ptr,
                     disp: 0,
                 },
-            ];
-            instructions.extend(table_lookup_2_u8x16_seq(0, 1, 2, 0, [3, 4, 5]));
+            ]);
+            append_table_lookup_2_u8x16(&mut instructions, 0, 1, 2, 0, [3, 4, 5]);
             instructions.push(Insn::VmovdquStore {
                 base: dst_ptr,
                 disp: 0,
@@ -1891,7 +1915,8 @@ fn spec(
                 operands,
                 3,
             )?;
-            let mut insns = vec![
+            let mut insns = Vec::with_capacity(5);
+            insns.extend([
                 Insn::VmovdquLoad {
                     destination_xmm: 0,
                     base: left,
@@ -1902,8 +1927,8 @@ fn spec(
                     base: right,
                     disp: 0,
                 },
-            ];
-            insns.extend(fast_shuffle_mem(pattern));
+            ]);
+            push_fast_shuffle(&mut insns, pattern, 0, 0, 1);
             insns.push(Insn::VmovdquStore {
                 base: dst,
                 disp: 0,
@@ -1962,41 +1987,8 @@ fn spec(
                 trap: Trap::MayArchitecturalFaultV1,
             })
         }
-        Kind::PackedShiftRightArithmeticI16x8 { count } => {
-            if count >= 16 {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let [src, dst] = loop_regs::<2>(
-                physical,
-                alternative,
-                Family::PackedShiftRightArithmeticI16x8,
-                operands,
-                2,
-            )?;
-            Ok(mem_spec(
-                vec![
-                    Insn::VmovdquLoad {
-                        destination_xmm: 0,
-                        base: src,
-                        disp: 0,
-                    },
-                    Insn::VpsrawImm {
-                        destination_xmm: 0,
-                        source_xmm: 0,
-                        count,
-                    },
-                    Insn::VmovdquStore {
-                        base: dst,
-                        disp: 0,
-                        source_xmm: 0,
-                    },
-                ],
-                operands,
-                XMM0,
-                UNARY_16_16,
-            ))
-        }
-        Kind::PackedShiftLeftU32x4 { count }
+        Kind::PackedShiftRightArithmeticI16x8 { count }
+        | Kind::PackedShiftLeftU32x4 { count }
         | Kind::PackedShiftRightArithmeticI32x4 { count }
         | Kind::PackedShiftRightLogicalU32x4 { count }
         | Kind::PackedShiftLeftI16x8 { count }
@@ -2006,7 +1998,8 @@ fn spec(
         | Kind::PackedShiftLeftBytesU8x16 { count }
         | Kind::PackedShiftRightBytesU8x16 { count } => {
             let max_count = match kind {
-                Kind::PackedShiftLeftI16x8 { .. }
+                Kind::PackedShiftRightArithmeticI16x8 { .. }
+                | Kind::PackedShiftLeftI16x8 { .. }
                 | Kind::PackedShiftRightLogicalI16x8 { .. }
                 | Kind::PackedShiftLeftBytesU8x16 { .. }
                 | Kind::PackedShiftRightBytesU8x16 { .. } => 16,
@@ -2017,6 +2010,14 @@ fn spec(
                 return Err(Error::EncodedFormMismatch);
             }
             let (family, shift_insn) = match kind {
+                Kind::PackedShiftRightArithmeticI16x8 { .. } => (
+                    Family::PackedShiftRightArithmeticI16x8,
+                    Insn::VpsrawImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
+                ),
                 Kind::PackedShiftLeftU32x4 { .. } => (
                     Family::PackedShiftLeftU32x4,
                     Insn::VpslldImm {
@@ -2336,11 +2337,12 @@ fn spec(
                     },
                 ],
                 Kind::PackedConvertF32x4ToI32x4Saturating => {
-                    let mut ops = vec![Insn::VmovdquLoad {
+                    let mut ops = Vec::with_capacity(16);
+                    ops.push(Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
                         disp: 0,
-                    }];
+                    });
                     ops.extend(width_changes::saturating_f32x4_to_i32x4_insns(1));
                     ops.push(Insn::VmovdquStore {
                         base: dst,
@@ -2463,25 +2465,35 @@ fn resolve_clobber_units(
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    struct CachedUnits {
+    const XMM_PREFIX_NAMES: [&str; 6] = ["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+    struct CanonicalClobberUnits {
         xmm: [Vec<register_model::RegisterUnitId>; 16],
+        xmm_prefixes: [Vec<register_model::RegisterUnitId>; 7],
         rax: Vec<register_model::RegisterUnitId>,
         r10: Vec<register_model::RegisterUnitId>,
     }
     if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
-        static CACHE: std::sync::OnceLock<CachedUnits> = std::sync::OnceLock::new();
-        let cache = CACHE.get_or_init(|| {
+        static CANONICAL_UNITS: std::sync::OnceLock<CanonicalClobberUnits> =
+            std::sync::OnceLock::new();
+        let units = CANONICAL_UNITS.get_or_init(|| {
             const XMM_NAMES: [&str; 16] = [
                 "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9",
                 "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
             ];
             let model = physical.model();
-            let xmm = std::array::from_fn(|i| {
+            let xmm: [Vec<register_model::RegisterUnitId>; 16] = std::array::from_fn(|i| {
                 model
                     .view_named(XMM_NAMES[i])
                     .expect("canonical x86-64 xmm view")
                     .units
                     .clone()
+            });
+            let xmm_prefixes = std::array::from_fn(|prefix_count| {
+                let mut combined = Vec::with_capacity(prefix_count);
+                for slot in xmm.iter().take(prefix_count) {
+                    combined.extend_from_slice(slot);
+                }
+                register_model::sorted_units(combined)
             });
             let rax = model
                 .view_named("rax")
@@ -2493,8 +2505,21 @@ fn resolve_clobber_units(
                 .expect("canonical x86-64 r10 view")
                 .units
                 .clone();
-            CachedUnits { xmm, rax, r10 }
+            CanonicalClobberUnits {
+                xmm,
+                xmm_prefixes,
+                rax,
+                r10,
+            }
         });
+        if names.len() <= XMM_PREFIX_NAMES.len()
+            && names
+                .iter()
+                .enumerate()
+                .all(|(slot_index, &name)| name == XMM_PREFIX_NAMES[slot_index])
+        {
+            return Ok(units.xmm_prefixes[names.len()].clone());
+        }
         let mut clobbers = Vec::with_capacity(names.len());
         for &name in names {
             if let Some(idx) = name
@@ -2502,11 +2527,11 @@ fn resolve_clobber_units(
                 .and_then(|s| s.parse::<usize>().ok())
                 .filter(|&i| i < 16)
             {
-                clobbers.extend_from_slice(&cache.xmm[idx]);
+                clobbers.extend_from_slice(&units.xmm[idx]);
             } else if name == "rax" {
-                clobbers.extend_from_slice(&cache.rax);
+                clobbers.extend_from_slice(&units.rax);
             } else if name == "r10" {
-                clobbers.extend_from_slice(&cache.r10);
+                clobbers.extend_from_slice(&units.r10);
             } else {
                 let view = physical
                     .model()
@@ -2555,99 +2580,16 @@ fn build_validated(
     })
 }
 
-fn encode_indexed32(
+fn encode_indexed_vector(
     physical: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
+    is_load: bool,
+    byte_count: u16,
+    vex_pp: u8,
+    opcode: u8,
+    scale_shift: u8,
+    byte_offset: i32,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let is_load = match kind {
-        Kind::PackedLoad32ZeroExtendIndexed => {
-            check_alt(physical, alternative, Family::PackedLoad32ZeroExtendIndexed)?;
-            true
-        }
-        Kind::PackedStore32Indexed => {
-            check_alt(physical, alternative, Family::PackedStore32Indexed)?;
-            false
-        }
-        _ => return Err(Error::EncodedFormMismatch),
-    };
-    let &[base_id, index_id, vec_id] = operands else {
-        return Err(Error::OperandCountMismatch);
-    };
-    let base = resolve_gpr(physical, base_id)?;
-    let index = resolve_gpr(physical, index_id)?;
-    let xmm = resolve_xmm(physical, vec_id)?;
-    if index == 4 {
-        return Err(Error::EncodedFormMismatch);
-    }
-    let mut bytes = Vec::with_capacity(7);
-    let r_inv = (!(xmm >> 3) & 1) << 7;
-    if index < 8 && base < 8 {
-        bytes.extend_from_slice(&[0xc5, r_inv | 0x79]);
-    } else {
-        let x_inv = (!(index >> 3) & 1) << 6;
-        let b_inv = (!(base >> 3) & 1) << 5;
-        bytes.extend_from_slice(&[0xc4, r_inv | x_inv | b_inv | 0x01, 0x79]);
-    }
-    bytes.push(if is_load { 0x6e } else { 0x7e });
-    let needs_disp8 = (base & 7) == 5;
-    bytes.push((if needs_disp8 { 0x40 } else { 0x00 }) | ((xmm & 7) << 3) | 4);
-    bytes.push((2 << 6) | ((index & 7) << 3) | (base & 7));
-    if needs_disp8 {
-        bytes.push(0);
-    }
-    let spec = PackedSpec {
-        instructions: Vec::new(),
-        reads: if is_load {
-            vec![base_id, index_id]
-        } else {
-            vec![base_id, index_id, vec_id]
-        },
-        writes: if is_load { vec![vec_id] } else { Vec::new() },
-        ext_reads: if is_load { vec![0, 1] } else { vec![0, 1, 2] },
-        ext_writes: if is_load { vec![2] } else { Vec::new() },
-        clobbers: &[],
-        memory: if is_load {
-            MemEff::PackedVectorLoadBytesV1 {
-                pointer_operand: 0,
-                byte_count: 4,
-            }
-        } else {
-            MemEff::PackedVectorStoreBytesV1 {
-                pointer_operand: 0,
-                byte_count: 4,
-            }
-        },
-        trap: Trap::MayArchitecturalFaultV1,
-    };
-    build_validated(physical, spec, bytes)
-}
-
-fn encode_indexed128(
-    physical: &ValidatedPhysicalRegisterModel,
-    kind: Kind,
-    alternative: MachineAlternativeKey,
-    operands: &[RegisterViewId],
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (is_load, byte_offset, scale) = match kind {
-        Kind::PackedLoad128Indexed { byte_offset, scale } => {
-            check_alt(physical, alternative, Family::PackedLoad128Indexed)?;
-            (true, byte_offset, scale)
-        }
-        Kind::PackedStore128Indexed { byte_offset, scale } => {
-            check_alt(physical, alternative, Family::PackedStore128Indexed)?;
-            (false, byte_offset, scale)
-        }
-        _ => return Err(Error::EncodedFormMismatch),
-    };
-    let ss: u8 = match scale {
-        1 => 0,
-        2 => 1,
-        4 => 2,
-        8 => 3,
-        _ => return Err(Error::EncodedFormMismatch),
-    };
     let &[base_id, index_id, vec_id] = operands else {
         return Err(Error::OperandCountMismatch);
     };
@@ -2660,13 +2602,13 @@ fn encode_indexed128(
     let mut bytes = Vec::with_capacity(10);
     let r_inv = (!(xmm >> 3) & 1) << 7;
     if index < 8 && base < 8 {
-        bytes.extend_from_slice(&[0xc5, r_inv | 0x7a]);
+        bytes.extend_from_slice(&[0xc5, r_inv | vex_pp]);
     } else {
         let x_inv = (!(index >> 3) & 1) << 6;
         let b_inv = (!(base >> 3) & 1) << 5;
-        bytes.extend_from_slice(&[0xc4, r_inv | x_inv | b_inv | 0x01, 0x7a]);
+        bytes.extend_from_slice(&[0xc4, r_inv | x_inv | b_inv | 0x01, vex_pp]);
     }
-    bytes.push(if is_load { 0x6f } else { 0x7f });
+    bytes.push(opcode);
     let (mod_bits, disp_kind) = if byte_offset == 0 && (base & 7) != 5 {
         (0x00_u8, 0_u8)
     } else if i8::try_from(byte_offset).is_ok() {
@@ -2675,7 +2617,7 @@ fn encode_indexed128(
         (0x80_u8, 4_u8)
     };
     bytes.push(mod_bits | ((xmm & 7) << 3) | 4);
-    bytes.push((ss << 6) | ((index & 7) << 3) | (base & 7));
+    bytes.push((scale_shift << 6) | ((index & 7) << 3) | (base & 7));
     match disp_kind {
         1 => bytes.push(byte_offset as i8 as u8),
         4 => bytes.extend_from_slice(&byte_offset.to_le_bytes()),
@@ -2695,17 +2637,82 @@ fn encode_indexed128(
         memory: if is_load {
             MemEff::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
-                byte_count: 16,
+                byte_count,
             }
         } else {
             MemEff::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
-                byte_count: 16,
+                byte_count,
             }
         },
         trap: Trap::MayArchitecturalFaultV1,
     };
     build_validated(physical, spec, bytes)
+}
+
+fn encode_indexed32(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let is_load = match kind {
+        Kind::PackedLoad32ZeroExtendIndexed => {
+            check_alt(physical, alternative, Family::PackedLoad32ZeroExtendIndexed)?;
+            true
+        }
+        Kind::PackedStore32Indexed => {
+            check_alt(physical, alternative, Family::PackedStore32Indexed)?;
+            false
+        }
+        _ => return Err(Error::EncodedFormMismatch),
+    };
+    encode_indexed_vector(
+        physical,
+        operands,
+        is_load,
+        4,
+        0x79,
+        if is_load { 0x6e } else { 0x7e },
+        2,
+        0,
+    )
+}
+
+fn encode_indexed128(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let (is_load, byte_offset, scale) = match kind {
+        Kind::PackedLoad128Indexed { byte_offset, scale } => {
+            check_alt(physical, alternative, Family::PackedLoad128Indexed)?;
+            (true, byte_offset, scale)
+        }
+        Kind::PackedStore128Indexed { byte_offset, scale } => {
+            check_alt(physical, alternative, Family::PackedStore128Indexed)?;
+            (false, byte_offset, scale)
+        }
+        _ => return Err(Error::EncodedFormMismatch),
+    };
+    let scale_shift: u8 = match scale {
+        1 => 0,
+        2 => 1,
+        4 => 2,
+        8 => 3,
+        _ => return Err(Error::EncodedFormMismatch),
+    };
+    encode_indexed_vector(
+        physical,
+        operands,
+        is_load,
+        16,
+        0x7a,
+        if is_load { 0x6f } else { 0x7f },
+        scale_shift,
+        byte_offset,
+    )
 }
 
 pub(super) fn encode(
