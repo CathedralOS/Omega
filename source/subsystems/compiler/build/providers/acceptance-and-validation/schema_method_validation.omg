@@ -385,3 +385,358 @@ public machine requirement_has_zero_calling_commitment(
 {
     has_zero_commitment_loop(applications, application_count, requirement_identity, 0u64)
 }
+
+public const PLAN_HEADER_OK: u8 = 0u8;
+public const PLAN_HEADER_EMPTY_SELECTING_DECL: u8 = 1u8;
+public const PLAN_HEADER_INCOMPLETE_NUMERIC_ROWS: u8 = 2u8;
+public const PLAN_HEADER_INVALID_RECEIVER_ROSTER: u8 = 3u8;
+public const PLAN_HEADER_EMPTY_SELECTION_NAME: u8 = 4u8;
+public const PLAN_HEADER_EMPTY_BOUNDARY_SLOT: u8 = 5u8;
+
+public const BINDING_KIND_FUNCTION_FIELD: u8 = 0u8;
+public const BINDING_KIND_IMPORT: u8 = 1u8;
+public const BINDING_KIND_SYSCALL: u8 = 2u8;
+public const BINDING_KIND_COMPILER_INTRINSIC: u8 = 3u8;
+public const BINDING_KIND_VTABLE_SLOT: u8 = 4u8;
+public const BINDING_KIND_TABLE_OR_VTABLE_FIELD: u8 = 5u8;
+public const BINDING_KIND_CHECKED_ADAPTER: u8 = 6u8;
+
+public const ROW_OK: u8 = 0u8;
+public const ROW_ERR_MISSING_DECLARED_COORDINATE: u8 = 1u8;
+public const ROW_ERR_MISSING_NATIVE_APPLICATION_ABI: u8 = 2u8;
+public const ROW_ERR_MISSING_REQUIREMENT_IDENTITY: u8 = 3u8;
+public const ROW_ERR_NONCANONICAL_LIFETIME_PARTITION: u8 = 4u8;
+public const ROW_ERR_FUNCTION_FIELD_MISMATCH: u8 = 5u8;
+public const ROW_ERR_IMPORT_TARGET_MISMATCH: u8 = 6u8;
+public const ROW_ERR_SYSCALL_NUMBER_RANGE: u8 = 7u8;
+public const ROW_ERR_INTRINSIC_MISSING_MACHINE: u8 = 8u8;
+public const ROW_ERR_NEGATIVE_VTABLE_SLOT: u8 = 9u8;
+public const ROW_ERR_TABLE_MISSING_TABLE_OR_FIELD: u8 = 10u8;
+public const ROW_ERR_CHECKED_ADAPTER_INVALID: u8 = 11u8;
+
+public const COVERAGE_OK: u8 = 0u8;
+public const COVERAGE_ERR_UNKNOWN_METHOD: u8 = 1u8;
+public const COVERAGE_ERR_UNBOUND_METHOD: u8 = 2u8;
+public const COVERAGE_ERR_DUPLICATE_SELECTED_REQUIREMENT: u8 = 3u8;
+
+public data PlanHeaderCheck [copy] {
+    has_provider_declaration: bool;
+    provider_declaration_empty: bool;
+    numeric_realization_count: u64;
+    row_count: u64;
+    receiver_roster_valid: bool;
+    selection_name_empty: bool;
+    trait_name_empty: bool;
+}
+
+public data ProviderRowBindingCheck [copy] {
+    declared_requirement_id: u64;
+    selected_requirement_id: u64;
+    has_calling_signature: bool;
+    lifetime_partition_canonical: bool;
+    binding_kind: u8;
+    target_matches: bool;
+    function_field_requirement_matches: bool;
+    syscall_number: i64;
+    intrinsic_machine_non_empty: bool;
+    vtable_slot_index: i64;
+    table_name_non_empty: bool;
+    field_name_non_empty: bool;
+    adapter_machine_valid: bool;
+    provider_type_non_empty: bool;
+    adapter_package_matches: bool;
+}
+
+public data SchemaMethodSlot [copy] {
+    requirement_identity: u64;
+    method_name_hash: u64;
+    is_generic_template: bool;
+}
+
+public data SelectedRowBinding [copy] {
+    declared_requirement_identity: u64;
+    selected_requirement_identity: u64;
+    method_name_hash: u64;
+}
+
+// Mirrors `plans/validation.rs::collect_plan_errors` top-level plan header checks.
+public machine validate_plan_header(
+    header: PlanHeaderCheck
+) -> u8 {
+    match header.has_provider_declaration && header.provider_declaration_empty {
+        true -> PLAN_HEADER_EMPTY_SELECTING_DECL,
+        false ->
+            match header.numeric_realization_count > 0u64 && header.numeric_realization_count != header.row_count {
+                true -> PLAN_HEADER_INCOMPLETE_NUMERIC_ROWS,
+                false ->
+                    match !header.receiver_roster_valid {
+                        true -> PLAN_HEADER_INVALID_RECEIVER_ROSTER,
+                        false ->
+                            match header.selection_name_empty {
+                                true -> PLAN_HEADER_EMPTY_SELECTION_NAME,
+                                false ->
+                                    match header.trait_name_empty {
+                                        true -> PLAN_HEADER_EMPTY_BOUNDARY_SLOT,
+                                        false -> PLAN_HEADER_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `plans/validation.rs` `service_reach` validity: non-empty strictly increasing IDs.
+public machine validate_service_reach_ids(
+    reach_ids: @[u64]
+) -> bool {
+    scan_reach(reach_ids, 0u64)
+
+    machine scan_reach(
+        reach_ids: @[u64],
+        reach_index: u64
+    ) -> bool
+        requires reach_index <= reach_ids.length
+        terminates by reach_ids.length - reach_index
+    {
+        transition reach_index < reach_ids.length {
+            true -> {
+                let current_id: u64 = reach_ids[reach_index];
+                match current_id == 0u64 {
+                    true -> false,
+                    false ->
+                        match reach_index > 0u64 && reach_ids[reach_index - 1u64] >= current_id {
+                            true -> false,
+                            false -> scan_reach(reach_ids, reach_index + 1u64)
+                        }
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+// Mirrors `plans/validation.rs` per-row validation across all 7 `ProviderBinding` variants.
+public machine validate_provider_row_binding(
+    row: ProviderRowBindingCheck
+) -> u8 {
+    match row.declared_requirement_id == 0u64 {
+        true -> ROW_ERR_MISSING_DECLARED_COORDINATE,
+        false -> {
+            let allows_specialized_native: bool = row.binding_kind == BINDING_KIND_IMPORT || row.binding_kind == BINDING_KIND_SYSCALL;
+            match row.selected_requirement_id != row.declared_requirement_id && (!row.has_calling_signature || !allows_specialized_native) {
+                true -> ROW_ERR_MISSING_NATIVE_APPLICATION_ABI,
+                false ->
+                    match row.selected_requirement_id == 0u64 {
+                        true -> ROW_ERR_MISSING_REQUIREMENT_IDENTITY,
+                        false ->
+                            match !row.lifetime_partition_canonical {
+                                true -> ROW_ERR_NONCANONICAL_LIFETIME_PARTITION,
+                                false ->
+                                    match row.binding_kind {
+                                        0u8 ->
+                                            match !row.target_matches || !row.function_field_requirement_matches {
+                                                true -> ROW_ERR_FUNCTION_FIELD_MISMATCH,
+                                                false -> ROW_OK
+                                            },
+                                        1u8 ->
+                                            match !row.target_matches {
+                                                true -> ROW_ERR_IMPORT_TARGET_MISMATCH,
+                                                false -> ROW_OK
+                                            },
+                                        2u8 ->
+                                            match row.syscall_number < 0i64 || row.syscall_number > 4294967295i64 {
+                                                true -> ROW_ERR_SYSCALL_NUMBER_RANGE,
+                                                false -> ROW_OK
+                                            },
+                                        3u8 ->
+                                            match !row.intrinsic_machine_non_empty {
+                                                true -> ROW_ERR_INTRINSIC_MISSING_MACHINE,
+                                                false -> ROW_OK
+                                            },
+                                        4u8 ->
+                                            match row.vtable_slot_index < 0i64 {
+                                                true -> ROW_ERR_NEGATIVE_VTABLE_SLOT,
+                                                false -> ROW_OK
+                                            },
+                                        5u8 ->
+                                            match !row.table_name_non_empty || !row.field_name_non_empty {
+                                                true -> ROW_ERR_TABLE_MISSING_TABLE_OR_FIELD,
+                                                false -> ROW_OK
+                                            },
+                                        6u8 ->
+                                            match !row.adapter_machine_valid || !row.provider_type_non_empty || !row.adapter_package_matches {
+                                                true -> ROW_ERR_CHECKED_ADAPTER_INVALID,
+                                                false -> ROW_OK
+                                            },
+                                        _ -> ROW_ERR_CHECKED_ADAPTER_INVALID
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `plans/validation.rs` duplicate selected-requirement detection and
+// 64-bit `bound_mask` row-to-method coverage checking (skipping `$T` templates).
+public machine validate_plan_row_coverage(
+    methods: @[SchemaMethodSlot],
+    rows: @[SelectedRowBinding],
+    check_coverage: bool
+) -> u8
+    requires methods.length <= 64u64
+{
+    match has_duplicate_selected_requirement(rows, 0u64) {
+        true -> COVERAGE_ERR_DUPLICATE_SELECTED_REQUIREMENT,
+        false ->
+            match any_row_unmatched(methods, rows, 0u64) {
+                true -> COVERAGE_ERR_UNKNOWN_METHOD,
+                false ->
+                    match !check_coverage {
+                        true -> COVERAGE_OK,
+                        false -> {
+                            let bound_mask: u64 = bind_rows_to_mask(methods, rows, 0u64, 0u64);
+                            match all_required_methods_bound(methods, bound_mask, 0u64) {
+                                true -> COVERAGE_OK,
+                                false -> COVERAGE_ERR_UNBOUND_METHOD
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine has_duplicate_selected_requirement(
+        rows: @[SelectedRowBinding],
+        row_index: u64
+    ) -> bool
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            true ->
+                match requirement_exists_after(rows, rows[row_index].selected_requirement_identity, row_index + 1u64) {
+                    true -> true,
+                    false -> has_duplicate_selected_requirement(rows, row_index + 1u64)
+                },
+            false -> false
+        }
+    }
+
+    machine requirement_exists_after(
+        rows: @[SelectedRowBinding],
+        target_requirement: u64,
+        peer_index: u64
+    ) -> bool
+        requires peer_index <= rows.length
+        terminates by rows.length - peer_index
+    {
+        transition peer_index < rows.length {
+            true ->
+                match rows[peer_index].selected_requirement_identity == target_requirement {
+                    true -> true,
+                    false -> requirement_exists_after(rows, target_requirement, peer_index + 1u64)
+                },
+            false -> false
+        }
+    }
+
+    machine match_row_against_methods(
+        methods: @[SchemaMethodSlot],
+        row: SelectedRowBinding,
+        method_index: u64,
+        bound_mask: u64
+    ) -> u64
+        requires methods.length <= 64u64 && method_index <= methods.length
+        terminates by methods.length - method_index
+    {
+        transition method_index < methods.length {
+            true -> {
+                let method: SchemaMethodSlot = methods[method_index];
+                let next_mask: u64 = match row.declared_requirement_identity != 0u64 && method.requirement_identity == row.declared_requirement_identity
+                        && row.method_name_hash == method.method_name_hash {
+                    true -> bound_mask | (1u64 << method_index),
+                    false -> bound_mask
+                };
+                match_row_against_methods(methods, row, method_index + 1u64, next_mask)
+            },
+            false -> bound_mask
+        }
+    }
+
+    machine row_matches_any_method(
+        methods: @[SchemaMethodSlot],
+        row: SelectedRowBinding,
+        method_index: u64
+    ) -> bool
+        requires method_index <= methods.length
+        terminates by methods.length - method_index
+    {
+        transition method_index < methods.length {
+            true -> {
+                let method: SchemaMethodSlot = methods[method_index];
+                match row.declared_requirement_identity != 0u64 && method.requirement_identity == row.declared_requirement_identity && row.method_name_hash == method.method_name_hash {
+                    true -> true,
+                    false -> row_matches_any_method(methods, row, method_index + 1u64)
+                }
+            },
+            false -> false
+        }
+    }
+
+    machine any_row_unmatched(
+        methods: @[SchemaMethodSlot],
+        rows: @[SelectedRowBinding],
+        row_index: u64
+    ) -> bool
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            true ->
+                match !row_matches_any_method(methods, rows[row_index], 0u64) {
+                    true -> true,
+                    false -> any_row_unmatched(methods, rows, row_index + 1u64)
+                },
+            false -> false
+        }
+    }
+
+    machine bind_rows_to_mask(
+        methods: @[SchemaMethodSlot],
+        rows: @[SelectedRowBinding],
+        row_index: u64,
+        bound_mask: u64
+    ) -> u64
+        requires methods.length <= 64u64 && row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            true -> {
+                let next_mask: u64 = match_row_against_methods(methods, rows[row_index], 0u64, bound_mask);
+                bind_rows_to_mask(methods, rows, row_index + 1u64, next_mask)
+            },
+            false -> bound_mask
+        }
+    }
+
+    machine all_required_methods_bound(
+        methods: @[SchemaMethodSlot],
+        bound_mask: u64,
+        method_index: u64
+    ) -> bool
+        requires methods.length <= 64u64 && method_index <= methods.length
+        terminates by methods.length - method_index
+    {
+        transition method_index < methods.length {
+            true -> {
+                let method: SchemaMethodSlot = methods[method_index];
+                let is_bound: bool = (bound_mask & (1u64 << method_index)) != 0u64;
+                match !is_bound && !method.is_generic_template {
+                    true -> false,
+                    false -> all_required_methods_bound(methods, bound_mask, method_index + 1u64)
+                }
+            },
+            false -> true
+        }
+    }
+}
