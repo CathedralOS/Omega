@@ -30,20 +30,34 @@ pub(crate) fn call_target_parameters(
             program.state_signature_parameters(application.signature),
         ));
     }
-    if let Some(state) = program.state_by_symbol(target) {
-        return Ok(Some(program.state_parameters(state)));
-    }
-    if let Some(machine) = program.machine_by_symbol(target) {
-        return Ok(program
-            .machine_states(machine)
-            .first()
-            .map(|state| program.state_parameters(state)));
-    }
-    if let Some((_, signature)) = program.machine_parameter_signature(target) {
-        return Ok(Some(program.state_signature_parameters(signature)));
-    }
-    if let Some(contract) = program.proof_parameter_contract(target) {
-        return Ok(Some(program.state_signature_parameters(contract)));
+    match program.symbols.get(target).kind {
+        SymbolKind::State => {
+            if let Some(state) = program.state_by_symbol(target) {
+                return Ok(Some(program.state_parameters(state)));
+            }
+        }
+        SymbolKind::Machine => {
+            if let Some(machine) = program.machine_by_symbol(target) {
+                return Ok(program
+                    .machine_states(machine)
+                    .first()
+                    .map(|state| program.state_parameters(state)));
+            }
+        }
+        SymbolKind::MachineParameter => {
+            if let Some((_, signature)) = program.machine_parameter_signature(target) {
+                return Ok(Some(program.state_signature_parameters(signature)));
+            }
+        }
+        SymbolKind::TypeParameter => {
+            if let Some((_, signature)) = program.machine_parameter_signature(target) {
+                return Ok(Some(program.state_signature_parameters(signature)));
+            }
+            if let Some(contract) = program.proof_parameter_contract(target) {
+                return Ok(Some(program.state_signature_parameters(contract)));
+            }
+        }
+        _ => {}
     }
     if let Some(operator) = program.operator_definition_by_symbol(target) {
         return Ok(Some(program.operator_parameters(operator)));

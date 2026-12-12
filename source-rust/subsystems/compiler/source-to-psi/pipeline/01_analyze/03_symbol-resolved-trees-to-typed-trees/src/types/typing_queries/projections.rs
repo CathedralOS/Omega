@@ -146,35 +146,62 @@ pub(crate) fn declared_callable_value_type(
             .then_some(constant.declared_type)
             .ok_or_else(|| crate::unavailable_judgment("constant's declared type"));
     }
-    let states = program
-        .machine_by_symbol(owner)
-        .map(|machine| program.machine_states(machine));
-    let state = program.state_by_symbol(owner);
-    // A structural callable alias's own clauses, and the copy a proof binder
-    // retains, name the formals of that signature, as a trait machine's
-    // clauses name its own. Only an owner that is no machine, state or trait
-    // machine reads them, so a declaration keeps its own formals.
-    let signature = program
-        .trait_machine_signature(owner)
-        .map(|(_, signature)| signature)
-        .or_else(|| {
-            if states.is_some() || state.is_some() {
-                return None;
-            }
-            match program.symbols.get(owner).kind {
-                symbols::SymbolKind::CallableContract => program
-                    .runtime_callable_contracts
-                    .iter()
-                    .map(|(_, contract)| &contract.signature)
-                    .find(|signature| signature.symbol == owner),
-                symbols::SymbolKind::TypeParameter => program.proof_parameter_contract(owner),
-                _ => None,
-            }
-        });
+    let owner_kind = program.symbols.get(owner).kind;
+    let (states, state, signature) = match owner_kind {
+        SymbolKind::Machine => {
+            let states = program
+                .machine_by_symbol(owner)
+                .map(|machine| program.machine_states(machine));
+            let signature = if states.is_none() {
+                program
+                    .trait_machine_signature(owner)
+                    .map(|(_, signature)| signature)
+            } else {
+                None
+            };
+            (states, None, signature)
+        }
+        SymbolKind::State => {
+            let state = program.state_by_symbol(owner);
+            let signature = if state.is_none() {
+                program
+                    .trait_machine_signature(owner)
+                    .map(|(_, signature)| signature)
+            } else {
+                None
+            };
+            (None, state, signature)
+        }
+        // A structural callable alias's own clauses, and the copy a proof binder
+        // retains, name the formals of that signature, as a trait machine's
+        // clauses name its own. Only an owner that is no machine, state or trait
+        // machine reads them, so a declaration keeps its own formals.
+        SymbolKind::CallableContract => (
+            None,
+            None,
+            program
+                .runtime_callable_contracts
+                .iter()
+                .map(|(_, contract)| &contract.signature)
+                .find(|signature| signature.symbol == owner),
+        ),
+        SymbolKind::TypeParameter => (None, None, program.proof_parameter_contract(owner)),
+        SymbolKind::Data => (None, None, None),
+        _ => (
+            None,
+            None,
+            program
+                .trait_machine_signature(owner)
+                .map(|(_, signature)| signature),
+        ),
+    };
     if states.is_none() && state.is_none() && signature.is_none() {
         // A data declaration's own `requires` names its fields bare
         // (`requires (root as -Handle) != 0`), each a value of the type the
         // declaration gives it.
+        if owner_kind != SymbolKind::Data {
+            return Err(crate::unavailable_judgment("contract callable declaration"));
+        }
         let Some(definition) = program.unique_data_definition_by_symbol(owner) else {
             return Err(crate::unavailable_judgment("contract callable declaration"));
         };
@@ -282,11 +309,14 @@ pub(super) fn declared_projection_type(
     target: ExpressionHandle,
     mut root_type: impl FnMut(&TableNamePath) -> Result<TypeReferenceHandle, Diagnostic>,
 ) -> Result<TypeReferenceHandle, Diagnostic> {
+    const INLINE_SPINE_CAPACITY: usize = 4;
     if let Some(projection) = program.package_projection(target) {
         return Ok(projection.result_type);
     }
     let table = &program.expression_table;
-    let mut spine = Vec::new();
+    let mut inline_spine = [ExpressionHandle::invalid(); INLINE_SPINE_CAPACITY];
+    let mut inline_len = 0usize;
+    let mut overflow_spine = Vec::new();
     let mut cursor = target;
     // Scratch grows only with this expression spine. The arena's existing
     // count bounds malformed cycles without allocating a whole-arena bitmap.
@@ -321,7 +351,11 @@ pub(super) fn declared_projection_type(
                         selected.get(position).copied().unwrap_or_default(),
                     )?;
                 }
-                for expression in spine.into_iter().rev() {
+                let spine_iter = overflow_spine
+                    .into_iter()
+                    .rev()
+                    .chain(inline_spine[..inline_len].iter().copied().rev());
+                for expression in spine_iter {
                     reference = match table.expression(expression) {
                         ExpressionNode::Unary(unary)
                             if unary.operator == UnaryOperator::Dereference =>
@@ -365,15 +399,30 @@ pub(super) fn declared_projection_type(
                 return Ok(reference);
             }
             ExpressionNode::Member(member) => {
-                spine.push(cursor);
+                if inline_len < INLINE_SPINE_CAPACITY {
+                    inline_spine[inline_len] = cursor;
+                    inline_len += 1;
+                } else {
+                    overflow_spine.push(cursor);
+                }
                 cursor = member.receiver;
             }
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
-                spine.push(cursor);
+                if inline_len < INLINE_SPINE_CAPACITY {
+                    inline_spine[inline_len] = cursor;
+                    inline_len += 1;
+                } else {
+                    overflow_spine.push(cursor);
+                }
                 cursor = unary.operand;
             }
             ExpressionNode::Indexed(index) => {
-                spine.push(cursor);
+                if inline_len < INLINE_SPINE_CAPACITY {
+                    inline_spine[inline_len] = cursor;
+                    inline_len += 1;
+                } else {
+                    overflow_spine.push(cursor);
+                }
                 cursor = index.collection;
             }
             _ => break,
