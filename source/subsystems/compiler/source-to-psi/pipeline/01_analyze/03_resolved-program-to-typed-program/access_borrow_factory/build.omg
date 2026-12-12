@@ -1,0 +1,8 @@
+use access_borrow_factory_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_access_borrow_factory" };
+    _ = builder.tests.group::<|test|::Stage03AccessBorrowFactoryTests::run>();
+}
