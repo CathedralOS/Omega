@@ -52,6 +52,31 @@ pub(crate) mod closed_applications {
         })
     }
 
+    enum ApplicationArguments {
+        Span(arena::HandleSpan<TypeReferenceHandle>),
+        Owned(Vec<TypeReferenceHandle>),
+    }
+
+    impl ApplicationArguments {
+        fn len(&self) -> usize {
+            match self {
+                Self::Span(span) => span.count() as usize,
+                Self::Owned(handles) => handles.len(),
+            }
+        }
+
+        fn as_slice<'a>(&'a self, program: &'a TypedTrees) -> &'a [TypeReferenceHandle] {
+            match self {
+                Self::Span(span) => program.type_reference_table.type_reference_handles(*span),
+                Self::Owned(handles) => handles.as_slice(),
+            }
+        }
+
+        fn get(&self, program: &TypedTrees, index: usize) -> TypeReferenceHandle {
+            self.as_slice(program)[index]
+        }
+    }
+
     pub(crate) fn normalize_in_cohort(
         source: &crate::source_resolved::SymbolResolvedTrees,
         program: &mut TypedTrees,
@@ -81,7 +106,7 @@ pub(crate) mod closed_applications {
                     if has_frontier_work(program, *base_symbol, handles, frontier) {
                         applications.push((
                             *base_symbol,
-                            handles.to_vec(),
+                            ApplicationArguments::Span(*arguments),
                             program
                                 .type_reference_table
                                 .operand_lifetime_owner(reference),
@@ -142,7 +167,7 @@ pub(crate) mod closed_applications {
                         {
                             applications.push((
                                 selected.symbol,
-                                domain.arguments.clone(),
+                                ApplicationArguments::Owned(domain.arguments.clone()),
                                 site_owner,
                             ));
                         }
@@ -160,7 +185,11 @@ pub(crate) mod closed_applications {
                 }
                 arguments.extend_from_slice(&domain_arguments);
                 if has_frontier_work(program, selected.symbol, &arguments, frontier) {
-                    applications.push((selected.symbol, arguments, site_owner));
+                    applications.push((
+                        selected.symbol,
+                        ApplicationArguments::Owned(arguments),
+                        site_owner,
+                    ));
                 }
             }
         }
@@ -173,6 +202,14 @@ pub(crate) mod closed_applications {
                     .with_refusal_kind(diagnostics::TypingRefusalKind::BoundaryServiceInvalid)
             })?;
             let parameters = program.trait_type_parameters(scope.declaration);
+            if parameters.is_empty()
+                && program
+                    .symbols
+                    .universe_sort_for_symbol(scope.declaration.symbol)
+                    .is_none()
+            {
+                continue;
+            }
             let needs_check = frontier == 0
                 || parameters.iter().any(|binder| {
                     scope
@@ -188,7 +225,11 @@ pub(crate) mod closed_applications {
                 .map(|binder| scope.parameter_argument(program, binder.symbol))
                 .collect();
             if has_frontier_work(program, scope.declaration.symbol, &args, frontier) {
-                applications.push((scope.declaration.symbol, args, scope.argument_owner));
+                applications.push((
+                    scope.declaration.symbol,
+                    ApplicationArguments::Owned(args),
+                    scope.argument_owner,
+                ));
             }
         }
         for declaration in program.conformances().iter().skip(cohort.conformances) {
@@ -198,7 +239,7 @@ pub(crate) mod closed_applications {
             if has_frontier_work(program, declaration.trait_symbol, handles, frontier) {
                 applications.push((
                     declaration.trait_symbol,
-                    handles.to_vec(),
+                    ApplicationArguments::Span(declaration.arguments),
                     declaration.symbol,
                 ));
             }
@@ -209,7 +250,11 @@ pub(crate) mod closed_applications {
                     .type_reference_table
                     .type_reference_handles(edge.arguments);
                 if has_frontier_work(program, edge.symbol, handles, frontier) {
-                    applications.push((edge.symbol, handles.to_vec(), machine.symbol));
+                    applications.push((
+                        edge.symbol,
+                        ApplicationArguments::Span(edge.arguments),
+                        machine.symbol,
+                    ));
                 }
             }
         }
@@ -219,7 +264,11 @@ pub(crate) mod closed_applications {
                     .type_reference_table
                     .type_reference_handles(parent.arguments);
                 if has_frontier_work(program, parent.symbol, handles, frontier) {
-                    applications.push((parent.symbol, handles.to_vec(), declaration.symbol));
+                    applications.push((
+                        parent.symbol,
+                        ApplicationArguments::Span(parent.arguments),
+                        declaration.symbol,
+                    ));
                 }
             }
             if let Some(base) = &declaration.refines {
@@ -227,7 +276,11 @@ pub(crate) mod closed_applications {
                     .type_reference_table
                     .type_reference_handles(base.arguments);
                 if has_frontier_work(program, base.symbol, handles, frontier) {
-                    applications.push((base.symbol, handles.to_vec(), declaration.symbol));
+                    applications.push((
+                        base.symbol,
+                        ApplicationArguments::Span(base.arguments),
+                        declaration.symbol,
+                    ));
                 }
             }
         }
@@ -267,7 +320,11 @@ pub(crate) mod closed_applications {
                 } else {
                     owner
                 };
-                applications.push((bound.trait_symbol, bound.arguments.clone(), owner));
+                applications.push((
+                    bound.trait_symbol,
+                    ApplicationArguments::Owned(bound.arguments.clone()),
+                    owner,
+                ));
             }
         }
         for (argument, spelling) in
@@ -329,9 +386,9 @@ pub(crate) mod closed_applications {
                     complete.push(implicit);
                 }
                 complete.extend_from_slice(&indices);
-                complete
+                ApplicationArguments::Owned(complete)
             } else {
-                indices.clone()
+                ApplicationArguments::Span(supplied)
             };
             let values = replacements_in_cohort(
                 program,
@@ -366,25 +423,27 @@ pub(crate) mod closed_applications {
         cohort: &crate::lowerer::TypingCohort<'_>,
         frontier: usize,
         owners: &mut Option<crate::expressions::operand_owners::CohortOperandOwners>,
-        applications: impl IntoIterator<Item = (SymbolHandle, Vec<TypeReferenceHandle>, SymbolHandle)>,
+        applications: impl IntoIterator<Item = (SymbolHandle, ApplicationArguments, SymbolHandle)>,
     ) -> Result<Vec<(TypeReferenceHandle, String)>, Diagnostic> {
         let mut replacements = Vec::new();
         for (declaration, arguments, owner) in applications {
+            let arg_len = arguments.len();
             if let Some(sort) = program.symbols.universe_sort_for_symbol(declaration) {
                 // `core::Type<u>` and `core::Strict<u>` take one universe level, not a
                 // const argument (no value type to check). Typing checks arity; the
                 // proof kernel checks level grammar and constraints.
-                if arguments.len() != 1 {
+                if arg_len != 1 {
                     return Err(Diagnostic::error(format!(
                         "`{}` takes exactly one universe level, found {} arguments",
                         sort.name(),
-                        arguments.len()
+                        arg_len
                     ))
                     .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidSortUniverseArity));
                 }
                 continue;
             }
             if !arguments
+                .as_slice(program)
                 .iter()
                 .any(|argument| argument.arena_index() as usize > frontier)
             {
@@ -392,20 +451,18 @@ pub(crate) mod closed_applications {
             }
             ensure_integer_family_parameter(program, declaration);
             let arity_matches = parameter_declarations_ref(program, declaration)
-                .is_some_and(|parameters| parameters.len() == arguments.len());
+                .is_some_and(|parameters| parameters.len() == arg_len);
             if !arity_matches {
-                if arguments.iter().any(|argument| {
-                    argument.arena_index() as usize > frontier
-                        && needs_admission(program, *argument)
-                }) {
-                    let demanded = arguments
-                        .iter()
-                        .copied()
-                        .filter(|argument| {
-                            argument.arena_index() as usize > frontier
-                                && needs_admission(program, *argument)
-                        })
-                        .collect::<Vec<_>>();
+                let demanded = arguments
+                    .as_slice(program)
+                    .iter()
+                    .copied()
+                    .filter(|argument| {
+                        argument.arena_index() as usize > frontier
+                            && needs_admission(program, *argument)
+                    })
+                    .collect::<Vec<_>>();
+                if !demanded.is_empty() {
                     defer_to_holders(
                         program,
                         cohort,
@@ -420,16 +477,17 @@ pub(crate) mod closed_applications {
             }
             // Record the supplying scope for ordinary type arguments too, not just const checks.
             if owner.is_valid() {
-                for argument in &arguments {
+                for index in 0..arg_len {
+                    let argument = arguments.get(program, index);
                     if argument.arena_index() as usize > frontier
                         && !program
                             .type_reference_table
-                            .operand_lifetime_owner(*argument)
+                            .operand_lifetime_owner(argument)
                             .is_valid()
                     {
                         program
                             .type_reference_table
-                            .retain_operand_lifetime_owner(*argument, owner)
+                            .retain_operand_lifetime_owner(argument, owner)
                             .map_err(|reason| {
                                 Diagnostic::error(reason).with_refusal_kind(
                                     diagnostics::TypingRefusalKind::TypingStateDefect,
@@ -438,25 +496,30 @@ pub(crate) mod closed_applications {
                     }
                 }
             }
+            let has_const_or_value =
+                parameter_declarations_ref(program, declaration).is_some_and(|parameter_list| {
+                    parameter_list.as_rows().iter().any(|parameter| {
+                        matches!(
+                            parameter.kind,
+                            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+                        )
+                    })
+                });
+            if !has_const_or_value {
+                continue;
+            }
             let mut next_index = 0usize;
-            while next_index < arguments.len() {
+            while next_index < arg_len {
                 let Some(parameter_list) = parameter_declarations_ref(program, declaration) else {
                     break;
                 };
                 let parameters = parameter_list.as_rows();
-                if !parameters.iter().any(|parameter| {
-                    matches!(
-                        parameter.kind,
-                        TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
-                    )
-                }) {
-                    break;
-                }
+                let args_slice = arguments.as_slice(program);
                 let mut deferred_argument = None;
                 for (offset, (parameter, argument)) in parameters
                     .slice(next_index..parameters.len())
                     .iter()
-                    .zip(arguments[next_index..].iter().copied())
+                    .zip(args_slice[next_index..].iter().copied())
                     .enumerate()
                 {
                     if argument.arena_index() as usize <= frontier {
@@ -468,7 +531,7 @@ pub(crate) mod closed_applications {
                         parameter,
                         argument,
                         parameters,
-                        &arguments,
+                        args_slice,
                     )? {
                         ConstArgument::Canonical(spelling) => {
                             replacements.push((argument, spelling));
