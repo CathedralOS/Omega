@@ -112,6 +112,8 @@ impl SelectedInstructionProvenance {
                 }
             }
             true
+        } else if data.work.windows(2).all(|pair| pair[0].site < pair[1].site) {
+            true
         } else {
             let mut sites: Vec<PsiProvenance> =
                 data.work.iter().map(|settlement| settlement.site).collect();

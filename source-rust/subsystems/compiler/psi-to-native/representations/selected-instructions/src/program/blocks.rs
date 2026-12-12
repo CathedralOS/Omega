@@ -600,7 +600,7 @@ impl BlockEntry {
                 || !upward_unit_uses.is_empty()
                 || !unit_kills.is_empty();
             let has_high_views = !fixed_views.is_empty();
-            if copy_affinities.len() > 1 {
+            if copy_affinities.len() > 1 && !copy_affinities.is_sorted() {
                 copy_affinities.sort_unstable();
             }
             let mut m = implicit_use_mask;
@@ -609,8 +609,12 @@ impl BlockEntry {
                 m &= m - 1;
                 implicit_use_units.push(RegisterUnitId(bit));
             }
-            if implicit_use_units.len() > implicit_use_mask.count_ones() as usize {
-                implicit_use_units.sort_unstable();
+            if implicit_use_units.len() > implicit_use_mask.count_ones() as usize
+                && !implicit_use_units.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                if !implicit_use_units.is_sorted() {
+                    implicit_use_units.sort_unstable();
+                }
                 implicit_use_units.dedup();
             }
             let mut m = upward_unit_uses_mask;
@@ -631,8 +635,12 @@ impl BlockEntry {
                 m &= m - 1;
                 fixed_views.push(register_model::RegisterViewId(bit));
             }
-            if fixed_views.len() > fixed_views_mask.count_ones() as usize {
-                fixed_views.sort_unstable();
+            if fixed_views.len() > fixed_views_mask.count_ones() as usize
+                && !fixed_views.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                if !fixed_views.is_sorted() {
+                    fixed_views.sort_unstable();
+                }
                 fixed_views.dedup();
             }
             BlockLookup {

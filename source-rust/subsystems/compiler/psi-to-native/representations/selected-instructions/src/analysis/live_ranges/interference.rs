@@ -149,7 +149,7 @@ impl VirtualInterferences {
         }
         let run = self.run_ends.partition_point(|end| *end <= start);
         assert_eq!(run + 1, self.lower_ids.len(), "tail must have one lower ID");
-        if self.len() - start > 1 {
+        if self.len() - start > 1 && !self.higher_ids[start..].is_sorted() {
             self.higher_ids[start..].sort_unstable();
         }
     }
@@ -189,7 +189,23 @@ impl VirtualInterferences {
             let mut prev_end = 0usize;
             for run in 0..self.lower_ids.len() {
                 let end = self.run_ends[run];
-                if end - prev_end > 1 {
+                let run_len = end - prev_end;
+                let strictly_sorted = run_len <= 1
+                    || self.higher_ids[prev_end..end]
+                        .windows(2)
+                        .all(|pair| pair[0] < pair[1]);
+                if strictly_sorted {
+                    if write == prev_end {
+                        write = end;
+                    } else {
+                        self.higher_ids.copy_within(prev_end..end, write);
+                        write += run_len;
+                    }
+                    self.run_ends[run] = write;
+                    prev_end = end;
+                    continue;
+                }
+                if !self.higher_ids[prev_end..end].is_sorted() {
                     self.higher_ids[prev_end..end].sort_unstable();
                 }
                 let mut last: Option<VirtualRegisterId> = None;
@@ -208,7 +224,9 @@ impl VirtualInterferences {
             return;
         }
         let mut pairs: Vec<_> = self.iter().collect();
-        pairs.sort_unstable();
+        if !pairs.is_sorted() {
+            pairs.sort_unstable();
+        }
         pairs.dedup();
         self.clear();
         for pair in pairs {

@@ -144,8 +144,7 @@ public machine intf_extend_lower_run(
                 t.higher_ids[base + i] = src[i];
                 copy_h(t, base, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -377,76 +376,118 @@ public machine intf_sort_and_dedup(
     scratch: @mutable [VirtualInterference; 512]
 ) {
     let ec: u64 = t.edge_count;
-    match ec > 1u64 && ec <= INTF_MAX_EDGES && !intf_is_strictly_sorted(t) {
+    let rc: u64 = t.run_count;
+    match ec > 1u64 && ec <= INTF_MAX_EDGES && rc <= INTF_MAX_RUNS && !intf_is_strictly_sorted(t) {
         true -> {
-            unpack(t, scratch, ec, 0u64);
-            sort_pairs(scratch, ec, 1u64);
-            let dedup_n: u64 = dedup_pairs(scratch, ec, 1u64, 1u64);
-            intf_init(t);
-            match dedup_n <= INTF_MAX_EDGES {
-                true -> repack(t, scratch, dedup_n, 0u64),
-                _ -> {
-                }
+            let unpacked: u64 = unpack_runs(t, scratch, rc, ec, 0u64, 0u64);
+            match unpacked == ec {
+                true -> {
+                    sort_pairs(scratch, ec, 1u64);
+                    let dedup_n: u64 = dedup_pairs(scratch, ec, 1u64, 1u64);
+                    intf_init(t);
+                    match dedup_n <= INTF_MAX_EDGES {
+                        true -> repack(t, scratch, dedup_n, 0u64),
+                        _ -> {}
+                    }
+                },
+                _ -> {}
             }
         },
-        _ -> {
+        _ -> {}
+    }
+
+    machine unpack_runs(
+        t: @VirtualInterferences,
+        buf: @mutable [VirtualInterference; 512],
+        rc: u64,
+        ec: u64,
+        run_index: u64,
+        start: u64
+    ) -> u64
+        requires run_index <= rc && rc <= INTF_MAX_RUNS && start <= ec && ec <= INTF_MAX_EDGES
+        terminates by rc - run_index
+    {
+        transition run_index < rc {
+            true -> {
+                let end: u64 = t.run_ends[run_index];
+                match start <= end && end <= ec {
+                    true -> {
+                        let lower: u32 = t.lower_ids[run_index];
+                        unpack_slice(t, buf, lower, start, end);
+                        unpack_runs(t, buf, rc, ec, run_index + 1u64, end)
+                    },
+                    _ -> start
+                }
+            },
+            _ -> start
         }
     }
 
-    machine unpack(
+    machine unpack_slice(
         t: @VirtualInterferences,
         buf: @mutable [VirtualInterference; 512],
-        n: u64,
-        i: u64
+        lower: u32,
+        edge_index: u64,
+        end: u64
     )
-        requires i <= n && n <= INTF_MAX_EDGES
-        terminates by n - i
+        requires edge_index <= end && end <= INTF_MAX_EDGES
+        terminates by end - edge_index
     {
-        transition i < n {
+        transition edge_index < end {
             true -> {
-                let r: OptionalInterference = intf_get(t, i);
-                buf[i] = r.pair;
-                unpack(t, buf, n, i + 1u64)
+                buf[edge_index] = VirtualInterference { lower: lower, higher: t.higher_ids[edge_index] };
+                unpack_slice(t, buf, lower, edge_index + 1u64, end)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
     machine sort_pairs(
         buf: @mutable [VirtualInterference; 512],
         n: u64,
-        i: u64
+        pair_index: u64
     )
-        requires i <= n && n <= INTF_MAX_EDGES
-        terminates by n - i
+        requires pair_index <= n && n <= INTF_MAX_EDGES
+        terminates by n - pair_index
     {
-        transition i < n {
+        transition pair_index < n {
             true -> {
-                let key: VirtualInterference = buf[i];
-                ins(buf, i, key);
-                sort_pairs(buf, n, i + 1u64)
+                transition pair_index > 0u64 {
+                    true -> {
+                        let prev_index: u64 = pair_index - 1u64;
+                        let prev: VirtualInterference = buf[prev_index];
+                        let key: VirtualInterference = buf[pair_index];
+                        match intf_pair_cmp(prev, key) > 0i8 {
+                            true -> {
+                                buf[pair_index] = prev;
+                                ins(buf, prev_index, key);
+                                sort_pairs(buf, n, pair_index + 1u64)
+                            },
+                            _ -> sort_pairs(buf, n, pair_index + 1u64)
+                        }
+                    },
+                    _ -> sort_pairs(buf, n, pair_index + 1u64)
+                }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
     machine ins(
         buf: @mutable [VirtualInterference; 512],
-        j: u64,
+        slot_index: u64,
         key: VirtualInterference
     )
-        requires j < INTF_MAX_EDGES
-        terminates by j
+        requires slot_index < INTF_MAX_EDGES
+        terminates by slot_index
     {
-        transition j > 0u64 && intf_pair_cmp(buf[j - 1u64], key) > 0i8 {
+        transition slot_index > 0u64 && intf_pair_cmp(buf[slot_index - 1u64], key) > 0i8 {
             true -> {
-                buf[j] = buf[j - 1u64];
-                ins(buf, j - 1u64, key)
+                buf[slot_index] = buf[slot_index - 1u64];
+                ins(buf, slot_index - 1u64, key)
             },
             _ -> {
-                buf[j] = key;
+                buf[slot_index] = key;
             }
         }
     }
@@ -454,24 +495,29 @@ public machine intf_sort_and_dedup(
     machine dedup_pairs(
         buf: @mutable [VirtualInterference; 512],
         n: u64,
-        i: u64,
-        w: u64
+        read_index: u64,
+        write_count: u64
     ) -> u64
-        requires i <= n && w <= i && w >= 1u64 && n <= INTF_MAX_EDGES
-        terminates by n - i
+        requires read_index <= n && write_count <= read_index && write_count >= 1u64 && n <= INTF_MAX_EDGES
+        terminates by n - read_index
     {
-        transition i < n {
+        transition read_index < n {
             true -> {
-                let cur: VirtualInterference = buf[i];
-                match intf_pair_cmp(buf[w - 1u64], cur) != 0i8 {
+                let cur: VirtualInterference = buf[read_index];
+                match intf_pair_cmp(buf[write_count - 1u64], cur) != 0i8 {
                     true -> {
-                        buf[w] = cur;
-                        dedup_pairs(buf, n, i + 1u64, w + 1u64)
+                        match write_count != read_index {
+                            true -> {
+                                buf[write_count] = cur;
+                            },
+                            _ -> {}
+                        };
+                        dedup_pairs(buf, n, read_index + 1u64, write_count + 1u64)
                     },
-                    _ -> dedup_pairs(buf, n, i + 1u64, w)
+                    _ -> dedup_pairs(buf, n, read_index + 1u64, write_count)
                 }
             },
-            _ -> w
+            _ -> write_count
         }
     }
 
@@ -479,18 +525,17 @@ public machine intf_sort_and_dedup(
         t: @mutable VirtualInterferences,
         buf: @[VirtualInterference; 512],
         n: u64,
-        i: u64
+        pair_index: u64
     )
-        requires i <= n && n <= INTF_MAX_EDGES
-        terminates by n - i
+        requires pair_index <= n && n <= INTF_MAX_EDGES
+        terminates by n - pair_index
     {
-        transition i < n {
+        transition pair_index < n {
             true -> {
-                _ = intf_push(t, buf[i]);
-                repack(t, buf, n, i + 1u64)
+                _ = intf_push(t, buf[pair_index]);
+                repack(t, buf, n, pair_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

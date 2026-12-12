@@ -102,8 +102,12 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
                 live_slots.push(slot);
             }
         }
-        live_slots.sort_unstable();
-        live_slots.dedup();
+        if live_slots.len() > 1 && !live_slots.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !live_slots.is_sorted() {
+                live_slots.sort_unstable();
+            }
+            live_slots.dedup();
+        }
 
         function.local_storage_slots.retain(|slot| {
             !is_prunable_slot(slot.id) || live_slots.binary_search(&slot.id).is_ok()
