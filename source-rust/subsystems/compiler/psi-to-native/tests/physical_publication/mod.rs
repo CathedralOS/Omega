@@ -22,6 +22,7 @@ mod callback;
 
 mod code_layout;
 mod layout_replay;
+mod scalar;
 
 fn check_missing_framed_reference(
     physical: &crate::driver::compile_body::PreparedPhysicalBody,
@@ -80,6 +81,7 @@ fn emit_body_inspecting_physical<'execution>(
         profile,
         retain_native_stage_inputs,
         selections,
+        10000,
         |target| inspect_target(&target.plan),
         inspect_physical,
     )
@@ -90,6 +92,7 @@ fn emit_body_with_target<'execution>(
     profile: target::TargetProfile,
     retain_native_stage_inputs: bool,
     selections: &optimization_core::PostTerminalOptimizationSelections,
+    validation_limit: u64,
     inspect_target: impl FnOnce(&target_lowering::TargetLoweringOutput),
     inspect_physical: impl FnOnce(&crate::driver::compile_body::PreparedPhysicalBody),
 ) -> (
@@ -108,7 +111,14 @@ fn emit_body_with_target<'execution>(
             installation: admitted.providers.installation.take(),
         },
         selections,
-        optimization_core::OptimizationWorkBudget::new(10000, 10000, 10000, 10000, 10000).unwrap(),
+        optimization_core::OptimizationWorkBudget::new(
+            10000,
+            10000,
+            validation_limit,
+            10000,
+            validation_limit,
+        )
+        .unwrap(),
         &observation,
         true, // This fixture independently inspects the optimized input.
     )
@@ -1161,6 +1171,7 @@ fn check_canonical_publication(
         profile,
         retain_native_stage_inputs,
         &optimization_core::PostTerminalOptimizationSelections::default(),
+        10000,
         |target| {
             assert!(target.plan.private_references().is_empty());
             inspect_target(target, bootstrap_entry);
