@@ -179,11 +179,7 @@ public machine collect_installation_entries_sorted(
     match count <= 1u64 || count > out.length {
         true -> count,
         _ -> {
-            match is_sorted_by_app(@out[0u64..count], 0u64) {
-                true -> {
-                },
-                _ -> insertion_sort_by_app(@mutable out[0u64..count], 1u64)
-            };
+            insertion_sort_by_app(@mutable out[0u64..count], 1u64);
             count
         }
     }
@@ -217,63 +213,51 @@ public machine collect_installation_entries_sorted(
         }
     }
 
-    machine is_sorted_by_app(
-        xs: @[BoundInterruptEntry],
-        i: u64
-    ) -> bool
-        requires xs.length >= 2u64
-        requires i <= xs.length
-        terminates by xs.length - i
-    {
-        transition i < xs.length - 1u64 {
-            true ->
-                match xs[i].application <= xs[i + 1u64].application {
-                    true -> is_sorted_by_app(xs, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
-        }
-    }
-
     machine insertion_sort_by_app(
         xs: @mutable [BoundInterruptEntry],
-        i: u64
+        entry_index: u64
     )
-        requires i <= xs.length
-        terminates by xs.length - i
+        requires entry_index <= xs.length
+        terminates by xs.length - entry_index
     {
-        transition i < xs.length {
+        transition entry_index < xs.length {
             true -> {
-                sift(xs, i);
-                insertion_sort_by_app(xs, i + 1u64)
-            },
-            _ -> done()
-        }
-    }
-
-    machine sift(
-        xs: @mutable [BoundInterruptEntry],
-        j: u64
-    )
-        requires j < xs.length
-        terminates by j
-    {
-        transition j > 0u64 {
-            true ->
-                match xs[j - 1u64].application > xs[j].application {
+                let candidate: BoundInterruptEntry = xs[entry_index];
+                match entry_index > 0u64 && xs[entry_index - 1u64].application > candidate.application {
                     true -> {
-                        let tmp: BoundInterruptEntry = xs[j - 1u64];
-                        xs[j - 1u64] = xs[j];
-                        xs[j] = tmp;
-                        sift(xs, j - 1u64)
+                        let hole_index: u64 = shift_down(xs, entry_index, candidate);
+                        xs[hole_index] = candidate;
                     },
-                    _ -> done()
-                },
-            _ -> done()
+                    _ -> {}
+                };
+                insertion_sort_by_app(xs, entry_index + 1u64)
+            },
+            _ -> {}
         }
     }
 
-    machine done() {
+    machine shift_down(
+        xs: @mutable [BoundInterruptEntry],
+        hole_index: u64,
+        candidate: BoundInterruptEntry
+    ) -> u64
+        requires hole_index < xs.length
+        ensures result <= hole_index
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            true -> {
+                let previous_entry: BoundInterruptEntry = xs[hole_index - 1u64];
+                match previous_entry.application > candidate.application {
+                    true -> {
+                        xs[hole_index] = previous_entry;
+                        shift_down(xs, hole_index - 1u64, candidate)
+                    },
+                    _ -> hole_index
+                }
+            },
+            _ -> 0u64
+        }
     }
 }
 

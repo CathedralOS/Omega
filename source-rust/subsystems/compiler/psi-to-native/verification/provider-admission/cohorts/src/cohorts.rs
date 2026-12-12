@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use calling_conventions::NativePlace;
 use crate::issuer::ProviderCohortIssuer;
+use calling_conventions::NativePlace;
 use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::TerminalPsiIdentity;
 
@@ -347,14 +347,16 @@ impl AdmittedInstalledEntryExecution {
             || received.work() != scope.work()
             || received.completion() != scope.completion()
             || received.acknowledgement_application() != scope.acknowledgement_application()
-            || received
-                .acknowledgement_entries()
-                .iter()
-                .any(|entry| !scope.acknowledgement_entries().contains(entry))
-            || received
-                .fatal_entries()
-                .iter()
-                .any(|entry| !scope.fatal_entries().contains(entry))
+            || (received.acknowledgement_entries() != scope.acknowledgement_entries()
+                && received
+                    .acknowledgement_entries()
+                    .iter()
+                    .any(|entry| !scope.acknowledgement_entries().contains(entry)))
+            || (received.fatal_entries() != scope.fatal_entries()
+                && received
+                    .fatal_entries()
+                    .iter()
+                    .any(|entry| !scope.fatal_entries().contains(entry)))
             || received
                 .context_anchor()
                 .is_some_and(|anchor| Some(anchor) != scope.context_anchor())

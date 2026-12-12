@@ -77,78 +77,61 @@ machine scope_site(
     |co|::OperationSite { machine_id: s.machine_id, operation_id: s.operation_id }
 }
 
-// Sorts helper rows by `(machine_id, operation_id)` (skipping when already sorted).
+// Sorts helper rows by `(machine_id, operation_id)` with sorted-run skip and key-hold shift.
 public machine sort_helpers_by_site(
     helpers: @mutable [|co|::AdmittedInstalledInterruptHelper]
 ) {
     match helpers.length <= 1u64 {
-        true -> {
-        },
-        _ ->
-            match is_sorted(helpers, 0u64) {
-                true -> {
-                },
-                _ -> insertion(helpers, 1u64)
-            }
-    }
-
-    machine is_sorted(
-        xs: @[|co|::AdmittedInstalledInterruptHelper],
-        i: u64
-    ) -> bool
-        requires xs.length >= 2u64
-        requires i <= xs.length
-        terminates by xs.length - i
-    {
-        transition i < xs.length - 1u64 {
-            true ->
-                match |co|::site_lt(helper_site(xs[i + 1u64]), helper_site(xs[i])) {
-                    true -> false,
-                    _ -> is_sorted(xs, i + 1u64)
-                },
-            _ -> true
-        }
+        true -> {},
+        _ -> insertion(helpers, 1u64)
     }
 
     machine insertion(
         xs: @mutable [|co|::AdmittedInstalledInterruptHelper],
-        i: u64
+        helper_index: u64
     )
-        requires i <= xs.length
-        terminates by xs.length - i
+        requires helper_index <= xs.length
+        terminates by xs.length - helper_index
     {
-        transition i < xs.length {
+        transition helper_index < xs.length {
             true -> {
-                sift(xs, i);
-                insertion(xs, i + 1u64)
-            },
-            _ -> done()
-        }
-    }
-
-    machine sift(
-        xs: @mutable [|co|::AdmittedInstalledInterruptHelper],
-        j: u64
-    )
-        requires j < xs.length
-        terminates by j
-    {
-        transition j > 0u64 {
-            true ->
-                match |co|::site_lt(helper_site(xs[j]), helper_site(xs[j - 1u64])) {
+                let candidate: |co|::AdmittedInstalledInterruptHelper = xs[helper_index];
+                let candidate_site: |co|::OperationSite = helper_site(candidate);
+                match helper_index > 0u64 && |co|::site_lt(candidate_site, helper_site(xs[helper_index - 1u64])) {
                     true -> {
-                        let tmp: |co|::AdmittedInstalledInterruptHelper = xs[j - 1u64];
-                        xs[j - 1u64] = xs[j];
-                        xs[j] = tmp;
-                        sift(xs, j - 1u64)
+                        let hole_index: u64 = shift_down(xs, helper_index, candidate_site);
+                        xs[hole_index] = candidate;
                     },
-                    _ -> done()
-                },
-            _ -> done()
+                    _ -> {}
+                };
+                insertion(xs, helper_index + 1u64)
+            },
+            _ -> {}
         }
     }
 
-    machine done() {
+    machine shift_down(
+        xs: @mutable [|co|::AdmittedInstalledInterruptHelper],
+        hole_index: u64,
+        candidate_site: |co|::OperationSite
+    ) -> u64
+        requires hole_index < xs.length
+        ensures result <= hole_index
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            true -> {
+                let previous_helper: |co|::AdmittedInstalledInterruptHelper = xs[hole_index - 1u64];
+                match |co|::site_lt(candidate_site, helper_site(previous_helper)) {
+                    true -> {
+                        xs[hole_index] = previous_helper;
+                        shift_down(xs, hole_index - 1u64, candidate_site)
+                    },
+                    _ -> hole_index
+                }
+            },
+            _ -> 0u64
+        }
     }
 }
 
@@ -156,50 +139,56 @@ public machine sort_scopes_by_site(
     scopes: @mutable [|co|::AdmittedInstalledInterruptScopeView]
 ) {
     match scopes.length <= 1u64 {
-        true -> {
-        },
+        true -> {},
         _ -> insertion(scopes, 1u64)
     }
 
     machine insertion(
         xs: @mutable [|co|::AdmittedInstalledInterruptScopeView],
-        i: u64
+        scope_index: u64
     )
-        requires i <= xs.length
-        terminates by xs.length - i
+        requires scope_index <= xs.length
+        terminates by xs.length - scope_index
     {
-        transition i < xs.length {
+        transition scope_index < xs.length {
             true -> {
-                sift(xs, i);
-                insertion(xs, i + 1u64)
-            },
-            _ -> done()
-        }
-    }
-
-    machine sift(
-        xs: @mutable [|co|::AdmittedInstalledInterruptScopeView],
-        j: u64
-    )
-        requires j < xs.length
-        terminates by j
-    {
-        transition j > 0u64 {
-            true ->
-                match |co|::site_lt(scope_site(xs[j]), scope_site(xs[j - 1u64])) {
+                let candidate: |co|::AdmittedInstalledInterruptScopeView = xs[scope_index];
+                let candidate_site: |co|::OperationSite = scope_site(candidate);
+                match scope_index > 0u64 && |co|::site_lt(candidate_site, scope_site(xs[scope_index - 1u64])) {
                     true -> {
-                        let tmp: |co|::AdmittedInstalledInterruptScopeView = xs[j - 1u64];
-                        xs[j - 1u64] = xs[j];
-                        xs[j] = tmp;
-                        sift(xs, j - 1u64)
+                        let hole_index: u64 = shift_down(xs, scope_index, candidate_site);
+                        xs[hole_index] = candidate;
                     },
-                    _ -> done()
-                },
-            _ -> done()
+                    _ -> {}
+                };
+                insertion(xs, scope_index + 1u64)
+            },
+            _ -> {}
         }
     }
 
-    machine done() {
+    machine shift_down(
+        xs: @mutable [|co|::AdmittedInstalledInterruptScopeView],
+        hole_index: u64,
+        candidate_site: |co|::OperationSite
+    ) -> u64
+        requires hole_index < xs.length
+        ensures result <= hole_index
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            true -> {
+                let previous_scope: |co|::AdmittedInstalledInterruptScopeView = xs[hole_index - 1u64];
+                match |co|::site_lt(candidate_site, scope_site(previous_scope)) {
+                    true -> {
+                        xs[hole_index] = previous_scope;
+                        shift_down(xs, hole_index - 1u64, candidate_site)
+                    },
+                    _ -> hole_index
+                }
+            },
+            _ -> 0u64
+        }
     }
 }
 
@@ -207,50 +196,56 @@ public machine sort_entries_by_key(
     entries: @mutable [|co|::AdmittedInstalledInterruptEntryView]
 ) {
     match entries.length <= 1u64 {
-        true -> {
-        },
+        true -> {},
         _ -> insertion(entries, 1u64)
     }
 
     machine insertion(
         xs: @mutable [|co|::AdmittedInstalledInterruptEntryView],
-        i: u64
+        entry_index: u64
     )
-        requires i <= xs.length
-        terminates by xs.length - i
+        requires entry_index <= xs.length
+        terminates by xs.length - entry_index
     {
-        transition i < xs.length {
+        transition entry_index < xs.length {
             true -> {
-                sift(xs, i);
-                insertion(xs, i + 1u64)
-            },
-            _ -> done()
-        }
-    }
-
-    machine sift(
-        xs: @mutable [|co|::AdmittedInstalledInterruptEntryView],
-        j: u64
-    )
-        requires j < xs.length
-        terminates by j
-    {
-        transition j > 0u64 {
-            true ->
-                match entry_key_lt(entry_view_key(xs[j]), entry_view_key(xs[j - 1u64])) {
+                let candidate: |co|::AdmittedInstalledInterruptEntryView = xs[entry_index];
+                let candidate_key: EntryKey = entry_view_key(candidate);
+                match entry_index > 0u64 && entry_key_lt(candidate_key, entry_view_key(xs[entry_index - 1u64])) {
                     true -> {
-                        let tmp: |co|::AdmittedInstalledInterruptEntryView = xs[j - 1u64];
-                        xs[j - 1u64] = xs[j];
-                        xs[j] = tmp;
-                        sift(xs, j - 1u64)
+                        let hole_index: u64 = shift_down(xs, entry_index, candidate_key);
+                        xs[hole_index] = candidate;
                     },
-                    _ -> done()
-                },
-            _ -> done()
+                    _ -> {}
+                };
+                insertion(xs, entry_index + 1u64)
+            },
+            _ -> {}
         }
     }
 
-    machine done() {
+    machine shift_down(
+        xs: @mutable [|co|::AdmittedInstalledInterruptEntryView],
+        hole_index: u64,
+        candidate_key: EntryKey
+    ) -> u64
+        requires hole_index < xs.length
+        ensures result <= hole_index
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            true -> {
+                let previous_entry: |co|::AdmittedInstalledInterruptEntryView = xs[hole_index - 1u64];
+                match entry_key_lt(candidate_key, entry_view_key(previous_entry)) {
+                    true -> {
+                        xs[hole_index] = previous_entry;
+                        shift_down(xs, hole_index - 1u64, candidate_key)
+                    },
+                    _ -> hole_index
+                }
+            },
+            _ -> 0u64
+        }
     }
 }
 
@@ -262,7 +257,7 @@ machine check_helper_scope(
         machine_id: helper.installation_machine,
         operation_id: helper.installation_operation
     };
-    let idx: u64 = lower_bound(sorted_scopes, target, 0u64, sorted_scopes.length, sorted_scopes.length);
+    let idx: u64 = lower_bound(sorted_scopes, target, 0u64, sorted_scopes.length);
     match idx < sorted_scopes.length && |co|::site_eq(scope_site(sorted_scopes[idx]), target) {
         false -> HELPER_ERR_BAD_SCOPE_COUNT,
         true -> {
@@ -282,19 +277,25 @@ machine check_helper_scope(
         xs: @[|co|::AdmittedInstalledInterruptScopeView],
         target: |co|::OperationSite,
         lo: u64,
-        hi: u64,
-        remaining: u64
+        span: u64
     ) -> u64
-        requires lo <= hi
-        requires hi <= xs.length
-        terminates by remaining
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match |co|::site_lt(scope_site(xs[mid]), target) {
-                    true -> lower_bound(xs, target, mid + 1u64, hi, remaining - 1u64),
-                    _ -> lower_bound(xs, target, lo, mid, remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match |co|::site_lt(scope_site(xs[mid]), target) {
+                            true -> lower_bound(xs, target, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound(xs, target, lo, half)
+                        }
+                    }
                 }
             },
             _ -> lo
@@ -307,7 +308,7 @@ machine check_helper_entry(
     sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView]
 ) -> u8 {
     let key: EntryKey = helper_root_key(helper);
-    let idx: u64 = lower_bound(sorted_entries, key, 0u64, sorted_entries.length, sorted_entries.length);
+    let idx: u64 = lower_bound(sorted_entries, key, 0u64, sorted_entries.length);
     match idx < sorted_entries.length && entry_key_eq(entry_view_key(sorted_entries[idx]), key) {
         false -> HELPER_ERR_BAD_ENTRY_COUNT,
         true -> {
@@ -323,19 +324,25 @@ machine check_helper_entry(
         xs: @[|co|::AdmittedInstalledInterruptEntryView],
         key: EntryKey,
         lo: u64,
-        hi: u64,
-        remaining: u64
+        span: u64
     ) -> u64
-        requires lo <= hi
-        requires hi <= xs.length
-        terminates by remaining
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match entry_key_lt(entry_view_key(xs[mid]), key) {
-                    true -> lower_bound(xs, key, mid + 1u64, hi, remaining - 1u64),
-                    _ -> lower_bound(xs, key, lo, mid, remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match entry_key_lt(entry_view_key(xs[mid]), key) {
+                            true -> lower_bound(xs, key, mid + 1u64, span_m1 - half),
+                            _ -> lower_bound(xs, key, lo, half)
+                        }
+                    }
                 }
             },
             _ -> lo
@@ -343,7 +350,11 @@ machine check_helper_entry(
     }
 }
 
-// Mirrors `PreparedHelperCohort::validate` over a contiguous group of helpers for one `OperationSite`.
+const ROOT_SCAN_STRICTLY_ASCENDING: u8 = 0u8;
+const ROOT_SCAN_INVALID: u8 = 1u8;
+const ROOT_SCAN_UNSORTED: u8 = 2u8;
+
+// Mirrors `PreparedHelperCohort::validate_group` over a contiguous group of helpers for one `OperationSite`.
 public machine validate_helper_group(
     group: @[|co|::AdmittedInstalledInterruptHelper],
     kind: u8,
@@ -355,31 +366,73 @@ public machine validate_helper_group(
         _ ->
             match group.length == 0u64 {
                 true -> HELPER_ERR_NO_ASSOCIATION,
-                _ ->
-                    match has_mismatched_kind_or_dup_root(group, kind, 0u64) {
-                        true -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
-                        _ -> check_all(group, sorted_scopes, sorted_entries, 0u64)
+                _ -> {
+                    let scan_status: u8 = scan_kind_and_strict_order(group, kind, 0u64, false);
+                    match scan_status == ROOT_SCAN_STRICTLY_ASCENDING {
+                        true -> check_all(group, sorted_scopes, sorted_entries, 0u64),
+                        _ ->
+                            match scan_status == ROOT_SCAN_INVALID {
+                                true -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
+                                _ ->
+                                    match has_dup_root(group, 0u64) {
+                                        true -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
+                                        _ -> check_all(group, sorted_scopes, sorted_entries, 0u64)
+                                    }
+                            }
                     }
+                }
             }
     }
 
-    machine has_mismatched_kind_or_dup_root(
+    machine scan_kind_and_strict_order(
         g: @[|co|::AdmittedInstalledInterruptHelper],
         expected_kind: u8,
-        i: u64
-    ) -> bool
-        requires i <= g.length
-        terminates by g.length - i
+        helper_index: u64,
+        saw_unsorted: bool
+    ) -> u8
+        requires helper_index <= g.length
+        terminates by g.length - helper_index
     {
-        transition i < g.length {
+        transition helper_index < g.length {
             true ->
-                match g[i].kind != expected_kind {
-                    true -> true,
+                match g[helper_index].kind != expected_kind {
+                    true -> ROOT_SCAN_INVALID,
                     _ ->
-                        match has_dup_after(g, helper_root_key(g[i]), i + 1u64) {
-                            true -> true,
-                            _ -> has_mismatched_kind_or_dup_root(g, expected_kind, i + 1u64)
+                        match helper_index == 0u64 {
+                            true -> scan_kind_and_strict_order(g, expected_kind, 1u64, saw_unsorted),
+                            _ -> {
+                                let previous_key: EntryKey = helper_root_key(g[helper_index - 1u64]);
+                                let current_key: EntryKey = helper_root_key(g[helper_index]);
+                                match entry_key_eq(previous_key, current_key) {
+                                    true -> ROOT_SCAN_INVALID,
+                                    _ -> {
+                                        let next_unsorted: bool = saw_unsorted || !entry_key_lt(previous_key, current_key);
+                                        scan_kind_and_strict_order(g, expected_kind, helper_index + 1u64, next_unsorted)
+                                    }
+                                }
+                            }
                         }
+                },
+            _ ->
+                match saw_unsorted {
+                    true -> ROOT_SCAN_UNSORTED,
+                    _ -> ROOT_SCAN_STRICTLY_ASCENDING
+                }
+        }
+    }
+
+    machine has_dup_root(
+        g: @[|co|::AdmittedInstalledInterruptHelper],
+        helper_index: u64
+    ) -> bool
+        requires helper_index <= g.length
+        terminates by g.length - helper_index
+    {
+        transition helper_index < g.length {
+            true ->
+                match has_dup_after(g, helper_root_key(g[helper_index]), helper_index + 1u64) {
+                    true -> true,
+                    _ -> has_dup_root(g, helper_index + 1u64)
                 },
             _ -> false
         }
@@ -439,7 +492,7 @@ public machine require_answer(
 ) -> u8 {
     match kind == |co|::INTERRUPT_OP_INSTALL {
         true -> HELPER_ERR_INSTALL_NOT_HELPER,
-        _ -> search(answers, operation, kind, 0u64, answers.length, answers.length)
+        _ -> search(answers, operation, kind, 0u64, answers.length)
     }
 
     machine search(
@@ -447,27 +500,33 @@ public machine require_answer(
         op: |co|::OperationSite,
         k: u8,
         lo: u64,
-        hi: u64,
-        remaining: u64
+        span: u64
     ) -> u8
-        requires lo <= hi
-        requires hi <= xs.length
-        terminates by remaining
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match |co|::site_eq(xs[mid].site, op) {
-                    true ->
-                        match xs[mid].kind == k {
-                            true -> xs[mid].status,
-                            _ -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT
-                        },
-                    _ ->
-                        match |co|::site_lt(xs[mid].site, op) {
-                            true -> search(xs, op, k, mid + 1u64, hi, remaining - 1u64),
-                            _ -> search(xs, op, k, lo, mid, remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    false -> HELPER_ERR_NO_ASSOCIATION,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match |co|::site_eq(xs[mid].site, op) {
+                            true ->
+                                match xs[mid].kind == k {
+                                    true -> xs[mid].status,
+                                    _ -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT
+                                },
+                            _ ->
+                                match |co|::site_lt(xs[mid].site, op) {
+                                    true -> search(xs, op, k, mid + 1u64, span_m1 - half),
+                                    _ -> search(xs, op, k, lo, half)
+                                }
                         }
+                    }
                 }
             },
             _ -> HELPER_ERR_NO_ASSOCIATION
