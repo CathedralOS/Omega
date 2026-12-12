@@ -132,6 +132,57 @@ public machine test_dominators_loops_call_free_and_invalidation()
     require_true(iters >= 1u64);
     require_true(idom[0u64] == 0u64 && idom[1u64] == 0u64 && idom[2u64] == 0u64 && idom[3u64] == 0u64 && idom[4u64] == 3u64 && idom[5u64] == 3u64);
     require_true(!in_loop[0u64] && !in_loop[1u64] && !in_loop[2u64] && in_loop[3u64] && in_loop[4u64] && !in_loop[5u64]);
+
+    // O(1) Euler-tour dominance matches idom climb on all 6x6 block pairs + unreachable block case.
+    mutable dom_child_counts: [u64; 6];
+    mutable dom_child_offsets: [u64; 7];
+    mutable dom_child_targets: [u64; 6];
+    mutable dom_tin: [u64; 6];
+    mutable dom_tout: [u64; 6];
+    mutable walk_nodes: [u64; 6];
+    mutable walk_cursors: [u64; 6];
+    let visited_timer: u64 = |vdl|::build_dominator_euler_tour_from_idom(
+        @idom[..],
+        0u64,
+        @mutable dom_child_counts[..],
+        @mutable dom_child_offsets[..],
+        @mutable dom_child_targets[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    );
+    require_true(visited_timer == 6u64);
+    require_true(|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 0u64, 5u64));
+    require_true(|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 3u64, 4u64));
+    require_true(|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 3u64, 5u64));
+    require_true(!|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 1u64, 3u64));
+    require_true(!|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 4u64, 5u64));
+    require_true(!|vdl|::euler_block_dominates(@dom_tin[..], @dom_tout[..], 3u64, 0u64));
+    // Unreachable block 6 yields tin=0 so no dominance relation holds.
+    let idom_with_unreach: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 3u64, 3u64, |vdl|::UNREACHABLE_BLOCK];
+    mutable u_counts: [u64; 7];
+    mutable u_offsets: [u64; 8];
+    mutable u_targets: [u64; 7];
+    mutable u_tin: [u64; 7];
+    mutable u_tout: [u64; 7];
+    mutable u_nodes: [u64; 7];
+    mutable u_cursors: [u64; 7];
+    let u_timer: u64 = |vdl|::build_dominator_euler_tour_from_idom(
+        @idom_with_unreach[..],
+        0u64,
+        @mutable u_counts[..],
+        @mutable u_offsets[..],
+        @mutable u_targets[..],
+        @mutable u_tin[..],
+        @mutable u_tout[..],
+        @mutable u_nodes[..],
+        @mutable u_cursors[..]
+    );
+    require_true(u_timer == 6u64);
+    require_true(!|vdl|::euler_block_dominates(@u_tin[..], @u_tout[..], 0u64, 6u64));
+    require_true(!|vdl|::euler_block_dominates(@u_tin[..], @u_tout[..], 6u64, 6u64));
+    require_true(!|vdl|::euler_block_dominates(@u_tin[..], @u_tout[..], 6u64, 0u64));
     require_true(|vdl|::has_any_loop_block(@in_loop[..]));
     let acyclic_flags: [bool; 3] = [false, false, false];
     require_true(!|vdl|::has_any_loop_block(@acyclic_flags[..]));

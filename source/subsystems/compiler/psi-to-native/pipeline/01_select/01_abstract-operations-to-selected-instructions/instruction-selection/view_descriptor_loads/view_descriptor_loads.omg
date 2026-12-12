@@ -246,8 +246,7 @@ public machine compute_dominators_and_loops(
         terminates by idom.length - block_index
     {
         transition block_index < idom.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 idom[block_index] = UNREACHABLE_BLOCK;
                 in_loop[block_index] = false;
@@ -410,8 +409,7 @@ public machine compute_dominators_and_loops(
         terminates by budget
     {
         transition work_len > 0u64 && budget > 0u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let next_len: u64 = work_len - 1u64;
                 let curr: u64 = worklist[next_len];
@@ -427,8 +425,7 @@ public machine compute_dominators_and_loops(
                                 let grown_len: u64 = push_unmarked_preds(pred_pool, pred_start, pred_count, 0u64, idom, in_loop, worklist, next_len);
                                 transition grown_len <= worklist.length {
                                     true -> drain_loop_worklist(blocks, pred_pool, idom, in_loop, worklist, grown_len, budget - 1u64),
-                                    false -> {
-                                    }
+                                    false -> {}
                                 }
                             }
                         }
@@ -466,8 +463,7 @@ public machine compute_dominators_and_loops(
         terminates by succ_count - edge_index
     {
         transition edge_index < succ_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let header_block: u64 = succ_pool[succ_start + edge_index];
                 transition header_block < blocks.length && rpo_num[header_block] <= rpo_num[source_block] && block_dominates(
@@ -546,8 +542,7 @@ public machine compute_dominators_and_loops(
         blocks.length - block_index
     {
         transition block_index < blocks.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 transition idom[block_index] != UNREACHABLE_BLOCK {
                     false -> mark_loops_over_blocks(blocks, succ_pool, pred_pool, entry, rpo_num, idom, in_loop, worklist, block_index + 1u64),
@@ -871,4 +866,268 @@ public machine should_run_float_constant_hoist(
     has_any_loop: bool
 ) -> bool {
     block_count >= 2u64 && virtual_register_count > 0u64 && has_float_constant && has_any_loop
+}
+
+// Mirrors `CfgDominators::dominates` using O(1) Euler-tour `(dom_tin, dom_tout)` intervals.
+public machine euler_block_dominates(
+    dom_tin: @[u64],
+    dom_tout: @[u64],
+    ancestor_block: u64,
+    target_block: u64
+) -> bool
+    requires dom_tin.length == dom_tout.length
+{
+    transition ancestor_block < dom_tin.length && target_block < dom_tin.length {
+        false -> false,
+        true -> {
+            let ancestor_in: u64 = dom_tin[ancestor_block];
+            let target_in: u64 = dom_tin[target_block];
+            ancestor_in != 0u64 && target_in != 0u64 && ancestor_in <= target_in && dom_tout[target_block] <= dom_tout[ancestor_block]
+        }
+    }
+}
+
+// Mirrors CSR dominator-child scatter + iterative `compute_dominator_euler_tour` in
+// `view_descriptor_loads.rs::CfgDominators::compute`.
+public machine build_dominator_euler_tour_from_idom(
+    idom: @[u64],
+    entry_block: u64,
+    dom_child_counts: @mutable [u64],
+    dom_child_offsets: @mutable [u64],
+    dom_child_targets: @mutable [u64],
+    dom_tin: @mutable [u64],
+    dom_tout: @mutable [u64],
+    walk_nodes: @mutable [u64],
+    walk_cursors: @mutable [u64]
+) -> u64
+    requires idom.length <= 1048576u64
+    requires dom_child_counts.length == idom.length
+    requires dom_child_offsets.length == idom.length + 1u64
+    requires dom_child_targets.length >= idom.length
+    requires dom_tin.length == idom.length
+    requires dom_tout.length == idom.length
+    requires walk_nodes.length >= idom.length
+    requires walk_cursors.length == walk_nodes.length
+{
+    zero_block_arrays(dom_child_counts, dom_tin, dom_tout, 0u64);
+    dom_child_offsets[0u64] = 0u64;
+    transition entry_block < idom.length && idom[entry_block] != UNREACHABLE_BLOCK {
+        false -> 0u64,
+        true -> {
+            count_dom_children(idom, entry_block, dom_child_counts, 0u64);
+            prefix_sum_offsets(dom_child_counts, dom_child_offsets, 0u64);
+            copy_offsets_to_cursors(dom_child_offsets, dom_child_counts, 0u64);
+            scatter_dom_children(idom, entry_block, dom_child_counts, dom_child_targets, 0u64);
+            walk_nodes[0u64] = entry_block;
+            walk_cursors[0u64] = 0u64;
+            let step_budget: u64 = idom.length * 2u64 + 1u64;
+            run_euler_dfs(@dom_child_offsets[..], @dom_child_targets[..], dom_tin, dom_tout, walk_nodes, walk_cursors, 1u64, 0u64, step_budget)
+        }
+    }
+
+    machine zero_block_arrays(
+        counts: @mutable [u64],
+        tin: @mutable [u64],
+        tout: @mutable [u64],
+        block_index: u64
+    )
+        requires counts.length == tin.length && tin.length == tout.length
+        requires block_index <= counts.length
+        terminates by counts.length - block_index
+    {
+        transition block_index < counts.length {
+            false -> {},
+            true -> {
+                counts[block_index] = 0u64;
+                tin[block_index] = 0u64;
+                tout[block_index] = 0u64;
+                zero_block_arrays(counts, tin, tout, block_index + 1u64)
+            }
+        }
+    }
+
+    machine count_dom_children(
+        idom_slice: @[u64],
+        entry: u64,
+        counts: @mutable [u64],
+        block_index: u64
+    )
+        requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
+        requires block_index <= idom_slice.length
+        terminates by idom_slice.length - block_index
+    {
+        transition block_index < idom_slice.length {
+            false -> {},
+            true -> {
+                let dom_parent: u64 = idom_slice[block_index];
+                transition block_index != entry && dom_parent < counts.length {
+                    true -> {
+                        let existing_count: u64 = counts[dom_parent];
+                        transition existing_count < 1048576u64 {
+                            true -> {
+                                counts[dom_parent] = existing_count + 1u64;
+                                count_dom_children(idom_slice, entry, counts, block_index + 1u64)
+                            },
+                            false -> count_dom_children(idom_slice, entry, counts, block_index + 1u64)
+                        }
+                    },
+                    false -> count_dom_children(idom_slice, entry, counts, block_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        counts: @[u64],
+        offsets: @mutable [u64],
+        block_index: u64
+    )
+        requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
+        requires block_index <= counts.length
+        terminates by counts.length - block_index
+    {
+        transition block_index < counts.length {
+            false -> {},
+            true -> {
+                let prev_offset: u64 = offsets[block_index];
+                let child_count: u64 = counts[block_index];
+                transition prev_offset <= 1073741824u64 && child_count <= 1073741824u64 {
+                    true -> {
+                        offsets[block_index + 1u64] = prev_offset + child_count;
+                        prefix_sum_offsets(counts, offsets, block_index + 1u64)
+                    },
+                    false -> {
+                        offsets[block_index + 1u64] = 1073741824u64;
+                        prefix_sum_offsets(counts, offsets, block_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_offsets_to_cursors(
+        offsets: @[u64],
+        cursors: @mutable [u64],
+        block_index: u64
+    )
+        requires cursors.length <= 1048576u64 && offsets.length == cursors.length + 1u64
+        requires block_index <= cursors.length
+        terminates by cursors.length - block_index
+    {
+        transition block_index < cursors.length {
+            false -> {},
+            true -> {
+                cursors[block_index] = offsets[block_index];
+                copy_offsets_to_cursors(offsets, cursors, block_index + 1u64)
+            }
+        }
+    }
+
+    machine scatter_dom_children(
+        idom_slice: @[u64],
+        entry: u64,
+        cursors: @mutable [u64],
+        targets: @mutable [u64],
+        block_index: u64
+    )
+        requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
+        requires block_index <= idom_slice.length
+        terminates by idom_slice.length - block_index
+    {
+        transition block_index < idom_slice.length {
+            false -> {},
+            true -> {
+                let dom_parent: u64 = idom_slice[block_index];
+                transition block_index != entry && dom_parent < cursors.length {
+                    true -> {
+                        let write_pos: u64 = cursors[dom_parent];
+                        transition write_pos < targets.length {
+                            true -> {
+                                targets[write_pos] = block_index;
+                                cursors[dom_parent] = write_pos + 1u64;
+                                scatter_dom_children(idom_slice, entry, cursors, targets, block_index + 1u64)
+                            },
+                            false -> scatter_dom_children(idom_slice, entry, cursors, targets, block_index + 1u64)
+                        }
+                    },
+                    false -> scatter_dom_children(idom_slice, entry, cursors, targets, block_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine run_euler_dfs(
+        offsets: @[u64],
+        targets: @[u64],
+        tin: @mutable [u64],
+        tout: @mutable [u64],
+        stack_nodes: @mutable [u64],
+        stack_cursors: @mutable [u64],
+        stack_len: u64,
+        timer: u64,
+        budget: u64
+    ) -> u64
+        requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
+        requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
+        requires timer <= 4294967295u64
+        terminates by budget
+    {
+        transition stack_len == 0u64 || budget == 0u64 {
+            true -> timer,
+            false -> {
+                let top_index: u64 = stack_len - 1u64;
+                let node: u64 = stack_nodes[top_index];
+                let child_cursor: u64 = stack_cursors[top_index];
+                transition node < tin.length {
+                    false -> run_euler_dfs(offsets, targets, tin, tout, stack_nodes, stack_cursors, top_index, timer, budget - 1u64),
+                    true -> {
+                        let updated_timer: u64 = match child_cursor == 0u64 && timer < 4294967295u64 {
+                            true -> {
+                                let next_timer: u64 = timer + 1u64;
+                                tin[node] = next_timer;
+                                next_timer
+                            },
+                            false -> timer
+                        };
+                        let child_start: u64 = offsets[node];
+                        let child_end: u64 = offsets[node + 1u64];
+                        transition child_start <= child_end && child_end <= targets.length && child_cursor < child_end - child_start && child_cursor <= 1048576u64 {
+                            true -> {
+                                let child_slot: u64 = child_start + child_cursor;
+                                transition child_slot < targets.length {
+                                    true -> {
+                                        let child_block: u64 = targets[child_slot];
+                                        stack_cursors[top_index] = child_cursor + 1u64;
+                                        transition stack_len < stack_nodes.length {
+                                            true -> {
+                                                stack_nodes[stack_len] = child_block;
+                                                stack_cursors[stack_len] = 0u64;
+                                                run_euler_dfs(
+                                                    offsets,
+                                                    targets,
+                                                    tin,
+                                                    tout,
+                                                    stack_nodes,
+                                                    stack_cursors,
+                                                    stack_len + 1u64,
+                                                    updated_timer,
+                                                    budget - 1u64
+                                                )
+                                            },
+                                            false -> updated_timer
+                                        }
+                                    },
+                                    false -> updated_timer
+                                }
+                            },
+                            false -> {
+                                tout[node] = updated_timer;
+                                run_euler_dfs(offsets, targets, tin, tout, stack_nodes, stack_cursors, top_index, updated_timer, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

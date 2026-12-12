@@ -54,6 +54,16 @@ public const TREE_NODE_BINARY: u8 = 1u8;
 
 public const MAX_SLP_DEPTH: u64 = 8u64;
 public const MAX_WINDOW_LEN: u64 = 128u64;
+public const MAX_IMPLICIT_UNIT_OVERFLOW: u64 = 16u64;
+
+// Mirrors `slp_vectorize::ImplicitUnitSet`: O(1) bitmask for register units `< 128`
+// plus sorted overflow storage with O(log K) binary search.
+public data SlpImplicitUnitSet [copy] {
+    low_units_0: u64;
+    low_units_1: u64;
+    overflow_units: [u32; 16];
+    overflow_count: u64;
+}
 
 public data SlpInstructionRow [copy] {
     instruction_id: u32;
@@ -751,8 +761,7 @@ machine trace_lane_tree(
                                                             output_register: frame.value_register
                                                         };
                                                     },
-                                                    false -> {
-                                                    }
+                                                    false -> {}
                                                 };
                                                 run_trace(
                                                     window_rows,
@@ -1081,8 +1090,7 @@ machine clear_used_flags(
     terminates by limit - slot_index
 {
     transition slot_index < limit {
-        false -> {
-        },
+        false -> {},
         true -> {
             used[slot_index] = false;
             clear_used_flags(used, limit, slot_index + 1u64)
@@ -1100,8 +1108,7 @@ machine shift_pack_indices(
     terminates by pack_count - pack_index
 {
     transition pack_index < pack_count {
-        false -> {
-        },
+        false -> {},
         true -> {
             let step: SlpPackStep = packs[pack_index];
             let shifted_index: u64 = match step.scalar_row_index <= 18446744073709551615u64 - lower_offset {
@@ -1343,4 +1350,161 @@ public machine find_slp_candidate(
             }
         }
     }
+}
+
+public machine slp_implicit_unit_set_empty(
+) -> SlpImplicitUnitSet
+    ensures result.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
+{
+    SlpImplicitUnitSet {
+        low_units_0: 0u64,
+        low_units_1: 0u64,
+        overflow_units: [
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32,
+            0u32
+        ],
+        overflow_count: 0u64
+    }
+}
+
+machine slp_sorted_u32_lower_bound(
+    sorted_values: @[u32],
+    low_index: u64,
+    span_length: u64,
+    target_value: u32
+) -> u64
+    requires low_index <= sorted_values.length && span_length <= sorted_values.length - low_index
+    ensures result <= sorted_values.length
+    terminates by span_length
+{
+    transition span_length == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= sorted_values.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    match sorted_values[middle_index] < target_value {
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= sorted_values.length && remaining_span <= sorted_values.length - next_low {
+                                true -> slp_sorted_u32_lower_bound(sorted_values, next_low, remaining_span, target_value),
+                                false -> sorted_values.length
+                            }
+                        },
+                        false -> slp_sorted_u32_lower_bound(sorted_values, low_index, half_span, target_value)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+// Mirrors `ImplicitUnitSet::contains`.
+public machine slp_implicit_unit_set_contains(
+    unit_set: @SlpImplicitUnitSet,
+    register_unit: u32
+) -> bool {
+    transition register_unit < 64u32 {
+        true -> (unit_set.low_units_0 & (1u64 << (register_unit as u64))) != 0u64,
+        false -> {
+            transition register_unit < 128u32 {
+                true -> (unit_set.low_units_1 & (1u64 << ((register_unit - 64u32) as u64))) != 0u64,
+                false -> {
+                    let overflow_len: u64 = match unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW {
+                        true -> unit_set.overflow_count,
+                        false -> MAX_IMPLICIT_UNIT_OVERFLOW
+                    };
+                    let position: u64 = slp_sorted_u32_lower_bound(@unit_set.overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
+                    position < overflow_len && unit_set.overflow_units[position] == register_unit
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ImplicitUnitSet::insert`.
+public machine slp_implicit_unit_set_insert(
+    unit_set: @mutable SlpImplicitUnitSet,
+    register_unit: u32
+) -> bool
+    requires unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
+    ensures unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
+{
+    transition register_unit < 64u32 {
+        true -> {
+            unit_set.low_units_0 = unit_set.low_units_0 | (1u64 << (register_unit as u64));
+            true
+        },
+        false -> {
+            transition register_unit < 128u32 {
+                true -> {
+                    unit_set.low_units_1 = unit_set.low_units_1 | (1u64 << ((register_unit - 64u32) as u64));
+                    true
+                },
+                false -> {
+                    let overflow_len: u64 = unit_set.overflow_count;
+                    let position: u64 = slp_sorted_u32_lower_bound(@unit_set.overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
+                    transition position < overflow_len && unit_set.overflow_units[position] == register_unit {
+                        true -> true,
+                        false -> {
+                            transition overflow_len < MAX_IMPLICIT_UNIT_OVERFLOW && position <= overflow_len {
+                                false -> false,
+                                true -> {
+                                    shift_overflow_right(@mutable unit_set.overflow_units[..], position, overflow_len);
+                                    unit_set.overflow_units[position] = register_unit;
+                                    unit_set.overflow_count = overflow_len + 1u64;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_overflow_right(
+        overflow_units: @mutable [u32],
+        insert_index: u64,
+        cursor: u64
+    )
+        requires insert_index <= cursor && cursor < overflow_units.length
+        terminates by cursor - insert_index
+    {
+        transition cursor > insert_index {
+            false -> {},
+            true -> {
+                let prev_index: u64 = cursor - 1u64;
+                overflow_units[cursor] = overflow_units[prev_index];
+                shift_overflow_right(overflow_units, insert_index, prev_index)
+            }
+        }
+    }
+}
+
+// Mirrors sorted `settlement_blocks.binary_search(&block.id).is_ok()` in `slp_vectorize::vectorize`.
+public machine slp_block_has_boundary_settlement_sorted(
+    settlement_blocks: @[u32],
+    block_id: u32
+) -> bool {
+    let position: u64 = slp_sorted_u32_lower_bound(settlement_blocks, 0u64, settlement_blocks.length, block_id);
+    position < settlement_blocks.length && settlement_blocks[position] == block_id
 }
