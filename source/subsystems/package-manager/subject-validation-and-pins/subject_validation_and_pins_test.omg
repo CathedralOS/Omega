@@ -781,3 +781,101 @@ public machine test_subject_graph_walk_acyclic_cycle_and_unreachable()
     let disconnected_targets: [u64; 1] = [1u64];
     assert_true(|sw|::validate_subject_csr_walk(3u64, 0u64, @disconnected_ranges[..], @disconnected_targets[..]) == |sw|::WALK_ERR_UNREACHABLE);
 }
+
+public machine test_duplicate_package_check_sorted_and_large_unsorted()
+    satisfies SubjectValidationAndPinsTests::run
+    crashes? Trap
+{
+    mutable scratch: [u64; 24];
+
+    // 1. 24-element strictly ascending slice hits zero-work fast path.
+    let ascending: [u64; 24] = [
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64,
+        18u64,
+        19u64,
+        20u64,
+        21u64,
+        22u64,
+        23u64
+    ];
+    assert_true(|gpp|::first_duplicate_update_slice(@ascending[..], @mutable scratch[..]) == 24u64);
+
+    // 2. 24-element unsorted unique slice (indices 1 and 20 swapped) passes via flat sorted scratch.
+    let unsorted_unique: [u64; 24] = [
+        0u64,
+        20u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64,
+        18u64,
+        19u64,
+        1u64,
+        21u64,
+        22u64,
+        23u64
+    ];
+    assert_true(|gpp|::first_duplicate_update_slice(@unsorted_unique[..], @mutable scratch[..]) == 24u64);
+
+    // 3. 24-element unsorted duplicate at index 21 (duplicates index 4) reports index 21.
+    let unsorted_dup: [u64; 24] = [
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64,
+        18u64,
+        19u64,
+        20u64,
+        4u64,
+        22u64,
+        23u64
+    ];
+    assert_true(|gpp|::first_duplicate_update_slice(@unsorted_dup[..], @mutable scratch[..]) == 21u64);
+
+    // 4. Small unsorted duplicate [7, 2, 9, 2] reports index 3.
+    let small_dup: [u64; 4] = [7u64, 2u64, 9u64, 2u64];
+    assert_true(|gpp|::first_duplicate_update_slice(@small_dup[..], @mutable scratch[..]) == 3u64);
+}
