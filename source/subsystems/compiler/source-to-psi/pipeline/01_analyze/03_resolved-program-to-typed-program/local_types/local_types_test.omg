@@ -108,3 +108,22 @@ public machine test_expression_meaning_and_result_type_dispatch()
     expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BINARY, false, false, false, false, true) == |lt|::INFER_BUILTIN_BOOL);
     expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BINARY, false, false, false, false, false) == |lt|::INFER_NONE);
 }
+
+public machine test_statement_call_and_proposition_dispatch()
+    satisfies Stage03LocalTypesTests::run
+    crashes? Trap
+{
+    expect_true(|lt|::classify_call_statement_dispatch(true, true, false) == |lt|::CALL_STMT_DISPATCH_CODE_LAYOUT);
+    expect_true(|lt|::classify_call_statement_dispatch(true, true, true) == |lt|::CALL_STMT_DISPATCH_RUNTIME_VALUE);
+    expect_true(|lt|::classify_call_statement_dispatch(false, true, false) == |lt|::CALL_STMT_DISPATCH_DIRECT);
+    expect_true(|lt|::classify_call_statement_dispatch(true, false, false) == |lt|::CALL_STMT_DISPATCH_DIRECT);
+
+    expect_true(!|lt|::should_allocate_local_pattern_fields(false, 0u64));
+    expect_true(|lt|::should_allocate_local_pattern_fields(false, 2u64));
+    expect_true(|lt|::should_allocate_local_pattern_fields(true, 0u64));
+
+    expect_true(|lt|::classify_proposition_target_table(true, |lt|::PROPOSITION_SYMBOL_KIND_PROPOSITION) == |lt|::PROPOSITION_TARGET_TABLE_DECLARATIONS);
+    expect_true(|lt|::classify_proposition_target_table(true, |lt|::PROPOSITION_SYMBOL_KIND_PARAMETER) == |lt|::PROPOSITION_TARGET_TABLE_TYPE_PARAMETERS);
+    expect_true(|lt|::classify_proposition_target_table(true, |lt|::PROPOSITION_SYMBOL_KIND_OTHER) == |lt|::PROPOSITION_TARGET_TABLE_NONE);
+    expect_true(|lt|::classify_proposition_target_table(false, |lt|::PROPOSITION_SYMBOL_KIND_PROPOSITION) == |lt|::PROPOSITION_TARGET_TABLE_NONE);
+}

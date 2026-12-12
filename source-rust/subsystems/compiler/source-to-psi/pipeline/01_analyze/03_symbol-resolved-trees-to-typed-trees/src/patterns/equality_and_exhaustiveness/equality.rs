@@ -275,10 +275,14 @@ fn check_equality_operand(
         return Ok(());
     };
     let case = path.symbol;
-    if !case.is_valid() || program.symbols.get(case).kind != symbols::SymbolKind::Variant {
+    if !case.is_valid() {
         return Ok(());
     }
-    let Some(data) = program.data_definition_by_symbol(program.symbols.get(case).parent) else {
+    let case_symbol = program.symbols.get(case);
+    if case_symbol.kind != symbols::SymbolKind::Variant {
+        return Ok(());
+    }
+    let Some(data) = program.data_definition_by_symbol(case_symbol.parent) else {
         return Ok(());
     };
     let Some(case) = program

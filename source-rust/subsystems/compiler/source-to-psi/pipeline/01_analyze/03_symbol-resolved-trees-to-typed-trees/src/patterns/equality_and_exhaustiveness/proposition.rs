@@ -23,28 +23,37 @@ pub(crate) fn lower_proposition_application(
     lowerer: &mut Lowerer,
     call: &resolved::expression::TableCallExpression,
 ) -> Result<typed::proposition::PropositionApplication, Diagnostic> {
-    let declaration = lowerer
-        .source_trees
-        .propositions
-        .iter()
-        .find(|proposition| proposition.symbol == call.target_symbol);
-    let proposition_parameter = if declaration.is_some() {
-        None
+    let (declaration, proposition_parameter) = if call.target_symbol.is_valid() {
+        match lowerer.source_trees.symbols.get(call.target_symbol).kind {
+            symbols::SymbolKind::Proposition => (
+                lowerer
+                    .source_trees
+                    .propositions
+                    .iter()
+                    .find(|proposition| proposition.symbol == call.target_symbol),
+                None,
+            ),
+            symbols::SymbolKind::PropositionParameter => (
+                None,
+                lowerer
+                    .source_trees
+                    .tables
+                    .declarations
+                    .data_type_parameters
+                    .iter()
+                    .map(|(_, parameter)| parameter)
+                    .find(|parameter| {
+                        parameter.symbol == call.target_symbol
+                            && matches!(
+                                parameter.kind,
+                                resolved::data::TypeParameterKind::Proposition { .. }
+                            )
+                    }),
+            ),
+            _ => (None, None),
+        }
     } else {
-        lowerer
-            .source_trees
-            .tables
-            .declarations
-            .data_type_parameters
-            .iter()
-            .map(|(_, parameter)| parameter)
-            .find(|parameter| {
-                parameter.symbol == call.target_symbol
-                    && matches!(
-                        parameter.kind,
-                        resolved::data::TypeParameterKind::Proposition { .. }
-                    )
-            })
+        (None, None)
     };
     if declaration.is_none() && proposition_parameter.is_none() {
         return Err(Diagnostic::error(format!(
@@ -231,20 +240,23 @@ pub(crate) fn lower_proposition_application(
         .with_refusal_kind(diagnostics::TypingRefusalKind::PropositionApplicationInvalid));
     }
 
-    let arguments = resolved_expressions(lowerer.source_trees)
-        .expression_handles(call.arguments)
-        .iter()
-        .map(|argument| {
-            lower_expression_handle_from_table_in_fact_position(
-                lowerer.source_trees,
-                &lowerer.source_trees.tables.bodies.expressions,
-                &mut lowerer.typed_trees,
-                *argument,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let arguments =
-        expression_table_mut(&mut lowerer.typed_trees).insert_expression_handles(arguments);
+    let arguments = if call.arguments.is_empty() {
+        arena::HandleSpan::empty()
+    } else {
+        let lowered_arguments = resolved_expressions(lowerer.source_trees)
+            .expression_handles(call.arguments)
+            .iter()
+            .map(|argument| {
+                lower_expression_handle_from_table_in_fact_position(
+                    lowerer.source_trees,
+                    &lowerer.source_trees.tables.bodies.expressions,
+                    &mut lowerer.typed_trees,
+                    *argument,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        expression_table_mut(&mut lowerer.typed_trees).insert_expression_handles(lowered_arguments)
+    };
 
     Ok(typed::proposition::PropositionApplication {
         proposition: call.target_symbol,

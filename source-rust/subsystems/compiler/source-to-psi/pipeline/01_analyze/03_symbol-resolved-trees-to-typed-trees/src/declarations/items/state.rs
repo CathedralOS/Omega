@@ -1,4 +1,4 @@
-use crate::expressions::statement::{LocalTypes, lower_statement};
+use crate::expressions::statement::{LocalTypes, lower_statement_into};
 use crate::lowerer::Lowerer;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
@@ -137,7 +137,7 @@ fn lower_body_statements(
                 });
             continue;
         }
-        pending.extend(lower_statement(lowerer, statement, closes_run)?);
+        lower_statement_into(lowerer, statement, closes_run, &mut pending)?;
     }
 
     // Every block value is typed by the statement that holds it.
