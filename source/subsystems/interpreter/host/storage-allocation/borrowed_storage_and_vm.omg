@@ -132,15 +132,47 @@ public machine range_is_covered_coalesced(
     match start_offset >= end_offset {
         true -> true,
         false ->
-            match interval_count > coalesced.length {
+            match interval_count == 0u64 || interval_count > coalesced.length {
                 true -> false,
                 false -> {
-                    let candidate_index: u64 = first_interval_ending_after_loop(coalesced, interval_count, 0u64, interval_count, start_offset);
-                    match candidate_index < interval_count {
-                        false -> false,
-                        true -> {
-                            let interval: ByteRangeInterval = coalesced[candidate_index];
-                            (interval.start_offset <= start_offset) && (end_offset <= interval.end_offset)
+                    let first: ByteRangeInterval = coalesced[0u64];
+                    match start_offset < first.end_offset {
+                        true -> (first.start_offset <= start_offset) && (end_offset <= first.end_offset),
+                        false -> {
+                            let last_index: u64 = interval_count - 1u64;
+                            match last_index == 0u64 {
+                                true -> false,
+                                false -> {
+                                    let last: ByteRangeInterval = coalesced[last_index];
+                                    match start_offset >= last.end_offset {
+                                        true -> false,
+                                        false ->
+                                            match start_offset >= last.start_offset {
+                                                true -> end_offset <= last.end_offset,
+                                                false ->
+                                                    match last_index <= 1u64 {
+                                                        true -> false,
+                                                        false -> {
+                                                            let candidate_index: u64 = first_interval_ending_after_loop(
+                                                                coalesced,
+                                                                interval_count,
+                                                                1u64,
+                                                                last_index - 1u64,
+                                                                start_offset
+                                                            );
+                                                            match candidate_index < interval_count {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let interval: ByteRangeInterval = coalesced[candidate_index];
+                                                                    (interval.start_offset <= start_offset) && (end_offset <= interval.end_offset)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

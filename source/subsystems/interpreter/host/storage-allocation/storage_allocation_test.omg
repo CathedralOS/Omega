@@ -209,4 +209,49 @@ public machine test_borrowed_storage_coalescing_coverage_and_vm_policy()
         0i64
     );
     require_true(win_free_bad.decision_kind == |bsv|::VM_DECISION_REJECT_WITH_STATUS && win_free_bad.fallback_status == 0i64);
+
+    // 5. Multi-interval coalesced coverage edge cases (empty, 1-interval, 4-interval interior/gap/tail).
+    let empty_iv: [|bsv|::ByteRangeInterval; 0] = [];
+    require_true(!|bsv|::range_is_covered_coalesced(@empty_iv[..], 0u64, 0u64, 1u64));
+    let four_iv: [|bsv|::ByteRangeInterval; 4] = [
+        |bsv|::ByteRangeInterval { start_offset: 0u64, end_offset: 8u64 },
+        |bsv|::ByteRangeInterval { start_offset: 16u64, end_offset: 24u64 },
+        |bsv|::ByteRangeInterval { start_offset: 32u64, end_offset: 40u64 },
+        |bsv|::ByteRangeInterval { start_offset: 48u64, end_offset: 56u64 }
+    ];
+    require_true(|bsv|::range_is_covered_coalesced(@four_iv[..], 4u64, 0u64, 8u64));
+    require_true(|bsv|::range_is_covered_coalesced(@four_iv[..], 4u64, 18u64, 24u64));
+    require_true(|bsv|::range_is_covered_coalesced(@four_iv[..], 4u64, 32u64, 36u64));
+    require_true(|bsv|::range_is_covered_coalesced(@four_iv[..], 4u64, 48u64, 56u64));
+    require_true(!|bsv|::range_is_covered_coalesced(@four_iv[..], 4u64, 24u64, 32u64));
+    require_true(!|bsv|::range_is_covered_coalesced(@four_iv[..], 4u64, 56u64, 60u64));
+
+    // 6. Allocation ledger 4-entry interior range lookup, host overlap, and LIFO tail release.
+    mutable allocs: [|al|::AllocationEntry; 8];
+    mutable hosts: [u64; 8];
+    let st0: |al|::LedgerState = |al|::ledger_new();
+    let a1: |al|::AllocateResult = |al|::allocate(st0, @mutable allocs[..], @hosts[..], 1u64, 16u64, 1u64);
+    let a2: |al|::AllocateResult = |al|::allocate(a1.state, @mutable allocs[..], @hosts[..], 1u64, 16u64, 1u64);
+    let a3: |al|::AllocateResult = |al|::allocate(a2.state, @mutable allocs[..], @hosts[..], 1u64, 16u64, 1u64);
+    let a4: |al|::AllocateResult = |al|::allocate(a3.state, @mutable allocs[..], @hosts[..], 1u64, 16u64, 1u64);
+    require_true(a4.err == |al|::LEDGER_OK && a4.state.alloc_count == 4u64);
+    let q0: |al|::RangeLookupResult = |al|::backing_for_range(@allocs[..], 4u64, 16u64, 8u64);
+    let q2: |al|::RangeLookupResult = |al|::backing_for_range(@allocs[..], 4u64, 48u64, 8u64);
+    let q3: |al|::RangeLookupResult = |al|::backing_for_range(@allocs[..], 4u64, 64u64, 16u64);
+    require_true(q0.found && q0.index == 0u64);
+    require_true(q2.found && q2.index == 2u64);
+    require_true(q3.found && q3.index == 3u64);
+    require_true(!|al|::backing_for_range(@allocs[..], 4u64, 8u64, 4u64).found);
+    require_true(|al|::release(@mutable allocs[..], 4u64, a4.address) == |al|::LEDGER_OK);
+    require_true(|al|::release(@mutable allocs[..], 4u64, a3.address) == |al|::LEDGER_OK);
+
+    let ha1: |al|::HostAdmitResult = |al|::admit_host_address(a4.state, @mutable hosts[..], 1000u64);
+    let ha2: |al|::HostAdmitResult = |al|::admit_host_address(ha1.state, @mutable hosts[..], 3000u64);
+    let ha3: |al|::HostAdmitResult = |al|::admit_host_address(ha2.state, @mutable hosts[..], 2000u64);
+    let ha4: |al|::HostAdmitResult = |al|::admit_host_address(ha3.state, @mutable hosts[..], 4000u64);
+    require_true(ha4.err == |al|::LEDGER_OK && ha4.state.host_count == 4u64);
+    require_true(|al|::is_host_address(@hosts[..], 4u64, 2000u64));
+    require_true(!|al|::is_host_address(@hosts[..], 4u64, 2500u64));
+    require_true(|al|::host_range_overlaps(@hosts[..], 4u64, 1500u64, 2500u64));
+    require_true(!|al|::host_range_overlaps(@hosts[..], 4u64, 2001u64, 3000u64));
 }

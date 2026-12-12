@@ -362,10 +362,7 @@ impl<'layout> CapturedStorage<'layout> {
                     advance_sorted_cell_by_path(&mut remaining_cells, &value.path)
                         .ok_or_else(invalid_operands)?
                 } else {
-                    let position = cells
-                        .binary_search_by(|cell| cell.path.cmp(&value.path))
-                        .map_err(|_| invalid_operands())?;
-                    &cells[position]
+                    find_sorted_cell_by_path(&cells, &value.path).ok_or_else(invalid_operands)?
                 };
                 (
                     cell.byte_offset,
@@ -492,7 +489,7 @@ impl<'layout> CapturedStorage<'layout> {
         }
         let mut matches = self.cells.iter().filter(|cell| {
             cell.byte_offset == offset
-                && self.captured_paths.binary_search(&cell.path).is_ok()
+                && contains_sorted_path(&self.captured_paths, &cell.path)
                 && matches!(cell.kind, NativeCellKind::Scalar(field)
                     if matches!(field.logical_scalar, ScalarType::Integer(word) if word.bits() == Some(8) && !word.is_address())
                     && field.stored_scalar == field.logical_scalar)
@@ -626,27 +623,98 @@ fn coalesce_intervals(intervals: &mut Vec<(usize, usize)>) {
     intervals.truncate(write + 1);
 }
 
+fn find_sorted_cell_by_path<'cell, 'layout>(
+    cells: &'cell [NativeCell<'layout>],
+    target_path: &[Path],
+) -> Option<&'cell NativeCell<'layout>> {
+    let first = cells.first()?;
+    match first.path.as_slice().cmp(target_path) {
+        std::cmp::Ordering::Equal => return Some(first),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = cells.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    let last = &cells[last_index];
+    match last.path.as_slice().cmp(target_path) {
+        std::cmp::Ordering::Equal => return Some(last),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return None;
+    }
+    cells[1..last_index]
+        .binary_search_by(|cell| cell.path.as_slice().cmp(target_path))
+        .ok()
+        .map(|offset| &cells[offset + 1])
+}
+
+fn contains_sorted_path(paths: &[Vec<Path>], target: &[Path]) -> bool {
+    let Some(first) = paths.first() else {
+        return false;
+    };
+    match first.as_slice().cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Greater => return false,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = paths.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    match paths[last_index].as_slice().cmp(target) {
+        std::cmp::Ordering::Equal => return true,
+        std::cmp::Ordering::Less => return false,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    paths[1..last_index]
+        .binary_search_by(|candidate| candidate.as_slice().cmp(target))
+        .is_ok()
+}
+
 fn advance_sorted_cell_by_path<'cell, 'layout>(
     remaining: &mut &'cell [NativeCell<'layout>],
     target_path: &[Path],
 ) -> Option<&'cell NativeCell<'layout>> {
-    if let Some((first, tail)) = remaining.split_first() {
-        match first.path.as_slice().cmp(target_path) {
-            std::cmp::Ordering::Equal => {
-                *remaining = tail;
-                return Some(first);
-            }
-            std::cmp::Ordering::Greater => return None,
-            std::cmp::Ordering::Less => {}
+    let (first, tail) = remaining.split_first()?;
+    match first.path.as_slice().cmp(target_path) {
+        std::cmp::Ordering::Equal => {
+            *remaining = tail;
+            return Some(first);
         }
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
     }
-    let skip_count = remaining.partition_point(|cell| cell.path.as_slice() < target_path);
-    *remaining = &remaining[skip_count..];
-    if let Some((first, tail)) = remaining.split_first()
-        && first.path.as_slice() == target_path
-    {
+    let last_index = tail.len().checked_sub(1)?;
+    let last = &tail[last_index];
+    match last.path.as_slice().cmp(target_path) {
+        std::cmp::Ordering::Equal => {
+            *remaining = &[];
+            return Some(last);
+        }
+        std::cmp::Ordering::Less => {
+            *remaining = &[];
+            return None;
+        }
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 0 {
         *remaining = tail;
-        Some(first)
+        return None;
+    }
+    let skip_count = tail[..last_index].partition_point(|cell| cell.path.as_slice() < target_path);
+    *remaining = &tail[skip_count..];
+    if let Some((hit, rest)) = remaining.split_first()
+        && hit.path.as_slice() == target_path
+    {
+        *remaining = rest;
+        Some(hit)
     } else {
         None
     }
@@ -656,7 +724,27 @@ fn covered_range_coalesced(covered: &[(usize, usize)], start: usize, end: usize)
     if start >= end {
         return true;
     }
-    let candidate_index = covered.partition_point(|&(_, limit)| limit <= start);
+    let Some(&(first_begin, first_limit)) = covered.first() else {
+        return false;
+    };
+    if start < first_limit {
+        return first_begin <= start && end <= first_limit;
+    }
+    let last_index = covered.len() - 1;
+    if last_index == 0 {
+        return false;
+    }
+    let (last_begin, last_limit) = covered[last_index];
+    if start >= last_limit {
+        return false;
+    }
+    if start >= last_begin {
+        return end <= last_limit;
+    }
+    if last_index <= 1 {
+        return false;
+    }
+    let candidate_index = 1 + covered[1..last_index].partition_point(|&(_, limit)| limit <= start);
     covered
         .get(candidate_index)
         .is_some_and(|&(begin, limit)| begin <= start && end <= limit)
