@@ -788,11 +788,16 @@ impl Lowering<'_> {
             .iter()
             .map(|head| (head.block, head.member))
             .collect::<Vec<_>>();
-        if heads.len() > 1 {
+        if heads.len() > 1 && !heads.is_sorted_by_key(|(block, _)| *block) {
             heads.sort_unstable_by_key(|(block, _)| *block);
         }
         let mut transfers = (0..self.successor_ranks.len()).collect::<Vec<_>>();
-        if transfers.len() > 1 {
+        if transfers.len() > 1
+            && !transfers.is_sorted_by_key(|index| {
+                let (source, member, _) = &self.successor_ranks[*index];
+                (*source, *member)
+            })
+        {
             transfers.sort_unstable_by_key(|index| {
                 let (source, member, _) = &self.successor_ranks[*index];
                 (*source, *member)

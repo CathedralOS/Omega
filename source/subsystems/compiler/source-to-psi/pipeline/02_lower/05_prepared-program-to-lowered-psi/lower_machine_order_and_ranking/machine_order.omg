@@ -975,3 +975,240 @@ public machine plan_then_apply_from_advance_outcomes(
         }
     }
 }
+
+public data SortedInsertOutcome [copy] {
+    inserted: bool;
+    new_count: u64;
+}
+
+machine bsearch_u64_insert_pos(
+    items: @[u64],
+    key: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high
+    requires high <= items.length
+    ensures result <= high
+    terminates by high - low
+{
+    match low >= high {
+        true -> low,
+        false -> {
+            let mid: u64 = low + (high - low) / 2u64;
+            match items[mid] < key {
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    match high - next_low < high - low {
+                        true -> bsearch_u64_insert_pos(items, key, next_low, high),
+                        false -> high
+                    }
+                },
+                false ->
+                    match mid - low < high - low {
+                        true -> bsearch_u64_insert_pos(items, key, low, mid),
+                        false -> low
+                    }
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    items: @mutable [u64],
+    pos: u64,
+    cursor: u64
+) -> bool
+    requires pos <= cursor
+    requires cursor < items.length
+    terminates by cursor - pos
+{
+    match cursor == pos {
+        true -> true,
+        false -> {
+            items[cursor] = items[cursor - 1u64];
+            shift_u64_right(items, pos, cursor - 1u64)
+        }
+    }
+}
+
+// Inserts `id` into sorted `changed[0..count]` with an O(1) monotonic-tail fast path.
+public machine insert_sorted_machine_id(
+    changed: @mutable [u64],
+    count: u64,
+    id: u64
+) -> SortedInsertOutcome
+    requires count <= changed.length
+    ensures result.new_count <= changed.length
+{
+    match count == 0u64 {
+        true ->
+            match count < changed.length {
+                true -> {
+                    changed[0u64] = id;
+                    SortedInsertOutcome { inserted: true, new_count: 1u64 }
+                },
+                false -> SortedInsertOutcome { inserted: false, new_count: count }
+            },
+        false -> {
+            let last: u64 = changed[count - 1u64];
+            match id > last {
+                true ->
+                    match count < changed.length {
+                        true -> {
+                            changed[count] = id;
+                            SortedInsertOutcome { inserted: true, new_count: count + 1u64 }
+                        },
+                        false -> SortedInsertOutcome { inserted: false, new_count: count }
+                    },
+                false ->
+                    match id == last {
+                        true -> SortedInsertOutcome { inserted: false, new_count: count },
+                        false -> {
+                            let pos: u64 = bsearch_u64_insert_pos(@changed[..], id, 0u64, count);
+                            match pos < count && changed[pos] == id {
+                                true -> SortedInsertOutcome { inserted: false, new_count: count },
+                                false ->
+                                    match count < changed.length && pos <= count {
+                                        true -> {
+                                            _ = shift_u64_right(changed, pos, count);
+                                            changed[pos] = id;
+                                            SortedInsertOutcome { inserted: true, new_count: count + 1u64 }
+                                        },
+                                        false -> SortedInsertOutcome { inserted: false, new_count: count }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine is_sorted_deps_loop(
+    buf: @[u64],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= buf.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> true,
+        false ->
+            match pos == 0u64 {
+                true -> is_sorted_deps_loop(buf, count, 1u64),
+                false ->
+                    match buf[pos - 1u64] <= buf[pos] {
+                        false -> false,
+                        true -> is_sorted_deps_loop(buf, count, pos + 1u64)
+                    }
+            }
+    }
+}
+
+machine insert_dep_shift_loop(
+    buf: @mutable [u64],
+    key: u64,
+    pos: u64
+) -> bool
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+            true
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match key < prev {
+                true -> {
+                    buf[pos] = prev;
+                    insert_dep_shift_loop(buf, key, pos - 1u64)
+                },
+                false -> {
+                    buf[pos] = key;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine sort_deps_loop(
+    buf: @mutable [u64],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= buf.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> true,
+        false -> {
+            let key: u64 = buf[pos];
+            _ = insert_dep_shift_loop(buf, key, pos);
+            sort_deps_loop(buf, count, pos + 1u64)
+        }
+    }
+}
+
+machine dedup_sorted_deps_loop(
+    buf: @mutable [u64],
+    count: u64,
+    read_pos: u64,
+    write_pos: u64
+) -> u64
+    requires count <= buf.length
+    requires read_pos <= count
+    requires write_pos <= count
+    requires write_pos > 0u64
+    ensures result <= count
+    terminates by count - read_pos
+{
+    match read_pos == count {
+        true -> write_pos,
+        false -> {
+            let cur: u64 = buf[read_pos];
+            let prev: u64 = buf[write_pos - 1u64];
+            match cur == prev {
+                true -> dedup_sorted_deps_loop(buf, count, read_pos + 1u64, write_pos),
+                false ->
+                    match write_pos < count {
+                        true -> {
+                            buf[write_pos] = cur;
+                            dedup_sorted_deps_loop(buf, count, read_pos + 1u64, write_pos + 1u64)
+                        },
+                        false -> write_pos
+                    }
+            }
+        }
+    }
+}
+
+// Sorts (only when unsorted) and deduplicates `deps[0..count]` in place.
+public machine dedup_sorted_deps(
+    deps: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= deps.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            let sorted: bool = is_sorted_deps_loop(@deps[..], count, 1u64);
+            match sorted {
+                true -> {
+                },
+                false -> {
+                    _ = sort_deps_loop(deps, count, 1u64);
+                }
+            };
+            dedup_sorted_deps_loop(deps, count, 1u64, 1u64)
+        }
+    }
+}

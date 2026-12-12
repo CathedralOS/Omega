@@ -70,7 +70,7 @@ pub(crate) fn publish_crossings(module: &mut TerminalModule) -> Result<(), &'sta
             plans.push(frontiers.call_plan(operation.id, crossing)?);
         }
     }
-    if plans.len() > 1 {
+    if plans.len() > 1 && !plans.is_sorted_by_key(|plan| (plan.operation, plan.crossing)) {
         plans.sort_by_key(|plan| (plan.operation, plan.crossing));
     }
     let sites = plans.iter().map(|plan| call_site(module, plan)).collect();

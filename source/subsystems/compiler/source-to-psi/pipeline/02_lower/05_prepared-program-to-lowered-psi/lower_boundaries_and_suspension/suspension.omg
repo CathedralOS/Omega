@@ -212,6 +212,28 @@ machine copy_plan_outputs(
     }
 }
 
+machine coords_are_sorted(
+    coords: @[CrossingCoord; 8],
+    len: u64,
+    i: u64
+) -> bool
+    requires i <= 8u64
+    terminates by 8u64 - i
+{
+    match (i < len) && (i < 8u64) {
+        false -> true,
+        true ->
+            match i == 0u64 {
+                true -> coords_are_sorted(coords, len, 1u64),
+                false ->
+                    match coord_le(coords[i - 1u64], coords[i]) {
+                        false -> false,
+                        true -> coords_are_sorted(coords, len, i + 1u64)
+                    }
+            }
+    }
+}
+
 public machine publish_crossings(
     machines: @mutable [MachineOps; 4],
     machine_count: u64
@@ -235,7 +257,7 @@ public machine publish_crossings(
         false -> {
             let frontier_builds: u64 = count_machine_chunks(@coords, coord_count, 0u64, 0u64, false, 0u64);
             mutable sorted_plans: bool = false;
-            match coord_count > 1u64 {
+            match (coord_count > 1u64) && !coords_are_sorted(@coords, coord_count, 1u64) {
                 true -> {
                     _ = sort_coords_insertion(@mutable coords, coord_count, 1u64);
                     sorted_plans = true;

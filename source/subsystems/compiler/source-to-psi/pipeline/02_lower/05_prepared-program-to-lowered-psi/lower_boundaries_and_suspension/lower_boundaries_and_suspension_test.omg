@@ -187,3 +187,39 @@ public machine test_external_providers_empty_fast_path_and_hoisted_sources()
     let no_tc: |ext|::PublishProvidersResult = |ext|::publish_external_providers(0u64, @rows, 1u64, true, false);
     assert_true(no_tc.error_code == 3u64);
 }
+
+public machine test_publish_crossings_skips_sort_when_already_sorted()
+    satisfies Stage05LowerBoundariesAndSuspensionTests::run
+    crashes? Trap
+{
+    mutable machines: [|susp|::MachineOps; 4];
+    mutable ops0: [|susp|::OpSpec; 4];
+    ops0[0u64] = |susp|::OpSpec {
+        operation_id: 10u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    ops0[1u64] = |susp|::OpSpec {
+        operation_id: 20u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    machines[0u64] = |susp|::MachineOps { machine_id: 1u64, op_count: 2u64, ops: ops0 };
+    mutable ops1: [|susp|::OpSpec; 4];
+    ops1[0u64] = |susp|::OpSpec {
+        operation_id: 30u64,
+        is_callable_invocation: false,
+        direct_may_suspend: true,
+        callable_may_suspend: false,
+        assigned_crossing: 0u64
+    };
+    machines[1u64] = |susp|::MachineOps { machine_id: 2u64, op_count: 1u64, ops: ops1 };
+
+    let res: |susp|::PublishCrossingsResult = |susp|::publish_crossings(@mutable machines, 2u64);
+    assert_true((res.crossing_count == 3u64) && (res.frontier_builds == 2u64) && (!res.sorted_plans));
+    assert_true((res.plan_ops[0u64] == 10u64) && (res.plan_ops[1u64] == 20u64) && (res.plan_ops[2u64] == 30u64));
+}
