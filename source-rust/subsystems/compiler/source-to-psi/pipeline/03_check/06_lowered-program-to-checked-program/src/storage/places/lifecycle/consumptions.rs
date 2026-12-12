@@ -10,6 +10,18 @@ impl<'a> Storage<'a> {
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
     ) -> Checked<Vec<Touch<'a>>> {
+        let mut op_has_invocation = Vec::new();
+        if !tables.invocations.is_empty() {
+            op_has_invocation.resize(self.graph.operation_count(), false);
+            for invocation in tables.invocations.values() {
+                if let InvocationSite::Operation(operation_id) = invocation.site {
+                    let slot = index(operation_id.get());
+                    if slot < op_has_invocation.len() {
+                        op_has_invocation[slot] = true;
+                    }
+                }
+            }
+        }
         let mut touches = Vec::new();
         for block in &self.lowered.blocks {
             for (position, operation) in block.operations.iter().enumerate() {
@@ -25,12 +37,10 @@ impl<'a> Storage<'a> {
                             .iter()
                             .any(|segment| matches!(segment, Segment::Case(_)))
                     });
-                // ponytail: one scan of the invocation table per operation;
-                // an operation column if machines grow.
-                let releases = tables
-                    .invocations
-                    .values()
-                    .any(|invocation| invocation.site == InvocationSite::Operation(operation.id));
+                let releases = op_has_invocation
+                    .get(index(operation.id.get()))
+                    .copied()
+                    .unwrap_or(false);
                 if !judged && !releases {
                     continue;
                 }
@@ -287,7 +297,10 @@ impl<'a> Storage<'a> {
                 releases: false,
             });
         }
-        if touches.len() != runtime_touches {
+        if touches.len() != runtime_touches
+            && touches.len() > 1
+            && !touches.is_sorted_by_key(|touch| (touch.block, touch.up_to))
+        {
             // The diagnostic names the first consumption. A proof-only block
             // exit therefore precedes the return in the later join block.
             touches.sort_by_key(|touch| (touch.block, touch.up_to));
@@ -506,17 +519,23 @@ impl<'a> Storage<'a> {
             })
             .collect();
         let mut established_uses = vec![Vec::new(); recasts.len()];
-        self.visit_consumptions(references, tables, &recasts, |index, _, touch, _| {
-            let point = match touch.at {
-                Construct::Operation(operation) => ProgramPoint::AfterOperation(operation),
-                _ => self.point(touch)?,
-            };
-            established_uses[index].push(self.graph.locate(point)?);
-            Ok(())
-        })?;
-        for points in &mut established_uses {
-            points.sort_unstable();
-            points.dedup();
+        if !recasts.is_empty() {
+            self.visit_consumptions(references, tables, &recasts, |index, _, touch, _| {
+                let point = match touch.at {
+                    Construct::Operation(operation) => ProgramPoint::AfterOperation(operation),
+                    _ => self.point(touch)?,
+                };
+                established_uses[index].push(self.graph.locate(point)?);
+                Ok(())
+            })?;
+            for points in &mut established_uses {
+                if points.len() > 1 {
+                    if !points.is_sorted() {
+                        points.sort_unstable();
+                    }
+                    points.dedup();
+                }
+            }
         }
 
         let mut independent: Vec<&Window> = Vec::with_capacity(windows.len());
@@ -862,38 +881,39 @@ impl<'a> Storage<'a> {
         }
         // Reject opaque/capability/atomic/generic carriers conservatively:
         // their hidden state or callbacks could observe or expose storage.
-        for formal in &contract.structural_parameters {
-            let mut pending = vec![formal.structural_type];
-            let mut visited = Vec::new();
-            while let Some(ty) = pending.pop() {
-                if visited.contains(&ty) {
-                    continue;
+        let mut pending: Vec<_> = contract
+            .structural_parameters
+            .iter()
+            .map(|formal| formal.structural_type)
+            .collect();
+        let mut visited = Vec::with_capacity(pending.len());
+        while let Some(ty) = pending.pop() {
+            if visited.contains(&ty) {
+                continue;
+            }
+            visited.push(ty);
+            let decl = self.declaration(ty, touch.at)?;
+            match &decl.shape {
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => return Ok(false),
+                StructuralTypeShape::Reference { referent, .. }
+                | StructuralTypeShape::FixedArray {
+                    element: referent, ..
                 }
-                visited.push(ty);
-                let decl = self.declaration(ty, touch.at)?;
-                match &decl.shape {
-                    StructuralTypeShape::Opaque
-                    | StructuralTypeShape::BorrowingOpaque { .. }
-                    | StructuralTypeShape::AtomicCell(_)
-                    | StructuralTypeShape::TypeParameter => return Ok(false),
-                    StructuralTypeShape::Reference { referent, .. }
-                    | StructuralTypeShape::FixedArray {
-                        element: referent, ..
-                    }
-                    | StructuralTypeShape::ElementView {
-                        element: referent, ..
-                    } => pending.push(*referent),
-                    StructuralTypeShape::Record { .. }
-                    | terminal_psi::sum_or_mixed_shape_pattern!() => {
-                        pending.extend(
-                            decl.shape
-                                .fields()
-                                .filter_map(|field| field.field_type.as_structural()),
-                        );
-                    }
-                    StructuralTypeShape::PrimitiveScalar(_)
-                    | StructuralTypeShape::ByteSequence(_) => {}
+                | StructuralTypeShape::ElementView {
+                    element: referent, ..
+                } => pending.push(*referent),
+                StructuralTypeShape::Record { .. }
+                | terminal_psi::sum_or_mixed_shape_pattern!() => {
+                    pending.extend(
+                        decl.shape
+                            .fields()
+                            .filter_map(|field| field.field_type.as_structural()),
+                    );
                 }
+                StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_) => {}
             }
         }
         let watched = &window.backing;

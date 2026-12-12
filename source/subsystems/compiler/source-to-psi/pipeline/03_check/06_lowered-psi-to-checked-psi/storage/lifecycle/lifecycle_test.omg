@@ -116,6 +116,12 @@ public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_re
 
     // Both incoming edges (10 and 11) restore root_place: Window is CLOSED!
     assert_true(|cln|::cleanup_arrival(@both_edge_writes[..], 2u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_CLOSED);
+
+    // Empty edges returns REACHED_NONE; non-window query leaves scratch untouched.
+    scratch[0u64] = true;
+    assert_true(|cln|::cleanup_arrival(@both_edge_writes[..], 2u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 0u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_NONE);
+    assert_true(|cln|::cleanup_arrival(@one_edge_writes[..], 1u64, |cln|::ASKED_CONTENTS, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_UNKNOWN);
+    assert_true(scratch[0u64]);
 }
 
 public machine test_cleanup_untouched_and_catalog_validate_predecessor_writes_and_erased_formals()
