@@ -1476,6 +1476,34 @@ pub struct DescriptorResultSlot {
     pub origins: Vec<DescriptorStoredOrigin>,
 }
 
+/// Keep the first nonempty leaf inline. Only selections spanning multiple
+/// leaves need a list of additional slices, in declaration order.
+#[derive(Default)]
+pub(crate) struct SelectedOrigins<'slot> {
+    first: &'slot [DescriptorStoredOrigin],
+    additional: Vec<&'slot [DescriptorStoredOrigin]>,
+}
+
+impl SelectedOrigins<'_> {
+    pub(crate) fn len(&self) -> usize {
+        self.first.len() + self.additional.iter().map(|leaf| leaf.len()).sum::<usize>()
+    }
+}
+
+impl<'slot> IntoIterator for SelectedOrigins<'slot> {
+    type Item = &'slot DescriptorStoredOrigin;
+    type IntoIter = std::iter::Chain<
+        std::slice::Iter<'slot, DescriptorStoredOrigin>,
+        std::iter::Flatten<std::vec::IntoIter<&'slot [DescriptorStoredOrigin]>>,
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.first
+            .iter()
+            .chain(self.additional.into_iter().flatten())
+    }
+}
+
 impl DescriptorResultSlot {
     pub(crate) fn element_path(
         types: &[StructuralTypeDeclaration],
@@ -1546,17 +1574,20 @@ impl DescriptorResultSlot {
         }
     }
 
-    pub(crate) fn origins_at(
-        &self,
-        path: &[DescriptorPathSegment],
-    ) -> Option<Vec<&DescriptorStoredOrigin>> {
-        // An exact lookup already knows the final size, even for a singleton.
+    pub(crate) fn origins_at(&self, path: &[DescriptorPathSegment]) -> Option<SelectedOrigins<'_>> {
         if self.path == path {
-            return Some(self.origins.iter().collect());
+            return Some(SelectedOrigins {
+                first: &self.origins,
+                additional: Vec::new(),
+            });
         }
-        let mut origins = Vec::new();
+        let mut origins = SelectedOrigins::default();
         self.visit_origin_slices(path, &mut |selected| {
-            origins.extend(selected);
+            if origins.first.is_empty() {
+                origins.first = selected;
+            } else if !selected.is_empty() {
+                origins.additional.push(selected);
+            }
             Some(())
         })?;
         Some(origins)

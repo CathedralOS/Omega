@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -269,6 +268,61 @@ public machine test_read_dispatch()
     assert_true(|trp|::classify_contents_read(ctx_native) == 4u64);
 }
 
+public machine test_selected_origin_spans()
+    satisfies DescriptorDataflowContentsQueriesTests::run
+    crashes? Trap
+{
+    let empty: |trp|::OriginSpan = span(10u64, 0u64);
+    let first: |trp|::OriginSpan = span(7u64, 3u64);
+    mutable leaves: [|trp|::OriginSpan; 6] = [empty, first, empty, first, span(2u64, 2u64), empty];
+    assert_true(is_invalid(|trp|::select_origins(@leaves[..0u64], 9u64, false)));
+    assert_true(is_single(|trp|::select_origins(@leaves[..1u64], 9u64, false), empty));
+    assert_true(is_invalid(|trp|::select_origins(@leaves[..1u64], 9u64, true)));
+    assert_true(is_invalid(|trp|::select_origins(@leaves[..3u64], 9u64, false)));
+    assert_true(is_single(|trp|::select_origins(@leaves[..3u64], 9u64, true), first));
+    assert_true(
+        match |trp|::select_origins(@leaves[..], 9u64, true) {
+            |trp|::SelectedOrigins::Multiple { origin_count as count } -> count == 8u64,
+            _ -> false
+        }
+    );
+    leaves[5u64] = span(0u64, 0u64);
+    assert_true(is_invalid(|trp|::select_origins(@leaves[..], 9u64, true)));
+    leaves[5u64] = span(9u64, 2u64);
+    assert_true(is_invalid(|trp|::select_origins(@leaves[..], 9u64, true)));
+    leaves[5u64] = span(11u64, 0u64);
+    assert_true(is_invalid(|trp|::select_origins(@leaves[..], 9u64, true)));
+    let maximum: u64 = 0xFFFF_FFFF_FFFF_FFFFu64;
+    leaves[5u64] = span(1u64, maximum);
+    assert_true(is_invalid(|trp|::select_origins(@leaves[..], maximum, true)));
+
+    machine is_invalid(
+        selection: |trp|::SelectedOrigins
+    ) -> bool {
+        match selection {
+            |trp|::SelectedOrigins::Invalid -> true,
+            _ -> false
+        }
+    }
+
+    machine is_single(
+        selection: |trp|::SelectedOrigins,
+        expected: |trp|::OriginSpan
+    ) -> bool {
+        match selection {
+            |trp|::SelectedOrigins::Single { span as actual } -> actual.first_handle == expected.first_handle && actual.count == expected.count,
+            _ -> false
+        }
+    }
+
+    machine span(
+        first: u64,
+        count: u64
+    ) -> |trp|::OriginSpan {
+        |trp|::OriginSpan { first_handle: first, count: count }
+    }
+}
+
 public machine test_roster_origins()
     satisfies DescriptorDataflowContentsQueriesTests::run
     crashes? Trap
@@ -420,8 +474,7 @@ public machine test_interleaved_target_sets_beyond_sixteen()
                 assert_true(targets[index].location_id == index + 1u64);
                 check_sequence(targets, index + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }
@@ -575,8 +628,7 @@ public machine test_replacements_beyond_sixteen()
                 assert_true(wrote_replacements(|fptr|::replacement_map_edit(entries, count, key, merge_known(location)), count + 1u64));
                 fill(entries, count + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 }

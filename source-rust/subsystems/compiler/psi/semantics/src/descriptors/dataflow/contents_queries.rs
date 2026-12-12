@@ -57,7 +57,7 @@ impl DescriptorDataflow<'_> {
         machine: &DescriptorMachine,
         location: &DescriptorLocation,
         completed: Option<(MachineId, DescriptorPosition)>,
-    ) -> Option<(DescriptorPosition, Vec<&'dataflow DescriptorStoredOrigin>)> {
+    ) -> Option<(DescriptorPosition, SelectedOrigins<'dataflow>)> {
         let (position, slot, suffix) =
             self.returned_roster_slot(machine, location.root, &location.path, completed)?;
         Some((position, slot.origins_at(suffix)?))
@@ -1076,7 +1076,7 @@ impl DescriptorDataflow<'_> {
                 (Some((_, _, slots)), Some(offset)) => {
                     let path = &selected.path[offset..];
                     let origins = DescriptorResultSlot::matching(slots, path)?.origins_at(path)?;
-                    self.account_value(machine, state, &origins, depth)?
+                    self.account_value(machine, state, origins, depth)?
                 }
                 _ => self.read_with_depth(machine, state, &selected, depth)?,
             };
@@ -1578,11 +1578,11 @@ impl DescriptorDataflow<'_> {
         Some(backing.steps)
     }
 
-    fn account_value(
+    fn account_value<'origin>(
         &self,
         machine: &DescriptorMachine,
         state: &State,
-        origins: &[&DescriptorStoredOrigin],
+        origins: impl IntoIterator<Item = &'origin DescriptorStoredOrigin>,
         depth: &DescriptorReadDepth<'_>,
     ) -> Value {
         let (owner, (block, completed)) = depth.captured.get()?;
@@ -1647,7 +1647,7 @@ impl DescriptorDataflow<'_> {
             DescriptorStoredOrigin::Carried { .. } => None,
             _ => {
                 let mut targets = PayloadTargetSet::new();
-                for origin in self.account_value(machine, state, &[origin], depth)? {
+                for origin in self.account_value(machine, state, [origin], depth)? {
                     extend_sorted_targets(
                         &mut targets,
                         self.view_element_targets(machine, state, origin, source.1, suffix, depth)?,
@@ -2272,7 +2272,7 @@ mod tests {
     #[test]
     fn roster_validation_distinguishes_absent_empty_and_unrelated_origins() {
         let missing = result_slot(Vec::new());
-        assert!(missing.origins_at(&[]).unwrap().is_empty());
+        assert_eq!(missing.origins_at(&[]).unwrap().len(), 0);
         assert!(!missing.has_roster_origins_at(&[]));
         let mut roster = result_slot(vec![DescriptorStoredOrigin::Empty]);
         assert!(roster.has_roster_origins_at(&[]));
@@ -2294,11 +2294,43 @@ mod tests {
         selected.path.push(referent);
         let roster = result_slot(vec![carried(vec![result_slot(Vec::new()), selected])]);
         assert!(roster.has_roster_origins_at(&[index, referent]));
-        assert!(matches!(
-            roster.origins_at(&[index, referent]).unwrap().as_slice(),
-            [DescriptorStoredOrigin::Empty]
-        ));
+        let origins = roster.origins_at(&[index, referent]).unwrap();
+        assert!(origins.into_iter().eq([&DescriptorStoredOrigin::Empty]));
         assert!(!roster.has_roster_origins_at(&[index]));
+        assert!(roster.origins_at(&[index]).is_none());
+    }
+
+    #[test]
+    fn selected_origins_preserve_duplicates_across_nonempty_leaves() {
+        let incoming = |position| DescriptorStoredOrigin::IncomingSlot {
+            position,
+            path: Vec::new(),
+        };
+        let leaf = |positions: &[usize]| {
+            carried(vec![result_slot(
+                positions.iter().copied().map(incoming).collect(),
+            )])
+        };
+        let index = DescriptorPathSegment::FixedIndex(0);
+        let mut roster = result_slot(vec![leaf(&[]), leaf(&[7, 2, 7]), leaf(&[])]);
+        let selected = roster.origins_at(&[index]).unwrap();
+        assert_eq!(selected.len(), 3);
+        assert!(
+            selected
+                .into_iter()
+                .eq([&incoming(7), &incoming(2), &incoming(7)])
+        );
+
+        roster
+            .origins
+            .extend([leaf(&[7]), leaf(&[4, 1]), leaf(&[])]);
+        let selected = roster.origins_at(&[index]).unwrap();
+        let expected = [7, 2, 7, 7, 4, 1].map(incoming);
+        assert_eq!(selected.len(), expected.len());
+        assert!(selected.into_iter().eq(&expected));
+        let exact = roster.origins_at(&[]).unwrap();
+        assert!(exact.into_iter().eq(&roster.origins));
+        roster.origins.push(carried(Vec::new()));
         assert!(roster.origins_at(&[index]).is_none());
     }
 
@@ -2310,13 +2342,18 @@ mod tests {
         let nested = carried(vec![result_slot(vec![carried(Vec::new())])]);
         let mut roster = result_slot(vec![empty_leaf.clone(), explicit_empty.clone(), nested]);
         assert!(roster.has_roster_origins_at(&[index]));
+        let origins = roster.origins_at(&[index]).unwrap();
+        assert_eq!(origins.len(), 2);
+        let mut selected = origins.into_iter();
         assert!(matches!(
-            roster.origins_at(&[index]).unwrap().as_slice(),
-            [
-                DescriptorStoredOrigin::Empty,
-                DescriptorStoredOrigin::Carried { .. }
-            ]
+            selected.next(),
+            Some(DescriptorStoredOrigin::Empty)
         ));
+        assert!(matches!(
+            selected.next(),
+            Some(DescriptorStoredOrigin::Carried { .. })
+        ));
+        assert!(selected.next().is_none());
         assert!(
             roster
                 .origins_at(&[DescriptorPathSegment::FixedIndex(1)])
