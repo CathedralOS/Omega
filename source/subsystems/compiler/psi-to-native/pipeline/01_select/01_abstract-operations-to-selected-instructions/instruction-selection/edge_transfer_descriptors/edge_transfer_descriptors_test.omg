@@ -1,4 +1,4 @@
-use edge_transfer_descriptors.omg as ed;
+use edge_transfer_descriptors.omg as core;
 
 public trait EdgeTransferDescriptorsTests {
     machine run()
@@ -6,11 +6,11 @@ public trait EdgeTransferDescriptorsTests {
 }
 
 machine assert_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
 {
-    match cond {
+    transition condition {
         true -> {
         },
         false -> {
@@ -19,151 +19,267 @@ machine assert_true(
     }
 }
 
-public machine test_disjoint_sources_and_self_noop_detection()
+public machine test_direct_descriptor_plan_and_conflicts()
     satisfies EdgeTransferDescriptorsTests::run
     crashes? Trap
 {
-    // Reg 0: structural param, Reg 1: instr 10 (local slot 1), Reg 2: instr 11 (local slot 2),
-    // Reg 3: instr 12 (ambiguous: two AddressLocal accesses).
-    let regs: [|ed|::VirtualRegOriginSpec; 4] = [
-        |ed|::VirtualRegOriginSpec {
-            origin_kind: |ed|::REG_ORIGIN_STRUCTURAL_PARAM,
-            instruction_id: 0u64
+    let memory: [|core|::MemoryAccessRecord; 2] = [
+        |core|::MemoryAccessRecord {
+            instruction_id: 10u32,
+            is_address_local: true,
+            local_slot_id: 1u32
         },
-        |ed|::VirtualRegOriginSpec {
-            origin_kind: |ed|::REG_ORIGIN_INSTRUCTION_RESULT,
-            instruction_id: 10u64
-        },
-        |ed|::VirtualRegOriginSpec {
-            origin_kind: |ed|::REG_ORIGIN_ABI_TRANSPORT,
-            instruction_id: 11u64
-        },
-        |ed|::VirtualRegOriginSpec {
-            origin_kind: |ed|::REG_ORIGIN_INSTRUCTION_RESULT,
-            instruction_id: 12u64
-        }
-    ];
-    let mem: [|ed|::MemoryAccessSpec; 4] = [
-        |ed|::MemoryAccessSpec {
-            instruction_id: 10u64,
-            role_kind: |ed|::MEM_ROLE_ADDRESS_LOCAL,
-            local_slot: 1u64
-        },
-        |ed|::MemoryAccessSpec {
-            instruction_id: 11u64,
-            role_kind: |ed|::MEM_ROLE_ADDRESS_LOCAL,
-            local_slot: 2u64
-        },
-        |ed|::MemoryAccessSpec {
-            instruction_id: 12u64,
-            role_kind: |ed|::MEM_ROLE_ADDRESS_LOCAL,
-            local_slot: 3u64
-        },
-        |ed|::MemoryAccessSpec {
-            instruction_id: 12u64,
-            role_kind: |ed|::MEM_ROLE_ADDRESS_LOCAL,
-            local_slot: 4u64
+        |core|::MemoryAccessRecord {
+            instruction_id: 20u32,
+            is_address_local: true,
+            local_slot_id: 2u32
         }
     ];
 
-    let s0: |ed|::ResolvedSourceSlot = |ed|::resolve_source_slot(@regs[..], @mem[..], 0u64);
-    assert_true(s0.kind == |ed|::SRC_SLOT_PARAM);
-    let s1: |ed|::ResolvedSourceSlot = |ed|::resolve_source_slot(@regs[..], @mem[..], 1u64);
-    assert_true(s1.kind == |ed|::SRC_SLOT_LOCAL && s1.slot == 1u64);
-    let s3: |ed|::ResolvedSourceSlot = |ed|::resolve_source_slot(@regs[..], @mem[..], 3u64);
-    assert_true(s3.kind == |ed|::SRC_SLOT_UNKNOWN);
+    let empty_entry: |core|::ResolvedBindingEntry = |core|::empty_resolved_binding_entry();
+    mutable scratch: [|core|::ResolvedBindingEntry; 3] = [empty_entry, empty_entry, empty_entry];
+    mutable self_noops: [bool; 3] = [false, false, false];
 
-    // Disjoint parallel bindings: param -> slot 1, slot 2 -> slot 2 (self-loop!).
-    let b_param: |ed|::DescriptorBindingSpec = |ed|::DescriptorBindingSpec {
-        is_whole_value: true,
-        argument_reg: 0u64,
-        source_byte_offset: 0u64,
-        destination_slot: 1u64,
-        byte_size: 16u64,
-        alignment: 8u64
-    };
-    let b_self: |ed|::DescriptorBindingSpec = |ed|::DescriptorBindingSpec {
-        is_whole_value: true,
-        argument_reg: 2u64,
-        source_byte_offset: 0u64,
-        destination_slot: 2u64,
-        byte_size: 24u64,
-        alignment: 8u64
-    };
-    let disjoint_pair: [|ed|::DescriptorBindingSpec; 2] = [b_param, b_self];
-    assert_true(|ed|::sources_are_disjoint(@regs[..], @mem[..], @disjoint_pair[..]));
+    // Binding 0: slot 1 -> slot 1 at offset 0 (self-noop).
+    // Binding 1: non-whole-value (ignored).
+    // Binding 2: StructuralParameter -> slot 2 (disjoint, not self-noop).
+    let disjoint_bindings: [|core|::DescriptorBindingInput; 3] = [
+        |core|::DescriptorBindingInput {
+            is_whole_value: true,
+            source_origin_kind: |core|::SourceRegisterOriginKind::InstructionOrAbiTransport,
+            source_instruction_id: 10u32,
+            source_byte_offset: 0u32,
+            destination_slot_id: 1u32
+        },
+        |core|::DescriptorBindingInput {
+            is_whole_value: false,
+            source_origin_kind: |core|::SourceRegisterOriginKind::Other,
+            source_instruction_id: 0u32,
+            source_byte_offset: 0u32,
+            destination_slot_id: 0u32
+        },
+        |core|::DescriptorBindingInput {
+            is_whole_value: true,
+            source_origin_kind: |core|::SourceRegisterOriginKind::StructuralParameter,
+            source_instruction_id: 0u32,
+            source_byte_offset: 0u32,
+            destination_slot_id: 2u32
+        }
+    ];
+    let disjoint_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+        @disjoint_bindings[..],
+        @memory[..],
+        @mutable scratch[..],
+        @mutable self_noops[..]
+    );
+    assert_true(disjoint_plan.direct_allowed && disjoint_plan.stored_binding_count == 2u64);
+    assert_true(self_noops[0u64] && !self_noops[1u64] && !self_noops[2u64]);
 
-    // Self-copy at offset 0 is a no-op in `store_direct`.
-    let self_dec: |ed|::DirectStoreDecision = |ed|::classify_direct_store(@regs[..], @mem[..], b_self);
-    assert_true(!self_dec.emit_copy);
-    assert_true(self_dec.is_self_noop);
-    assert_true(self_dec.snapshot_byte_size == 24u64);
+    // Non-zero offset into same slot is allowed directly, but NOT a self-noop.
+    let offset_bindings: [|core|::DescriptorBindingInput; 1] = [|core|::DescriptorBindingInput { is_whole_value: true, source_origin_kind: |core|::SourceRegisterOriginKind::InstructionOrAbiTransport, source_instruction_id: 10u32, source_byte_offset: 8u32, destination_slot_id: 1u32 }];
+    let offset_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+        @offset_bindings[..],
+        @memory[..],
+        @mutable scratch[..],
+        @mutable self_noops[..]
+    );
+    assert_true(offset_plan.direct_allowed && !self_noops[0u64]);
 
-    // Swap bindings (slot 1 -> slot 2, slot 2 -> slot 1) are NOT disjoint -> require snapshot!
-    let b_swap_a: |ed|::DescriptorBindingSpec = |ed|::DescriptorBindingSpec {
-        is_whole_value: true,
-        argument_reg: 1u64,
-        source_byte_offset: 0u64,
-        destination_slot: 2u64,
-        byte_size: 16u64,
-        alignment: 8u64
-    };
-    let b_swap_b: |ed|::DescriptorBindingSpec = |ed|::DescriptorBindingSpec {
-        is_whole_value: true,
-        argument_reg: 2u64,
-        source_byte_offset: 0u64,
-        destination_slot: 1u64,
-        byte_size: 16u64,
-        alignment: 8u64
-    };
-    let swap_pair: [|ed|::DescriptorBindingSpec; 2] = [b_swap_a, b_swap_b];
-    assert_true(!|ed|::sources_are_disjoint(@regs[..], @mem[..], @swap_pair[..]));
+    // Swap slot 1 <-> slot 2 must reject direct stores.
+    let swap_bindings: [|core|::DescriptorBindingInput; 2] = [
+        |core|::DescriptorBindingInput {
+            is_whole_value: true,
+            source_origin_kind: |core|::SourceRegisterOriginKind::InstructionOrAbiTransport,
+            source_instruction_id: 10u32,
+            source_byte_offset: 0u32,
+            destination_slot_id: 2u32
+        },
+        |core|::DescriptorBindingInput {
+            is_whole_value: true,
+            source_origin_kind: |core|::SourceRegisterOriginKind::InstructionOrAbiTransport,
+            source_instruction_id: 20u32,
+            source_byte_offset: 0u32,
+            destination_slot_id: 1u32
+        }
+    ];
+    let swap_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+        @swap_bindings[..],
+        @memory[..],
+        @mutable scratch[..],
+        @mutable self_noops[..]
+    );
+    assert_true(!swap_plan.direct_allowed);
 
-    // Unknown source also forces snapshot.
-    let b_unk: |ed|::DescriptorBindingSpec = |ed|::DescriptorBindingSpec {
-        is_whole_value: true,
-        argument_reg: 3u64,
-        source_byte_offset: 0u64,
-        destination_slot: 5u64,
-        byte_size: 0u64,
-        alignment: 1u64
-    };
-    let unk_arr: [|ed|::DescriptorBindingSpec; 1] = [b_unk];
-    assert_true(!|ed|::sources_are_disjoint(@regs[..], @mem[..], @unk_arr[..]));
-    let zero_dec: |ed|::DirectStoreDecision = |ed|::classify_direct_store(@regs[..], @mem[..], b_unk);
-    assert_true(zero_dec.snapshot_byte_size == 1u64);
+    // Ambiguous multiple AddressLocal accesses on instruction 10 must reject.
+    let ambiguous_memory: [|core|::MemoryAccessRecord; 3] = [
+        |core|::MemoryAccessRecord {
+            instruction_id: 10u32,
+            is_address_local: true,
+            local_slot_id: 1u32
+        },
+        |core|::MemoryAccessRecord {
+            instruction_id: 10u32,
+            is_address_local: true,
+            local_slot_id: 2u32
+        },
+        |core|::MemoryAccessRecord {
+            instruction_id: 20u32,
+            is_address_local: true,
+            local_slot_id: 2u32
+        }
+    ];
+    let ambiguous_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
+        @disjoint_bindings[..],
+        @ambiguous_memory[..],
+        @mutable scratch[..],
+        @mutable self_noops[..]
+    );
+    assert_true(!ambiguous_plan.direct_allowed);
 }
 
-public machine test_copy_strategy_vector_and_bulk_boundaries()
+public machine test_copy_strategy_chunks_and_address_policies()
     satisfies EdgeTransferDescriptorsTests::run
     crashes? Trap
 {
-    // 16 bytes stays scalar (8B max) even when vector128 is allowed (< VECTOR128_MIN_BYTES=32).
-    let p16: |ed|::CopyStrategyPlan = |ed|::plan_copy_strategy(16u64, true, |ed|::ARCH_AARCH64, false, true, 0u64, 0u64);
-    assert_true(p16.mode == |ed|::COPY_MODE_INLINE);
-    assert_true(p16.max_width == 8u64);
+    let x86_48: |core|::DescriptorCopyPlan = |core|::choose_descriptor_copy_strategy(
+        48u32,
+        |core|::TargetArchitectureKind::X86_64,
+        true,
+        false,
+        true,
+        true,
+        false
+    );
+    assert_true(!x86_48.use_bulk_copy && x86_48.maximum_chunk_width == 32u32);
 
-    // 32 bytes on AArch64 with vec128 -> 16B max width.
-    let p32_arm: |ed|::CopyStrategyPlan = |ed|::plan_copy_strategy(32u64, true, |ed|::ARCH_AARCH64, true, true, 0u64, 0u64);
-    assert_true(p32_arm.mode == |ed|::COPY_MODE_INLINE);
-    assert_true(p32_arm.max_width == 16u64);
+    let x86_64_zmm: |core|::DescriptorCopyPlan = |core|::choose_descriptor_copy_strategy(
+        64u32,
+        |core|::TargetArchitectureKind::X86_64,
+        true,
+        true,
+        true,
+        true,
+        true
+    );
+    assert_true(!x86_64_zmm.use_bulk_copy && x86_64_zmm.maximum_chunk_width == 64u32);
 
-    // 64 bytes on x86_64 with vec256 -> 32B max width.
-    let p64_x86: |ed|::CopyStrategyPlan = |ed|::plan_copy_strategy(64u64, true, |ed|::ARCH_X86_64, true, true, 0u64, 0u64);
-    assert_true(p64_x86.mode == |ed|::COPY_MODE_INLINE);
-    assert_true(p64_x86.max_width == 32u64);
+    let arm_48: |core|::DescriptorCopyPlan = |core|::choose_descriptor_copy_strategy(
+        48u32,
+        |core|::TargetArchitectureKind::Aarch64,
+        true,
+        false,
+        true,
+        false,
+        false
+    );
+    assert_true(!arm_48.use_bulk_copy && arm_48.maximum_chunk_width == 16u32);
 
-    // Forbidding vector128 falls back to scalar 8B even on 64 bytes.
-    let p64_novec: |ed|::CopyStrategyPlan = |ed|::plan_copy_strategy(64u64, false, |ed|::ARCH_X86_64, true, true, 0u64, 0u64);
-    assert_true(p64_novec.mode == |ed|::COPY_MODE_INLINE);
-    assert_true(p64_novec.max_width == 8u64);
+    let bulk_65: |core|::DescriptorCopyPlan = |core|::choose_descriptor_copy_strategy(
+        65u32,
+        |core|::TargetArchitectureKind::X86_64,
+        true,
+        true,
+        true,
+        true,
+        true
+    );
+    assert_true(bulk_65.use_bulk_copy);
 
-    // 65 bytes switches to bulk CopyBytes; non-zero source_offset requires AddressOffset.
-    let p65_bulk: |ed|::CopyStrategyPlan = |ed|::plan_copy_strategy(65u64, true, |ed|::ARCH_X86_64, true, true, 16u64, 16u64);
-    assert_true(p65_bulk.mode == |ed|::COPY_MODE_BULK);
-    assert_true(p65_bulk.needs_source_offset_add);
+    let empty_chunk: |core|::CopyChunk = |core|::CopyChunk { byte_offset: 0u32, byte_width: 0u32 };
+    mutable chunks: [|core|::CopyChunk; 64] = [
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk,
+        empty_chunk
+    ];
 
-    // Bulk offset overflow rejected.
-    let p_ovf: |ed|::CopyStrategyPlan = |ed|::plan_copy_strategy(128u64, true, |ed|::ARCH_X86_64, true, true, 4294967290u64, 0u64);
-    assert_true(p_ovf.mode == |ed|::COPY_MODE_INVALID);
+    // 48 bytes on x86_64 -> 32 + 16 = 2 chunks.
+    let x86_count: u64 = |core|::plan_descriptor_copy_chunks(48u32, x86_48.maximum_chunk_width, @mutable chunks[..]);
+    assert_true(x86_count == 2u64);
+    assert_true(chunks[0u64].byte_offset == 0u32 && chunks[0u64].byte_width == 32u32);
+    assert_true(chunks[1u64].byte_offset == 32u32 && chunks[1u64].byte_width == 16u32);
+
+    // 15 bytes -> 8 + 4 + 2 + 1 = 4 chunks.
+    let small_count: u64 = |core|::plan_descriptor_copy_chunks(15u32, 8u32, @mutable chunks[..]);
+    assert_true(small_count == 4u64);
+    assert_true(chunks[0u64].byte_width == 8u32 && chunks[1u64].byte_width == 4u32 && chunks[2u64].byte_width == 2u32 && chunks[3u64].byte_width == 1u32);
+
+    // Address and scalar-reference policies.
+    assert_true(|core|::address_transfer_requires_computation(|core|::AddressBaseKind::LocalSlot, 0u32));
+    assert_true(!|core|::address_transfer_requires_computation(|core|::AddressBaseKind::Register, 0u32));
+    assert_true(|core|::address_transfer_requires_computation(|core|::AddressBaseKind::Register, 8u32));
+
+    let ptr_copy: bool = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 0u32) {
+        |core|::PointerMaterializationKind::EmitCopyI64 -> true,
+        |core|::PointerMaterializationKind::EmitAddressOffset -> false,
+        |core|::PointerMaterializationKind::EmitFrameAddress -> false,
+        |core|::PointerMaterializationKind::ReuseRegisterDirectly -> false
+    };
+    let ptr_offset: bool = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 16u32) {
+        |core|::PointerMaterializationKind::EmitAddressOffset -> true,
+        |core|::PointerMaterializationKind::EmitCopyI64 -> false,
+        |core|::PointerMaterializationKind::EmitFrameAddress -> false,
+        |core|::PointerMaterializationKind::ReuseRegisterDirectly -> false
+    };
+    assert_true(ptr_copy && ptr_offset);
 }
