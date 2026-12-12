@@ -59,6 +59,8 @@ impl UnitSet {
     pub(super) fn insert(&mut self, unit: RegisterUnitId) {
         if (unit.0 as usize) < 128 {
             self.low |= 1u128 << unit.0;
+        } else if self.high.last().is_none_or(|&last| unit > last) {
+            self.high.push(unit);
         } else if let Err(pos) = self.high.binary_search(&unit) {
             self.high.insert(pos, unit);
         }
@@ -113,7 +115,9 @@ pub(super) fn sorted_dedup_index<K: Copy + Ord, V>(
 ) -> Vec<(K, V)> {
     let mut entries: Vec<(K, V)> = iter.into_iter().collect();
     if entries.len() > 1 {
-        entries.sort_by_key(|a| a.0);
+        if !entries.is_sorted_by_key(|a| a.0) {
+            entries.sort_by_key(|a| a.0);
+        }
         let mut write = 0usize;
         let len = entries.len();
         for read in 0..len {
