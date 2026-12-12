@@ -99,6 +99,15 @@ impl LayoutStorageCandidates {
         self.layout_data_symbols.is_empty()
     }
 
+    #[inline]
+    fn contains_symbol(symbols: &[SymbolHandle], needle: &SymbolHandle) -> bool {
+        match symbols {
+            [] => false,
+            [only] => only == needle,
+            many => many.contains(needle),
+        }
+    }
+
     pub(super) fn may_match(
         &self,
         typed: &TypedTrees,
@@ -122,8 +131,13 @@ impl LayoutStorageCandidates {
                 base_symbol,
                 lifetime_arguments,
                 ..
-            } => lifetime_arguments.is_empty() && self.layout_data_symbols.contains(base_symbol),
-            TypeReferenceNode::Named { symbol, .. } => self.instance_symbols.contains(symbol),
+            } => {
+                lifetime_arguments.is_empty()
+                    && Self::contains_symbol(&self.layout_data_symbols, base_symbol)
+            }
+            TypeReferenceNode::Named { symbol, .. } => {
+                Self::contains_symbol(&self.instance_symbols, symbol)
+            }
             _ => false,
         }
     }
@@ -163,6 +177,9 @@ fn specialized_scopes(
                 scope.entry_declarations.push(*closed);
             }
         }
+    }
+    if program.captured_machine_applications.is_empty() {
+        return Ok(scopes);
     }
     for scope in &mut scopes {
         for selection in &scope.provider_declarations {
@@ -319,7 +336,10 @@ pub(crate) fn evaluate_demanded_values_with_timings(
     })?;
     let mut layouts =
         fixed_layouts::Layouts::demanded(program, demand.layout_scopes, &demanded, &dependencies)?;
-    let mut layout_roots = Vec::new();
+    let layout_root_count: usize = (0..layouts.len())
+        .map(|value| (&layouts as &dyn DemandedValues).roots(value).len())
+        .sum();
+    let mut layout_roots = Vec::with_capacity(layout_root_count);
     for value in 0..layouts.len() {
         layout_roots.extend_from_slice((&layouts as &dyn DemandedValues).roots(value));
     }
@@ -387,12 +407,6 @@ pub(crate) fn evaluate_demanded_values_with_timings(
         )?;
         (plans, arguments, initializers)
     };
-    let mut non_layout_holders = Vec::new();
-    for kind in [&plans as &dyn DemandedValues, &arguments, &initializers] {
-        for value in 0..kind.len() {
-            non_layout_holders.extend_from_slice(kind.holders(value));
-        }
-    }
     if let Some(start) = start {
         timings.add_completed(
             StageMeta::new(
@@ -415,6 +429,18 @@ pub(crate) fn evaluate_demanded_values_with_timings(
             Ok::<_, Vec<Diagnostic>>(if layouts.len() == 0 {
                 None
             } else {
+                let non_layout_kinds: [&dyn DemandedValues; 3] =
+                    [&plans, &arguments, &initializers];
+                let holder_count: usize = non_layout_kinds
+                    .iter()
+                    .flat_map(|kind| (0..kind.len()).map(|value| kind.holders(value).len()))
+                    .sum();
+                let mut non_layout_holders = Vec::with_capacity(holder_count);
+                for kind in non_layout_kinds {
+                    for value in 0..kind.len() {
+                        non_layout_holders.extend_from_slice(kind.holders(value));
+                    }
+                }
                 let mut bootstrap = PreparedBuildMachineProgram::prepare_for(
                     program,
                     demand.authority.clone(),

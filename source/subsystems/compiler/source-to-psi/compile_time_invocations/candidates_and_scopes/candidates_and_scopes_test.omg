@@ -1,0 +1,251 @@
+use candidates_and_scopes.omg as cs;
+
+public trait CompileTimeCandidatesAndScopesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_reflect_callable_and_layout_storage_candidates()
+    satisfies CompileTimeCandidatesAndScopesTests::run
+    crashes? Trap
+{
+    // reflect_callable_targets collects machine symbol + state symbols only for reflect::callable.
+    let machines: [|cs|::MachineDesc; 2] = [
+        |cs|::MachineDesc {
+            symbol: 10u32,
+            is_reflect_callable: false,
+            state_start: 0u32,
+            state_count: 1u32
+        },
+        |cs|::MachineDesc {
+            symbol: 20u32,
+            is_reflect_callable: true,
+            state_start: 1u32,
+            state_count: 2u32
+        }
+    ];
+    let states: [u32; 3] = [11u32, 21u32, 22u32];
+    mutable targets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let t_count: u64 = |cs|::collect_reflect_callable_targets(@machines[..], @states[..], @mutable targets[..]);
+    assert_eq_u64(t_count, 3u64);
+    assert_eq_u32(targets[0u64], 20u32);
+    assert_eq_u32(targets[1u64], 21u32);
+    assert_eq_u32(targets[2u64], 22u32);
+
+    // LayoutStorageCandidates::of + may_match.
+    let defs: [|cs|::DataDefDesc; 3] = [
+        |cs|::DataDefDesc {
+            symbol: 100u32,
+            is_layout_storage_data: true,
+            has_generic_instance: false,
+            instance_is_generic: false,
+            instance_base_symbol: 0u32
+        },
+        |cs|::DataDefDesc {
+            symbol: 200u32,
+            is_layout_storage_data: false,
+            has_generic_instance: true,
+            instance_is_generic: true,
+            instance_base_symbol: 100u32
+        },
+        |cs|::DataDefDesc {
+            symbol: 300u32,
+            is_layout_storage_data: false,
+            has_generic_instance: true,
+            instance_is_generic: true,
+            instance_base_symbol: 999u32
+        }
+    ];
+    mutable layout_syms: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable inst_syms: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let counts: |cs|::CandidateCounts = |cs|::build_layout_storage_candidates(@defs[..], @mutable layout_syms[..], @mutable inst_syms[..]);
+    assert_true(counts.ok);
+    assert_eq_u64(counts.layout_count, 1u64);
+    assert_eq_u64(counts.instance_count, 1u64);
+    assert_eq_u32(layout_syms[0u64], 100u32);
+    assert_eq_u32(inst_syms[0u64], 200u32);
+
+    let nodes: [|cs|::TypeRefDesc; 5] = [
+        // 0: Constrained -> 1
+        |cs|::TypeRefDesc {
+            kind: |cs|::TREF_CONSTRAINED,
+            inner_ref: 1u32,
+            symbol: 0u32,
+            lifetime_arg_count: 0u32
+        },
+        // 1: Generic(LayoutStorage, 0 lifetimes) -> match!
+        |cs|::TypeRefDesc {
+            kind: |cs|::TREF_GENERIC,
+            inner_ref: 0u32,
+            symbol: 100u32,
+            lifetime_arg_count: 0u32
+        },
+        // 2: Generic(LayoutStorage, 1 lifetime) -> no match!
+        |cs|::TypeRefDesc {
+            kind: |cs|::TREF_GENERIC,
+            inner_ref: 0u32,
+            symbol: 100u32,
+            lifetime_arg_count: 1u32
+        },
+        // 3: Named(closed instance 200) -> match!
+        |cs|::TypeRefDesc {
+            kind: |cs|::TREF_NAMED,
+            inner_ref: 0u32,
+            symbol: 200u32,
+            lifetime_arg_count: 0u32
+        },
+        // 4: Named(unrelated 300) -> no match!
+        |cs|::TypeRefDesc {
+            kind: |cs|::TREF_NAMED,
+            inner_ref: 0u32,
+            symbol: 300u32,
+            lifetime_arg_count: 0u32
+        }
+    ];
+    assert_true(|cs|::candidates_may_match(@layout_syms[..], counts.layout_count, @inst_syms[..], counts.instance_count, @nodes[..], 0u32));
+    assert_true(!|cs|::candidates_may_match(@layout_syms[..], counts.layout_count, @inst_syms[..], counts.instance_count, @nodes[..], 2u32));
+    assert_true(|cs|::candidates_may_match(@layout_syms[..], counts.layout_count, @inst_syms[..], counts.instance_count, @nodes[..], 3u32));
+    assert_true(!|cs|::candidates_may_match(@layout_syms[..], counts.layout_count, @inst_syms[..], counts.instance_count, @nodes[..], 4u32));
+    // Empty candidates fast path.
+    assert_true(!|cs|::candidates_may_match(@layout_syms[..], 0u64, @inst_syms[..], 0u64, @nodes[..], 0u32));
+}
+
+public machine test_specialized_scope_entry_and_capture_propagation()
+    satisfies CompileTimeCandidatesAndScopesTests::run
+    crashes? Trap
+{
+    let entries: [|cs|::SpecializedEntryDesc; 2] = [
+        |cs|::SpecializedEntryDesc {
+            in_source: true,
+            template_symbol: 10u32,
+            closed_symbol: 11u32
+        },
+        |cs|::SpecializedEntryDesc {
+            in_source: true,
+            template_symbol: 99u32,
+            closed_symbol: 100u32
+        }
+    ];
+    let providers: [|cs|::ProviderSelectionDesc; 2] = [
+        |cs|::ProviderSelectionDesc {
+            applied: false,
+            operand_valid: true,
+            has_impl: true,
+            impl_decl: 50u32,
+            impl_encoding: 7u64,
+            operand_owner: 1u32
+        },
+        |cs|::ProviderSelectionDesc {
+            applied: true,
+            operand_valid: true,
+            has_impl: true,
+            impl_decl: 50u32,
+            impl_encoding: 7u64,
+            operand_owner: 1u32
+        }
+    ];
+    let captures: [|cs|::CapturedAppDesc; 2] = [
+        |cs|::CapturedAppDesc {
+            conformance_decl: 50u32,
+            conformance_encoding: 7u64,
+            lexical_owner: 1u32,
+            decl_start: 0u32,
+            decl_count: 2u32
+        },
+        |cs|::CapturedAppDesc {
+            conformance_decl: 50u32,
+            conformance_encoding: 8u64,
+            lexical_owner: 1u32,
+            decl_start: 2u32,
+            decl_count: 1u32
+        }
+    ];
+    let cap_insts: [u32; 3] = [11u32, 22u32, 33u32];
+    mutable scope_entries: [u32; 8] = [10u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let r0: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries(
+        @entries[..],
+        @providers[..],
+        @captures[..],
+        @cap_insts[..],
+        @mutable scope_entries[..],
+        1u64
+    );
+    assert_eq_u8(r0.status, |cs|::SCOPE_OK);
+    // 10 (initial) + 11 (specialized) + 22 (captured; 11 deduplicated; 33 wrong encoding).
+    assert_eq_u64(r0.entry_count, 3u64);
+    assert_eq_u32(scope_entries[0u64], 10u32);
+    assert_eq_u32(scope_entries[1u64], 11u32);
+    assert_eq_u32(scope_entries[2u64], 22u32);
+
+    // Foreign entry refused.
+    let foreign_entries: [|cs|::SpecializedEntryDesc; 1] = [|cs|::SpecializedEntryDesc { in_source: false, template_symbol: 10u32, closed_symbol: 12u32 }];
+    let r1: |cs|::ScopePropOutcome = |cs|::propagate_specialized_scope_entries(
+        @foreign_entries[..],
+        @providers[..],
+        @captures[..],
+        @cap_insts[..],
+        @mutable scope_entries[..],
+        1u64
+    );
+    assert_eq_u8(r1.status, |cs|::SCOPE_ERR_FOREIGN_ENTRY);
+}
