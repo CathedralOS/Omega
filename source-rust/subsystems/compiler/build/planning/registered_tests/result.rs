@@ -41,10 +41,7 @@ fn check_expectations(run: &EngineRun, expected: &TestExpectations) -> Result<()
     }
     for (path, wanted) in &expected.files {
         let name = String::from_utf8_lossy(path);
-        let Some(actual) = observed
-            .files
-            .binary_search_by(|(entry_path, _)| entry_path.as_slice().cmp(path.as_slice()))
-            .ok()
+        let Some(actual) = lookup_observed_file_index(&observed.files, path.as_slice())
             .map(|index| &observed.files[index].1)
         else {
             mismatches.push(format!("file `{name}` has no observation"));
@@ -71,6 +68,31 @@ fn check_expectations(run: &EngineRun, expected: &TestExpectations) -> Result<()
         mismatches.push(reason);
     }
     Err(EngineError::Failed(mismatches.join("; ")))
+}
+
+fn lookup_observed_file_index<T>(files: &[(Vec<u8>, T)], path: &[u8]) -> Option<usize> {
+    let first = files.first()?;
+    match first.0.as_slice().cmp(path) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = files.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match files[last_index].0.as_slice().cmp(path) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    files[1..last_index]
+        .binary_search_by(|(entry_path, _)| entry_path.as_slice().cmp(path))
+        .ok()
+        .map(|offset| offset + 1)
 }
 
 fn format_byte(bytes: &[u8], offset: usize) -> String {

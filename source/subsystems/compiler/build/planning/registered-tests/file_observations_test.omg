@@ -73,15 +73,30 @@ public machine test_sorted_file_observations_and_comparison()
         }
     ];
 
-    // Binary-search lookup hits exact sorted slots.
+    // Binary-search lookup hits exact sorted slots and handles empty/1-elem/2-elem/endpoint/gap cases.
+    let empty_files: [|fo|::ObservedFileEntry; 0] = [];
+    let l_empty: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @empty_files[..], @pool[..], path_a);
+    require_true(!l_empty.found && l_empty.index == 0u64);
+    let single_file: [|fo|::ObservedFileEntry; 1] = [psi_files[1u64]];
+    let l_s_hit: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @single_file[..], @pool[..], path_disk);
+    let l_s_lo: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @single_file[..], @pool[..], path_a);
+    let l_s_hi: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @single_file[..], @pool[..], path_z);
+    require_true(l_s_hit.found && l_s_hit.index == 0u64);
+    require_true(!l_s_lo.found && l_s_lo.index == 0u64);
+    require_true(!l_s_hi.found && l_s_hi.index == 1u64);
+    let pair_files: [|fo|::ObservedFileEntry; 2] = [psi_files[0u64], psi_files[2u64]];
+    let l_p_mid: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @pair_files[..], @pool[..], path_disk);
+    require_true(!l_p_mid.found && l_p_mid.index == 1u64);
     let l_a: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_a);
     let l_disk: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_disk);
     let l_z: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], path_z);
     let l_miss: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], content_ok);
+    let l_before: |fo|::LookupResult = |fo|::lookup_observed_file(@pool[..], @psi_files[..], @pool[..], empty_span);
     require_true(l_a.found && l_a.index == 0u64);
     require_true(l_disk.found && l_disk.index == 1u64);
     require_true(l_z.found && l_z.index == 2u64);
-    require_true(!l_miss.found);
+    require_true(!l_miss.found && l_miss.index == 2u64);
+    require_true(!l_before.found && l_before.index == 0u64);
 
     // Expectations check passes when matching Bytes / Missing / Observe.
     let exp_ok: [|fo|::FileExpectationEntry; 3] = [

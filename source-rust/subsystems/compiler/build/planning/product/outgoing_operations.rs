@@ -209,9 +209,7 @@ pub(super) fn query_checked_entry(
         boundary_by_identity.dedup_by_key(|entry| entry.0);
     }
     let lookup_boundary = |name: &str| -> Option<BoundaryMachineId> {
-        boundary_by_identity
-            .binary_search_by_key(&name, |&(entry, _)| entry)
-            .ok()
+        lookup_sorted_by(&boundary_by_identity, |&(entry, _)| entry.cmp(name))
             .map(|slot| boundary_by_identity[slot].1)
     };
 
@@ -284,9 +282,10 @@ pub(super) fn query_checked_entry(
             by_boundary
         };
     for adapter in checked_adapters {
-        if imported_by_digest
-            .binary_search_by_key(&adapter.provider_plan_digest, |&(digest, _)| digest)
-            .is_ok()
+        if lookup_sorted_by(&imported_by_digest, |&(digest, _)| {
+            digest.cmp(&adapter.provider_plan_digest)
+        })
+        .is_some()
         {
             continue;
         }
@@ -344,8 +343,9 @@ pub(super) fn query_checked_entry(
             else {
                 continue;
             };
-            let start = candidates_by_provider
-                .partition_point(|&(identity, _)| identity < selection.provider_identity);
+            let start = first_sorted_index_by(&candidates_by_provider, |&(identity, _)| {
+                identity < selection.provider_identity
+            });
             for &(_, candidate_index) in candidates_by_provider[start..]
                 .iter()
                 .take_while(|&&(identity, _)| identity == selection.provider_identity)
@@ -421,7 +421,7 @@ pub(super) fn query_checked_entry(
             semantic_vocabulary::TargetMachineCallable::Machine(machine) => roots.push(machine),
             semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
                 scalar_boundaries.push(boundary);
-                let slot = implementations.partition_point(|row| row.boundary < boundary);
+                let slot = first_sorted_index_by(&implementations, |row| row.boundary < boundary);
                 if let Some(row) = implementations.get(slot)
                     && row.boundary == boundary
                 {
@@ -479,13 +479,13 @@ pub(super) fn query_checked_entry(
             .get(boundary_id)
             .and_then(|(plan, _)| {
                 let digest = plan.identity_digest();
-                imported_by_digest
-                    .binary_search_by_key(&digest, |&(entry_digest, _)| entry_digest)
-                    .ok()
-                    .map(|slot| {
-                        let import_index = imported_by_digest[slot].1;
-                        (plan, &proposal.component_imports()[import_index])
-                    })
+                lookup_sorted_by(&imported_by_digest, |&(entry_digest, _)| {
+                    entry_digest.cmp(&digest)
+                })
+                .map(|slot| {
+                    let import_index = imported_by_digest[slot].1;
+                    (plan, &proposal.component_imports()[import_index])
+                })
             });
 
         let (binding, op_services) = if let Some((plan, import)) = imported {
@@ -994,6 +994,54 @@ fn machine_label(module: &TerminalModule, id: MachineId) -> String {
         .unwrap_or_else(|| Label::Machine(id).to_string())
 }
 
+fn lookup_sorted_by<T>(
+    slice: &[T],
+    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
+) -> Option<usize> {
+    let first = slice.first()?;
+    match compare(first) {
+        std::cmp::Ordering::Equal => return Some(0),
+        std::cmp::Ordering::Greater => return None,
+        std::cmp::Ordering::Less => {}
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return None;
+    }
+    match compare(&slice[last_index]) {
+        std::cmp::Ordering::Equal => return Some(last_index),
+        std::cmp::Ordering::Less => return None,
+        std::cmp::Ordering::Greater => {}
+    }
+    if last_index == 1 {
+        return None;
+    }
+    slice[1..last_index]
+        .binary_search_by(compare)
+        .ok()
+        .map(|offset| offset + 1)
+}
+
+fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
+    let Some(first) = slice.first() else {
+        return 0;
+    };
+    if !is_less(first) {
+        return 0;
+    }
+    let last_index = slice.len() - 1;
+    if last_index == 0 {
+        return 1;
+    }
+    if is_less(&slice[last_index]) {
+        return slice.len();
+    }
+    if last_index == 1 || is_less(&slice[last_index - 1]) {
+        return last_index;
+    }
+    1 + slice[1..last_index].partition_point(is_less)
+}
+
 fn resolve_adapter_machine(
     module: &TerminalModule,
     candidates_by_boundary: &[(BoundaryMachineId, usize)],
@@ -1001,7 +1049,9 @@ fn resolve_adapter_machine(
     provider_identity: &str,
     machine_identity: &str,
 ) -> Option<MachineId> {
-    let start = candidates_by_boundary.partition_point(|&(boundary, _)| boundary < boundary_id);
+    let start = first_sorted_index_by(candidates_by_boundary, |&(boundary, _)| {
+        boundary < boundary_id
+    });
     for &(_, candidate_index) in candidates_by_boundary[start..]
         .iter()
         .take_while(|&&(boundary, _)| boundary == boundary_id)
