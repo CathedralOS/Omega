@@ -141,7 +141,18 @@ impl<T: Clone> ValueRows<T> {
         if let Some(position) = self.family.index(value) {
             return self.rows.get_mut(position);
         }
-        if self.overflow.is_empty() {
+        if let Some(&(last_value, _)) = self.overflow.last() {
+            match last_value.cmp(&value) {
+                std::cmp::Ordering::Less => {
+                    self.overflow.push((value, self.default.clone()));
+                    return self.overflow.last_mut().map(|(_, row)| row);
+                }
+                std::cmp::Ordering::Equal => {
+                    return self.overflow.last_mut().map(|(_, row)| row);
+                }
+                std::cmp::Ordering::Greater => {}
+            }
+        } else {
             self.overflow.push((value, self.default.clone()));
             return Some(&mut self.overflow[0].1);
         }

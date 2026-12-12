@@ -186,8 +186,18 @@ impl<'a> Propagation<'a> {
     fn read(&mut self, block: BlockId, value: ValueId) -> Fact {
         let state = self.values.get_mut(value).expect("checked scalar use");
         // Deduplicate reader blocks across repeated loop visits.
-        if let Err(position) = state.readers.binary_search(&block) {
-            state.readers.insert(position, block);
+        if let Some(&last_block) = state.readers.last() {
+            match last_block.cmp(&block) {
+                std::cmp::Ordering::Less => state.readers.push(block),
+                std::cmp::Ordering::Equal => {}
+                std::cmp::Ordering::Greater => {
+                    if let Err(position) = state.readers.binary_search(&block) {
+                        state.readers.insert(position, block);
+                    }
+                }
+            }
+        } else {
+            state.readers.push(block);
         }
         state.fact
     }

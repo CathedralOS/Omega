@@ -31,6 +31,16 @@ impl<T> Default for SortedSet<T> {
 
 impl<T: Ord> SortedSet<T> {
     fn insert(&mut self, value: T) -> bool {
+        if let Some(last_value) = self.0.last() {
+            match last_value.cmp(&value) {
+                std::cmp::Ordering::Less => {
+                    self.0.push(value);
+                    return true;
+                }
+                std::cmp::Ordering::Equal => return false,
+                std::cmp::Ordering::Greater => {}
+            }
+        }
         match self.0.binary_search(&value) {
             Ok(_) => false,
             Err(pos) => {
@@ -845,40 +855,31 @@ fn backward_live_positions(
     preds: &DenseTable<Vec<BlockId>>,
     term_pos: &DenseTable<u32>,
 ) -> Vec<DescriptorPosition> {
-    let mut visited = Vec::new();
+    let mut visited = std::collections::BTreeSet::new();
     let mut stack = Vec::new();
     for &u in uses {
-        if u != origin
-            && let Err(pos) = visited.binary_search(&u)
-        {
-            visited.insert(pos, u);
+        if u != origin && visited.insert(u) {
             stack.push(u);
         }
     }
     while let Some((block, pos)) = stack.pop() {
         if pos > 0 {
             let prev = (block, pos - 1);
-            if prev != origin
-                && let Err(insert_at) = visited.binary_search(&prev)
-            {
-                visited.insert(insert_at, prev);
+            if prev != origin && visited.insert(prev) {
                 stack.push(prev);
             }
         } else if let Some(pred_blocks) = preds.get(block.get()) {
             for &pred in pred_blocks {
                 if let Some(&pred_term) = term_pos.get(pred.get()) {
                     let prev = (pred, pred_term);
-                    if prev != origin
-                        && let Err(insert_at) = visited.binary_search(&prev)
-                    {
-                        visited.insert(insert_at, prev);
+                    if prev != origin && visited.insert(prev) {
                         stack.push(prev);
                     }
                 }
             }
         }
     }
-    visited
+    visited.into_iter().collect()
 }
 
 impl<'a> super::super::Storage<'a> {
@@ -921,6 +922,19 @@ impl<'a> super::super::Storage<'a> {
         for (loan_idx, loan) in formed.iter().enumerate() {
             if loan.invocation.is_some() {
                 let key = (loan.at, loan.position);
+                if let Some((last_key, last_loans)) = call_arg_loans.last_mut() {
+                    match (*last_key).cmp(&key) {
+                        std::cmp::Ordering::Less => {
+                            call_arg_loans.push((key, vec![loan_idx]));
+                            continue;
+                        }
+                        std::cmp::Ordering::Equal => {
+                            last_loans.push(loan_idx);
+                            continue;
+                        }
+                        std::cmp::Ordering::Greater => {}
+                    }
+                }
                 match call_arg_loans.binary_search_by_key(&key, |(existing, _)| *existing) {
                     Ok(pos) => call_arg_loans[pos].1.push(loan_idx),
                     Err(pos) => call_arg_loans.insert(pos, (key, vec![loan_idx])),
