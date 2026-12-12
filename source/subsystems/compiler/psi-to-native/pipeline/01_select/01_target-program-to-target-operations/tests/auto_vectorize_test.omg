@@ -2,6 +2,7 @@
 // Auto-Vectorization v1 (`#11015`, `7f0158f2d0e`) in
 // `01_target-program-to-target-operations/auto_vectorize.omg`.
 
+use {compiler_foundation}/program_ops.omg as programs;
 use {compiler_psi}/psi.omg;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/pipeline/01_select/01_target-program-to-target-operations/auto_vectorize.omg as av;
@@ -21,6 +22,15 @@ public machine with_autovec_arena<const Test: AutoVecTestFn>()
 {
     mutable ir: |psi|::TerminalMachine;
     Test(@mutable ir);
+}
+
+machine select_loop(
+    header: |tp|::TargetProgramHeader,
+    body: @|psi|::TerminalMachine
+) -> |tp|::TargetOpSummary {
+    mutable program: |programs|::ProgramArena;
+    mutable selected: |tp|::SelectedOperations;
+    |sel01|::select_target_operations(header, @program, body, @mutable selected)
 }
 
 machine av_require_true(
@@ -369,7 +379,7 @@ machine t1_positive_u8_vectorization(
     av_require_true(has_inst_op_imm(ir, |psi|::OP_CONST_INT, 16u64)); // VL = 16
     av_require_true(count_op(ir, |psi|::OP_SIMD_LOAD) == 2u32);
     av_require_true(count_op(ir, |psi|::OP_SIMD_STORE) == 1u32);
-    let sum_add: |tp|::TargetOpSummary = |sel01|::select_target_operations(hdr, ir);
+    let sum_add: |tp|::TargetOpSummary = select_loop(hdr, ir);
     av_require_true(sum_add.ok && sum_add.corresp_ok && sum_add.simd_ops == 4u32);
 
     // u8 sub (`SIMD_PK_VPSUBB`)
@@ -401,7 +411,7 @@ machine t2_positive_i16_vectorization(
     av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPADDW));
     av_require_true(has_inst_op_imm(ir, |psi|::OP_CONST_INT, 8u64)); // VL = 8
     av_require_true(count_op(ir, |psi|::OP_SHL) == 1u32); // byte_off = iv << 1
-    let sum_add: |tp|::TargetOpSummary = |sel01|::select_target_operations(hdr, ir);
+    let sum_add: |tp|::TargetOpSummary = select_loop(hdr, ir);
     av_require_true(sum_add.ok && sum_add.corresp_ok && sum_add.simd_ops == 4u32);
 
     // i16 mul (`SIMD_PK_VPMULLW`)
@@ -428,7 +438,7 @@ machine t3_positive_i32_and_f32_vectorization(
     av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPMULLD));
     av_require_true(has_inst_op_imm(ir, |psi|::OP_CONST_INT, 4u64)); // VL = 4
     av_require_true(count_op(ir, |psi|::OP_SHL) == 1u32); // byte_off = iv << 2
-    let sum_i32: |tp|::TargetOpSummary = |sel01|::select_target_operations(hdr_arm, ir);
+    let sum_i32: |tp|::TargetOpSummary = select_loop(hdr_arm, ir);
     av_require_true(sum_i32.ok && sum_i32.corresp_ok && sum_i32.simd_ops == 4u32);
 
     // f32 add (`SIMD_PK_VADDPS`) on x86-64
@@ -436,7 +446,7 @@ machine t3_positive_i32_and_f32_vectorization(
     let c_fadd: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr_x64, ir, false);
     av_require_true(c_fadd.loops_vectorized == 1u32);
     av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VADDPS));
-    let sum_fadd: |tp|::TargetOpSummary = |sel01|::select_target_operations(hdr_x64, ir);
+    let sum_fadd: |tp|::TargetOpSummary = select_loop(hdr_x64, ir);
     av_require_true(sum_fadd.ok && sum_fadd.corresp_ok && sum_fadd.simd_ops == 4u32);
 
     // f32 mul (`SIMD_PK_VMULPS`) on AArch64

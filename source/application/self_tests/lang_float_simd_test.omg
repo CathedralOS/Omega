@@ -45,6 +45,7 @@ use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/driver/x64_test_fixture.omg as x64_fixture;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
@@ -588,7 +589,7 @@ machine test_g9_x64_sse2_emit(
     mutable img: |pe64|::Pe64Image;
     let src_flt: [u8; 161] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = a + a; let c: f64 = 1.0 + 2.0; let x: f32 = Simd::extract(b, 0); |float|::to_bits(x) }";
     let ok_chk: bool = compile_and_check(@src_flt[..], ts, prog, mono, ir, cs, 1);
-    let ok_emit: bool = ok_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
+    let ok_emit: bool = ok_chk && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out);
     // Verify SSE2 `addsd` (F2 0F 58) and packed `addps` (0F 58 ModRM_rr) bytes in emitted stream:
     let has_sse2: bool = ok_emit && has_x64_seq3(out, 242, 15, 88) // F2 0F 58 = addsd
         && has_x64_rr_op2(out, 15, 88); // 0F 58 ModRM(11, xd, xs) = addps xmmD, xmmS
@@ -596,12 +597,12 @@ machine test_g9_x64_sse2_emit(
 
     // Negative twin: unchecked IR (`cs.ok = false`) is refused by emit_x64
     cs.ok = false;
-    let neg_un: bool = !|emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
+    let neg_un: bool = !|x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out);
 
     // Positive packed x86-64 u8x16 + integer ops: pcmpeqb, pcmpgtb, pand, por, pxor, paddb, paddd, pmovmskb
     let src_u8x16: [u8; 325] = "machine main() -> u64 { let a: u8x16 = Simd::splat(1u8); let b: u8x16 = Simd::splat(2u8); mutable c: u8x16 = a; mutable m: u32 = 0; asm { vpcmpeqb c, a, b } asm { vpcmpgtb c, a, b } asm { vpand_u8x16 c, a, b } asm { vpor c, a, b } asm { vpxor c, a, b } asm { vpaddb c, a, b } asm { vpaddd c, a, b } asm { vpmovmskb m, c } 0 }";
     let ok_u8_chk: bool = compile_and_check(@src_u8x16[..], ts, prog, mono, ir, cs, 1);
-    let ok_u8_emit: bool = ok_u8_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq4(out, 102, 15, 116, 193) // 66 0F 74 C1 = pcmpeqb xmm0, xmm1
+    let ok_u8_emit: bool = ok_u8_chk && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq4(out, 102, 15, 116, 193) // 66 0F 74 C1 = pcmpeqb xmm0, xmm1
         && has_x64_seq4(out, 102, 15, 100, 193) // 66 0F 64 C1 = pcmpgtb xmm0, xmm1
         && has_x64_seq4(out, 102, 15, 219, 193) // 66 0F DB C1 = pand xmm0, xmm1
         && has_x64_seq4(out, 102, 15, 235, 193) // 66 0F EB C1 = por xmm0, xmm1
@@ -613,7 +614,7 @@ machine test_g9_x64_sse2_emit(
     // Positive packed x86-64: vpaddw, vpsraw, vudot, vclmul_step
     let src_pk2: [u8; 213] = "machine main() -> u64 { let a: i16x8 = Simd::splat(1i16); let b: i16x8 = Simd::splat(2i16); mutable c: i16x8 = a; asm { vpaddw c, a, b } asm { vpsraw c, c, 2 } asm { vudot c, a, b } asm { vclmul_step c, a, b } 0 }";
     let ok_pk2_chk: bool = compile_and_check(@src_pk2[..], ts, prog, mono, ir, cs, 1);
-    let ok_pk2_emit: bool = ok_pk2_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq4(out, 102, 15, 253, 193) // 66 0F FD C1 = paddw xmm0, xmm1
+    let ok_pk2_emit: bool = ok_pk2_chk && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq4(out, 102, 15, 253, 193) // 66 0F FD C1 = paddw xmm0, xmm1
         && has_x64_seq4(out, 102, 15, 113, 224) // 66 0F 71 E0 = psraw xmm0, imm8
         && has_x64_seq4(out, 102, 15, 245, 211) // 66 0F F5 D3 = pmaddwd xmm2, xmm3 (vudot)
         && has_x64_seq4(out, 102, 15, 58, 68); // 66 0F 3A 44 = pclmulqdq
@@ -621,7 +622,7 @@ machine test_g9_x64_sse2_emit(
     // Positive packed x86-64 OP_SIMD_PACKED_MEM: vdeinterleave3_u8x16 + vinterleave4_u8x8
     let src_pm: [u8; 144] = "machine main() -> u64 { let src: [u8; 16]; mutable dst: [u8; 16]; asm { vdeinterleave3_u8x16 dst, @src } asm { vinterleave4_u8x8 dst, @src } 0 }";
     let ok_pm_chk: bool = compile_and_check(@src_pm[..], ts, prog, mono, ir, cs, 1);
-    let ok_pm_emit: bool = ok_pm_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq4(out, 73, 131, 192, 3) // 49 83 C0 03 = add r8, 3
+    let ok_pm_emit: bool = ok_pm_chk && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq4(out, 73, 131, 192, 3) // 49 83 C0 03 = add r8, 3
         && has_x64_seq4(out, 72, 131, 249, 16) // 48 83 F9 10 = cmp rcx, 16
         && has_x64_seq4(out, 73, 131, 192, 4) // 49 83 C0 04 = add r8, 4
         && has_x64_seq4(out, 72, 131, 249, 8); // 48 83 F9 08 = cmp rcx, 8
@@ -630,7 +631,7 @@ machine test_g9_x64_sse2_emit(
     let src_fuse: [u8; 285] = "machine main() -> u64 { let m: i16x8 = Simd::splat(1i16); let a: i16x8 = Simd::splat(2i16); let b: i16x8 = Simd::splat(3i16); mutable p: i16x8 = a; mutable q: i16x8 = b; mutable r: i16x8 = a; asm { vpand p, m, a } asm { vpandn q, m, b } asm { vpor r, p, q } asm { vpmullw p, a, b } 0 }";
     let ok_fuse_chk: bool = compile_and_check(@src_fuse[..], ts, prog, mono, ir, cs, 1);
     let fuse_st: |popt|::PsiOptStats = |s2p_drv|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, false);
-    let ok_fuse_emit: bool = ok_fuse_chk && fuse_st.ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq4(out, 102, 15, 223, 193) // 66 0F DF C1 = pandn xmm0, xmm1
+    let ok_fuse_emit: bool = ok_fuse_chk && fuse_st.ok && |x64_fixture|::single(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq4(out, 102, 15, 223, 193) // 66 0F DF C1 = pandn xmm0, xmm1
         && has_x64_seq4(out, 102, 15, 235, 193) // 66 0F EB C1 = por xmm0, xmm1
         && has_x64_seq4(out, 102, 15, 213, 193); // 66 0F D5 C1 = pmullw xmm0, xmm1
 

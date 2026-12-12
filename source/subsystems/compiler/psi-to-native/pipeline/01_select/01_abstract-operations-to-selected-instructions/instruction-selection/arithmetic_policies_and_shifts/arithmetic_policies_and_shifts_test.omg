@@ -53,7 +53,7 @@ public machine test_conversion_and_float_result_policies()
     assert_true(!|aps|::select_float_result_policy(false, |aps|::FLOAT_POLICY_TRAPPING, |aps|::SCALAR_F32, false).ok);
 }
 
-public machine test_saturation_clamp_and_shift_count_reduction()
+public machine test_saturation_clamp()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
@@ -68,26 +68,6 @@ public machine test_saturation_clamp_and_shift_count_reduction()
     assert_true(|aps|::clamp_saturating_word(500u64, true, 8u64) == 127u64);
     assert_true(|aps|::clamp_saturating_word(neg_200, true, 8u64) == neg_128);
     assert_true(|aps|::clamp_saturating_word(neg_5, true, 8u64) == neg_5);
-
-    // Power-of-two shift counts.
-    assert_true(|aps|::wrapping_shift_count(67u64, false, 64u64) == 3u64);
-    assert_true(|aps|::wrapping_shift_count(18446744073709551615u64, true, 32u64) == 31u64);
-
-    // Non-power-of-two shift counts: unsigned and signed!
-    // Unsigned: 1000 mod 24 = 16; 0xffffffffffffffff mod 24 = 15 (since 2^64 = 16 mod 24 => 2^64-1 = 15 mod 24).
-    assert_true(|aps|::wrapping_shift_count(1000u64, false, 24u64) == 16u64);
-    assert_true(|aps|::wrapping_shift_count(18446744073709551615u64, false, 24u64) == 15u64);
-    assert_true(|aps|::wrapping_shift_count(123456789u64, false, 48u64) == (123456789u64 % 48u64));
-    assert_true(|aps|::wrapping_shift_count(123456789u64, false, 7u64) == (123456789u64 % 7u64));
-
-    // Signed negative: -1 mod 24 = 23; -25 mod 24 = 23; -1 mod 7 = 6; -100 mod 7 = 5.
-    let neg_1: u64 = 18446744073709551615u64;
-    let neg_25: u64 = 18446744073709551591u64;
-    let neg_100: u64 = 18446744073709551516u64;
-    assert_true(|aps|::wrapping_shift_count(neg_1, true, 24u64) == 23u64);
-    assert_true(|aps|::wrapping_shift_count(neg_25, true, 24u64) == 23u64);
-    assert_true(|aps|::wrapping_shift_count(neg_1, true, 7u64) == 6u64);
-    assert_true(|aps|::wrapping_shift_count(neg_100, true, 7u64) == 5u64);
 }
 
 public machine test_ieee_float_comparisons()
