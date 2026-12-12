@@ -1319,6 +1319,53 @@ pub const FLOAT_SEMANTIC_OPERATIONS: &[FloatSemanticOperation] = &[
     ternary!(fused_multiply_add_toward_negative),
 ];
 
+const fn fixed_operation_index_by_name(name: &str) -> Option<usize> {
+    match name.as_bytes() {
+        b"add" => Some(0),
+        b"subtract" => Some(1),
+        b"multiply" => Some(2),
+        b"divide" => Some(3),
+        b"negate" => Some(4),
+        b"square_root" => Some(5),
+        b"convert" => Some(6),
+        b"multiply_then_add" => Some(7),
+        b"fused_multiply_add" => Some(8),
+        b"minimum" => Some(9),
+        b"maximum" => Some(10),
+        b"equal" => Some(11),
+        b"not_equal" => Some(12),
+        b"less" => Some(13),
+        b"less_or_equal" => Some(14),
+        b"greater" => Some(15),
+        b"greater_or_equal" => Some(16),
+        b"classify" => Some(17),
+        b"is_finite" => Some(18),
+        b"is_nan" => Some(19),
+        b"is_infinite" => Some(20),
+        b"is_normal" => Some(21),
+        b"is_subnormal" => Some(22),
+        b"add_toward_zero" => Some(23),
+        b"add_toward_positive" => Some(24),
+        b"add_toward_negative" => Some(25),
+        b"subtract_toward_zero" => Some(26),
+        b"subtract_toward_positive" => Some(27),
+        b"subtract_toward_negative" => Some(28),
+        b"multiply_toward_zero" => Some(29),
+        b"multiply_toward_positive" => Some(30),
+        b"multiply_toward_negative" => Some(31),
+        b"divide_toward_zero" => Some(32),
+        b"divide_toward_positive" => Some(33),
+        b"divide_toward_negative" => Some(34),
+        b"square_root_toward_zero" => Some(35),
+        b"square_root_toward_positive" => Some(36),
+        b"square_root_toward_negative" => Some(37),
+        b"fused_multiply_add_toward_zero" => Some(38),
+        b"fused_multiply_add_toward_positive" => Some(39),
+        b"fused_multiply_add_toward_negative" => Some(40),
+        _ => None,
+    }
+}
+
 impl FloatSemanticOperation {
     pub fn parameters(&self) -> &[FloatSemanticValueKind] {
         &self.parameters[..usize::from(self.parameter_count)]
@@ -1362,13 +1409,13 @@ impl FloatSemanticOperation {
 
     pub fn identity(&self) -> FloatSemanticOperationIdentity {
         match self.name {
-            FloatSemanticName::Fixed(_) => FloatSemanticOperationIdentity::Fixed(
-                FLOAT_SEMANTIC_OPERATIONS
-                    .iter()
-                    .position(|row| row == self)
+            FloatSemanticName::Fixed(name) => {
+                let index = fixed_operation_index_by_name(name)
+                    .filter(|&row| FLOAT_SEMANTIC_OPERATIONS[row] == *self)
                     .and_then(|index| u8::try_from(index).ok())
-                    .expect("closed float operation"),
-            ),
+                    .expect("closed float operation");
+                FloatSemanticOperationIdentity::Fixed(index)
+            }
             FloatSemanticName::FromInteger => {
                 let FloatSemanticValueKind::Integer(carrier) = self.parameters()[1] else {
                     unreachable!("from_integer retains its input carrier")
@@ -1397,10 +1444,12 @@ impl FloatSemanticOperation {
         if !Self::namespace_matches(namespace) {
             return None;
         }
-        if let Some(operation) = FLOAT_SEMANTIC_OPERATIONS.iter().find(|row| {
-            row.name.matches_source(name) && row.parameters() == parameters && row.result == result
-        }) {
-            return Some(*operation);
+        if let Some(index) = fixed_operation_index_by_name(name) {
+            let row = FLOAT_SEMANTIC_OPERATIONS[index];
+            if row.parameters() == parameters && row.result == result {
+                return Some(row);
+            }
+            return None;
         }
         let identity = match (name, parameters, result) {
             ("from_integer", [Format, FloatSemanticValueKind::Integer(carrier)], Meaning) => {
@@ -1422,9 +1471,7 @@ impl FloatSemanticOperation {
 
     pub fn names_a_row(namespace: &str, name: &str) -> bool {
         Self::namespace_matches(namespace)
-            && (FLOAT_SEMANTIC_OPERATIONS
-                .iter()
-                .any(|row| row.name.matches_source(name))
+            && (fixed_operation_index_by_name(name).is_some()
                 || name == "from_integer"
                 || name
                     .strip_prefix("to_")
@@ -1443,14 +1490,13 @@ impl FloatSemanticOperation {
         arity: usize,
         result: FloatSemanticValueKind,
     ) -> Option<Self> {
-        FLOAT_SEMANTIC_OPERATIONS.iter().copied().find(|row| {
-            let parameters = row.parameters();
-            let operands = parameters.strip_prefix(&[Format]).unwrap_or(parameters);
-            row.name.matches_source(name)
-                && row.result == result
-                && operands.len() == arity
-                && operands.iter().all(|&kind| kind == Meaning)
-        })
+        let row = FLOAT_SEMANTIC_OPERATIONS[fixed_operation_index_by_name(name)?];
+        let parameters = row.parameters();
+        let operands = parameters.strip_prefix(&[Format]).unwrap_or(parameters);
+        (row.result == result
+            && operands.len() == arity
+            && operands.iter().all(|&kind| kind == Meaning))
+        .then_some(row)
     }
 
     pub const fn kernel(&self) -> FloatSemanticKernel {
