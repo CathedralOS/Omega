@@ -1041,3 +1041,43 @@ public machine test_synthesis_round_storage_demand_planning()
         }
     );
 }
+
+public machine test_constrained_type_rewrite_precheck()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let no_args: [u32; 2] = [0u32, 0u32];
+    assert_true(
+        match |gds|::plan_constrained_type_rewrite(false, @no_args[..]) {
+            |gds|::ConstrainedRewritePlan::KeepUnchanged -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |gds|::plan_constrained_type_rewrite(true, @no_args[..]) {
+            |gds|::ConstrainedRewritePlan::ReuseConstraintSpan -> true,
+            _ -> false
+        }
+    );
+
+    let with_args: [u32; 2] = [0u32, 2u32];
+    assert_true(
+        match |gds|::plan_constrained_type_rewrite(false, @with_args[..]) {
+            |gds|::ConstrainedRewritePlan::ScanDomainArguments -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_composite_substitution_identity_preservation()
+    satisfies GenericDataSubstitutionTests::run
+    crashes? Trap
+{
+    let orig: [u32; 3] = [10u32, 20u32, 30u32];
+    let same: [u32; 3] = [10u32, 20u32, 30u32];
+    let diff: [u32; 3] = [10u32, 99u32, 30u32];
+
+    assert_true(!|gds|::composite_substitution_needs_insert(@orig[..], @same[..], false));
+    assert_true(|gds|::composite_substitution_needs_insert(@orig[..], @same[..], true));
+    assert_true(|gds|::composite_substitution_needs_insert(@orig[..], @diff[..], false));
+}
