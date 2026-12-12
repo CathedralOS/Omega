@@ -1,0 +1,8 @@
+use reflection_targets_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_reflection_targets" };
+    _ = builder.tests.group::<|test|::Stage04ReflectionTargetsTests::run>();
+}

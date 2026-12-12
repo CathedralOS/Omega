@@ -30,6 +30,8 @@ mod active_cases;
 /// vocabulary lookups in `elaborate`.
 pub(super) struct ReflectionTargets {
     entries: Vec<(SymbolHandle, ReflectionOperation)>,
+    min_arena_index: u32,
+    max_arena_index: u32,
 }
 
 impl ReflectionTargets {
@@ -44,7 +46,28 @@ impl ReflectionTargets {
                 entries.push((state.symbol, operation));
             }
         }
-        Self { entries }
+        Self::from_entries(entries)
+    }
+
+    fn from_entries(mut entries: Vec<(SymbolHandle, ReflectionOperation)>) -> Self {
+        if entries.len() > 1
+            && !entries.windows(2).all(|pair| {
+                (pair[0].0.arena_index(), pair[0].0.generation())
+                    <= (pair[1].0.arena_index(), pair[1].0.generation())
+            })
+        {
+            entries
+                .sort_unstable_by_key(|&(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        }
+        let (min_arena_index, max_arena_index) = match (entries.first(), entries.last()) {
+            (Some(&(first, _)), Some(&(last, _))) => (first.arena_index(), last.arena_index()),
+            _ => (u32::MAX, 0),
+        };
+        Self {
+            entries,
+            min_arena_index,
+            max_arena_index,
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -52,9 +75,19 @@ impl ReflectionTargets {
     }
 
     fn lookup(&self, target: SymbolHandle) -> Option<ReflectionOperation> {
+        if !target.is_valid() || self.entries.is_empty() {
+            return None;
+        }
+        let arena_index = target.arena_index();
+        if arena_index < self.min_arena_index || arena_index > self.max_arena_index {
+            return None;
+        }
         self.entries
-            .iter()
-            .find_map(|&(symbol, operation)| (symbol == target).then_some(operation))
+            .binary_search_by_key(&(arena_index, target.generation()), |&(symbol, _)| {
+                (symbol.arena_index(), symbol.generation())
+            })
+            .ok()
+            .map(|entry_index| self.entries[entry_index].1)
     }
 }
 
@@ -72,9 +105,11 @@ pub(super) fn elaborate(
     // clones the machine, state and call only once it has found one.
     let state_count = program.machine_states(&program.machines()[position]).len();
     for state_index in 0..state_count {
-        // Rewriting a state replaces its statement span, so each pass over
-        // the state starts again from the new span.
-        while let Some((site, operation)) = reflection_site(program, position, state_index, targets)
+        // Statements strictly before `site_index` were already verified to have
+        // no reflection call and are copied verbatim ahead of the replacement.
+        let mut scan_start = 0usize;
+        while let Some((site_index, site, operation)) =
+            reflection_site(program, position, state_index, scan_start, targets)
         {
             let (holder_symbol, state_handle, state) = {
                 let machine = &program.machines()[position];
@@ -98,6 +133,7 @@ pub(super) fn elaborate(
             match replacement {
                 Ok(replacement) => {
                     replace(program, state_handle, &state, site, replacement);
+                    scan_start = site_index;
                 }
                 Err(stop) => return Err((stop, call.source_span)),
             }
@@ -106,29 +142,36 @@ pub(super) fn elaborate(
     Ok(())
 }
 
-/// The first statement of the state that calls a reflection visitor.
+/// The first statement of the state at or after `scan_start` that calls a
+/// reflection visitor.
 fn reflection_site(
     program: &TypedTrees,
     position: usize,
     state_index: usize,
+    scan_start: usize,
     targets: &ReflectionTargets,
-) -> Option<(StatementHandle, ReflectionOperation)> {
+) -> Option<(usize, StatementHandle, ReflectionOperation)> {
     let state = &program.machine_states(&program.machines()[position])[state_index];
-    state.statement_nodes.handles().find_map(|handle| {
-        let StatementNode::Call(call) = program.statement_table.statement(handle) else {
-            return None;
-        };
-        Some((handle, targets.lookup(call.target_symbol)?))
-    })
+    state
+        .statement_nodes
+        .handles()
+        .enumerate()
+        .skip(scan_start)
+        .find_map(|(statement_index, handle)| {
+            let StatementNode::Call(call) = program.statement_table.statement(handle) else {
+                return None;
+            };
+            Some((statement_index, handle, targets.lookup(call.target_symbol)?))
+        })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RecordQuery {
     Inspect,
     Visit(ReferenceAccess),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReflectionOperation {
     Record(RecordQuery),
     ActiveCases(ReferenceAccess),
@@ -875,4 +918,66 @@ fn replace(
             .relocate_statement_operand_captures(original, moved);
     }
     program.machine_states.get_mut(state_handle).statement_nodes = body;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reflection_targets_lookup_sorts_filters_range_and_isolates_generations() {
+        let sym_10_g1 = SymbolHandle::from_parts(10, 1);
+        let sym_30_g1 = SymbolHandle::from_parts(30, 1);
+        let sym_30_g3 = SymbolHandle::from_parts(30, 3);
+        let sym_50_g2 = SymbolHandle::from_parts(50, 2);
+
+        let targets = ReflectionTargets::from_entries(vec![
+            (
+                sym_50_g2,
+                ReflectionOperation::ActiveCases(ReferenceAccess::Mutable),
+            ),
+            (sym_10_g1, ReflectionOperation::Record(RecordQuery::Inspect)),
+            (
+                sym_30_g3,
+                ReflectionOperation::Record(RecordQuery::Visit(ReferenceAccess::Mutable)),
+            ),
+            (
+                sym_30_g1,
+                ReflectionOperation::Record(RecordQuery::Visit(ReferenceAccess::Shared)),
+            ),
+        ]);
+
+        assert_eq!(targets.min_arena_index, 10);
+        assert_eq!(targets.max_arena_index, 50);
+        assert_eq!(
+            targets.lookup(sym_10_g1),
+            Some(ReflectionOperation::Record(RecordQuery::Inspect))
+        );
+        assert_eq!(
+            targets.lookup(sym_30_g1),
+            Some(ReflectionOperation::Record(RecordQuery::Visit(
+                ReferenceAccess::Shared
+            )))
+        );
+        assert_eq!(
+            targets.lookup(sym_30_g3),
+            Some(ReflectionOperation::Record(RecordQuery::Visit(
+                ReferenceAccess::Mutable
+            )))
+        );
+        assert_eq!(
+            targets.lookup(sym_50_g2),
+            Some(ReflectionOperation::ActiveCases(ReferenceAccess::Mutable))
+        );
+
+        // Out-of-range, wrong generation, and invalid symbols must all return None.
+        assert_eq!(targets.lookup(SymbolHandle::from_parts(9, 1)), None);
+        assert_eq!(targets.lookup(SymbolHandle::from_parts(51, 1)), None);
+        assert_eq!(targets.lookup(SymbolHandle::from_parts(30, 2)), None);
+        assert_eq!(targets.lookup(SymbolHandle::invalid()), None);
+
+        let empty = ReflectionTargets::from_entries(Vec::new());
+        assert!(empty.is_empty());
+        assert_eq!(empty.lookup(sym_10_g1), None);
+    }
 }

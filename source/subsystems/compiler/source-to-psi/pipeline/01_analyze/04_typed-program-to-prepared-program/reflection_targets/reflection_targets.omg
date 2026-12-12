@@ -1,0 +1,266 @@
+// Stage 04 reflection visitor target index and statement-site scanner
+// mirroring `passes/specialization/reflected_fields/reflected_fields.rs`.
+
+public const OPERATION_NONE: u8 = 0u8;
+public const OPERATION_INSPECT_RECORD_FIELDS: u8 = 1u8;
+public const OPERATION_VISIT_RUNTIME_FIELDS_SHARED: u8 = 2u8;
+public const OPERATION_VISIT_RUNTIME_FIELDS_MUTABLE: u8 = 3u8;
+public const OPERATION_VISIT_ACTIVE_FIELDS_SHARED: u8 = 4u8;
+public const OPERATION_VISIT_ACTIVE_FIELDS_MUTABLE: u8 = 5u8;
+
+public const STATEMENT_KIND_OTHER: u8 = 0u8;
+public const STATEMENT_KIND_CALL: u8 = 1u8;
+
+public data SymbolKey [copy] {
+    valid: bool;
+    arena_index: u32;
+    generation: u32;
+}
+
+public data ReflectionTargetEntry [copy] {
+    symbol: SymbolKey;
+    operation: u8;
+}
+
+public data ReflectionTargetEnvelope [copy] {
+    entry_count: u64;
+    min_arena_index: u32;
+    max_arena_index: u32;
+}
+
+public data StatementDescriptor [copy] {
+    kind: u8;
+    target_symbol: SymbolKey;
+}
+
+public data ReflectionSiteResult [copy] {
+    found: bool;
+    statement_index: u64;
+    operation: u8;
+}
+
+machine symbol_key_less(
+    left_key: SymbolKey,
+    right_key: SymbolKey
+) -> bool {
+    left_key.arena_index < right_key.arena_index || (left_key.arena_index == right_key.arena_index && left_key.generation < right_key.generation)
+}
+
+machine symbol_key_less_or_equal(
+    left_key: SymbolKey,
+    right_key: SymbolKey
+) -> bool {
+    left_key.arena_index < right_key.arena_index || (left_key.arena_index == right_key.arena_index && left_key.generation <= right_key.generation)
+}
+
+machine symbol_key_equal(
+    left_key: SymbolKey,
+    right_key: SymbolKey
+) -> bool {
+    left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
+}
+
+machine is_entries_sorted_loop(
+    entries: @[ReflectionTargetEntry],
+    check_index: u64,
+    last_index: u64
+) -> bool
+    requires check_index <= last_index, last_index < entries.length
+    terminates by last_index - check_index
+{
+    transition check_index < last_index {
+        false -> true,
+        true ->
+            match symbol_key_less_or_equal(entries[check_index].symbol, entries[check_index + 1u64].symbol) {
+                false -> false,
+                true -> is_entries_sorted_loop(entries, check_index + 1u64, last_index)
+            }
+    }
+}
+
+machine insert_entry_into_sorted_prefix_loop(
+    entries: @mutable [ReflectionTargetEntry],
+    slot_index: u64,
+    inserted_entry: ReflectionTargetEntry
+)
+    requires slot_index < entries.length
+    terminates by slot_index
+{
+    transition slot_index > 0u64 {
+        false -> {
+            entries[0u64] = inserted_entry;
+        },
+        true -> {
+            let previous_entry: ReflectionTargetEntry = entries[slot_index - 1u64];
+            match symbol_key_less(inserted_entry.symbol, previous_entry.symbol) {
+                false -> {
+                    entries[slot_index] = inserted_entry;
+                },
+                true -> {
+                    entries[slot_index] = previous_entry;
+                    insert_entry_into_sorted_prefix_loop(entries, slot_index - 1u64, inserted_entry)
+                }
+            }
+        }
+    }
+}
+
+machine sort_entries_loop(
+    entries: @mutable [ReflectionTargetEntry],
+    sort_index: u64,
+    entry_count: u64
+)
+    requires sort_index <= entry_count, entry_count <= entries.length
+    terminates by entry_count - sort_index
+{
+    transition sort_index < entry_count {
+        false -> {
+        },
+        true -> {
+            let current_entry: ReflectionTargetEntry = entries[sort_index];
+            insert_entry_into_sorted_prefix_loop(entries, sort_index, current_entry);
+            sort_entries_loop(entries, sort_index + 1u64, entry_count)
+        }
+    }
+}
+
+// Mirrors `ReflectionTargets::from_entries`: guarded sort by `(arena_index, generation)`
+// and O(1) min/max arena-index envelope extraction from the sorted endpoints.
+public machine prepare_reflection_targets(
+    entries: @mutable [ReflectionTargetEntry],
+    entry_count: u64
+) -> ReflectionTargetEnvelope
+    requires entry_count <= entries.length
+    ensures result.entry_count == entry_count
+{
+    match entry_count == 0u64 {
+        true -> ReflectionTargetEnvelope {
+                entry_count: 0u64,
+                min_arena_index: 4294967295u32,
+                max_arena_index: 0u32
+            },
+        false -> {
+            match entry_count > 1u64 {
+                false -> {
+                },
+                true -> {
+                    let already_sorted: bool = is_entries_sorted_loop(entries, 0u64, entry_count - 1u64);
+                    match already_sorted {
+                        true -> {
+                        },
+                        false -> {
+                            sort_entries_loop(entries, 1u64, entry_count);
+                        }
+                    };
+                }
+            };
+            ReflectionTargetEnvelope {
+                entry_count: entry_count,
+                min_arena_index: entries[0u64].symbol.arena_index,
+                max_arena_index: entries[entry_count - 1u64].symbol.arena_index
+            }
+        }
+    }
+}
+
+machine binary_search_targets_loop(
+    entries: @[ReflectionTargetEntry],
+    low_index: u64,
+    remaining_span: u64,
+    target_symbol: SymbolKey
+) -> u8
+    requires low_index <= entries.length, remaining_span <= entries.length - low_index
+    terminates by remaining_span
+{
+    transition remaining_span > 0u64 {
+        false -> OPERATION_NONE,
+        true -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < entries.length - low_index {
+                false -> OPERATION_NONE,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_entry: ReflectionTargetEntry = entries[mid_index];
+                    match {
+                        symbol_key_equal(mid_entry.symbol, target_symbol) -> mid_entry.operation,
+                        symbol_key_less(mid_entry.symbol, target_symbol) ->
+                            binary_search_targets_loop(entries, mid_index + 1u64, remaining_minus_one - half_span, target_symbol),
+                        _ -> binary_search_targets_loop(entries, low_index, half_span, target_symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ReflectionTargets::lookup`: fast-reject invalid/empty/out-of-range
+// arena indices before binary-searching the sorted target table.
+public machine lookup_reflection_target(
+    entries: @[ReflectionTargetEntry],
+    envelope: ReflectionTargetEnvelope,
+    target_symbol: SymbolKey
+) -> u8
+    requires envelope.entry_count <= entries.length
+{
+    match {
+        !target_symbol.valid || envelope.entry_count == 0u64 -> OPERATION_NONE,
+        target_symbol.arena_index < envelope.min_arena_index || target_symbol.arena_index > envelope.max_arena_index -> OPERATION_NONE,
+        _ -> binary_search_targets_loop(entries, 0u64, envelope.entry_count, target_symbol)
+    }
+}
+
+machine find_reflection_site_loop(
+    statements: @[StatementDescriptor],
+    statement_index: u64,
+    entries: @[ReflectionTargetEntry],
+    envelope: ReflectionTargetEnvelope
+) -> ReflectionSiteResult
+    requires statement_index <= statements.length, envelope.entry_count <= entries.length
+    terminates by statements.length - statement_index
+{
+    transition statement_index < statements.length {
+        false -> ReflectionSiteResult {
+                found: false,
+                statement_index: statements.length,
+                operation: OPERATION_NONE
+            },
+        true -> {
+            let statement: StatementDescriptor = statements[statement_index];
+            match statement.kind == STATEMENT_KIND_CALL {
+                false -> find_reflection_site_loop(statements, statement_index + 1u64, entries, envelope),
+                true -> {
+                    let operation: u8 = lookup_reflection_target(entries, envelope, statement.target_symbol);
+                    match operation != OPERATION_NONE {
+                        true -> ReflectionSiteResult {
+                                found: true,
+                                statement_index: statement_index,
+                                operation: operation
+                            },
+                        false -> find_reflection_site_loop(statements, statement_index + 1u64, entries, envelope)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reflection_site`: scans from `scan_start` for the first call targeting
+// a reflection visitor so sequential rewrites avoid rescanning verified prefixes.
+public machine find_reflection_site_from(
+    statements: @[StatementDescriptor],
+    scan_start: u64,
+    entries: @[ReflectionTargetEntry],
+    envelope: ReflectionTargetEnvelope
+) -> ReflectionSiteResult
+    requires envelope.entry_count <= entries.length
+{
+    match scan_start <= statements.length {
+        false -> ReflectionSiteResult {
+                found: false,
+                statement_index: statements.length,
+                operation: OPERATION_NONE
+            },
+        true -> find_reflection_site_loop(statements, scan_start, entries, envelope)
+    }
+}
