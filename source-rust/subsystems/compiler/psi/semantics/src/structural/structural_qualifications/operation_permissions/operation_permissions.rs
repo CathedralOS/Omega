@@ -13,22 +13,29 @@ use crate::descriptor_results::{
 use crate::module_analyses::DescriptorRowView;
 use access_vocabulary::AccessOperation;
 
-/// Flat sorted key-value table replacing small `BTreeMap` memo tables without
-/// per-entry tree-node allocations.
+/// Keep small tables and ascending runs in key order. Once a large
+/// table needs an interior insertion, shift only offsets. Subjects carry
+/// paths and caller lists and can be much wider than their row indices.
 struct FlatMap<K, V> {
     entries: Vec<(K, V)>,
+    order: Vec<usize>,
 }
 
 impl<K, V> Default for FlatMap<K, V> {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            order: Vec::new(),
         }
     }
 }
 
 impl<K: Ord, V> FlatMap<K, V> {
     fn get(&self, key: &K) -> Option<&V> {
+        if !self.order.is_empty() {
+            let position = self.ordered_position(key).ok()?;
+            return Some(&self.entries[self.order[position]].1);
+        }
         let (first_key, first_value) = self.entries.first()?;
         match key.cmp(first_key) {
             std::cmp::Ordering::Less => return None,
@@ -51,7 +58,25 @@ impl<K: Ord, V> FlatMap<K, V> {
             .map(|index| &self.entries[1 + index].1)
     }
 
+    fn ordered_position(&self, key: &K) -> Result<usize, usize> {
+        self.order
+            .binary_search_by(|&row| self.entries[row].0.cmp(key))
+    }
+
+    fn insert_indexed(&mut self, key: K, value: V) {
+        match self.ordered_position(&key) {
+            Ok(position) => self.entries[self.order[position]].1 = value,
+            Err(position) => {
+                self.order.insert(position, self.entries.len());
+                self.entries.push((key, value));
+            }
+        }
+    }
+
     fn insert(&mut self, key: K, value: V) {
+        if !self.order.is_empty() {
+            return self.insert_indexed(key, value);
+        }
         let Some((last_key, last_value)) = self.entries.last_mut() else {
             self.entries.push((key, value));
             return;
@@ -66,6 +91,10 @@ impl<K: Ord, V> FlatMap<K, V> {
                 return;
             }
             std::cmp::Ordering::Greater => {}
+        }
+        if self.entries.len() >= 32 {
+            self.order.extend(0..self.entries.len());
+            return self.insert_indexed(key, value);
         }
         match key.cmp(&self.entries[0].0) {
             std::cmp::Ordering::Less => {
@@ -91,6 +120,7 @@ impl<K: Ord, V> FlatMap<K, V> {
 
     fn clear(&mut self) {
         self.entries.clear();
+        self.order.clear();
     }
 }
 
@@ -3124,6 +3154,34 @@ fn validate_collecting(
 #[cfg(test)]
 mod flat_map_tests {
     use super::FlatMap;
+
+    #[test]
+    fn permission_answers_keep_their_keys_when_the_index_takes_over() {
+        let mut answers = FlatMap::default();
+        for key in 0..128 {
+            answers.insert(key * 2, Some(key));
+        }
+        assert!(answers.order.is_empty());
+        // Insert into every gap in reverse order. None is a pending
+        // judgment, distinct from an absent key or a completed answer.
+        for key in (0..128).rev() {
+            answers.insert(key * 2 + 1, None);
+        }
+        assert_eq!(answers.order.len(), 256);
+        for key in 0..128 {
+            assert_eq!(answers.get(&(key * 2)), Some(&Some(key)));
+            assert_eq!(answers.get(&(key * 2 + 1)), Some(&None));
+            answers.insert(key * 2 + 1, Some(key + 128));
+        }
+        for key in 0..128 {
+            assert_eq!(answers.get(&(key * 2 + 1)), Some(&Some(key + 128)));
+        }
+        assert_eq!(answers.get(&256), None);
+        answers.clear();
+        assert_eq!(answers.get(&1), None);
+        answers.insert(1, None);
+        assert_eq!(answers.get(&1), Some(&None));
+    }
 
     #[test]
     fn flat_map_preserves_sorted_lookup_overwrite_and_clear() {
