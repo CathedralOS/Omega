@@ -71,7 +71,31 @@ fn pair_visits_and_cross_machine_products_are_distinct() {
 }
 
 #[test]
+fn inspection_and_analysis_share_the_publication_boundary() {
+    let path = Path::new(FIXTURE).join("../../invalid/recursion/main.omg");
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(args)
+            .args(["--machine", "recurse"])
+            .arg(&path)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let inspection = invoke(&["psi", "inspect"]);
+    let analysis = invoke(&["source", "complexity"]);
+    assert_eq!(analysis.status, inspection.status);
+    if inspection.status.success() {
+        assert!(String::from_utf8_lossy(&analysis.stdout).contains("recursive call"));
+    } else {
+        assert!(analysis.stdout.is_empty());
+        assert_eq!(analysis.stderr, inspection.stderr);
+    }
+}
+
+#[test]
 fn unknowns_stay_unknown_and_budgets_are_opt_in() {
+    assert!(inspect("overflow").contains("logical work overflow"));
     let missing = inspect("borrowed");
     assert!(
         missing.contains("Unknown maximum") && !missing.contains("Work ceiling"),
@@ -106,6 +130,11 @@ fn compare(body: &str, exact: bool) -> u64 {
     let ordinary = omega(root, &["run", "--inputs", "inputs", "--outputs", "results"]);
     assert!(!ordinary.contains("Advisory Psi"));
     let usage = fs::read_to_string(root.join("results/one.psi.work.tsv")).unwrap();
+    assert!(
+        fs::read_to_string(root.join("results/results.tsv"))
+            .unwrap()
+            .contains("one\treturn")
+    );
     assert!(usage.contains("WorkScheduleIdentity(1)") && report.contains("schedule 1"));
     let measured: u64 = usage
         .lines()

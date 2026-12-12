@@ -53,6 +53,10 @@ machine borrowed(
     search(bytes.length, 0)
 }
 
+machine overflow() {
+    lookup(18446744073709551615u64, 0);
+}
+
 machine pairs(
     items: u64
 )

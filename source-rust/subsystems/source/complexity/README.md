@@ -5,6 +5,57 @@ A short call inside a traversal can hide another traversal. The opt-in
 so developers can see which calls multiply work. It has no role in checking,
 optimization, admission or execution.
 
+## Running the report
+
+From the repository root, build with `mbx build --release -p omega` and run
+
+```sh
+root=source-rust/application/tests/fixtures/complexity/valid/traversal/build.omg
+target/release/omega source complexity "$root"
+target/release/omega source complexity --machine pairs "$root"
+target/release/omega source complexity --machine repeated --budget 1000 "$root"
+target/release/omega source complexity --machine single "$root"
+target/release/omega source complexity --machine borrowed "$root"
+```
+
+Use `--target` to select the build environment. Argument numbers start at
+one in the runtime scalar signature. In `repeated`, the first is records,
+the second owners. The outer scan calls `lookup`, which calls `search`.
+Their input ceilings give 16 × 32 potential visits. In `single`, both calls
+are outside any loop. In `pairs` the inner scan starts with one fewer item
+than the current outer counter. The resulting 15 + 14 + … + 1 visits give
+at most 120 unordered index pairs. This says nothing about equality of the
+items themselves. Borrowing a slice supplies no maximum length.
+
+## Reading the result
+
+The report sums scheduled operations and taken edges, including cleanup
+machine bodies along the edge that invokes them. It maximizes alternatives
+separately for returns, stops and paths back to a loop header. Only a
+return continues in the caller. Unknown branch conditions and independent
+path maxima can overestimate work. For a loop, the ceiling includes the
+maximum cost of a returning backedge times the count, plus one exit path.
+This conservatively uses a full rectangle even when pair visits shrink.
+It can also charge an early exit after the maximum number of backedges.
+
+The narrow traversal model accepts an unsigned counter tested against
+zero and decremented exactly by one, or a strict upper test with a unit
+increment. Each backedge must carry that step and preserve the remaining
+unsigned parameters. One cyclic component per machine is supported. A
+compound loop may yield a conditional estimate about visits. An estimate
+never enters a work ceiling. Missing input maxima can leave a symbolic
+expression. Unsupported recursion, indirect calls and missing provider
+summaries leave the total unknown. Waiting requires a separate response
+contract.
+
+The default `--analysis-limit` is 250000 steps, capped at 2000000. It
+covers graph rows, path visits and scalar state copying after publication.
+There are separate limits for nesting, expression size and printed detail.
+Exhaustion or unrepresentable work produces no numeric ceiling. This option
+does not limit compilation or change a program's work budget.
+An upper bound above `--budget` leaves the comparison inconclusive.
+No result certifies elapsed time or discharges a proof obligation.
+
 ## Evidence available after publication
 
 - The CLI can request the default entry with `CompileRequest::Psi` or a
