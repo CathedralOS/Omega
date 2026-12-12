@@ -87,6 +87,29 @@ fn backing_from_owner(
     })
 }
 
+// Sort in the packet's own storage. Only unique paths need an owner query.
+fn worker_result_rows(
+    inventory: dataflow::DescriptorSlotInventory,
+    incoming_preparation: Option<BoundaryMachineId>,
+) -> Vec<(Vec<DescriptorPathSegment>, Vec<DescriptorStoredOrigin>)> {
+    let mut rows = Vec::with_capacity(inventory.slots.len() + inventory.unknown_contents.len());
+    rows.extend(
+        inventory
+            .into_observations()
+            .map(|location| (location.path, Vec::new())),
+    );
+    if !rows.is_sorted_by(|left, right| left.0 < right.0) {
+        rows.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        rows.dedup_by(|left, right| left.0 == right.0);
+    }
+    if let Some(preparation) = incoming_preparation {
+        for (path, origins) in &mut rows {
+            *origins = vec![backing_from_owner(preparation, Some(path.clone()))];
+        }
+    }
+    rows
+}
+
 pub(super) fn invocation(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -296,46 +319,24 @@ pub(super) fn invocation(
     };
     step.activation_access = Some((operation.id, access));
     let worker = module.machine(selected.entry_machine)?;
-    let mut worker_result = Vec::new();
-    if let TerminalMachineResult::Structural(value) = &worker.result {
+    let preparing = matches!(transfer, Transfer::Prepare(_));
+    let worker_result = if let TerminalMachineResult::Structural(value) = &worker.result {
         let inventory = kind.owned_inventory(types, value.place, value.structural_type)?;
-        let mut paths: Vec<Vec<DescriptorPathSegment>> = inventory
-            .slots
-            .into_iter()
-            .map(|slot| slot.path)
-            .chain(
-                inventory
-                    .unknown_contents
-                    .into_iter()
-                    .map(|slot| slot.location.path),
-            )
-            .collect();
-        if paths.len() > 1 && !paths.windows(2).all(|pair| pair[0] < pair[1]) {
-            if !paths.is_sorted() {
-                paths.sort_unstable();
-            }
-            paths.dedup();
-        }
-        worker_result.reserve(paths.len());
-        for path in paths {
-            let origins = match transfer {
-                Transfer::Prepare(_) => Vec::new(),
-                _ => vec![backing_from_owner(preparation, Some(path.clone()))],
-            };
-            worker_result.push((path, origins));
-        }
-    }
-    let bind_worker_result = matches!(transfer, Transfer::Prepare(_)) && !worker_result.is_empty();
-    if let Transfer::Step(s) = &transfer {
-        let returned_stack = field(s.returned, s.retained);
-        let returned_value = field(s.returned, s.value);
+        worker_result_rows(inventory, (!preparing).then_some(preparation))
+    } else {
+        Vec::new()
+    };
+    let bind_worker_result = preparing && !worker_result.is_empty();
+    if let Transfer::Step(shape) = &transfer {
+        let returned_stack = field(shape.returned, shape.retained);
+        let returned_value = field(shape.returned, shape.value);
         let inventory = kind.owned_inventory(types, out.place, result)?;
         let result_slot = |path: Vec<DescriptorPathSegment>| -> Option<DescriptorResultSlot> {
             let projected = path.strip_prefix(returned_value.as_slice())?;
-            let idx = worker_result
+            let result_index = worker_result
                 .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(projected))
                 .ok()?;
-            let origins = worker_result[idx].1.clone();
+            let origins = worker_result[result_index].1.clone();
             Some(DescriptorResultSlot { path, origins })
         };
         for slot in inventory.slots {
@@ -422,4 +423,56 @@ pub(super) fn invocation(
         },
         result: Some(DescriptorLocation::whole(out.place)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::PlaceId;
+
+    #[test]
+    fn preparation_keeps_the_root_and_leaves_rows_unbound() {
+        let root = PlaceId::new(1).unwrap();
+        let inventory = dataflow::DescriptorSlotInventory {
+            slots: vec![
+                DescriptorLocation::whole(root),
+                DescriptorLocation::whole(root),
+            ],
+            unknown_contents: Vec::new(),
+        };
+        let rows = worker_result_rows(inventory, None);
+        assert_eq!(rows.len(), 1);
+        let (path, origins) = &rows[0];
+        assert!(path.is_empty());
+        assert!(origins.is_empty());
+        assert!(worker_result_rows(Default::default(), None).is_empty());
+    }
+
+    #[test]
+    fn incoming_owner_binds_each_distinct_path_once_across_both_inventory_parts() {
+        let root = PlaceId::new(1).unwrap();
+        let preparation = BoundaryMachineId::new(1).unwrap();
+        let contents = DescriptorLocation {
+            root,
+            path: vec![DescriptorPathSegment::UnknownContents],
+        };
+        let inventory = dataflow::DescriptorSlotInventory {
+            slots: vec![contents.clone(), DescriptorLocation::whole(root)],
+            unknown_contents: vec![dataflow::UnknownDescriptorContents {
+                location: contents.clone(),
+                kind: dataflow::UnknownContentsKind::Value,
+            }],
+        };
+        let rows = worker_result_rows(inventory, Some(preparation));
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].0.is_empty());
+        assert_eq!(rows[1].0, contents.path);
+        for (path, origins) in rows {
+            let [DescriptorStoredOrigin::OwnerBacking(backing)] = origins.as_slice() else {
+                panic!("expected one owner query per path");
+            };
+            assert_eq!(backing.preparation, preparation);
+            assert_eq!(backing.worker_result.as_ref(), Some(&path));
+        }
+    }
 }

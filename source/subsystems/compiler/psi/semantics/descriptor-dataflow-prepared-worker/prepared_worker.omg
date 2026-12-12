@@ -136,14 +136,19 @@ public machine worker_result_handle(
     }
 }
 
-// Build a sorted, deduplicated worker-result path roster from raw slot/content
-// path IDs (mirrors `prepared_owner.rs` flat sorted `worker_result` assembly).
+public data WorkerResultPaths [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// Only a complete, sorted set of paths can be used for packet lookup.
+// On overflow the output is scratch and no rows are published.
 public machine build_sorted_worker_result_paths(
     raw_paths: @[u64],
     out_paths: @mutable [u64]
-) -> u64
+) -> WorkerResultPaths
     reaches none
-    ensures result <= out_paths.length
+    ensures result.count <= out_paths.length
 {
     insert_loop(raw_paths, 0u64, out_paths, 0u64)
 
@@ -172,18 +177,21 @@ public machine build_sorted_worker_result_paths(
         index: u64,
         paths: @mutable [u64],
         count: u64
-    ) -> u64
+    ) -> WorkerResultPaths
         reaches none
         requires index <= input.length
         requires count <= paths.length
-        ensures result <= paths.length
+        ensures result.count <= paths.length
         terminates by input.length - index
     {
         match index >= input.length {
-            true -> count,
+            true -> WorkerResultPaths { ok: true, count: count },
             false -> {
                 let path_id: u64 = input[index];
-                let position: u64 = worker_path_lower_bound(paths, 0u64, count, path_id);
+                let position: u64 = match count == 0u64 || paths[count - 1u64] < path_id {
+                    true -> count,
+                    false -> worker_path_lower_bound(paths, 0u64, count, path_id)
+                };
                 let exists: bool = match position < count && position < paths.length {
                     true -> paths[position] == path_id,
                     false -> false
@@ -192,7 +200,7 @@ public machine build_sorted_worker_result_paths(
                     true -> insert_loop(input, index + 1u64, paths, count),
                     false ->
                         match count < paths.length && position <= count {
-                            false -> insert_loop(input, index + 1u64, paths, count),
+                            false -> WorkerResultPaths { ok: false, count: 0u64 },
                             true -> {
                                 shift_right(paths, position, count);
                                 paths[position] = path_id;
