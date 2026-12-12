@@ -1,0 +1,112 @@
+use provider_requests.omg as reqs_mod;
+use stage_and_preparation.omg as prep_mod;
+
+public trait CompilerDriverProviderRequestsAndPreparationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_formation_authors_and_product_application_classification()
+    satisfies CompilerDriverProviderRequestsAndPreparationTests::run
+    crashes? Trap
+{
+    let span: |reqs_mod|::RequestSpanKey = |reqs_mod|::RequestSpanKey { source_id: 0u64, span_start: 4u64, span_end: 9u64 };
+    let req_service: |reqs_mod|::DeclaredRequestSummary = |reqs_mod|::DeclaredRequestSummary {
+        operation: |reqs_mod|::OP_SERVICE_AUDIT,
+        span_key: span,
+        request_fingerprint: 100u64,
+        has_applied_operand: true
+    };
+    let req_provider: |reqs_mod|::DeclaredRequestSummary = |reqs_mod|::DeclaredRequestSummary {
+        operation: |reqs_mod|::OP_PROVIDER_SELECTION,
+        span_key: span,
+        request_fingerprint: 100u64,
+        has_applied_operand: true
+    };
+    require_true(!|reqs_mod|::has_product_application(req_service));
+    require_true(|reqs_mod|::has_product_application(req_provider));
+
+    let declared: [|reqs_mod|::DeclaredRequestSummary; 1] = [req_service];
+    let ok_occurrences: [|reqs_mod|::SelectionOccurrenceRow; 3] = [
+        |reqs_mod|::SelectionOccurrenceRow {
+            span_key: span,
+            request_fingerprint: 200u64,
+            authored_origin_symbol_id: 2u64
+        },
+        |reqs_mod|::SelectionOccurrenceRow {
+            span_key: span,
+            request_fingerprint: 100u64,
+            authored_origin_symbol_id: 1u64
+        },
+        |reqs_mod|::SelectionOccurrenceRow {
+            span_key: span,
+            request_fingerprint: 100u64,
+            authored_origin_symbol_id: 1u64
+        }
+    ];
+    mutable table: |reqs_mod|::FormationAuthorTable;
+    let ok_status: u8 = |reqs_mod|::resolve_formation_authors(declared[0u64..1u64], ok_occurrences[0u64..3u64], @mutable table);
+    require_true(ok_status == |reqs_mod|::FORMATION_OK && table.count == 1u64);
+    require_true(table.rows[0u64].owner_symbol_id == 1u64);
+
+    // Competing lexical owners refuse
+    let competing_occurrences: [|reqs_mod|::SelectionOccurrenceRow; 2] = [
+        ok_occurrences[1u64],
+        |reqs_mod|::SelectionOccurrenceRow {
+            span_key: span,
+            request_fingerprint: 100u64,
+            authored_origin_symbol_id: 2u64
+        }
+    ];
+    require_true(|reqs_mod|::resolve_formation_authors(declared[0u64..1u64], competing_occurrences[0u64..2u64], @mutable table) == |reqs_mod|::FORMATION_MULTIPLE_AUTHORS);
+
+    // Missing occurrences refuse
+    require_true(|reqs_mod|::resolve_formation_authors(declared[0u64..1u64], competing_occurrences[0u64..0u64], @mutable table) == |reqs_mod|::FORMATION_OCCURRENCE_MISSING);
+}
+
+public machine test_stage_roots_and_settled_selection_batch()
+    satisfies CompilerDriverProviderRequestsAndPreparationTests::run
+    crashes? Trap
+{
+    let roots: [u64; 2] = [10u64, 11u64];
+    let selected_ok: [u64; 3] = [10u64, 11u64, 12u64];
+    let selected_missing: [u64; 1] = [10u64];
+
+    require_true(|prep_mod|::validate_stage_roots(roots[0u64..0u64], selected_ok[0u64..3u64], 10u64) == |prep_mod|::STAGE_ROOTS_MISSING);
+    require_true(|prep_mod|::validate_stage_roots(roots[0u64..2u64], selected_ok[0u64..3u64], 10u64) == |prep_mod|::STAGE_ROOTS_OK);
+    require_true(|prep_mod|::validate_stage_roots(roots[0u64..2u64], selected_missing[0u64..1u64], 10u64) == |prep_mod|::STAGE_ROOTS_UNSELECTED);
+
+    let scope_prov: [|prep_mod|::SelectedDeclarationRow; 1] = [|prep_mod|::SelectedDeclarationRow { kind: |prep_mod|::SELECTED_KIND_PROVIDER, declaration_id: 50u64, has_application: false, application_id: 0u64 }];
+    let override_prov: [|prep_mod|::SelectedDeclarationRow; 2] = [
+        scope_prov[0u64],
+        |prep_mod|::SelectedDeclarationRow {
+            kind: |prep_mod|::SELECTED_KIND_PROVIDER,
+            declaration_id: 51u64,
+            has_application: true,
+            application_id: 900u64
+        }
+    ];
+    let apps: [u64; 1] = [700u64];
+    mutable batch: |prep_mod|::SettledSelectionBatch;
+    |prep_mod|::collect_settled_selections(scope_prov[0u64..1u64], override_prov[0u64..2u64], scope_prov[0u64..0u64], apps[0u64..1u64], @mutable batch);
+    require_true(batch.selected_count == 4u64);
+    require_true(batch.demanded_provider_count == 2u64);
+    require_true(batch.demanded_providers[0u64] == 50u64);
+    require_true(batch.demanded_providers[1u64] == 51u64);
+    require_true(batch.selected[3u64].kind == |prep_mod|::SELECTED_KIND_MACHINE_APP && batch.selected[3u64].application_id == 700u64);
+}

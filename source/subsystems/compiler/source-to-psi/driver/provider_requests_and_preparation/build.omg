@@ -1,0 +1,8 @@
+use provider_requests_and_preparation_test.omg as prep_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_provider_requests_and_preparation" };
+    _ = builder.tests.group::<|prep_tests|::CompilerDriverProviderRequestsAndPreparationTests::run>();
+}
