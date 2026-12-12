@@ -213,7 +213,7 @@ machine find_measure_loop(
 ) -> u64
     requires idx <= measures.length
     ensures result <= measures.length
-    terminates?
+    terminates by measures.length - idx
 {
     match idx < measures.length {
         false -> measures.length,
@@ -232,7 +232,7 @@ machine find_catalog_machine_loop(
 ) -> u64
     requires idx <= catalog.length
     ensures result <= catalog.length
-    terminates?
+    terminates by catalog.length - idx
 {
     match idx < catalog.length {
         false -> catalog.length,
@@ -247,9 +247,7 @@ machine find_catalog_machine_loop(
 public machine validate_catalog_ranking_machine(
     catalog: @[CatalogRankingMachine],
     symbol: u64
-) -> ResolvedViewResult
-    terminates?
-{
+) -> ResolvedViewResult {
     let idx: u64 = find_catalog_machine_loop(catalog, symbol, 0u64);
     match idx < catalog.length {
         false -> resolved_err(RANK_FOREIGN),
@@ -287,9 +285,7 @@ machine resolve_declaration_view(
     machine_package_id: u64,
     measures: @[MeasureDecl],
     catalog: @[CatalogRankingMachine]
-) -> ResolvedViewResult
-    terminates?
-{
+) -> ResolvedViewResult {
     let m_idx: u64 = find_measure_loop(measures, symbol, 0u64);
     match m_idx < measures.length {
         true ->
@@ -316,9 +312,7 @@ public machine resolve_selected_view(
     witness_view: u64,
     measures: @[MeasureDecl],
     catalog: @[CatalogRankingMachine]
-) -> ResolvedViewResult
-    terminates?
-{
+) -> ResolvedViewResult {
     let base: ResolvedViewResult = match selection_kind == SEL_BUILTIN {
         true ->
             match selection_view_or_symbol == VIEW_SLICE_LENGTH {
@@ -430,7 +424,7 @@ machine match_segments_loop(
 ) -> bool
     requires idx <= owner_segments.length
     requires owner_segments.length <= measure_segments.length
-    terminates?
+    terminates by owner_segments.length - idx
 {
     match idx < owner_segments.length {
         false -> true,
@@ -445,9 +439,7 @@ machine match_segments_loop(
 public machine measure_owner_prefix_matches(
     measure_segments: @[u64],
     owner_segments: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     match measure_segments.length < 2u64 {
         true -> true,
         false -> {
@@ -485,7 +477,8 @@ machine subst_loop(
     frame_child0: @mutable [u64],
     sp: u64,
     val_stack: @mutable [u64],
-    vp: u64
+    vp: u64,
+    fuel: u64
 ) -> SubstResult
     requires src.length > 0u64
     requires out.length > 0u64
@@ -494,7 +487,7 @@ machine subst_loop(
     requires frame_node.length == frame_child0.length
     requires sp <= frame_node.length
     requires vp <= val_stack.length
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 {
         true ->
@@ -502,32 +495,130 @@ machine subst_loop(
                 true -> SubstResult { ok: true, root_id: val_stack[vp - 1u64], node_count: out_len },
                 false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
             },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let nid: u64 = frame_node[top];
-            let phase: u64 = frame_phase[top];
-            match nid < src.length {
-                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len },
-                true -> {
-                    let node: RankExprNode = src[nid];
-                    match phase == 0u64 {
-                        true ->
-                            match node.kind == EXPR_SLOT {
+        false ->
+            match fuel == 0u64 {
+                true -> SubstResult { ok: false, root_id: 0u64, node_count: out_len },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let nid: u64 = frame_node[top];
+                    let phase: u64 = frame_phase[top];
+                    match nid < src.length {
+                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len },
+                        true -> {
+                            let node: RankExprNode = src[nid];
+                            match phase == 0u64 {
                                 true ->
-                                    match node.value == 0u64 && vp < val_stack.length {
-                                        true -> {
-                                            val_stack[vp] = subject_id;
-                                            subst_loop(src, subject_id, out, out_len, frame_node, frame_phase, frame_child0, top, val_stack, vp + 1u64)
-                                        },
-                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                    match node.kind == EXPR_SLOT {
+                                        true ->
+                                            match node.value == 0u64 && vp < val_stack.length {
+                                                true -> {
+                                                    val_stack[vp] = subject_id;
+                                                    subst_loop(
+                                                        src,
+                                                        subject_id,
+                                                        out,
+                                                        out_len,
+                                                        frame_node,
+                                                        frame_phase,
+                                                        frame_child0,
+                                                        top,
+                                                        val_stack,
+                                                        vp + 1u64,
+                                                        fuel - 1u64
+                                                    )
+                                                },
+                                                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                            },
+                                        false ->
+                                            match node.kind == EXPR_INT {
+                                                true ->
+                                                    match out_len < out.length && vp < val_stack.length {
+                                                        true -> {
+                                                            out[out_len] = node;
+                                                            val_stack[vp] = out_len;
+                                                            subst_loop(
+                                                                src,
+                                                                subject_id,
+                                                                out,
+                                                                out_len + 1u64,
+                                                                frame_node,
+                                                                frame_phase,
+                                                                frame_child0,
+                                                                top,
+                                                                val_stack,
+                                                                vp + 1u64,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                                    },
+                                                false -> {
+                                                    let is_unary: bool = node.kind == EXPR_FIELD || node.kind == EXPR_COLLECTION_MEASURE || node.kind == EXPR_REQUALIFY
+                                                        || node.kind == EXPR_CAST || (node.kind == EXPR_CALL && node.call_is_plain_machine);
+                                                    let is_binary: bool = node.kind == EXPR_INDEX || node.kind == EXPR_STRICT;
+                                                    match is_unary {
+                                                        true ->
+                                                            match sp < frame_node.length {
+                                                                true -> {
+                                                                    frame_phase[top] = 1u64;
+                                                                    frame_node[sp] = node.child0;
+                                                                    frame_phase[sp] = 0u64;
+                                                                    subst_loop(
+                                                                        src,
+                                                                        subject_id,
+                                                                        out,
+                                                                        out_len,
+                                                                        frame_node,
+                                                                        frame_phase,
+                                                                        frame_child0,
+                                                                        sp + 1u64,
+                                                                        val_stack,
+                                                                        vp,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                                            },
+                                                        false ->
+                                                            match is_binary && sp < frame_node.length {
+                                                                true -> {
+                                                                    frame_phase[top] = 2u64;
+                                                                    frame_node[sp] = node.child0;
+                                                                    frame_phase[sp] = 0u64;
+                                                                    subst_loop(
+                                                                        src,
+                                                                        subject_id,
+                                                                        out,
+                                                                        out_len,
+                                                                        frame_node,
+                                                                        frame_phase,
+                                                                        frame_child0,
+                                                                        sp + 1u64,
+                                                                        val_stack,
+                                                                        vp,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                                            }
+                                                    }
+                                                }
+                                            }
                                     },
                                 false ->
-                                    match node.kind == EXPR_INT {
+                                    match phase == 1u64 {
                                         true ->
-                                            match out_len < out.length && vp < val_stack.length {
+                                            match vp > 0u64 && out_len < out.length {
                                                 true -> {
-                                                    out[out_len] = node;
-                                                    val_stack[vp] = out_len;
+                                                    let c0: u64 = val_stack[vp - 1u64];
+                                                    out[out_len] = RankExprNode {
+                                                        kind: node.kind,
+                                                        value: node.value,
+                                                        child0: c0,
+                                                        child1: node.child1,
+                                                        call_is_plain_machine: node.call_is_plain_machine
+                                                    };
+                                                    val_stack[vp - 1u64] = out_len;
                                                     subst_loop(
                                                         src,
                                                         subject_id,
@@ -538,127 +629,73 @@ machine subst_loop(
                                                         frame_child0,
                                                         top,
                                                         val_stack,
-                                                        vp + 1u64
-                                                    )
-                                                },
-                                                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
-                                            },
-                                        false -> {
-                                            let is_unary: bool = node.kind == EXPR_FIELD || node.kind == EXPR_COLLECTION_MEASURE || node.kind == EXPR_REQUALIFY
-                                                || node.kind == EXPR_CAST || (node.kind == EXPR_CALL && node.call_is_plain_machine);
-                                            let is_binary: bool = node.kind == EXPR_INDEX || node.kind == EXPR_STRICT;
-                                            match is_unary {
-                                                true ->
-                                                    match sp < frame_node.length {
-                                                        true -> {
-                                                            frame_phase[top] = 1u64;
-                                                            frame_node[sp] = node.child0;
-                                                            frame_phase[sp] = 0u64;
-                                                            subst_loop(
-                                                                src,
-                                                                subject_id,
-                                                                out,
-                                                                out_len,
-                                                                frame_node,
-                                                                frame_phase,
-                                                                frame_child0,
-                                                                sp + 1u64,
-                                                                val_stack,
-                                                                vp
-                                                            )
-                                                        },
-                                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
-                                                    },
-                                                false ->
-                                                    match is_binary && sp < frame_node.length {
-                                                        true -> {
-                                                            frame_phase[top] = 2u64;
-                                                            frame_node[sp] = node.child0;
-                                                            frame_phase[sp] = 0u64;
-                                                            subst_loop(
-                                                                src,
-                                                                subject_id,
-                                                                out,
-                                                                out_len,
-                                                                frame_node,
-                                                                frame_phase,
-                                                                frame_child0,
-                                                                sp + 1u64,
-                                                                val_stack,
-                                                                vp
-                                                            )
-                                                        },
-                                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            },
-                        false ->
-                            match phase == 1u64 {
-                                true ->
-                                    match vp > 0u64 && out_len < out.length {
-                                        true -> {
-                                            let c0: u64 = val_stack[vp - 1u64];
-                                            out[out_len] = RankExprNode {
-                                                kind: node.kind,
-                                                value: node.value,
-                                                child0: c0,
-                                                child1: node.child1,
-                                                call_is_plain_machine: node.call_is_plain_machine
-                                            };
-                                            val_stack[vp - 1u64] = out_len;
-                                            subst_loop(src, subject_id, out, out_len + 1u64, frame_node, frame_phase, frame_child0, top, val_stack, vp)
-                                        },
-                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
-                                    },
-                                false ->
-                                    match phase == 2u64 {
-                                        true ->
-                                            match vp > 0u64 && sp < frame_node.length {
-                                                true -> {
-                                                    frame_child0[top] = val_stack[vp - 1u64];
-                                                    frame_phase[top] = 3u64;
-                                                    frame_node[sp] = node.child1;
-                                                    frame_phase[sp] = 0u64;
-                                                    subst_loop(
-                                                        src,
-                                                        subject_id,
-                                                        out,
-                                                        out_len,
-                                                        frame_node,
-                                                        frame_phase,
-                                                        frame_child0,
-                                                        sp + 1u64,
-                                                        val_stack,
-                                                        vp - 1u64
+                                                        vp,
+                                                        fuel - 1u64
                                                     )
                                                 },
                                                 false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
                                             },
                                         false ->
-                                            match vp > 0u64 && out_len < out.length {
-                                                true -> {
-                                                    let c0: u64 = frame_child0[top];
-                                                    let c1: u64 = val_stack[vp - 1u64];
-                                                    out[out_len] = RankExprNode {
-                                                        kind: node.kind,
-                                                        value: node.value,
-                                                        child0: c0,
-                                                        child1: c1,
-                                                        call_is_plain_machine: node.call_is_plain_machine
-                                                    };
-                                                    val_stack[vp - 1u64] = out_len;
-                                                    subst_loop(src, subject_id, out, out_len + 1u64, frame_node, frame_phase, frame_child0, top, val_stack, vp)
-                                                },
-                                                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                            match phase == 2u64 {
+                                                true ->
+                                                    match vp > 0u64 && sp < frame_node.length {
+                                                        true -> {
+                                                            frame_child0[top] = val_stack[vp - 1u64];
+                                                            frame_phase[top] = 3u64;
+                                                            frame_node[sp] = node.child1;
+                                                            frame_phase[sp] = 0u64;
+                                                            subst_loop(
+                                                                src,
+                                                                subject_id,
+                                                                out,
+                                                                out_len,
+                                                                frame_node,
+                                                                frame_phase,
+                                                                frame_child0,
+                                                                sp + 1u64,
+                                                                val_stack,
+                                                                vp - 1u64,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                                    },
+                                                false ->
+                                                    match vp > 0u64 && out_len < out.length {
+                                                        true -> {
+                                                            let c0: u64 = frame_child0[top];
+                                                            let c1: u64 = val_stack[vp - 1u64];
+                                                            out[out_len] = RankExprNode {
+                                                                kind: node.kind,
+                                                                value: node.value,
+                                                                child0: c0,
+                                                                child1: c1,
+                                                                call_is_plain_machine: node.call_is_plain_machine
+                                                            };
+                                                            val_stack[vp - 1u64] = out_len;
+                                                            subst_loop(
+                                                                src,
+                                                                subject_id,
+                                                                out,
+                                                                out_len + 1u64,
+                                                                frame_node,
+                                                                frame_phase,
+                                                                frame_child0,
+                                                                top,
+                                                                val_stack,
+                                                                vp,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                                    }
                                             }
                                     }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -678,10 +715,9 @@ public machine substitute_measure_slot(
     requires frame_node.length == frame_phase.length
     requires frame_node.length == frame_child0.length
     requires val_stack.length > 0u64
-    terminates?
 {
     frame_node[0u64] = root_id;
     frame_phase[0u64] = 0u64;
     frame_child0[0u64] = 0u64;
-    subst_loop(src, subject_id, out, 0u64, frame_node, frame_phase, frame_child0, 1u64, val_stack, 0u64)
+    subst_loop(src, subject_id, out, 0u64, frame_node, frame_phase, frame_child0, 1u64, val_stack, 0u64, 65536u64)
 }

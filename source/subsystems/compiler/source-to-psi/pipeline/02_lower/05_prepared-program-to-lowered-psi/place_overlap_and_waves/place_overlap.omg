@@ -26,9 +26,7 @@ public data ActiveDispatchSelection [copy] {
 public machine root_place_of(
     places: @[ExactPlaceNode],
     place_handle: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     walk_to_root(places, place_handle, 64u32)
 
     machine walk_to_root(
@@ -36,7 +34,7 @@ public machine root_place_of(
         current_place: u32,
         remaining_steps: u32
     ) -> u32
-        terminates?
+        terminates by remaining_steps
     {
         let slot: u64 = current_place as u64;
         transition remaining_steps == 0u32 || current_place == PLACE_ABSENT || slot >= places.length {
@@ -62,9 +60,7 @@ public machine places_may_touch(
     places: @[ExactPlaceNode],
     subject_place: u32,
     written_place: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let subject_root: u32 = root_place_of(places, subject_place);
     let written_root: u32 = root_place_of(places, written_place);
     match subject_root == PLACE_ABSENT || written_root == PLACE_ABSENT || subject_root != written_root {
@@ -106,7 +102,7 @@ public machine places_may_touch(
         depth: u64,
         remaining_steps: u32
     ) -> u64
-        terminates?
+        terminates by remaining_steps
     {
         let slot: u64 = current_place as u64;
         transition remaining_steps == 0u32 || current_place == PLACE_ABSENT || slot >= places.length || depth >= kinds_buffer.length || depth >= values_buffer.length {
@@ -118,7 +114,7 @@ public machine places_may_touch(
                     false -> {
                         kinds_buffer[depth] = node.segment_kind;
                         values_buffer[depth] = node.segment_value;
-                        collect_lineage_reversed(places, node.parent_place, kinds_buffer, values_buffer, depth +% 1u64, remaining_steps - 1u32)
+                        collect_lineage_reversed(places, node.parent_place, kinds_buffer, values_buffer, depth + 1u64, remaining_steps - 1u32)
                     }
                 }
             }
@@ -146,7 +142,7 @@ public machine places_may_touch(
         written_values: @[u32],
         written_remaining: u64
     ) -> bool
-        terminates?
+        terminates by subject_remaining
     {
         transition subject_remaining == 0u64 || written_remaining == 0u64 {
             true -> true,
@@ -178,9 +174,7 @@ public machine invalidate_touched_dispatches(
     places: @[ExactPlaceNode],
     selections: @mutable [ActiveDispatchSelection],
     written_place: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_selections(places, selections, written_place, 0u64, 0u32)
 
     machine scan_selections(
@@ -190,7 +184,8 @@ public machine invalidate_touched_dispatches(
         selection_index: u64,
         cleared_count: u32
     ) -> u32
-        terminates?
+        requires selection_index <= selections.length
+        terminates by selections.length - selection_index
     {
         transition selection_index >= selections.length {
             true -> cleared_count,
@@ -207,7 +202,7 @@ public machine invalidate_touched_dispatches(
                     },
                     false -> cleared_count
                 };
-                scan_selections(places, selections, written_place, selection_index +% 1u64, next_cleared)
+                scan_selections(places, selections, written_place, selection_index + 1u64, next_cleared)
             }
         }
     }

@@ -84,7 +84,7 @@ machine find_binder_loop(
 ) -> u64
     requires idx <= count && count <= binders.length
     ensures result <= count
-    terminates?
+    terminates by count - idx
 {
     match idx >= count {
         true -> count,
@@ -111,7 +111,7 @@ machine build_math_scope_range_loop(
     requires binder_count <= math_binders.length
     ensures result.scope_count <= out_scope.length
     ensures result.binder_count <= math_binders.length
-    terminates?
+    terminates by end - cur
 {
     match cur >= end {
         true -> GenericScopeResult {
@@ -188,7 +188,7 @@ machine build_nonmath_scope_range_loop(
     requires cur <= end && end <= params.length
     requires scope_count <= out_scope.length
     ensures result.scope_count <= out_scope.length
-    terminates?
+    terminates by end - cur
 {
     match cur >= end {
         true -> GenericScopeResult {
@@ -235,7 +235,6 @@ public machine build_generic_scope(
     requires initial_binder_count <= math_binders.length
     ensures result.scope_count <= out_scope.length
     ensures result.binder_count <= math_binders.length
-    terminates?
 {
     let own_bad: bool = own_start > params.length || own_len > params.length - own_start;
     let enc_bad: bool = has_enclosing && (enc_start > params.length || enc_len > params.length - enc_start);
@@ -366,7 +365,7 @@ machine select_private_loop(
     requires helper_count <= out_helpers.length
     ensures result.private_count <= out_private.length
     ensures result.helper_count <= out_helpers.length
-    terminates?
+    terminates by rows.length - idx
 {
     match idx >= rows.length {
         true ->
@@ -493,7 +492,6 @@ public machine select_private_input_contracts(
 ) -> PrivateContractsResult
     ensures result.private_count <= out_private.length
     ensures result.helper_count <= out_helpers.length
-    terminates?
 {
     select_private_loop(rows, 0u64, is_witness_scope, out_private, 0u64, out_helpers, 0u64, false)
 }
@@ -510,7 +508,7 @@ machine select_outcomes_loop(
     requires idx <= rows.length
     requires count <= out_outcomes.length
     ensures result.outcome_count <= out_outcomes.length
-    terminates?
+    terminates by rows.length - idx
 {
     match idx >= rows.length {
         true -> OutcomesResult { status: |sh|::STATUS_OK, outcome_count: count },
@@ -546,7 +544,6 @@ public machine select_local_outcome_bodies(
     out_outcomes: @mutable [u64]
 ) -> OutcomesResult
     ensures result.outcome_count <= out_outcomes.length
-    terminates?
 {
     select_outcomes_loop(rows, 0u64, is_witness_scope, out_outcomes, 0u64)
 }

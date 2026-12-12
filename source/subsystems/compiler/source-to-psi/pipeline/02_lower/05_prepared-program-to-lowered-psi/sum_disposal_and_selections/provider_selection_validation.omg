@@ -33,9 +33,7 @@ public data RealizationMachineEntry [copy] {
 // and duplicate selection `(target_slot, schema_declaration, schema_application)` rows.
 public machine validate_provider_selection_rows(
     rows: @[SourceProviderRow]
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_rows(rows, 0u64)
 
     machine has_earlier_duplicate(
@@ -44,9 +42,11 @@ public machine validate_provider_selection_rows(
         candidate: SourceProviderRow,
         previous_index: u64
     ) -> bool
-        terminates?
+        requires current_index <= rows.length
+        requires previous_index <= current_index
+        terminates by current_index - previous_index
     {
-        transition previous_index >= current_index || previous_index >= rows.length {
+        transition previous_index == current_index {
             true -> false,
             false -> {
                 let earlier: SourceProviderRow = rows[previous_index];
@@ -59,7 +59,7 @@ public machine validate_provider_selection_rows(
                 };
                 match duplicate {
                     true -> true,
-                    false -> has_earlier_duplicate(rows, current_index, candidate, previous_index +% 1u64)
+                    false -> has_earlier_duplicate(rows, current_index, candidate, previous_index + 1u64)
                 }
             }
         }
@@ -69,9 +69,10 @@ public machine validate_provider_selection_rows(
         rows: @[SourceProviderRow],
         row_index: u64
     ) -> u32
-        terminates?
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
     {
-        transition row_index >= rows.length {
+        transition row_index == rows.length {
             true -> PROVIDER_VALIDATION_OK,
             false -> {
                 let row: SourceProviderRow = rows[row_index];
@@ -86,7 +87,7 @@ public machine validate_provider_selection_rows(
                                     true -> PROVIDER_VALIDATION_DUPLICATE_EXPORT,
                                     false -> PROVIDER_VALIDATION_DUPLICATE_SELECTION
                                 },
-                            false -> scan_rows(rows, row_index +% 1u64)
+                            false -> scan_rows(rows, row_index + 1u64)
                         }
                 }
             }
@@ -99,9 +100,7 @@ public machine validate_provider_selection_rows(
 public machine lookup_machine_by_realization_symbol(
     sorted_entries: @[RealizationMachineEntry],
     target_symbol: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     search_entries(sorted_entries, target_symbol, 0u64, sorted_entries.length)
 
     machine search_entries(
@@ -110,25 +109,32 @@ public machine lookup_machine_by_realization_symbol(
         low: u64,
         high: u64
     ) -> u32
-        terminates?
+        requires high <= sorted_entries.length
+        requires low <= high
+        terminates by high - low
     {
-        transition low >= high {
+        match low == high {
             true -> SELECTION_ABSENT,
             false -> {
-                let middle: u64 = low +% ((high - low) >> 1u64);
-                transition middle >= sorted_entries.length {
-                    true -> SELECTION_ABSENT,
-                    false -> {
-                        let entry: RealizationMachineEntry = sorted_entries[middle];
-                        match entry.realization_symbol == target_symbol {
-                            true -> entry.machine_identifier,
+                let middle: u64 = low + (high - low) / 2u64;
+                let entry: RealizationMachineEntry = sorted_entries[middle];
+                match entry.realization_symbol == target_symbol {
+                    true -> entry.machine_identifier,
+                    false ->
+                        match entry.realization_symbol < target_symbol {
+                            true -> {
+                                let next_low: u64 = middle + 1u64;
+                                match high - next_low < high - low {
+                                    true -> search_entries(sorted_entries, target_symbol, next_low, high),
+                                    false -> SELECTION_ABSENT
+                                }
+                            },
                             false ->
-                                match entry.realization_symbol < target_symbol {
-                                    true -> search_entries(sorted_entries, target_symbol, middle +% 1u64, high),
-                                    false -> search_entries(sorted_entries, target_symbol, low, middle)
+                                match middle - low < high - low {
+                                    true -> search_entries(sorted_entries, target_symbol, low, middle),
+                                    false -> SELECTION_ABSENT
                                 }
                         }
-                    }
                 }
             }
         }

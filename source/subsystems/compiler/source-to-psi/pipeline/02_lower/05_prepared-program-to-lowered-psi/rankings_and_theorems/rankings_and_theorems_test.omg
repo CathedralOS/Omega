@@ -3,8 +3,7 @@ use theorems.omg as thm;
 
 public trait Stage05RankingsAndTheoremsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_ranking_view_selection_and_carriers()
     satisfies Stage05RankingsAndTheoremsTests::run
     crashes? Trap
-    terminates?
 {
     let u32_c: |rk|::CarrierDesc = |rk|::CarrierDesc {
         kind: |rk|::CARRIER_SCALAR_INT,
@@ -169,7 +167,6 @@ public machine test_ranking_view_selection_and_carriers()
 public machine test_ranking_substitution_and_lexicographic()
     satisfies Stage05RankingsAndTheoremsTests::run
     crashes? Trap
-    terminates?
 {
     // Distance operand evaluation order & context selection.
     let plan1: |rk|::DistanceOrderPlan = |rk|::plan_distance_operands(true, false);
@@ -300,7 +297,6 @@ public machine test_ranking_substitution_and_lexicographic()
 public machine test_theorem_contracts_and_citations()
     satisfies Stage05RankingsAndTheoremsTests::run
     crashes? Trap
-    terminates?
 {
     let clean_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
         has_return_type: false,
@@ -439,7 +435,6 @@ public machine test_theorem_contracts_and_citations()
 public machine test_stored_theorems_record_flattening_and_evidence_arrows()
     satisfies Stage05RankingsAndTheoremsTests::run
     crashes? Trap
-    terminates?
 {
     // Stored theorem: `inner_local.step` where `inner_local = OUTER.inner`,
     // `OUTER = { inner: { step: step_thm } }`, plus `cycle_local = cycle_local`.

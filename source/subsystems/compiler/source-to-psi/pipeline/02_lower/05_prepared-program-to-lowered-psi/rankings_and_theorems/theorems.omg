@@ -174,16 +174,15 @@ machine find_formal_count_loop(
     machine_id: u64,
     binder: u64,
     idx: u64,
-    hits: u64,
+    found_one: bool,
     first_pos: u64
 ) -> TheoremSourceResult
     requires idx <= formals.length
-    requires hits <= idx
-    terminates?
+    terminates by formals.length - idx
 {
     match idx < formals.length {
         false ->
-            match hits == 1u64 {
+            match found_one {
                 true -> TheoremSourceResult {
                         status: THM_OK,
                         source_kind: SRC_FORMAL,
@@ -194,14 +193,12 @@ machine find_formal_count_loop(
         true -> {
             let row: FormalParamRow = formals[idx];
             match row.machine_id == machine_id && row.binder == binder {
-                true -> {
-                    let next_pos: u64 = match hits == 0u64 {
-                        true -> row.proof_position,
-                        false -> first_pos
-                    };
-                    find_formal_count_loop(formals, machine_id, binder, idx + 1u64, hits + 1u64, next_pos)
-                },
-                false -> find_formal_count_loop(formals, machine_id, binder, idx + 1u64, hits, first_pos)
+                true ->
+                    match found_one {
+                        true -> thm_err(THM_FOREIGN),
+                        false -> find_formal_count_loop(formals, machine_id, binder, idx + 1u64, true, row.proof_position)
+                    },
+                false -> find_formal_count_loop(formals, machine_id, binder, idx + 1u64, found_one, first_pos)
             }
         }
     }
@@ -211,9 +208,7 @@ public machine classify_theorem_source(
     machine_id: u64,
     arg: TheoremCitationInput,
     formals: @[FormalParamRow]
-) -> TheoremSourceResult
-    terminates?
-{
+) -> TheoremSourceResult {
     match arg.has_authored_app && arg.has_app {
         true -> thm_err(THM_UNSERVED),
         false ->
@@ -237,7 +232,7 @@ public machine classify_theorem_source(
                                                 true ->
                                                     match arg.has_authored_selection && (!arg.selection_is_static_arg || !arg.selection_matches_symbol) {
                                                         true -> thm_err(THM_FOREIGN),
-                                                        false -> find_formal_count_loop(formals, machine_id, arg.symbol, 0u64, 0u64, 0u64)
+                                                        false -> find_formal_count_loop(formals, machine_id, arg.symbol, 0u64, false, 0u64)
                                                     },
                                                 false ->
                                                     match !arg.has_authored_selection || !arg.selection_is_static_arg {
@@ -310,7 +305,7 @@ machine visited_contains_loop(
 ) -> bool
     requires count <= visited.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     match idx < count {
         false -> false,
@@ -329,7 +324,7 @@ machine find_binding_loop(
 ) -> u64
     requires idx <= bindings.length
     ensures result <= bindings.length
-    terminates?
+    terminates by bindings.length - idx
 {
     match idx < bindings.length {
         false -> bindings.length,
@@ -346,24 +341,27 @@ machine find_unique_field_loop(
     end_idx: u64,
     atom: u64,
     idx: u64,
-    hits: u64,
+    found_one: bool,
     val_expr: u64
 ) -> UniqueFieldMatch
     requires end_idx <= fields.length
     requires idx <= end_idx
-    requires hits <= idx
-    terminates?
+    terminates by end_idx - idx
 {
     match idx < end_idx {
         false ->
-            match hits == 1u64 {
+            match found_one {
                 true -> UniqueFieldMatch { status: THM_OK, value_expr: val_expr },
                 false -> UniqueFieldMatch { status: THM_FOREIGN, value_expr: 0u64 }
             },
         true ->
             match fields[idx].name_atom == atom {
-                true -> find_unique_field_loop(fields, end_idx, atom, idx + 1u64, hits + 1u64, fields[idx].value_expr),
-                false -> find_unique_field_loop(fields, end_idx, atom, idx + 1u64, hits, val_expr)
+                true ->
+                    match found_one {
+                        true -> UniqueFieldMatch { status: THM_FOREIGN, value_expr: 0u64 },
+                        false -> find_unique_field_loop(fields, end_idx, atom, idx + 1u64, true, fields[idx].value_expr)
+                    },
+                false -> find_unique_field_loop(fields, end_idx, atom, idx + 1u64, found_one, val_expr)
             }
     }
 }
@@ -385,7 +383,7 @@ machine resolve_stored_loop(
 ) -> TheoremSourceResult
     requires visited_len <= visited.length
     requires msp <= member_stack.length
-    terminates?
+    terminates by fuel
 {
     match fuel == 0u64 {
         true -> thm_err(THM_FOREIGN),
@@ -470,7 +468,7 @@ machine resolve_stored_loop(
                                                                         ex.fields_start + ex.fields_len,
                                                                         want_atom,
                                                                         ex.fields_start,
-                                                                        0u64,
+                                                                        false,
                                                                         0u64
                                                                     );
                                                                     match found.status != THM_OK {
@@ -527,7 +525,6 @@ public machine resolve_stored_theorem(
 ) -> TheoremSourceResult
     requires visited.length > 0u64
     requires member_stack.length > 0u64
-    terminates?
 {
     member_stack[0u64] = member_atom;
     resolve_stored_loop(bindings, exprs, fields, true, root_symbol, visited, 0u64, member_stack, 1u64, 64u64)
@@ -543,7 +540,7 @@ machine validate_sum_fields_loop(
 ) -> u64
     requires end_idx <= fields.length
     requires idx <= end_idx
-    terminates?
+    terminates by end_idx - idx
 {
     match idx < end_idx {
         false -> THM_OK,
@@ -562,9 +559,7 @@ public machine validate_sum_shape(
     records: @[FlatRecordDesc],
     fields: @[FlatFieldDesc],
     rec_idx: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match rec_idx < records.length {
         false -> THM_FOREIGN,
         true -> {
@@ -598,7 +593,7 @@ machine flatten_inputs_loop(
     requires param_shapes.length <= out_subjects.length
     requires idx <= param_shapes.length
     requires structural_count <= idx
-    terminates?
+    terminates by param_shapes.length - idx
 {
     match idx < param_shapes.length {
         false -> FlattenInputsResult {
@@ -643,7 +638,6 @@ public machine flatten_theorem_inputs(
 ) -> FlattenInputsResult
     requires param_shapes.length == param_types.length
     requires param_shapes.length <= out_subjects.length
-    terminates?
 {
     flatten_inputs_loop(param_shapes, param_types, out_subjects, 0u64, 0u64)
 }
@@ -659,7 +653,7 @@ machine copy_prefix_loop(
     requires prefix_len <= prefix.length
     requires idx <= prefix_len
     requires dst <= arena.length
-    terminates?
+    terminates by prefix_len - idx
 {
     match idx < prefix_len {
         false -> true,
@@ -690,7 +684,7 @@ machine emit_record_invariants_loop(
     requires prefix_len <= prefix.length
     requires arena_len <= path_arena.length
     requires inv_len <= out_invariants.length
-    terminates?
+    terminates by end_idx - idx
 {
     match idx < end_idx {
         false -> FlattenRecordResult {
@@ -758,7 +752,8 @@ machine flatten_record_loop(
     out_leaves: @mutable [FlattenedLeaf],
     leaf_len: u64,
     out_invariants: @mutable [FlattenedInvariant],
-    inv_len: u64
+    inv_len: u64,
+    fuel: u64
 ) -> FlattenRecordResult
     requires frame_rec.length == frame_next_field.length
     requires frame_rec.length == frame_inv_done.length
@@ -767,7 +762,7 @@ machine flatten_record_loop(
     requires arena_len <= path_arena.length
     requires leaf_len <= out_leaves.length
     requires inv_len <= out_invariants.length
-    terminates?
+    terminates by fuel
 {
     match sp == 0u64 {
         true -> FlattenRecordResult {
@@ -776,107 +771,38 @@ machine flatten_record_loop(
                 invariant_count: inv_len,
                 path_arena_len: arena_len
             },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let rec_idx: u64 = frame_rec[top];
-            match rec_idx < records.length {
-                false -> FlattenRecordResult {
+        false ->
+            match fuel == 0u64 {
+                true -> FlattenRecordResult {
                         status: THM_FOREIGN,
                         leaf_count: leaf_len,
                         invariant_count: inv_len,
                         path_arena_len: arena_len
                     },
-                true -> {
-                    let rec: FlatRecordDesc = records[rec_idx];
-                    match rec.shape != SHAPE_RECORD {
-                        true -> FlattenRecordResult {
-                                status: THM_UNSERVED,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let rec_idx: u64 = frame_rec[top];
+                    match rec_idx < records.length {
+                        false -> FlattenRecordResult {
+                                status: THM_FOREIGN,
                                 leaf_count: leaf_len,
                                 invariant_count: inv_len,
                                 path_arena_len: arena_len
                             },
-                        false ->
-                            match !frame_inv_done[top] {
-                                true -> {
-                                    frame_inv_done[top] = true;
-                                    match rec.invariants_start <= invariants.length && rec.invariants_len <= invariants.length - rec.invariants_start {
-                                        false ->
-                                            FlattenRecordResult {
-                                                status: THM_FOREIGN,
-                                                leaf_count: leaf_len,
-                                                invariant_count: inv_len,
-                                                path_arena_len: arena_len
-                                            },
+                        true -> {
+                            let rec: FlatRecordDesc = records[rec_idx];
+                            match rec.shape != SHAPE_RECORD {
+                                true -> FlattenRecordResult {
+                                        status: THM_UNSERVED,
+                                        leaf_count: leaf_len,
+                                        invariant_count: inv_len,
+                                        path_arena_len: arena_len
+                                    },
+                                false ->
+                                    match !frame_inv_done[top] {
                                         true -> {
-                                            let emitted: FlattenRecordResult = emit_record_invariants_loop(
-                                                invariants,
-                                                rec.invariants_start + rec.invariants_len,
-                                                rec.invariants_start,
-                                                @prefix[..],
-                                                prefix_len,
-                                                path_arena,
-                                                arena_len,
-                                                out_invariants,
-                                                inv_len
-                                            );
-                                            match emitted.status != THM_OK || emitted.path_arena_len > path_arena.length || emitted.invariant_count > out_invariants.length {
-                                                true ->
-                                                    FlattenRecordResult {
-                                                        status: THM_FOREIGN,
-                                                        leaf_count: leaf_len,
-                                                        invariant_count: inv_len,
-                                                        path_arena_len: arena_len
-                                                    },
-                                                false ->
-                                                    flatten_record_loop(
-                                                        records,
-                                                        fields,
-                                                        invariants,
-                                                        frame_rec,
-                                                        frame_next_field,
-                                                        frame_inv_done,
-                                                        sp,
-                                                        prefix,
-                                                        prefix_len,
-                                                        path_arena,
-                                                        emitted.path_arena_len,
-                                                        out_leaves,
-                                                        leaf_len,
-                                                        out_invariants,
-                                                        emitted.invariant_count
-                                                    )
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    let f_off: u64 = frame_next_field[top];
-                                    match f_off < rec.fields_len {
-                                        false -> {
-                                            let next_prefix: u64 = match prefix_len > 0u64 {
-                                                true -> prefix_len - 1u64,
-                                                false -> 0u64
-                                            };
-                                            flatten_record_loop(
-                                                records,
-                                                fields,
-                                                invariants,
-                                                frame_rec,
-                                                frame_next_field,
-                                                frame_inv_done,
-                                                top,
-                                                prefix,
-                                                next_prefix,
-                                                path_arena,
-                                                arena_len,
-                                                out_leaves,
-                                                leaf_len,
-                                                out_invariants,
-                                                inv_len
-                                            )
-                                        },
-                                        true ->
-                                            match rec.fields_start <= fields.length && f_off < fields.length - rec.fields_start {
+                                            frame_inv_done[top] = true;
+                                            match rec.invariants_start <= invariants.length && rec.invariants_len <= invariants.length - rec.invariants_start {
                                                 false ->
                                                     FlattenRecordResult {
                                                         status: THM_FOREIGN,
@@ -885,22 +811,90 @@ machine flatten_record_loop(
                                                         path_arena_len: arena_len
                                                     },
                                                 true -> {
-                                                    frame_next_field[top] = f_off + 1u64;
-                                                    let f: FlatFieldDesc = fields[rec.fields_start + f_off];
-                                                    match f.kind == SHAPE_SCALAR {
+                                                    let emitted: FlattenRecordResult = emit_record_invariants_loop(
+                                                        invariants,
+                                                        rec.invariants_start + rec.invariants_len,
+                                                        rec.invariants_start,
+                                                        @prefix[..],
+                                                        prefix_len,
+                                                        path_arena,
+                                                        arena_len,
+                                                        out_invariants,
+                                                        inv_len
+                                                    );
+                                                    match emitted.status != THM_OK || emitted.path_arena_len > path_arena.length || emitted.invariant_count > out_invariants.length {
                                                         true ->
-                                                            match leaf_len < out_leaves.length && prefix_len < path_arena.length - arena_len {
-                                                                false ->
-                                                                    FlattenRecordResult {
-                                                                        status: THM_FOREIGN,
-                                                                        leaf_count: leaf_len,
-                                                                        invariant_count: inv_len,
-                                                                        path_arena_len: arena_len
-                                                                    },
-                                                                true -> {
-                                                                    let full_len: u64 = prefix_len + 1u64;
-                                                                    let ok: bool = copy_prefix_loop(@prefix[..], prefix_len, path_arena, arena_len, 0u64);
-                                                                    match ok {
+                                                            FlattenRecordResult {
+                                                                status: THM_FOREIGN,
+                                                                leaf_count: leaf_len,
+                                                                invariant_count: inv_len,
+                                                                path_arena_len: arena_len
+                                                            },
+                                                        false ->
+                                                            flatten_record_loop(
+                                                                records,
+                                                                fields,
+                                                                invariants,
+                                                                frame_rec,
+                                                                frame_next_field,
+                                                                frame_inv_done,
+                                                                sp,
+                                                                prefix,
+                                                                prefix_len,
+                                                                path_arena,
+                                                                emitted.path_arena_len,
+                                                                out_leaves,
+                                                                leaf_len,
+                                                                out_invariants,
+                                                                emitted.invariant_count,
+                                                                fuel - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let f_off: u64 = frame_next_field[top];
+                                            match f_off < rec.fields_len {
+                                                false -> {
+                                                    let next_prefix: u64 = match prefix_len > 0u64 {
+                                                        true -> prefix_len - 1u64,
+                                                        false -> 0u64
+                                                    };
+                                                    flatten_record_loop(
+                                                        records,
+                                                        fields,
+                                                        invariants,
+                                                        frame_rec,
+                                                        frame_next_field,
+                                                        frame_inv_done,
+                                                        top,
+                                                        prefix,
+                                                        next_prefix,
+                                                        path_arena,
+                                                        arena_len,
+                                                        out_leaves,
+                                                        leaf_len,
+                                                        out_invariants,
+                                                        inv_len,
+                                                        fuel - 1u64
+                                                    )
+                                                },
+                                                true ->
+                                                    match rec.fields_start <= fields.length && f_off < fields.length - rec.fields_start {
+                                                        false ->
+                                                            FlattenRecordResult {
+                                                                status: THM_FOREIGN,
+                                                                leaf_count: leaf_len,
+                                                                invariant_count: inv_len,
+                                                                path_arena_len: arena_len
+                                                            },
+                                                        true -> {
+                                                            frame_next_field[top] = f_off + 1u64;
+                                                            let f: FlatFieldDesc = fields[rec.fields_start + f_off];
+                                                            match f.kind == SHAPE_SCALAR {
+                                                                true ->
+                                                                    match leaf_len < out_leaves.length && prefix_len < path_arena.length - arena_len {
                                                                         false ->
                                                                             FlattenRecordResult {
                                                                                 status: THM_FOREIGN,
@@ -909,13 +903,59 @@ machine flatten_record_loop(
                                                                                 path_arena_len: arena_len
                                                                             },
                                                                         true -> {
-                                                                            let next_arena: u64 = arena_len + prefix_len;
-                                                                            path_arena[next_arena] = f.field_id;
-                                                                            out_leaves[leaf_len] = FlattenedLeaf {
-                                                                                path_start: arena_len,
-                                                                                path_len: full_len,
-                                                                                scalar_type: f.scalar_or_type_id
-                                                                            };
+                                                                            let full_len: u64 = prefix_len + 1u64;
+                                                                            let ok: bool = copy_prefix_loop(
+                                                                                @prefix[..],
+                                                                                prefix_len,
+                                                                                path_arena,
+                                                                                arena_len,
+                                                                                0u64
+                                                                            );
+                                                                            match ok {
+                                                                                false ->
+                                                                                    FlattenRecordResult {
+                                                                                        status: THM_FOREIGN,
+                                                                                        leaf_count: leaf_len,
+                                                                                        invariant_count: inv_len,
+                                                                                        path_arena_len: arena_len
+                                                                                    },
+                                                                                true -> {
+                                                                                    let next_arena: u64 = arena_len + prefix_len;
+                                                                                    path_arena[next_arena] = f.field_id;
+                                                                                    out_leaves[leaf_len] = FlattenedLeaf {
+                                                                                        path_start: arena_len,
+                                                                                        path_len: full_len,
+                                                                                        scalar_type: f.scalar_or_type_id
+                                                                                    };
+                                                                                    flatten_record_loop(
+                                                                                        records,
+                                                                                        fields,
+                                                                                        invariants,
+                                                                                        frame_rec,
+                                                                                        frame_next_field,
+                                                                                        frame_inv_done,
+                                                                                        sp,
+                                                                                        prefix,
+                                                                                        prefix_len,
+                                                                                        path_arena,
+                                                                                        next_arena + 1u64,
+                                                                                        out_leaves,
+                                                                                        leaf_len + 1u64,
+                                                                                        out_invariants,
+                                                                                        inv_len,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                false ->
+                                                                    match f.kind == SHAPE_RECORD && sp < frame_rec.length && prefix_len < prefix.length {
+                                                                        true -> {
+                                                                            prefix[prefix_len] = f.field_id;
+                                                                            frame_rec[sp] = f.scalar_or_type_id;
+                                                                            frame_next_field[sp] = 0u64;
+                                                                            frame_inv_done[sp] = false;
                                                                             flatten_record_loop(
                                                                                 records,
                                                                                 fields,
@@ -923,63 +963,37 @@ machine flatten_record_loop(
                                                                                 frame_rec,
                                                                                 frame_next_field,
                                                                                 frame_inv_done,
-                                                                                sp,
+                                                                                sp + 1u64,
                                                                                 prefix,
-                                                                                prefix_len,
+                                                                                prefix_len + 1u64,
                                                                                 path_arena,
-                                                                                next_arena + 1u64,
+                                                                                arena_len,
                                                                                 out_leaves,
-                                                                                leaf_len + 1u64,
+                                                                                leaf_len,
                                                                                 out_invariants,
-                                                                                inv_len
+                                                                                inv_len,
+                                                                                fuel - 1u64
                                                                             )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                        false ->
-                                                            match f.kind == SHAPE_RECORD && sp < frame_rec.length && prefix_len < prefix.length {
-                                                                true -> {
-                                                                    prefix[prefix_len] = f.field_id;
-                                                                    frame_rec[sp] = f.scalar_or_type_id;
-                                                                    frame_next_field[sp] = 0u64;
-                                                                    frame_inv_done[sp] = false;
-                                                                    flatten_record_loop(
-                                                                        records,
-                                                                        fields,
-                                                                        invariants,
-                                                                        frame_rec,
-                                                                        frame_next_field,
-                                                                        frame_inv_done,
-                                                                        sp + 1u64,
-                                                                        prefix,
-                                                                        prefix_len + 1u64,
-                                                                        path_arena,
-                                                                        arena_len,
-                                                                        out_leaves,
-                                                                        leaf_len,
-                                                                        out_invariants,
-                                                                        inv_len
-                                                                    )
-                                                                },
-                                                                false ->
-                                                                    FlattenRecordResult {
-                                                                        status: THM_UNSERVED,
-                                                                        leaf_count: leaf_len,
-                                                                        invariant_count: inv_len,
-                                                                        path_arena_len: arena_len
+                                                                        },
+                                                                        false ->
+                                                                            FlattenRecordResult {
+                                                                                status: THM_UNSERVED,
+                                                                                leaf_count: leaf_len,
+                                                                                invariant_count: inv_len,
+                                                                                path_arena_len: arena_len
+                                                                            }
                                                                     }
                                                             }
+                                                        }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
-                                }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -999,7 +1013,6 @@ public machine flatten_record_subject(
     requires frame_rec.length > 0u64
     requires frame_rec.length == frame_next_field.length
     requires frame_rec.length == frame_inv_done.length
-    terminates?
 {
     frame_rec[0u64] = root_rec_idx;
     frame_next_field[0u64] = 0u64;
@@ -1019,7 +1032,8 @@ public machine flatten_record_subject(
         out_leaves,
         0u64,
         out_invariants,
-        0u64
+        0u64,
+        65536u64
     )
 }
 
@@ -1038,7 +1052,7 @@ machine peel_arrows_loop(
     requires step <= 64u64
     requires scalar_count <= step
     requires structural_count <= step
-    terminates?
+    terminates by 64u64 - step
 {
     match step == 64u64 || current >= nodes.length {
         true ->
@@ -1153,9 +1167,7 @@ public machine peel_evidence_field_arrows(
     nodes: @[MathTypeNode],
     root: u64,
     out_premises: @mutable [u64]
-) -> EvidencePeelResult
-    terminates?
-{
+) -> EvidencePeelResult {
     peel_arrows_loop(nodes, root, 0u64, 0u64, 0u64, out_premises, 0u64)
 }
 
@@ -1180,7 +1192,7 @@ machine encode_hex_loop(
 ) -> u64
     requires idx <= key.length
     requires pos <= out.length
-    terminates?
+    terminates by key.length - idx
 {
     match idx < key.length {
         false -> pos,
@@ -1209,7 +1221,6 @@ public machine encode_carrier_key_hex(
     prefix_len: u64
 ) -> u64
     requires prefix_len <= out.length
-    terminates?
 {
     encode_hex_loop(key, 0u64, out, prefix_len)
 }
