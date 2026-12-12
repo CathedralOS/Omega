@@ -750,6 +750,7 @@ impl<K: Ord, V> FlatSortedMap<K, V> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
         self.entries.retain_mut(|(key, value)| keep(key, value));
     }
@@ -1395,6 +1396,49 @@ impl State {
         Arc::make_mut(&mut self.contents)
     }
 
+    /// Query order groups all observations under a location together.
+    /// An element step ends the observation, so only leading addresses
+    /// can match a projected result. Later steps do not affect membership.
+    pub(super) fn retire_contents_under(&mut self, result: &DescriptorLocation) {
+        let compare_prefix = |query: &DescriptorContentsQuery| {
+            query.root.cmp(&result.root).then_with(|| {
+                let mut steps = query.steps.iter();
+                for segment in &result.path {
+                    let Some(step) = steps.next() else {
+                        return std::cmp::Ordering::Less;
+                    };
+                    let order = step.cmp(&DescriptorContentsStep::Address(*segment));
+                    if !order.is_eq() {
+                        return order;
+                    }
+                }
+                std::cmp::Ordering::Equal
+            })
+        };
+        let entries = self.contents.as_slice();
+        let start = entries.partition_point(|(query, _)| compare_prefix(query).is_lt());
+        if entries
+            .get(start)
+            .is_none_or(|(query, _)| !compare_prefix(query).is_eq())
+        {
+            return;
+        }
+        let end = start
+            + 1
+            + entries[start + 1..].partition_point(|(query, _)| compare_prefix(query).is_eq());
+
+        if let Some(contents) = Arc::get_mut(&mut self.contents) {
+            contents.entries.drain(start..end);
+        } else {
+            // A saved state still owns these rows. Copy only the survivors.
+            let entries = self.contents.as_slice();
+            let mut kept = Vec::with_capacity(entries.len() - (end - start));
+            kept.extend_from_slice(&entries[..start]);
+            kept.extend_from_slice(&entries[end..]);
+            self.contents = Arc::new(ContentsMap { entries: kept });
+        }
+    }
+
     pub(super) fn selected_inline_updates<'a>(
         &'a self,
         location: &'a DescriptorLocation,
@@ -1701,6 +1745,65 @@ mod tests {
                 sequential.alias_index.unwrap().indirect
             );
             assert_eq!(initial.get(&child), Some(&Some(OriginSet::new())));
+        }
+    }
+
+    #[test]
+    fn retiring_result_contents_matches_observation_prefixes_and_preserves_snapshots() {
+        use DescriptorContentsStep::Address;
+        let wildcard = DescriptorContentsStep::any_element(
+            semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+        );
+        let mut initial = ContentsMap::new();
+        for root in [1, 3, 5] {
+            for steps in [
+                vec![],
+                vec![Address(field(1))],
+                vec![Address(field(1)), Address(field(2))],
+                vec![Address(field(1)), wildcard.clone(), Address(field(2))],
+                vec![Address(field(2))],
+                vec![wildcard.clone(), Address(field(1))],
+            ] {
+                let query = DescriptorContentsQuery {
+                    root: PlaceId::new(root).unwrap(),
+                    steps,
+                };
+                let value = (!query.steps.is_empty()).then(OriginSet::new);
+                initial.insert(query, value);
+            }
+        }
+
+        for root in 1..=6 {
+            for result in [
+                loc(root, &[]),
+                loc(root, &[field(1)]),
+                loc(root, &[field(1), field(2)]),
+                loc(root, &[field(1), DescriptorPathSegment::FixedIndex(0)]),
+                loc(root, &[field(2)]),
+                loc(root, &[field(3)]),
+            ] {
+                let mut expected = initial.clone();
+                expected.retain(|query, _| !result.contains(&query.observation()));
+                let mut state = State {
+                    contents: Arc::new(initial.clone()),
+                    ..State::default()
+                };
+                let saved = state.clone();
+                state.retire_contents_under(&result);
+                assert_eq!(state.contents.as_ref(), &expected);
+                assert_eq!(saved.contents.as_ref(), &initial);
+                assert_eq!(
+                    Arc::ptr_eq(&saved.contents, &state.contents),
+                    initial == expected
+                );
+
+                let mut owned = saved;
+                drop(state);
+                let original = Arc::as_ptr(&owned.contents);
+                owned.retire_contents_under(&result);
+                assert_eq!(owned.contents.as_ref(), &expected);
+                assert_eq!(Arc::as_ptr(&owned.contents), original);
+            }
         }
     }
 
