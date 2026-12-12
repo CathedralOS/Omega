@@ -146,6 +146,12 @@ machine mask_bit_count(
     }
 }
 
+data WorklistStep [copy] {
+    status: u8;
+    worklist_len: u64;
+    unpopulated_bits: u64;
+}
+
 machine propagate_edges_for_requester(
     package_count: u64,
     requester_idx: u64,
@@ -154,10 +160,11 @@ machine propagate_edges_for_requester(
     edge_idx: u64,
     masks: @mutable [u8],
     worklist: @mutable [u64],
-    worklist_len: u64
-) -> RosterResult
-    requires package_count <= masks.length, edge_idx <= edges.length, worklist_len <= worklist.length
-    ensures result.occurrence_count <= worklist.length
+    worklist_len: u64,
+    unpopulated_bits: u64
+) -> WorklistStep
+    requires package_count <= masks.length, edge_idx <= edges.length, worklist_len <= worklist.length, worklist_len <= 2000000, unpopulated_bits <= 2000000, worklist_len + unpopulated_bits <= 2000000
+    ensures result.worklist_len <= worklist.length, result.worklist_len <= 2000000, result.unpopulated_bits <= unpopulated_bits
     terminates by edges.length - edge_idx
 {
     transition edge_idx < edges.length {
@@ -173,7 +180,7 @@ machine propagate_edges_for_requester(
                             };
                             let cur: u8 = masks[edge.selected_idx];
                             let next_mask: u8 = cur | contrib;
-                            match next_mask != cur {
+                            match next_mask != cur && unpopulated_bits > 0 {
                                 true -> {
                                     masks[edge.selected_idx] = next_mask;
                                     transition worklist_len < worklist.length {
@@ -187,10 +194,15 @@ machine propagate_edges_for_requester(
                                                 edge_idx + 1,
                                                 masks,
                                                 worklist,
-                                                worklist_len + 1
+                                                worklist_len + 1,
+                                                unpopulated_bits - 1
                                             )
                                         },
-                                        false -> RosterResult { status: ROSTER_ERR_WORKLIST_CAPACITY, occurrence_count: 0 }
+                                        false -> WorklistStep {
+                                                status: ROSTER_ERR_WORKLIST_CAPACITY,
+                                                worklist_len: 0,
+                                                unpopulated_bits: 0
+                                            }
                                     }
                                 },
                                 false ->
@@ -202,17 +214,37 @@ machine propagate_edges_for_requester(
                                         edge_idx + 1,
                                         masks,
                                         worklist,
-                                        worklist_len
+                                        worklist_len,
+                                        unpopulated_bits
                                     )
                             }
                         },
-                        false -> RosterResult { status: ROSTER_ERR_UNKNOWN_PACKAGE, occurrence_count: 0 }
+                        false -> WorklistStep {
+                                status: ROSTER_ERR_UNKNOWN_PACKAGE,
+                                worklist_len: 0,
+                                unpopulated_bits: 0
+                            }
                     }
                 },
-                false -> propagate_edges_for_requester(package_count, requester_idx, requester_mask, edges, edge_idx + 1, masks, worklist, worklist_len)
+                false ->
+                    propagate_edges_for_requester(
+                        package_count,
+                        requester_idx,
+                        requester_mask,
+                        edges,
+                        edge_idx + 1,
+                        masks,
+                        worklist,
+                        worklist_len,
+                        unpopulated_bits
+                    )
             }
         },
-        false -> RosterResult { status: ROSTER_OK, occurrence_count: worklist_len }
+        false -> WorklistStep {
+                status: ROSTER_OK,
+                worklist_len: worklist_len,
+                unpopulated_bits: unpopulated_bits
+            }
     }
 }
 
@@ -222,21 +254,31 @@ machine run_roster_worklist(
     masks: @mutable [u8],
     worklist: @mutable [u64],
     worklist_len: u64,
-    rem: u64
+    unpopulated_bits: u64
 ) -> u8
-    requires package_count <= masks.length, worklist_len <= worklist.length
-    terminates by rem
+    requires package_count <= masks.length, worklist_len <= worklist.length, worklist_len <= 2000000, unpopulated_bits <= 2000000, worklist_len + unpopulated_bits <= 2000000
+    terminates by 2 * unpopulated_bits + worklist_len
 {
-    transition worklist_len > 0 && rem > 0 {
+    transition worklist_len > 0 {
         true -> {
             let next_len: u64 = worklist_len - 1;
             let requester: u64 = worklist[next_len];
             transition requester < package_count {
                 true -> {
                     let req_mask: u8 = masks[requester];
-                    let step: RosterResult = propagate_edges_for_requester(package_count, requester, req_mask, edges, 0, masks, worklist, next_len);
-                    match step.status == ROSTER_OK {
-                        true -> run_roster_worklist(package_count, edges, masks, worklist, step.occurrence_count, rem - 1),
+                    let step: WorklistStep = propagate_edges_for_requester(
+                        package_count,
+                        requester,
+                        req_mask,
+                        edges,
+                        0,
+                        masks,
+                        worklist,
+                        next_len,
+                        unpopulated_bits
+                    );
+                    match step.status == ROSTER_OK && step.worklist_len + step.unpopulated_bits <= 2000000 && 2 * step.unpopulated_bits + step.worklist_len < 2 * unpopulated_bits + worklist_len {
+                        true -> run_roster_worklist(package_count, edges, masks, worklist, step.worklist_len, step.unpopulated_bits),
                         false -> step.status
                     }
                 },
@@ -290,8 +332,8 @@ public machine derive_occurrence_roster(
                     transition worklist.length >= 1 {
                         true -> {
                             worklist[0] = root_idx;
-                            let fuel: u64 = package_count * 2 + 1;
-                            let st: u8 = run_roster_worklist(package_count, edges, out_masks, worklist, 1, fuel);
+                            let unpopulated_bits: u64 = package_count * 2 - 1;
+                            let st: u8 = run_roster_worklist(package_count, edges, out_masks, worklist, 1, unpopulated_bits);
                             match st == ROSTER_OK {
                                 true -> validate_and_count_masks(out_masks, package_count, 0, 0),
                                 false -> RosterResult { status: st, occurrence_count: 0 }
