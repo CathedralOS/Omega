@@ -1,0 +1,168 @@
+use destructuring_and_local_data.omg as dld;
+
+public data Trap {}
+
+public trait Stage01DestructuringAndLocalDataTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_let_head_classification_and_duplicate_bindings()
+    satisfies Stage01DestructuringAndLocalDataTests::run
+    crashes? Trap
+{
+    let ordinary_let: [u8; 4] = [
+        |dld|::TOKEN_LET,
+        |dld|::TOKEN_IDENT,
+        |dld|::TOKEN_COLON,
+        |dld|::TOKEN_IDENT
+    ];
+    assert_true(|dld|::classify_let_statement_head(@ordinary_let[..]) == |dld|::LET_FORM_ORDINARY_LOCAL);
+
+    let mutable_local: [u8; 3] = [|dld|::TOKEN_MUTABLE, |dld|::TOKEN_IDENT, |dld|::TOKEN_COLON];
+    assert_true(|dld|::classify_let_statement_head(@mutable_local[..]) == |dld|::LET_FORM_ORDINARY_LOCAL);
+
+    let retired_let_mut: [u8; 3] = [|dld|::TOKEN_LET, |dld|::TOKEN_MUTABLE, |dld|::TOKEN_IDENT];
+    assert_true(|dld|::classify_let_statement_head(@retired_let_mut[..]) == |dld|::LET_FORM_RETIRED_LET_MUTABLE);
+
+    let named_destructure: [u8; 3] = [|dld|::TOKEN_LET, |dld|::TOKEN_LBRACE, |dld|::TOKEN_IDENT];
+    assert_true(|dld|::classify_let_statement_head(@named_destructure[..]) == |dld|::LET_FORM_NAMED_DESTRUCTURE);
+
+    let retired_proof_pkg: [u8; 4] = [
+        |dld|::TOKEN_LET,
+        |dld|::TOKEN_LBRACE,
+        |dld|::TOKEN_IDENT,
+        |dld|::TOKEN_COLON
+    ];
+    assert_true(|dld|::classify_let_statement_head(@retired_proof_pkg[..]) == |dld|::LET_FORM_RETIRED_PROOF_PACKAGE);
+
+    let positional_destructure: [u8; 4] = [
+        |dld|::TOKEN_LET,
+        |dld|::TOKEN_LPAREN,
+        |dld|::TOKEN_IDENT,
+        |dld|::TOKEN_OTHER
+    ];
+    assert_true(|dld|::classify_let_statement_head(@positional_destructure[..]) == |dld|::LET_FORM_POSITIONAL_DESTRUCTURE);
+
+    let proof_out_with_value: [u8; 4] = [
+        |dld|::TOKEN_LET,
+        |dld|::TOKEN_LPAREN,
+        |dld|::TOKEN_IDENT,
+        |dld|::TOKEN_SEMICOLON
+    ];
+    assert_true(|dld|::classify_let_statement_head(@proof_out_with_value[..]) == |dld|::LET_FORM_PROOF_OUTPUT_BINDING);
+
+    let proof_out_only: [u8; 3] = [|dld|::TOKEN_LET, |dld|::TOKEN_LPAREN, |dld|::TOKEN_SEMICOLON];
+    assert_true(|dld|::classify_let_statement_head(@proof_out_only[..]) == |dld|::LET_FORM_PROOF_OUTPUT_BINDING);
+
+    let typed_destructure: [u8; 5] = [
+        |dld|::TOKEN_LET,
+        |dld|::TOKEN_IDENT,
+        |dld|::TOKEN_COLON_COLON,
+        |dld|::TOKEN_IDENT,
+        |dld|::TOKEN_LBRACE
+    ];
+    assert_true(|dld|::classify_let_statement_head(@typed_destructure[..]) == |dld|::LET_FORM_TYPED_DESTRUCTURE);
+
+    let generic_typed_destructure: [u8; 3] = [|dld|::TOKEN_LET, |dld|::TOKEN_IDENT, |dld|::TOKEN_LESS];
+    assert_true(|dld|::classify_let_statement_head(@generic_typed_destructure[..]) == |dld|::LET_FORM_TYPED_DESTRUCTURE);
+
+    let hashes: [u64; 3] = [11u64, 22u64, 33u64];
+    assert_true(|dld|::has_duplicate_pattern_binding(@hashes[..], 3u64, 22u64));
+    assert_true(!|dld|::has_duplicate_pattern_binding(@hashes[..], 3u64, 44u64));
+}
+
+public machine test_compound_assignment_targets_and_retired_root_receiver()
+    satisfies Stage01DestructuringAndLocalDataTests::run
+    crashes? Trap
+{
+    // Node 0: Name `arr`
+    // Node 1: Member `arr.items`
+    // Node 2: Integer `0`
+    // Node 3: Indexed `arr.items[0]`
+    // Node 4: Call `compute_index()` (unstable index)
+    // Node 5: Indexed `arr.items[compute_index()]`
+    // Node 6: Name `foo::<T>` (with static application -> invalid target)
+    let nodes: [|dld|::ExprNodeDescriptor; 7] = [
+        |dld|::ExprNodeDescriptor {
+            kind: |dld|::EXPR_KIND_NAME,
+            has_application: false,
+            first_child: |dld|::PLACE_INVALID_NODE,
+            second_child: |dld|::PLACE_INVALID_NODE
+        },
+        |dld|::ExprNodeDescriptor {
+            kind: |dld|::EXPR_KIND_MEMBER,
+            has_application: false,
+            first_child: 0u32,
+            second_child: |dld|::PLACE_INVALID_NODE
+        },
+        |dld|::ExprNodeDescriptor {
+            kind: |dld|::EXPR_KIND_INTEGER,
+            has_application: false,
+            first_child: |dld|::PLACE_INVALID_NODE,
+            second_child: |dld|::PLACE_INVALID_NODE
+        },
+        |dld|::ExprNodeDescriptor {
+            kind: |dld|::EXPR_KIND_INDEXED,
+            has_application: false,
+            first_child: 1u32,
+            second_child: 2u32
+        },
+        |dld|::ExprNodeDescriptor {
+            kind: |dld|::EXPR_KIND_CALL,
+            has_application: false,
+            first_child: |dld|::PLACE_INVALID_NODE,
+            second_child: |dld|::PLACE_INVALID_NODE
+        },
+        |dld|::ExprNodeDescriptor {
+            kind: |dld|::EXPR_KIND_INDEXED,
+            has_application: false,
+            first_child: 1u32,
+            second_child: 4u32
+        },
+        |dld|::ExprNodeDescriptor {
+            kind: |dld|::EXPR_KIND_NAME,
+            has_application: true,
+            first_child: |dld|::PLACE_INVALID_NODE,
+            second_child: |dld|::PLACE_INVALID_NODE
+        }
+    ];
+
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 0u32));
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 1u32));
+    assert_true(|dld|::is_valid_compound_assignment_target(@nodes[..], 3u32));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 5u32));
+    assert_true(!|dld|::is_valid_compound_assignment_target(@nodes[..], 6u32));
+
+    let retired_call: |dld|::CallDescriptor = |dld|::CallDescriptor {
+        is_call: true,
+        target_is_static: false,
+        receiver_valid: true,
+        target_is_bind: true,
+        receiver_is_roots_member: true
+    };
+    assert_true(|dld|::is_retired_root_receiver_call(retired_call));
+
+    let static_build_bind: |dld|::CallDescriptor = |dld|::CallDescriptor {
+        is_call: true,
+        target_is_static: true,
+        receiver_valid: false,
+        target_is_bind: true,
+        receiver_is_roots_member: false
+    };
+    assert_true(!|dld|::is_retired_root_receiver_call(static_build_bind));
+}

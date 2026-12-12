@@ -9,9 +9,9 @@ pub(crate) fn reject_retired_root_receiver(
     let ExpressionNode::Call(call) = syntax_trees.expressions.expression(expression) else {
         return Ok(());
     };
-    if call.target.as_str(syntax_trees) == "bind"
-        && !call.target_is_static
+    if !call.target_is_static
         && call.receiver.is_valid()
+        && call.target.as_str(syntax_trees) == "bind"
         && matches!(syntax_trees.expressions.expression(call.receiver),
             ExpressionNode::Member(member) if member.member.as_str(syntax_trees) == "roots")
     {

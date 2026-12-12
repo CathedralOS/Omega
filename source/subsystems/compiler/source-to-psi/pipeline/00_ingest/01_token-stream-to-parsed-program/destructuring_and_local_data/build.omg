@@ -1,0 +1,8 @@
+use destructuring_and_local_data_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_destructuring_and_local_data" };
+    _ = builder.tests.group::<|test|::Stage01DestructuringAndLocalDataTests::run>();
+}

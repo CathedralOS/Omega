@@ -43,13 +43,41 @@ pub(crate) fn copy_compound_assignment_target(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
 ) -> Option<ExpressionHandle> {
-    let copy = match syntax_trees.expressions.expression(expression).clone() {
-        node @ (ExpressionNode::Name { .. } | ExpressionNode::Member(_)) => {
-            copied_name_or_member(syntax_trees, node)?
+    let copy = match syntax_trees.expressions.expression(expression) {
+        ExpressionNode::Name {
+            members,
+            application: None,
+        } => {
+            let path = *members;
+            ExpressionNode::Name {
+                members: syntax_trees
+                    .expressions
+                    .copy_identifier_path_prefix(path, path.len()),
+                application: None,
+            }
+        }
+        ExpressionNode::Member(member) => {
+            let receiver_handle = member.receiver;
+            let access_source_span = member.access_source_span;
+            let qualifier = member.qualifier.clone();
+            let member_name = member.member.clone();
+            let position = member.position;
+            let case_variant = member.case_variant.clone();
+            let receiver = copy_compound_assignment_target(syntax_trees, receiver_handle)?;
+            ExpressionNode::Member(TableMemberExpression {
+                receiver,
+                access_source_span,
+                qualifier,
+                member: member_name,
+                position,
+                case_variant,
+            })
         }
         ExpressionNode::Indexed(indexed) => {
-            let collection = copy_compound_assignment_target(syntax_trees, indexed.collection)?;
-            let index = copy_stable_compound_assignment_index(syntax_trees, indexed.index)?;
+            let collection_handle = indexed.collection;
+            let index_handle = indexed.index;
+            let collection = copy_compound_assignment_target(syntax_trees, collection_handle)?;
+            let index = copy_stable_compound_assignment_index(syntax_trees, index_handle)?;
             ExpressionNode::Indexed(TableIndexedExpression { collection, index })
         }
         _ => return None,
@@ -58,41 +86,41 @@ pub(crate) fn copy_compound_assignment_target(
     Some(syntax_trees.expressions.insert(copy))
 }
 
-fn copied_name_or_member(
-    syntax_trees: &mut SyntaxTrees,
-    node: ExpressionNode,
-) -> Option<ExpressionNode> {
-    Some(match node {
-        ExpressionNode::Name {
-            members: path,
-            application: path_application,
-        } if path_application.is_none() => ExpressionNode::Name {
-            members: syntax_trees
-                .expressions
-                .copy_identifier_path_prefix(path.to_owned(), path.to_owned().len()),
-            application: None,
-        },
-        ExpressionNode::Member(member) => ExpressionNode::Member(TableMemberExpression {
-            receiver: copy_compound_assignment_target(syntax_trees, member.receiver)?,
-            access_source_span: member.access_source_span,
-            qualifier: member.qualifier,
-            member: member.member,
-            position: member.position,
-            case_variant: member.case_variant.clone(),
-        }),
-        _ => return None,
-    })
-}
-
 fn copy_stable_compound_assignment_index(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
 ) -> Option<ExpressionHandle> {
-    let copy = match syntax_trees.expressions.expression(expression).clone() {
-        ExpressionNode::Boolean(value) => ExpressionNode::Boolean(value),
-        ExpressionNode::Integer(value) => ExpressionNode::Integer(value),
-        node @ (ExpressionNode::Name { .. } | ExpressionNode::Member(_)) => {
-            copied_name_or_member(syntax_trees, node)?
+    let copy = match syntax_trees.expressions.expression(expression) {
+        ExpressionNode::Boolean(value) => ExpressionNode::Boolean(*value),
+        ExpressionNode::Integer(value) => ExpressionNode::Integer(value.clone()),
+        ExpressionNode::Name {
+            members,
+            application: None,
+        } => {
+            let path = *members;
+            ExpressionNode::Name {
+                members: syntax_trees
+                    .expressions
+                    .copy_identifier_path_prefix(path, path.len()),
+                application: None,
+            }
+        }
+        ExpressionNode::Member(member) => {
+            let receiver_handle = member.receiver;
+            let access_source_span = member.access_source_span;
+            let qualifier = member.qualifier.clone();
+            let member_name = member.member.clone();
+            let position = member.position;
+            let case_variant = member.case_variant.clone();
+            let receiver = copy_compound_assignment_target(syntax_trees, receiver_handle)?;
+            ExpressionNode::Member(TableMemberExpression {
+                receiver,
+                access_source_span,
+                qualifier,
+                member: member_name,
+                position,
+                case_variant,
+            })
         }
         _ => return None,
     };

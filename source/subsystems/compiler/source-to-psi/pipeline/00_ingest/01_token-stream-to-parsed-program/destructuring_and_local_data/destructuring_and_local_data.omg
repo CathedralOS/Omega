@@ -1,0 +1,364 @@
+// Stage 01 destructuring pattern dispatch, proof-output binding lookahead,
+// compound-assignment target stability, and retired statement checks.
+// Mirrors `01_tokens-to-syntax-trees/src/statements/{destructuring,local_data,expressions}.rs`.
+
+public const TOKEN_OTHER: u8 = 0u8;
+public const TOKEN_LET: u8 = 1u8;
+public const TOKEN_MUTABLE: u8 = 2u8;
+public const TOKEN_IDENT: u8 = 3u8;
+public const TOKEN_LBRACE: u8 = 4u8;
+public const TOKEN_LPAREN: u8 = 5u8;
+public const TOKEN_COLON: u8 = 6u8;
+public const TOKEN_COLON_COLON: u8 = 7u8;
+public const TOKEN_SEMICOLON: u8 = 8u8;
+public const TOKEN_LESS: u8 = 9u8;
+public const TOKEN_EQUAL: u8 = 10u8;
+
+public const LET_FORM_NONE: u8 = 0u8;
+public const LET_FORM_ORDINARY_LOCAL: u8 = 1u8;
+public const LET_FORM_NAMED_DESTRUCTURE: u8 = 2u8;
+public const LET_FORM_POSITIONAL_DESTRUCTURE: u8 = 3u8;
+public const LET_FORM_TYPED_DESTRUCTURE: u8 = 4u8;
+public const LET_FORM_PROOF_OUTPUT_BINDING: u8 = 5u8;
+public const LET_FORM_RETIRED_PROOF_PACKAGE: u8 = 6u8;
+public const LET_FORM_RETIRED_LET_MUTABLE: u8 = 7u8;
+
+public const EXPR_KIND_OTHER: u8 = 0u8;
+public const EXPR_KIND_BOOLEAN: u8 = 1u8;
+public const EXPR_KIND_INTEGER: u8 = 2u8;
+public const EXPR_KIND_NAME: u8 = 3u8;
+public const EXPR_KIND_MEMBER: u8 = 4u8;
+public const EXPR_KIND_INDEXED: u8 = 5u8;
+public const EXPR_KIND_CALL: u8 = 6u8;
+
+public const PLACE_INVALID_NODE: u32 = 4294967295u32;
+
+const CHECK_MODE_TARGET: u8 = 0u8;
+const CHECK_MODE_INDEX: u8 = 1u8;
+
+public data ExprNodeDescriptor [copy] {
+    kind: u8;
+    has_application: bool;
+    first_child: u32;
+    second_child: u32;
+}
+
+public data CallDescriptor [copy] {
+    is_call: bool;
+    target_is_static: bool;
+    receiver_valid: bool;
+    target_is_bind: bool;
+    receiver_is_roots_member: bool;
+}
+
+// Mirrors `opens_proof_output_binding` without allocating parse errors on non-matching tokens.
+public machine opens_proof_output_binding(
+    tokens: @[u8],
+    start_index: u64
+) -> bool
+    requires start_index <= tokens.length
+{
+    match start_index < tokens.length {
+        false -> false,
+        true ->
+            match tokens[start_index] == TOKEN_LPAREN {
+                false -> false,
+                true -> {
+                    let second_index: u64 = start_index + 1u64;
+                    match second_index < tokens.length {
+                        false -> false,
+                        true ->
+                            match {
+                                tokens[second_index] == TOKEN_SEMICOLON -> true,
+                                tokens[second_index] == TOKEN_IDENT -> {
+                                    let third_index: u64 = second_index + 1u64;
+                                    match third_index < tokens.length {
+                                        false -> false,
+                                        true -> tokens[third_index] == TOKEN_SEMICOLON
+                                    }
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine scan_path_tail_loop(
+    tokens: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= tokens.length
+    ensures result <= tokens.length
+    terminates by (tokens.length - cursor)
+{
+    transition cursor < tokens.length {
+        false -> cursor,
+        true ->
+            match tokens[cursor] == TOKEN_COLON_COLON {
+                false -> cursor,
+                true -> {
+                    let member_index: u64 = cursor + 1u64;
+                    match member_index < tokens.length {
+                        false -> cursor,
+                        true ->
+                            match tokens[member_index] == TOKEN_IDENT {
+                                false -> cursor,
+                                true -> scan_path_tail_loop(tokens, member_index + 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `names_pattern_head`: path followed by `{` or `<`.
+public machine names_pattern_head(
+    tokens: @[u8],
+    start_index: u64
+) -> bool
+    requires start_index <= tokens.length
+{
+    match start_index < tokens.length && tokens[start_index] == TOKEN_IDENT {
+        false -> false,
+        true -> {
+            let tail_index: u64 = scan_path_tail_loop(tokens, start_index + 1u64);
+            match tail_index < tokens.length {
+                false -> false,
+                true -> (tokens[tail_index] == TOKEN_LBRACE || tokens[tail_index] == TOKEN_LESS)
+            }
+        }
+    }
+}
+
+// Mirrors `reject_retired_proof_output_binding`: `let { name: ...` rejected cleanly via lookahead.
+public machine is_retired_proof_output_binding(
+    tokens: @[u8],
+    start_index: u64
+) -> bool
+    requires start_index <= tokens.length
+{
+    match start_index < tokens.length {
+        false -> false,
+        true ->
+            match tokens[start_index] == TOKEN_LET {
+                false -> false,
+                true -> {
+                    let brace_index: u64 = start_index + 1u64;
+                    match brace_index < tokens.length {
+                        false -> false,
+                        true ->
+                            match tokens[brace_index] == TOKEN_LBRACE {
+                                false -> false,
+                                true -> {
+                                    let ident_index: u64 = brace_index + 1u64;
+                                    match ident_index < tokens.length {
+                                        false -> false,
+                                        true ->
+                                            match tokens[ident_index] == TOKEN_IDENT {
+                                                false -> false,
+                                                true -> {
+                                                    let colon_index: u64 = ident_index + 1u64;
+                                                    match colon_index < tokens.length {
+                                                        false -> false,
+                                                        true -> tokens[colon_index] == TOKEN_COLON
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors statement-head classification across `destructuring.rs` and `local_data.rs`.
+public machine classify_let_statement_head(
+    tokens: @[u8]
+) -> u8 {
+    match tokens.length == 0u64 {
+        true -> LET_FORM_NONE,
+        false ->
+            match {
+                tokens[0u64] == TOKEN_MUTABLE -> LET_FORM_ORDINARY_LOCAL,
+                tokens[0u64] != TOKEN_LET -> LET_FORM_NONE,
+                is_retired_proof_output_binding(tokens, 0u64) -> LET_FORM_RETIRED_PROOF_PACKAGE,
+                tokens.length > 1u64 && tokens[1u64] == TOKEN_MUTABLE -> LET_FORM_RETIRED_LET_MUTABLE,
+                tokens.length > 1u64 && tokens[1u64] == TOKEN_LBRACE -> LET_FORM_NAMED_DESTRUCTURE,
+                tokens.length > 1u64 && tokens[1u64] == TOKEN_LPAREN ->
+                    match opens_proof_output_binding(tokens, 1u64) {
+                        true -> LET_FORM_PROOF_OUTPUT_BINDING,
+                        false -> LET_FORM_POSITIONAL_DESTRUCTURE
+                    },
+                tokens.length > 1u64 && names_pattern_head(tokens, 1u64) -> LET_FORM_TYPED_DESTRUCTURE,
+                _ -> LET_FORM_ORDINARY_LOCAL
+            }
+    }
+}
+
+machine check_duplicate_binding_loop(
+    binding_hashes: @[u64],
+    existing_count: u64,
+    scan_index: u64,
+    candidate_hash: u64
+) -> bool
+    requires scan_index <= existing_count, existing_count <= binding_hashes.length
+    terminates by (existing_count - scan_index)
+{
+    transition scan_index < existing_count {
+        false -> false,
+        true ->
+            match binding_hashes[scan_index] == candidate_hash {
+                true -> true,
+                false -> check_duplicate_binding_loop(binding_hashes, existing_count, scan_index + 1u64, candidate_hash)
+            }
+    }
+}
+
+// Mirrors duplicate pattern binding detection in `named_rows`.
+public machine has_duplicate_pattern_binding(
+    binding_hashes: @[u64],
+    existing_count: u64,
+    candidate_hash: u64
+) -> bool
+    requires existing_count <= binding_hashes.length
+{
+    check_duplicate_binding_loop(binding_hashes, existing_count, 0u64, candidate_hash)
+}
+
+machine validate_target_worklist_loop(
+    nodes: @[ExprNodeDescriptor],
+    pending_nodes: @mutable [u32],
+    pending_modes: @mutable [u8],
+    pending_count: u64,
+    steps_remaining: u64
+) -> bool
+    requires pending_nodes.length == pending_modes.length, pending_count <= pending_nodes.length
+    terminates by steps_remaining
+{
+    transition pending_count > 0u64 {
+        false -> true,
+        true ->
+            match steps_remaining > 0u64 {
+                false -> false,
+                true -> {
+                    let top_index: u64 = pending_count - 1u64;
+                    let node_position: u64 = pending_nodes[top_index] as u64;
+                    let mode: u8 = pending_modes[top_index];
+                    match node_position < nodes.length {
+                        false -> false,
+                        true -> {
+                            let node: ExprNodeDescriptor = nodes[node_position];
+                            match mode == CHECK_MODE_TARGET {
+                                true ->
+                                    match {
+                                        node.kind == EXPR_KIND_NAME ->
+                                            match !node.has_application {
+                                                false -> false,
+                                                true -> validate_target_worklist_loop(nodes, pending_nodes, pending_modes, top_index, steps_remaining - 1u64)
+                                            },
+                                        node.kind == EXPR_KIND_MEMBER -> {
+                                            pending_nodes[top_index] = node.first_child;
+                                            pending_modes[top_index] = CHECK_MODE_TARGET;
+                                            validate_target_worklist_loop(nodes, pending_nodes, pending_modes, pending_count, steps_remaining - 1u64)
+                                        },
+                                        node.kind == EXPR_KIND_INDEXED ->
+                                            match pending_count < pending_nodes.length {
+                                                false -> false,
+                                                true -> {
+                                                    pending_nodes[top_index] = node.first_child;
+                                                    pending_modes[top_index] = CHECK_MODE_TARGET;
+                                                    pending_nodes[pending_count] = node.second_child;
+                                                    pending_modes[pending_count] = CHECK_MODE_INDEX;
+                                                    validate_target_worklist_loop(
+                                                        nodes,
+                                                        pending_nodes,
+                                                        pending_modes,
+                                                        pending_count + 1u64,
+                                                        steps_remaining - 1u64
+                                                    )
+                                                }
+                                            },
+                                        _ -> false
+                                    },
+                                false ->
+                                    match {
+                                        node.kind == EXPR_KIND_BOOLEAN || node.kind == EXPR_KIND_INTEGER ->
+                                            validate_target_worklist_loop(nodes, pending_nodes, pending_modes, top_index, steps_remaining - 1u64),
+                                        node.kind == EXPR_KIND_NAME ->
+                                            match !node.has_application {
+                                                false -> false,
+                                                true -> validate_target_worklist_loop(nodes, pending_nodes, pending_modes, top_index, steps_remaining - 1u64)
+                                            },
+                                        node.kind == EXPR_KIND_MEMBER -> {
+                                            pending_nodes[top_index] = node.first_child;
+                                            pending_modes[top_index] = CHECK_MODE_TARGET;
+                                            validate_target_worklist_loop(nodes, pending_nodes, pending_modes, pending_count, steps_remaining - 1u64)
+                                        },
+                                        _ -> false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `copy_compound_assignment_target` structural eligibility iteratively without node clones.
+public machine is_valid_compound_assignment_target(
+    nodes: @[ExprNodeDescriptor],
+    root_node: u32
+) -> bool {
+    mutable pending_nodes: [u32; 16] = [
+        root_node,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        0u32
+    ];
+    mutable pending_modes: [u8; 16] = [
+        CHECK_MODE_TARGET,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let step_budget: u64 = match nodes.length < 18446744073709551615u64 {
+        true -> nodes.length + 1u64,
+        false -> nodes.length
+    };
+    validate_target_worklist_loop(nodes, @mutable pending_nodes[..], @mutable pending_modes[..], 1u64, step_budget)
+}
+
+// Mirrors `reject_retired_root_receiver` cheap-first predicate ordering.
+public machine is_retired_root_receiver_call(
+    call: CallDescriptor
+) -> bool {
+    call.is_call && !call.target_is_static && call.receiver_valid && call.target_is_bind && call.receiver_is_roots_member
+}
