@@ -3,6 +3,7 @@ use dependency_traversal_and_classification.omg;
 use initializer_destination_and_literals.omg;
 use initializer_leaves_and_normalized_arguments.omg;
 use scalar_fold_shared_custody.omg;
+use closed_application_arguments.omg;
 
 public trait Stage02ConstantsNormalizationTests {
     machine run()
@@ -797,5 +798,130 @@ public machine test_scalar_fold_leaf_fast_path_and_forest_slot_borrowing()
     assert_equal_u32(
         |scalar_fold_shared_custody|::classify_forest_dependency_source(false, |scalar_fold_shared_custody|::FOLD_STATE_UNVISITED, false) as u32,
         |scalar_fold_shared_custody|::DEP_DECISION_LOAD_RETAINED as u32
+    );
+}
+
+public machine test_closed_application_precheck_and_scope_bypass()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+{
+    assert_equal_u32(
+        |closed_application_arguments|::classify_closed_application_precheck(false, true, 1u64, 1u64, false, false) as u32,
+        |closed_application_arguments|::APP_PREP_SKIP_NOT_GENERIC_DATA as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::classify_closed_application_precheck(true, false, 1u64, 1u64, false, false) as u32,
+        |closed_application_arguments|::APP_PREP_SKIP_NOT_GENERIC_DATA as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::classify_closed_application_precheck(true, true, 2u64, 1u64, false, false) as u32,
+        |closed_application_arguments|::APP_PREP_SKIP_ARITY as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::classify_closed_application_precheck(true, true, 1u64, 2u64, false, false) as u32,
+        |closed_application_arguments|::APP_PREP_SKIP_ARITY as u32
+    );
+    // Under-applied generic with type equations proceeds so equations can complete omitted args.
+    assert_equal_u32(
+        |closed_application_arguments|::classify_closed_application_precheck(true, true, 1u64, 2u64, true, false) as u32,
+        |closed_application_arguments|::APP_PREP_PROCEED as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::classify_closed_application_precheck(true, true, 2u64, 2u64, false, true) as u32,
+        |closed_application_arguments|::APP_PREP_SKIP_CONST_OPERATOR as u32
+    );
+
+    let type_only_params: [bool; 2] = [false, false];
+    let mixed_params: [bool; 2] = [false, true];
+    let no_const_exprs: [bool; 2] = [false, false];
+    let bad_const_expr: [bool; 2] = [true, false];
+    let valid_const_expr: [bool; 2] = [false, true];
+
+    let skip_plan: |closed_application_arguments|::ApplicationScopePlan = |closed_application_arguments|::plan_application_scope_and_type_args(
+        @type_only_params[..],
+        @no_const_exprs[..]
+    );
+    assert_equal_u32(skip_plan.action as u32, |closed_application_arguments|::SCOPE_PLAN_SKIP_SCOPE_TYPE_ONLY as u32);
+    assert_equal_u64(skip_plan.const_param_count, 0u64);
+
+    let err_plan: |closed_application_arguments|::ApplicationScopePlan = |closed_application_arguments|::plan_application_scope_and_type_args(
+        @type_only_params[..],
+        @bad_const_expr[..]
+    );
+    assert_equal_u32(err_plan.action as u32, |closed_application_arguments|::SCOPE_PLAN_ERR_CONST_EXPR_FOR_TYPE_PARAM as u32);
+
+    let build_plan: |closed_application_arguments|::ApplicationScopePlan = |closed_application_arguments|::plan_application_scope_and_type_args(
+        @mixed_params[..],
+        @valid_const_expr[..]
+    );
+    assert_equal_u32(build_plan.action as u32, |closed_application_arguments|::SCOPE_PLAN_BUILD_SCOPE as u32);
+    assert_equal_u64(build_plan.const_param_count, 1u64);
+}
+
+public machine test_closed_application_const_arg_dispatch_and_mono_cache()
+    satisfies Stage02ConstantsNormalizationTests::run
+    crashes? Trap
+{
+    assert_equal_u32(
+        |closed_application_arguments|::classify_const_argument_node(
+            |closed_application_arguments|::ARG_NODE_NAMED,
+            |closed_application_arguments|::SPELLING_CANONICAL,
+            false
+        ) as u32,
+        |closed_application_arguments|::CONST_ARG_ALREADY_CANONICAL as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::classify_const_argument_node(
+            |closed_application_arguments|::ARG_NODE_NAMED,
+            |closed_application_arguments|::SPELLING_INTEGER,
+            false
+        ) as u32,
+        |closed_application_arguments|::CONST_ARG_ALREADY_CANONICAL as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::classify_const_argument_node(
+            |closed_application_arguments|::ARG_NODE_NAMED,
+            |closed_application_arguments|::SPELLING_BOOL,
+            true
+        ) as u32,
+        |closed_application_arguments|::CONST_ARG_REPLACE_BOOL_ATOM as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::classify_const_argument_node(
+            |closed_application_arguments|::ARG_NODE_NAMED,
+            |closed_application_arguments|::SPELLING_BOOL,
+            false
+        ) as u32,
+        |closed_application_arguments|::CONST_ARG_LOOKUP_SELECTED_CONST as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::classify_const_argument_node(
+            |closed_application_arguments|::ARG_NODE_CONST_EXPR,
+            |closed_application_arguments|::SPELLING_NONE,
+            false
+        ) as u32,
+        |closed_application_arguments|::CONST_ARG_EVAL_EXPR as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::classify_const_argument_node(
+            |closed_application_arguments|::ARG_NODE_OTHER,
+            |closed_application_arguments|::SPELLING_NONE,
+            false
+        ) as u32,
+        |closed_application_arguments|::CONST_ARG_SKIP_OTHER as u32
+    );
+
+    assert_equal_u32(
+        |closed_application_arguments|::resolve_monomorphizable_cache(|closed_application_arguments|::MONO_CACHE_UNKNOWN, true) as u32,
+        |closed_application_arguments|::MONO_CACHE_TRUE as u32
+    );
+    assert_equal_u32(
+        |closed_application_arguments|::resolve_monomorphizable_cache(|closed_application_arguments|::MONO_CACHE_UNKNOWN, false) as u32,
+        |closed_application_arguments|::MONO_CACHE_FALSE as u32
+    );
+    // Cached state wins without recomputing.
+    assert_equal_u32(
+        |closed_application_arguments|::resolve_monomorphizable_cache(|closed_application_arguments|::MONO_CACHE_TRUE, false) as u32,
+        |closed_application_arguments|::MONO_CACHE_TRUE as u32
     );
 }

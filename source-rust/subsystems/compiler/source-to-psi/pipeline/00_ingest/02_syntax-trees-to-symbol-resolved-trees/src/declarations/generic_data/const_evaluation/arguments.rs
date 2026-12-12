@@ -42,272 +42,386 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
     type_reference: TypeReferenceHandle,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<ClosedApplication>, Diagnostic> {
-    let (base_name, lifetime_arguments, arguments) =
-        match syntax.tables.type_references.type_reference(type_reference) {
-            TypeReferenceNode::Generic {
-                base_name,
-                lifetime_arguments,
-                arguments,
-            } => (base_name.clone(), lifetime_arguments.clone(), *arguments),
-            _ => return Ok(None),
+    let (base_info, arguments_span) = {
+        let TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } = syntax.tables.type_references.type_reference(type_reference)
+        else {
+            return Ok(None);
         };
-    let base = base_name.as_str(syntax).to_string();
-    let Some(base_info) = selected_generic_data(syntax, generic_data, selection, &base_name) else {
-        return Ok(None);
-    };
-
-    let mut argument_handles: Vec<TypeReferenceHandle> = syntax_type_references(syntax)
-        .type_reference_handles(arguments)
-        .to_vec();
-    let parameter_count = base_info.parameter_names.len();
-    if argument_handles.len() > parameter_count
-        || (argument_handles.len() < parameter_count && base_info.type_equations.is_empty())
-    {
-        return Ok(None);
-    }
-    if base_info
-        .const_parameter_types
-        .iter()
-        .zip(&argument_handles)
-        .any(|(parameter_type, argument)| {
-            parameter_type.is_some()
-                && matches!(syntax.tables.type_references.type_reference(*argument),
-                TypeReferenceNode::ConstExpression(expression)
-                    if super::anonymous::requires_const_operator_selection(syntax, *expression))
-        })
-    {
-        return Ok(None);
-    }
-    let application_scope = base_info
-        .parameter_names
-        .iter()
-        .zip(&argument_handles)
-        .map(|(parameter, argument)| (parameter.clone(), *argument))
-        .collect::<crate::declarations::declaration_selection::GenericApplicationSubstitution>();
-    for ((parameter_name, parameter_type), argument) in base_info
-        .parameter_names
-        .iter()
-        .zip(&base_info.const_parameter_types)
-        .zip(&argument_handles)
-    {
-        let Some(parameter_type) = *parameter_type else {
-            if matches!(
-                syntax.tables.type_references.type_reference(*argument),
-                TypeReferenceNode::ConstExpression(_)
-            ) {
-                return Err(Diagnostic::error(format!(
-                    "generic argument expression for `{base}` is only valid for a const parameter"
-                ))
-                .with_refusal_kind(
-                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
-                ));
-            }
-            continue;
+        let Some(base_info) = selected_generic_data(syntax, generic_data, selection, base_name)
+        else {
+            return Ok(None);
         };
-        if super::const_type_requires_declaration_proof_in_application(
-            syntax,
-            parameter_type,
-            &application_scope,
-            &mut Vec::new(),
-            selection,
-        ) {
+        let parameter_count = base_info.parameter_names.len();
+        let argument_count = arguments.count() as usize;
+        if argument_count > parameter_count
+            || (argument_count < parameter_count && base_info.type_equations.is_empty())
+        {
             return Ok(None);
         }
-        match syntax_type_references(syntax)
-            .type_reference(*argument)
-            .clone()
+        let borrowed_arguments = syntax_type_references(syntax).type_reference_handles(*arguments);
+        if base_info
+            .const_parameter_types
+            .iter()
+            .zip(borrowed_arguments)
+            .any(|(parameter_type, argument)| {
+                parameter_type.is_some()
+                    && matches!(syntax.tables.type_references.type_reference(*argument),
+                    TypeReferenceNode::ConstExpression(expression)
+                        if super::anonymous::requires_const_operator_selection(syntax, *expression))
+            })
         {
-            TypeReferenceNode::Named(name) => {
-                match ConstScalarSpelling::from_bare_name(name.as_str(syntax)) {
-                    Some(ConstScalarSpelling::Canonical(_) | ConstScalarSpelling::Integer(_)) => {
-                        continue;
-                    }
-                    Some(ConstScalarSpelling::Boolean(value))
-                        if matches!(
-                            syntax_type_references(syntax).type_reference(syntax.type_references.type_reference(parameter_type).as_named()
-                                    .and_then(|name| application_scope.get(name.as_str(syntax)).copied())
-                                    .unwrap_or(parameter_type)),
-                            TypeReferenceNode::Named(type_name) if type_name.as_str(syntax) == "bool"
-                        ) =>
-                    {
-                        let value = CanonicalConstValue::boolean(value);
-                        syntax.tables.type_references.replace_type_reference(
-                            *argument,
-                            TypeReferenceNode::Named(Identifier::generated(value.atom())),
-                        );
-                        continue;
-                    }
-                    Some(ConstScalarSpelling::Boolean(_)) | None => {}
-                }
-                if let Some(selection) = selection {
-                    let Some(definition) = selection.select(syntax, &name)? else {
-                        continue;
-                    };
-                    if definition.preparation().pending_qualification.is_some()
-                        || crate::constants::requires_const_initializer_evaluation(
-                            syntax,
-                            &definition,
-                        )
-                        || crate::declarations::generic_data::const_destination_requires_proof(
-                            syntax,
-                            &definition,
-                            Some(selection),
-                        )
-                    {
-                        return Ok(None);
-                    }
-                    let value = super::values::canonicalize_selected_const_definition_in_application(syntax, &definition, parameter_type, Some(selection), &application_scope)
-                    .map_err(|reason| {
-                        Diagnostic::error(format!(
-                            "const argument for `{base}::{parameter_name}` is invalid at this index site: {reason}"
-                        ))
-                        .with_source_span(name.source_span())
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
-                        )
-                    })?;
-                    let replacement = match value.decode_encoding() {
-                        Some(DecodedCanonicalConstValue::Integer { value, .. }) => {
-                            value.to_string()
-                        }
-                        _ => value.atom(),
-                    };
-                    syntax
-                        .tables
-                        .type_references
-                        .retain_const_argument_normalization(
-                            *argument,
-                            name.source_span(),
-                            value.encoding.clone(),
-                            [syntax_trees::types::ConstArgumentOrigin {
-                                reference: name.source_span(),
-                                declaration: definition.name.source_span(),
-                                initializer: syntax.expressions.source_span(definition.value()),
-                                evaluated_value: value.encoding.into(),
-                            }],
-                            [],
-                        );
-                    syntax.tables.type_references.replace_type_reference(
-                        *argument,
-                        TypeReferenceNode::Named(Identifier::generated(replacement)),
-                    );
-                    continue;
-                }
-            }
-            TypeReferenceNode::ConstExpression(expression) => {
+            return Ok(None);
+        }
+        (base_info, *arguments)
+    };
+
+    let parameter_count = base_info.parameter_names.len();
+    let mut argument_handles: Vec<TypeReferenceHandle> = syntax_type_references(syntax)
+        .type_reference_handles(arguments_span)
+        .to_vec();
+    let has_const_parameters = base_info
+        .const_parameter_types
+        .iter()
+        .take(argument_handles.len())
+        .any(Option::is_some);
+    if !has_const_parameters {
+        if argument_handles.iter().any(|argument| {
+            matches!(
+                syntax.tables.type_references.type_reference(*argument),
+                TypeReferenceNode::ConstExpression(_)
+            )
+        }) {
+            let base = match syntax.tables.type_references.type_reference(type_reference) {
+                TypeReferenceNode::Generic { base_name, .. } => base_name.as_str(syntax),
+                _ => "",
+            };
+            return Err(Diagnostic::error(format!(
+                "generic argument expression for `{base}` is only valid for a const parameter"
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument));
+        }
+    } else {
+        let application_scope = base_info
+            .parameter_names
+            .iter()
+            .zip(&argument_handles)
+            .map(|(parameter, argument)| (parameter.clone(), *argument))
+            .collect::<crate::declarations::declaration_selection::GenericApplicationSubstitution>(
+            );
+        let mut visited_const_types = Vec::new();
+        for ((parameter_name, parameter_type), argument) in base_info
+            .parameter_names
+            .iter()
+            .zip(&base_info.const_parameter_types)
+            .zip(&argument_handles)
+        {
+            let Some(parameter_type) = *parameter_type else {
                 if matches!(
-                    syntax.expressions.expression(expression),
-                    syntax_trees::expression::ExpressionNode::StructLiteral(_)
-                        | syntax_trees::expression::ExpressionNode::ArrayLiteral(_)
+                    syntax.tables.type_references.type_reference(*argument),
+                    TypeReferenceNode::ConstExpression(_)
                 ) {
-                    let value =
-                        super::values::canonicalize_selected_index_expression_in_application(
-                            syntax,
-                            parameter_type,
-                            expression,
-                            selection,
-                            &application_scope,
-                        )
-                        .map_err(|reason| {
-                            Diagnostic::error(reason)
-                                .with_source_span(syntax.expressions.source_span(expression))
-                                .with_refusal_kind(
-                                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
-                                )
-                        })?;
-                    let reference = syntax.expressions.source_span(expression);
-                    syntax.type_references.retain_const_argument_normalization(
-                        *argument,
-                        reference,
-                        value.encoding.clone(),
-                        [],
-                        [],
-                    );
-                    syntax
-                        .tables
-                        .type_references
-                        .retain_const_argument_expression(*argument, expression);
-                    syntax.type_references.replace_type_reference(
+                    let base = match syntax.tables.type_references.type_reference(type_reference) {
+                        TypeReferenceNode::Generic { base_name, .. } => base_name.as_str(syntax),
+                        _ => "",
+                    };
+                    return Err(Diagnostic::error(format!(
+                        "generic argument expression for `{base}` is only valid for a const parameter"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                    ));
+                }
+                continue;
+            };
+            visited_const_types.clear();
+            if super::const_type_requires_declaration_proof_in_application(
+                syntax,
+                parameter_type,
+                &application_scope,
+                &mut visited_const_types,
+                selection,
+            ) {
+                return Ok(None);
+            }
+            enum ConstArgAction {
+                Continue,
+                ReplaceBool(bool),
+                LookupNamed(Identifier),
+                ConstExpr(ExpressionHandle),
+            }
+            let action = match syntax_type_references(syntax).type_reference(*argument) {
+                TypeReferenceNode::Named(name) => {
+                    match ConstScalarSpelling::from_bare_name(name.as_str(syntax)) {
+                        Some(
+                            ConstScalarSpelling::Canonical(_) | ConstScalarSpelling::Integer(_),
+                        ) => ConstArgAction::Continue,
+                        Some(ConstScalarSpelling::Boolean(value))
+                            if matches!(
+                                syntax_type_references(syntax).type_reference(
+                                    syntax
+                                        .type_references
+                                        .type_reference(parameter_type)
+                                        .as_named()
+                                        .and_then(|name| {
+                                            application_scope.get(name.as_str(syntax)).copied()
+                                        })
+                                        .unwrap_or(parameter_type)
+                                ),
+                                TypeReferenceNode::Named(type_name)
+                                    if type_name.as_str(syntax) == "bool"
+                            ) =>
+                        {
+                            ConstArgAction::ReplaceBool(value)
+                        }
+                        Some(ConstScalarSpelling::Boolean(_)) | None => {
+                            if selection.is_some() {
+                                ConstArgAction::LookupNamed(name.clone())
+                            } else {
+                                ConstArgAction::Continue
+                            }
+                        }
+                    }
+                }
+                TypeReferenceNode::ConstExpression(expression) => {
+                    ConstArgAction::ConstExpr(*expression)
+                }
+                _ => ConstArgAction::Continue,
+            };
+            match action {
+                ConstArgAction::Continue => continue,
+                ConstArgAction::ReplaceBool(value) => {
+                    let value = CanonicalConstValue::boolean(value);
+                    syntax.tables.type_references.replace_type_reference(
                         *argument,
                         TypeReferenceNode::Named(Identifier::generated(value.atom())),
                     );
                     continue;
                 }
-                if matches!(
-                    syntax.expressions.expression(expression),
-                    syntax_trees::expression::ExpressionNode::Call(_)
-                        | syntax_trees::expression::ExpressionNode::Cast(_)
-                ) {
-                    return Ok(None);
+                ConstArgAction::LookupNamed(name) => {
+                    if let Some(selection) = selection {
+                        let Some(definition) = selection.select(syntax, &name)? else {
+                            continue;
+                        };
+                        if definition.preparation().pending_qualification.is_some()
+                            || crate::constants::requires_const_initializer_evaluation(
+                                syntax,
+                                &definition,
+                            )
+                            || crate::declarations::generic_data::const_destination_requires_proof(
+                                syntax,
+                                &definition,
+                                Some(selection),
+                            )
+                        {
+                            return Ok(None);
+                        }
+                        let value = super::values::canonicalize_selected_const_definition_in_application(
+                            syntax,
+                            &definition,
+                            parameter_type,
+                            Some(selection),
+                            &application_scope,
+                        )
+                        .map_err(|reason| {
+                            let base = match syntax
+                                .tables
+                                .type_references
+                                .type_reference(type_reference)
+                            {
+                                TypeReferenceNode::Generic { base_name, .. } => {
+                                    base_name.as_str(syntax)
+                                }
+                                _ => "",
+                            };
+                            Diagnostic::error(format!(
+                                "const argument for `{base}::{parameter_name}` is invalid at this index site: {reason}"
+                            ))
+                            .with_source_span(name.source_span())
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                            )
+                        })?;
+                        let replacement = match value.decode_encoding() {
+                            Some(DecodedCanonicalConstValue::Integer { value, .. }) => {
+                                value.to_string()
+                            }
+                            _ => value.atom(),
+                        };
+                        syntax
+                            .tables
+                            .type_references
+                            .retain_const_argument_normalization(
+                                *argument,
+                                name.source_span(),
+                                value.encoding.clone(),
+                                [syntax_trees::types::ConstArgumentOrigin {
+                                    reference: name.source_span(),
+                                    declaration: definition.name.source_span(),
+                                    initializer: syntax.expressions.source_span(definition.value()),
+                                    evaluated_value: value.encoding.into(),
+                                }],
+                                [],
+                            );
+                        syntax.tables.type_references.replace_type_reference(
+                            *argument,
+                            TypeReferenceNode::Named(Identifier::generated(replacement)),
+                        );
+                        continue;
+                    }
                 }
-                let destination =
-                    syntax_type_identity(syntax, parameter_type).map_err(|reason| {
-                        Diagnostic::error(reason).with_refusal_kind(
+                ConstArgAction::ConstExpr(expression) => {
+                    if matches!(
+                        syntax.expressions.expression(expression),
+                        syntax_trees::expression::ExpressionNode::StructLiteral(_)
+                            | syntax_trees::expression::ExpressionNode::ArrayLiteral(_)
+                    ) {
+                        let value =
+                            super::values::canonicalize_selected_index_expression_in_application(
+                                syntax,
+                                parameter_type,
+                                expression,
+                                selection,
+                                &application_scope,
+                            )
+                            .map_err(|reason| {
+                                Diagnostic::error(reason)
+                                    .with_source_span(syntax.expressions.source_span(expression))
+                                    .with_refusal_kind(
+                                        diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                                    )
+                            })?;
+                        let reference = syntax.expressions.source_span(expression);
+                        syntax.type_references.retain_const_argument_normalization(
+                            *argument,
+                            reference,
+                            value.encoding.clone(),
+                            [],
+                            [],
+                        );
+                        syntax
+                            .tables
+                            .type_references
+                            .retain_const_argument_expression(*argument, expression);
+                        syntax.type_references.replace_type_reference(
+                            *argument,
+                            TypeReferenceNode::Named(Identifier::generated(value.atom())),
+                        );
+                        continue;
+                    }
+                    if matches!(
+                        syntax.expressions.expression(expression),
+                        syntax_trees::expression::ExpressionNode::Call(_)
+                            | syntax_trees::expression::ExpressionNode::Cast(_)
+                    ) {
+                        return Ok(None);
+                    }
+                    let destination =
+                        syntax_type_identity(syntax, parameter_type).map_err(|reason| {
+                            Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                            )
+                        })?;
+                    let integer_type = const_integer_type(syntax, parameter_type, selection);
+                    let value = evaluate_const_argument_expression(
+                        syntax,
+                        expression,
+                        selection,
+                        &SortedMap::new(),
+                        &SortedSet::new(),
+                        integer_type,
+                        warnings,
+                    )
+                    .and_then(EvaluatedConst::into_concrete)
+                    .map_err(|reason| {
+                        let base =
+                            match syntax.tables.type_references.type_reference(type_reference) {
+                                TypeReferenceNode::Generic { base_name, .. } => {
+                                    base_name.as_str(syntax)
+                                }
+                                _ => "",
+                            };
+                        Diagnostic::error(format!(
+                            "const argument expression for `{base}` is invalid for `{destination}`: {reason}"
+                        ))
+                        .with_source_span(syntax.expressions.source_span(expression))
+                        .with_refusal_kind(
                             diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
                         )
                     })?;
-                let value = evaluate_const_argument_expression(
-                syntax,
-                expression,
-                selection,
-                &SortedMap::new(),
-                &SortedSet::new(),
-                const_integer_type(syntax, parameter_type, selection),
-                warnings,
-            )
-            .and_then(EvaluatedConst::into_concrete)
-            .map_err(|reason| {
-                Diagnostic::error(format!(
-                    "const argument expression for `{base}` is invalid for `{destination}`: {reason}"
-                ))
-                .with_source_span(syntax.expressions.source_span(expression))
-                .with_refusal_kind(
-                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
-                )
-            })?;
-                if let Some(integer_type) = const_integer_type(syntax, parameter_type, selection) {
-                    validate_syntax_integer_range(integer_type, &value).map_err(|reason| {
-                        Diagnostic::error(reason).with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
-                        )
-                    })?;
+                    if let Some(integer_type) = integer_type {
+                        validate_syntax_integer_range(integer_type, &value).map_err(|reason| {
+                            Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                            )
+                        })?;
+                    }
+                    syntax.tables.type_references.replace_type_reference(
+                        *argument,
+                        TypeReferenceNode::Named(Identifier::generated(value.to_string())),
+                    );
                 }
-                syntax.tables.type_references.replace_type_reference(
-                    *argument,
-                    TypeReferenceNode::Named(Identifier::generated(value.to_string())),
-                );
             }
-            _ => continue,
         }
     }
-    if !base_info.type_equations.is_empty()
-        && base_is_fully_monomorphizable(syntax, generic_data, selection, base_info)
-    {
-        let completed = super::super::complete_argument_tuple(
-            syntax,
-            base_info,
-            &base_name,
-            &argument_handles,
-            selection,
-        )?;
-        if completed.len() != argument_handles.len() {
-            let arguments = syntax
-                .tables
-                .type_references
-                .insert_type_reference_handles(completed.iter().copied());
-            syntax.tables.type_references.replace_type_reference(
-                type_reference,
-                TypeReferenceNode::Generic {
-                    base_name: base_name.clone(),
-                    lifetime_arguments: lifetime_arguments.clone(),
-                    arguments,
-                },
-            );
-            argument_handles = completed;
+
+    let mut known_monomorphizable: Option<bool> = None;
+    let mut completed_head: Option<(Identifier, Vec<Identifier>)> = None;
+    if !base_info.type_equations.is_empty() {
+        let is_mono = base_is_fully_monomorphizable(syntax, generic_data, selection, base_info);
+        known_monomorphizable = Some(is_mono);
+        if is_mono {
+            let (base_name, lifetime_arguments) =
+                match syntax.tables.type_references.type_reference(type_reference) {
+                    TypeReferenceNode::Generic {
+                        base_name,
+                        lifetime_arguments,
+                        ..
+                    } => (base_name.clone(), lifetime_arguments.clone()),
+                    _ => return Ok(None),
+                };
+            let completed = super::super::complete_argument_tuple(
+                syntax,
+                base_info,
+                &base_name,
+                &argument_handles,
+                selection,
+            )?;
+            if completed.len() != argument_handles.len() {
+                let arguments = syntax
+                    .tables
+                    .type_references
+                    .insert_type_reference_handles(completed.iter().copied());
+                syntax.tables.type_references.replace_type_reference(
+                    type_reference,
+                    TypeReferenceNode::Generic {
+                        base_name: base_name.clone(),
+                        lifetime_arguments: lifetime_arguments.clone(),
+                        arguments,
+                    },
+                );
+                argument_handles = completed;
+            }
+            completed_head = Some((base_name, lifetime_arguments));
+        } else if argument_handles.len() < parameter_count {
+            return Ok(None);
         }
     } else if argument_handles.len() < parameter_count {
         return Ok(None);
     }
+
+    let lifetime_arguments = match completed_head.as_mut() {
+        Some((_, lifetimes)) => std::mem::take(lifetimes),
+        None => match syntax.tables.type_references.type_reference(type_reference) {
+            TypeReferenceNode::Generic {
+                lifetime_arguments, ..
+            } => lifetime_arguments.clone(),
+            _ => return Ok(None),
+        },
+    };
     let Some(argument_handles) = canonicalize_monomorphizable_argument_handles(
         syntax,
         base_info,
@@ -323,7 +437,10 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
     if !const_arguments_fit_declarations(syntax, base_info, &argument_handles, selection) {
         return Ok(None);
     }
-    if !base_is_fully_monomorphizable(syntax, generic_data, selection, base_info) {
+    let is_monomorphizable = known_monomorphizable.unwrap_or_else(|| {
+        base_is_fully_monomorphizable(syntax, generic_data, selection, base_info)
+    });
+    if !is_monomorphizable {
         return Ok(None);
     }
 
@@ -336,6 +453,13 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
         .collect::<Option<Vec<_>>>()
     else {
         return Ok(None);
+    };
+    let base_name = match completed_head {
+        Some((base_name, _)) => base_name,
+        None => match syntax.tables.type_references.type_reference(type_reference) {
+            TypeReferenceNode::Generic { base_name, .. } => base_name.clone(),
+            _ => return Ok(None),
+        },
     };
     Ok(Some(ClosedApplication {
         base_name,
