@@ -583,6 +583,106 @@ machine has_arm64_immediate(
     }
 }
 
+// Products of two field pairs share one result lifetime. The first
+// product remains allocated while both inputs to the second are reloaded.
+machine arm64_live_product_survives_float_reloads(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+{
+    |arena|::reset_program(prog);
+    prog.decls[10].kind = |arena|::DECL_MACHINE;
+    let layout: u16 = register_layout_type(prog, 1, 16, 8);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    |obuf|::reset_output(out);
+    ir.decl_id = 10;
+    ir.ret_type = |psi|::TY_F64;
+    ir.ok = true;
+    cs.ok = true;
+    cs.err_kind = |cst|::CHK_OK;
+    cs.err_pos = 0;
+    let pair: u64 = |psi|::push_place_sized(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 1,
+            copy_kind: 0,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_BORROW_MUT,
+            elem_type: layout,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 2
+        },
+        8,
+        8,
+        0
+    );
+    let first_left: u64 = append_float(ir, 1, |psi|::OP_DEREF_FIELD_READ, pair, 0, 0);
+    let first_right: u64 = append_float(ir, 2, |psi|::OP_DEREF_FIELD_READ, pair, 0, 0);
+    let first_product: u64 = append_float(ir, 3, |psi|::OP_FMUL, first_left, first_right, 0);
+    let second_left: u64 = append_float(ir, 4, |psi|::OP_DEREF_FIELD_READ, pair, 0, 8);
+    let second_right: u64 = append_float(ir, 5, |psi|::OP_DEREF_FIELD_READ, pair, 0, 8);
+    let second_product: u64 = append_float(ir, 6, |psi|::OP_FMUL, second_left, second_right, 0);
+    let total: u64 = append_float(ir, 7, |psi|::OP_FADD, first_product, second_product, 0);
+    let terminal: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_F64, dst: 0, arg0: total, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
+    mutable plan: |ra|::RegAllocPlan;
+    require_true(|native|::emit_body_with_plan(2, prog, ir, cs, @mutable plan, out));
+    let first: u8 = |ra|::get_val_reg(@plan, first_product);
+    let second: u8 = |ra|::get_val_reg(@plan, second_product);
+    let result: u8 = |ra|::get_val_reg(@plan, total);
+    require_true(first != |ra|::REG_NONE && second != |ra|::REG_NONE && result != |ra|::REG_NONE && first != second);
+    require_true(|ra|::get_val_reg(@plan, second_left) == |ra|::REG_NONE && |ra|::get_val_reg(@plan, second_right) == |ra|::REG_NONE);
+    // Decode the second multiply and the consuming add. Neither reload
+    // may overwrite the first product before the add reads it.
+    require_true(live_pair(out, 0, first as u32, second as u32, result as u32));
+
+    machine append_float(
+        ir: @mutable |psi|::TerminalMachine,
+        definition: u64,
+        operation: u8,
+        left: u64,
+        right: u64,
+        offset: u64
+    ) -> u64 {
+        let value: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_F64, def_inst: definition, src_tok: 0 }, 0);
+        _ = |psi|::push_inst(ir, |psi|::Inst { op: operation, type_id: |psi|::TY_F64, dst: value, arg0: left, arg1: right, imm: offset, src_tok: 0 }, 0);
+        value
+    }
+    machine live_pair(
+        out: @|obuf|::OutputBuffer,
+        offset: u64,
+        first: u32,
+        second: u32,
+        result: u32
+    ) -> bool
+        requires offset <= 65536
+        terminates by 65536 - offset
+    {
+        transition offset <= 65528 && offset + 8 <= out.len {
+            true -> {
+                let multiply: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
+                let add: u32 = |lp|::read_u32_le(@out.bytes[..], offset + 4);
+                let left: u32 = (multiply >> 5) & 31;
+                let right: u32 = (multiply >> 16) & 31;
+                transition (multiply & 0xFFE0FC1Fu32) == (0x1E600800u32 | second) && add == (0x1E602800u32 | ((second & 31) << 16) | ((first & 31) << 5) | result) {
+                    true -> (left != right && left != first && right != first),
+                    _ -> live_pair(out, offset + 4, first, second, result)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine emit_scalar_square_roots(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |psi|::TerminalMachine,
@@ -598,7 +698,8 @@ machine emit_scalar_square_roots(
     cs.err_kind = |cst|::CHK_OK;
     cs.err_pos = 0;
     mutable plan: |ra|::RegAllocPlan;
-    // Ignore register fields but pin both the operation and scalar width.
+    // Validate the encoded register fields against the plan as well as
+    // the precision-specific opcode. This leaf has no register pressure.
     require_true(check_root(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_F32, 0x00510FF3u32));
     require_true(check_root(prog, ir, cs, @mutable plan, out, 1, |psi|::TY_F64, 0x00510FF2u32));
     require_true(check_root(prog, ir, cs, @mutable plan, out, 2, |psi|::TY_F32, 0x1E21C000u32));
@@ -624,7 +725,19 @@ machine emit_scalar_square_roots(
         _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FSQRT, type_id: carrier, dst: root, arg0: source, arg1: 0, imm: 0, src_tok: 0 }, 0);
         let terminal: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: carrier, dst: 0, arg0: root, arg1: 0, imm: 0, src_tok: 0 }, 0);
         _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: terminal, term_inst: terminal }, 0);
-        |native|::emit_body_with_plan(target, prog, ir, cs, plan, out) && has_root(out, 0, target, expected)
+        let emitted: bool = |native|::emit_body_with_plan(target, prog, ir, cs, plan, out);
+        let operand_register: u8 = |ra|::get_val_reg(plan, source);
+        let result_register: u8 = |ra|::get_val_reg(plan, root);
+        let fields: u32 = match target == 2 {
+            true -> ((operand_register as u32) << 5) | (result_register as u32),
+            _ -> ((0xC0u32 | ((result_register as u32) << 3) | (operand_register as u32)) & 255u32) << 24
+        };
+        emitted && operand_register != |ra|::REG_NONE && result_register != |ra|::REG_NONE && plan.spill_slot_count == 0 && has_root(
+            out,
+            0,
+            target,
+            expected | fields
+        )
     }
     machine has_root(
         out: @|obuf|::OutputBuffer,
@@ -639,9 +752,8 @@ machine emit_scalar_square_roots(
             true -> {
                 let word: u32 = |lp|::read_u32_le(@out.bytes[..], offset);
                 transition {
-                    target == 2 && (word & 0xFFFFFC00u32) == expected -> true,
+                    word == expected -> true,
                     target == 2 -> has_root(out, offset + 4, target, expected),
-                    (word & 0x00FFFFFFu32) == expected -> true,
                     _ -> has_root(out, offset + 1, target, expected)
                 }
             },

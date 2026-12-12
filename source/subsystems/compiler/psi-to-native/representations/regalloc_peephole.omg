@@ -549,8 +549,9 @@ public machine op_is_reg_aware(
     ins: |psi|::Inst
 ) -> bool {
     let op: u8 = ins.op;
-    transition arch == ARCH_A64 {
-        true ->
+    transition {
+        op == |psi|::OP_FSQRT -> true,
+        arch == ARCH_A64 ->
             match op {
                 0 -> true,
                 1 -> true,
