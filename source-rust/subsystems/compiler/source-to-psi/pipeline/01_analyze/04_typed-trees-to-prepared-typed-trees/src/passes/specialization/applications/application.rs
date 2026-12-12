@@ -177,13 +177,12 @@ pub(super) fn serve(
     let Some((callee, names_state)) = entered else {
         return Ok(());
     };
+    let machine = program.machine_by_symbol(callee);
     if program
         .executable_application_template(callee)
         .map_err(Stop::Defect)?
         .is_some()
-        && program
-            .machine_by_symbol(callee)
-            .is_some_and(|machine| program.machine_callable_parameters(machine).is_empty())
+        && machine.is_some_and(|machine| program.machine_callable_parameters(machine).is_empty())
     {
         let arguments = program
             .expression_table
@@ -191,7 +190,7 @@ pub(super) fn serve(
             .to_vec();
         return enter_generated(program, site, &applied, callee, &arguments);
     }
-    let Some(machine) = program.machine_by_symbol(callee) else {
+    let Some(machine) = machine else {
         let mut arguments = program
             .expression_table
             .static_machine_application_arguments(applied.application)
@@ -372,9 +371,7 @@ pub(super) fn specialize_application_with_mode(
         .expression_table
         .static_machine_application(application)
         .lexical_owner;
-    let supplying_is_generic = program
-        .machine_by_symbol(supplying_owner)
-        .is_some_and(|machine| !program.machine_callable_parameters(machine).is_empty());
+    let mut supplying_is_generic: Option<bool> = None;
     let lifetime_result = program
         .static_application_lifetimes_for_declaration(application, callee)
         .map(std::borrow::Cow::into_owned);
@@ -397,10 +394,15 @@ pub(super) fn specialize_application_with_mode(
         ) {
             Ok(operand) => operand,
             Err(Stop::Unserved(_))
-                if supplying_is_generic
-                    && !crate::source_state::domain::static_argument_is_closed(
-                        program, argument,
-                    ) =>
+                if *supplying_is_generic.get_or_insert_with(|| {
+                    program
+                        .machine_by_symbol(supplying_owner)
+                        .is_some_and(|machine| {
+                            !program.machine_callable_parameters(machine).is_empty()
+                        })
+                }) && !crate::source_state::domain::static_argument_is_closed(
+                    program, argument,
+                ) =>
             {
                 return Ok(None);
             }
@@ -504,10 +506,6 @@ pub(super) fn specialize_application_with_mode(
     program
         .prepare_static_callback_requirements(application)
         .map_err(unserved)?;
-    let key = operands
-        .iter()
-        .map(|operand| operand.identity.clone())
-        .collect::<Vec<_>>();
     let registration = program
         .expression_table
         .static_machine_application(application)
@@ -515,7 +513,7 @@ pub(super) fn specialize_application_with_mode(
     let requirement = program
         .closed_requirement_application(registration)
         .map(|closed| closed.signature.symbol);
-    let entry = generated.get_or_generate(callee, requirement, key, || {
+    let entry = generated.get_or_generate_operands(callee, requirement, &operands, || {
         generate(program, callee, application, &operands)
     })?;
     Ok(Some((entry.machine, entry.state)))
@@ -781,6 +779,67 @@ fn remaining_arguments(
         ));
     }
     let enclosing = program.machine_callable_parameters(source);
+    let machine = program
+        .machine_by_symbol(callee)
+        .ok_or(unserved("a nested application lost its copied declaration"))?;
+    let copied_parameters = program.machine_callable_parameters(machine);
+    let enclosing_is_prefix = enclosing.len() <= original_parameters.len()
+        && enclosing.iter().zip(original_parameters.iter()).all(
+            |(enclosing_param, original_param)| enclosing_param.symbol == original_param.symbol,
+        );
+    let suffix = if enclosing_is_prefix {
+        &original_parameters[enclosing.len()..]
+    } else {
+        &[]
+    };
+    let copied_is_suffix = enclosing_is_prefix
+        && copied_parameters.len() == suffix.len()
+        && copied_parameters
+            .iter()
+            .zip(suffix.iter())
+            .all(|(parameter, original)| {
+                program.symbols.get(parameter.symbol).generated_from == original.symbol
+            });
+    let original_strictly_sorted = original_parameters.len() <= 1
+        || original_parameters
+            .windows(2)
+            .all(|pair| symbol_order(pair[0].symbol) < symbol_order(pair[1].symbol));
+    let fast_duplicate_free = if original_strictly_sorted {
+        true
+    } else if copied_is_suffix && original_parameters.len() <= 8 {
+        let mut unique = true;
+        'dup: for i in 0..original_parameters.len() {
+            for j in (i + 1)..original_parameters.len() {
+                if original_parameters[i].symbol == original_parameters[j].symbol {
+                    unique = false;
+                    break 'dup;
+                }
+            }
+        }
+        if !unique {
+            return Err(unserved("a nested application repeats a source binder"));
+        }
+        true
+    } else {
+        false
+    };
+    if copied_is_suffix && fast_duplicate_free {
+        for (parameter, original) in copied_parameters.iter().zip(suffix.iter()) {
+            if parameter.kind != original.kind || parameter.bounds != original.bounds {
+                return Err(unserved(
+                    "a nested application changed its independent binder's properties",
+                ));
+            }
+        }
+        bound_arguments(
+            program,
+            &enclosing,
+            &enclosing,
+            binding_application,
+            &arguments[..enclosing.len()],
+        )?;
+        return Ok(arguments[enclosing.len()..].to_vec());
+    }
     let mut positions = original_parameters
         .iter()
         .enumerate()
@@ -804,15 +863,7 @@ fn remaining_arguments(
             .map(|position| positions[position].1)
             .map_err(|_| unserved("a nested application has no argument for its binder"))
     };
-    let enclosing_arguments = enclosing
-        .iter()
-        .map(|parameter| position_for(parameter.symbol).map(|position| arguments[position].clone()))
-        .collect::<Served<Vec<_>>>()?;
-    let machine = program
-        .machine_by_symbol(callee)
-        .ok_or(unserved("a nested application lost its copied declaration"))?;
-    let remaining = program
-        .machine_callable_parameters(machine)
+    let remaining = copied_parameters
         .iter()
         .map(|parameter| {
             let position = position_for(program.symbols.get(parameter.symbol).generated_from)?;
@@ -825,13 +876,29 @@ fn remaining_arguments(
             Ok(arguments[position].clone())
         })
         .collect::<Served<Vec<_>>>()?;
-    bound_arguments(
-        program,
-        &enclosing,
-        &enclosing,
-        binding_application,
-        &enclosing_arguments,
-    )?;
+    if enclosing_is_prefix {
+        bound_arguments(
+            program,
+            &enclosing,
+            &enclosing,
+            binding_application,
+            &arguments[..enclosing.len()],
+        )?;
+    } else {
+        let enclosing_arguments = enclosing
+            .iter()
+            .map(|parameter| {
+                position_for(parameter.symbol).map(|position| arguments[position].clone())
+            })
+            .collect::<Served<Vec<_>>>()?;
+        bound_arguments(
+            program,
+            &enclosing,
+            &enclosing,
+            binding_application,
+            &enclosing_arguments,
+        )?;
+    }
     Ok(remaining)
 }
 
@@ -957,6 +1024,9 @@ pub(super) fn bound_arguments(
         return Err(unserved(
             "a captured selection has incomplete argument bindings",
         ));
+    }
+    if parameters.is_empty() {
+        return Ok(Vec::new());
     }
     let positional = bindings
         .iter()
