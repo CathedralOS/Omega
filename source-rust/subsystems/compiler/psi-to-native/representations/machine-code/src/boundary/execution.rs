@@ -40,14 +40,29 @@ pub fn derive_completion_provider_custody(
         return Some(Vec::new());
     }
     if receipts.len() > 1 && sources.len() > 8 {
+        if sources.is_sorted_by_key(|source| source.claim()) {
+            let mut bindings = Vec::with_capacity(receipts.len());
+            for receipt in receipts {
+                let claim_lookup_index =
+                    sources.partition_point(|source| source.claim() < receipt.claim);
+                let source = sources.get(claim_lookup_index)?;
+                if source.claim() != receipt.claim {
+                    return None;
+                }
+                bindings.push(CompletionProviderCustodyBinding {
+                    source: source.clone(),
+                    receipt: receipt.clone(),
+                    provider_execution,
+                });
+            }
+            return Some(bindings);
+        }
         let mut by_claim: Vec<(semantic_vocabulary::ClaimId, usize)> = sources
             .iter()
             .enumerate()
             .map(|(source_index, source)| (source.claim(), source_index))
             .collect();
-        if !by_claim.is_sorted_by_key(|&(claim, source_index)| (claim, source_index)) {
-            by_claim.sort_unstable_by_key(|&(claim, source_index)| (claim, source_index));
-        }
+        by_claim.sort_unstable_by_key(|&(claim, source_index)| (claim, source_index));
         let mut bindings = Vec::with_capacity(receipts.len());
         for receipt in receipts {
             let claim_lookup_index = by_claim.partition_point(|&(claim, _)| claim < receipt.claim);

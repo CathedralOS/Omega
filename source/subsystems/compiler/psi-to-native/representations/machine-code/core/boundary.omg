@@ -144,8 +144,31 @@ public machine derive_completion_provider_custody(
         _ ->
             match receipts.length > out_bindings.length {
                 true -> CustodyDeriveResult { ok: false, count: 0u64 },
-                _ -> walk(provider_exec, sources, receipts, out_bindings, 0u64)
+                _ -> {
+                    let use_binary_search: bool = match receipts.length > 1u64 && sources.length > 8u64 {
+                        true -> sources_sorted_by_claim(sources, 1u64),
+                        _ -> false
+                    };
+                    walk(provider_exec, sources, receipts, out_bindings, use_binary_search, 0u64)
+                }
             }
+    }
+
+    machine sources_sorted_by_claim(
+        sources: @[CompletionClaimSourceView],
+        source_index: u64
+    ) -> bool
+        requires sources.length >= 1u64 && source_index >= 1u64 && source_index <= sources.length
+        terminates by sources.length - source_index
+    {
+        transition source_index < sources.length {
+            true ->
+                match sources[source_index - 1u64].claim_id <= sources[source_index].claim_id {
+                    true -> sources_sorted_by_claim(sources, source_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
     }
 
     machine walk(
@@ -153,24 +176,29 @@ public machine derive_completion_provider_custody(
         sources: @[CompletionClaimSourceView],
         receipts: @[CompletionReceiptView],
         out_bindings: @mutable [CompletionProviderCustodyBinding],
-        i: u64
+        use_binary_search: bool,
+        receipt_index: u64
     ) -> CustodyDeriveResult
-        requires i <= receipts.length
+        requires receipt_index <= receipts.length
         requires receipts.length <= out_bindings.length
-        terminates by receipts.length - i
+        terminates by receipts.length - receipt_index
     {
-        transition i < receipts.length {
+        transition receipt_index < receipts.length {
             true -> {
-                let hit: |lay|::OptIndex = find_source(sources, receipts[i].claim_id, 0u64);
+                let claim_id: u64 = receipts[receipt_index].claim_id;
+                let hit: |lay|::OptIndex = match use_binary_search {
+                    true -> find_first_source_bsearch(sources, claim_id, 0u64, sources.length),
+                    _ -> find_source(sources, claim_id, 0u64)
+                };
                 match hit.found && hit.index < sources.length {
                     false -> CustodyDeriveResult { ok: false, count: 0u64 },
                     true -> {
-                        out_bindings[i] = CompletionProviderCustodyBinding {
+                        out_bindings[receipt_index] = CompletionProviderCustodyBinding {
                             source: sources[hit.index],
-                            receipt: receipts[i],
+                            receipt: receipts[receipt_index],
                             provider_execution: provider_exec
                         };
-                        walk(provider_exec, sources, receipts, out_bindings, i + 1u64)
+                        walk(provider_exec, sources, receipts, out_bindings, use_binary_search, receipt_index + 1u64)
                     }
                 }
             },
@@ -178,19 +206,52 @@ public machine derive_completion_provider_custody(
         }
     }
 
+    machine find_first_source_bsearch(
+        sources: @[CompletionClaimSourceView],
+        claim_id: u64,
+        lo: u64,
+        hi: u64
+    ) -> |lay|::OptIndex
+        requires lo <= hi && hi <= sources.length
+        terminates by hi - lo
+    {
+        transition lo < hi {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    true ->
+                        match sources[mid].claim_id < claim_id {
+                            true -> find_first_source_bsearch(sources, claim_id, mid + 1u64, hi),
+                            _ -> find_first_source_bsearch(sources, claim_id, lo, mid)
+                        },
+                    _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                }
+            },
+            _ ->
+                match lo < sources.length {
+                    true ->
+                        match sources[lo].claim_id == claim_id {
+                            true -> |lay|::OptIndex { found: true, index: lo },
+                            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                        },
+                    _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                }
+        }
+    }
+
     machine find_source(
         sources: @[CompletionClaimSourceView],
         claim_id: u64,
-        j: u64
+        source_index: u64
     ) -> |lay|::OptIndex
-        requires j <= sources.length
-        terminates by sources.length - j
+        requires source_index <= sources.length
+        terminates by sources.length - source_index
     {
-        transition j < sources.length {
+        transition source_index < sources.length {
             true ->
-                match sources[j].claim_id == claim_id {
-                    true -> |lay|::OptIndex { found: true, index: j },
-                    _ -> find_source(sources, claim_id, j + 1u64)
+                match sources[source_index].claim_id == claim_id {
+                    true -> |lay|::OptIndex { found: true, index: source_index },
+                    _ -> find_source(sources, claim_id, source_index + 1u64)
                 },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
         }
