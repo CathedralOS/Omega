@@ -72,6 +72,86 @@ machine default_call(
     }
 }
 
+machine check_closed_contract_call(
+    kind: u8
+)
+    crashes? Trap
+{
+    mutable specs: [|out|::MachineOutcomeSpec; 1] = [default_spec()];
+    specs[0].call_end = 1u32;
+    mutable calls: [|out|::CallSiteSpec; 1] = [default_call()];
+    calls[0].kind = kind;
+    calls[0].contract_crash_mode = |out|::CRASH_DECLARED_NONE;
+    calls[0].contract_crash_mask = 3u8;
+    calls[0].contract_reach_mode = |out|::AXIS_AUTHORED;
+    calls[0].contract_reach_mask = 4u64;
+    calls[0].contract_entries_mode = |out|::AXIS_AUTHORED;
+    calls[0].contract_entries_mask = 2u64;
+    mutable reached: [|out|::ReachedRow; 1];
+    mutable outcomes: [|out|::OutcomeRow; 1];
+    let result: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(1u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(result.error_code == |out|::SETTLE_OK);
+    require_true(outcomes[0].published_reach_mask == 4u64 && outcomes[0].published_entries_mask == 2u64);
+    require_true(outcomes[0].published_causes_mask == 0u8);
+
+    calls[0].contract_crash_mode = |out|::CRASH_AUTHORED;
+    let authored: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(1u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(authored.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 3u8);
+
+    calls[0].contract_crash_mode = |out|::CRASH_INFERRED;
+    let deferred: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(1u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(deferred.error_code == |out|::SETTLE_ERR_OPEN_CONTRACT);
+    require_true(outcomes[0].published_causes_mask == 3u8);
+}
+
+public machine test_declared_none_ignores_inactive_crash_masks()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    check_closed_contract_call(|out|::CALL_BOUNDARY);
+    check_closed_contract_call(|out|::CALL_SELECTED);
+}
+
+public machine test_routed_calls_override_only_written_effects()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    mutable specs: [|out|::MachineOutcomeSpec; 2] = [default_spec(), default_spec()];
+    specs[0].call_end = 1u32;
+    specs[1].body_causes_mask = 1u8;
+    specs[1].reach_mode = |out|::AXIS_AUTHORED;
+    specs[1].authored_reach_mask = 8u64;
+    specs[1].entries_mode = |out|::AXIS_AUTHORED;
+    specs[1].authored_entries_mask = 16u64;
+    mutable calls: [|out|::CallSiteSpec; 1] = [default_call()];
+    calls[0].kind = |out|::CALL_ROUTED_MACHINE;
+    calls[0].callee_index = 1u32;
+    calls[0].contract_reach_mode = |out|::AXIS_AUTHORED;
+    calls[0].contract_reach_mask = 4u64;
+    calls[0].contract_entries_mask = 32u64;
+    mutable reached: [|out|::ReachedRow; 2];
+    mutable outcomes: [|out|::OutcomeRow; 2];
+    let inherited: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(inherited.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 1u8);
+    require_true(outcomes[0].published_reach_mask == 4u64 && outcomes[0].published_entries_mask == 16u64);
+
+    calls[0].contract_crash_mode = |out|::CRASH_DECLARED_NONE;
+    calls[0].contract_crash_mask = 3u8;
+    calls[0].contract_entries_mode = |out|::AXIS_AUTHORED;
+    calls[0].contract_reach_mode = |out|::AXIS_INFERRED;
+    let closed: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(closed.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 0u8);
+    require_true(outcomes[0].published_reach_mask == 8u64 && outcomes[0].published_entries_mask == 32u64);
+
+    calls[0].kind = |out|::CALL_DIRECT_MACHINE;
+    let direct: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 1u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(direct.error_code == |out|::SETTLE_OK && outcomes[0].published_causes_mask == 1u8);
+    require_true(outcomes[0].published_reach_mask == 8u64 && outcomes[0].published_entries_mask == 16u64);
+
+    let short: |out|::SettleSummary = |out|::settle_outcomes_by_rounds(2u64, @specs[..], @calls[..], 0u64, @mutable reached[..], @mutable outcomes[..]);
+    require_true(short.error_code == |out|::SETTLE_ERR_INCOMPLETE && outcomes[0].published_causes_mask == 1u8);
+}
+
 machine empty_contract_row(
 ) -> |inh|::TypeContractRow {
     |inh|::TypeContractRow {

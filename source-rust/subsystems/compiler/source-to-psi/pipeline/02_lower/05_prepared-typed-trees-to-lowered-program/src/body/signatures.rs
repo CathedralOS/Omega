@@ -154,29 +154,34 @@ impl<'a> Signatures<'a> {
         routes: &[CrashRouteBucket],
         reached_cause: impl Fn(CrashCause) -> bool,
     ) -> Vec<CrashRouteBucket> {
-        if routes.is_empty() {
-            return Vec::new();
-        }
-        let Some(relax) = self
-            .binder_crash_relaxations
-            .and_then(|table| table.get(machine))
-        else {
-            return routes.to_vec();
-        };
-        if !relax[0] && !relax[1] {
+        if routes.is_empty() || self.binder_crash_relaxations.is_none() {
             return routes.to_vec();
         }
-        routes
-            .iter()
-            .filter(|bucket| {
-                let axis = match bucket.cause {
-                    CrashCause::Trap => 0,
-                    CrashCause::Abort => 1,
-                };
-                !relax[axis] || reached_cause(bucket.cause)
-            })
+        self.retained_crash_routes(machine, routes, reached_cause)
             .cloned()
             .collect()
+    }
+
+    /// Outcome propagation reads only the cause of each retained route.
+    /// Lowering and final publication also need the owned guards.
+    pub(super) fn retained_crash_routes(
+        self,
+        machine: MachineId,
+        routes: &[CrashRouteBucket],
+        reached_cause: impl Fn(CrashCause) -> bool,
+    ) -> impl Iterator<Item = &CrashRouteBucket> {
+        let [relax_trap, relax_abort] = self
+            .binder_crash_relaxations
+            .and_then(|table| table.get(machine))
+            .copied()
+            .unwrap_or_default();
+        routes.iter().filter(move |bucket| {
+            let relaxed = match bucket.cause {
+                CrashCause::Trap => relax_trap,
+                CrashCause::Abort => relax_abort,
+            };
+            !relaxed || reached_cause(bucket.cause)
+        })
     }
 
     pub fn canonical_contract(
@@ -592,6 +597,35 @@ impl Signature {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callers_and_published_routes_apply_the_same_binder_relaxation() {
+        let mut relaxations = IdTable::default();
+        let machine = relaxations.push([true, false]);
+        let signatures = Signatures {
+            theorems: &[],
+            machines: &IdTable::default(),
+            declarations: &IdTable::default(),
+            declaration_aliases: None,
+            binder_crash_relaxations: Some(&relaxations),
+            boundaries: &crate::declare::boundaries::BoundaryNamespace::default(),
+        };
+        let routes = [CrashCause::Trap, CrashCause::Abort].map(|cause| CrashRouteBucket {
+            cause,
+            alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
+        });
+        let mut retained = signatures.retained_crash_routes(machine, &routes, |_| false);
+        assert!(std::ptr::eq(retained.next().unwrap(), &routes[1]));
+        assert!(retained.next().is_none());
+        assert_eq!(
+            signatures.relax_crash_routes(machine, &routes, |_| false),
+            routes[1..]
+        );
+        assert_eq!(
+            signatures.relax_crash_routes(machine, &routes, |cause| cause == CrashCause::Trap),
+            routes
+        );
+    }
 
     #[test]
     fn missing_boundary_signature_and_completion_report_foreign_identity() {
