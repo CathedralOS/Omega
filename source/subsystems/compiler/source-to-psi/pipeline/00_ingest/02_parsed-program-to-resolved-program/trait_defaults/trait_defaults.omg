@@ -1,0 +1,605 @@
+/*
+    Pre-resolution trait default synthesis, refinement telescope inheritance,
+    and sealed core Equatable / EqualityEvidence synthesis rules for stage 02
+    (`declarations/trait_defaults.rs`).
+*/
+
+public data RootItemSynthesisKind [copy] {
+    case Other;
+    case TraitPlain;
+    case TraitWithRefinementContracts;
+    case Conformance;
+}
+
+public data SubstitutionEntry [copy] {
+    param_hash: u64;
+    arg_handle: u32;
+}
+
+public data TraitNode [copy] {
+    trait_id: u32;
+    req_start: u64;
+    req_count: u64;
+    parent_start: u64;
+    parent_count: u64;
+    param_count: u64;
+}
+
+public data ParentEdge [copy] {
+    parent_trait_idx: u64;
+    supplied_arg_count: u64;
+}
+
+public data RequirementKey [copy] {
+    trait_id: u32;
+    ordinal: u32;
+}
+
+public data RefinementSelectOutcome [copy] {
+    case UniqueFound;
+    case ArityMismatch;
+    case MissingOrAmbiguous;
+}
+
+public data RefinementSelectResult [copy] {
+    outcome: RefinementSelectOutcome;
+    matched_ordinal: u32;
+}
+
+public data SealedIntrinsicKind [copy] {
+    case None;
+    case EqualityProtocol;
+    case EqualityEvidence;
+}
+
+public data EqualitySynthesisDecision [copy] {
+    case Skip;
+    case SynthesizeOrdinaryEquals;
+    case SynthesizeEvidenceEqualsAndLaws;
+}
+
+public data TypeParamRoleKind [copy] {
+    case TypeParam;
+    case ConstParam;
+    case MachineParam;
+    case ImplementationParam;
+}
+
+machine needs_synthesis_step(
+    items: @[RootItemSynthesisKind],
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx >= items.length {
+        true -> false,
+        false -> {
+            let kind: RootItemSynthesisKind = items[idx];
+            let relevant: bool = match kind {
+                RootItemSynthesisKind::Conformance -> true,
+                RootItemSynthesisKind::TraitWithRefinementContracts -> true,
+                _ -> false
+            };
+            match relevant {
+                true -> true,
+                false -> needs_synthesis_step(items, idx + 1u64)
+            }
+        }
+    }
+}
+
+/*
+    Fast-path gate: skip building the trait-default catalog when the unit has
+    neither conformances nor refinement traits with postcondition contracts.
+*/
+public machine needs_trait_default_synthesis(
+    items: @[RootItemSynthesisKind]
+) -> bool {
+    needs_synthesis_step(items, 0u64)
+}
+
+machine sub_lower_bound_step(
+    rows: @[SubstitutionEntry],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    limit: u64,
+    steps: u64
+) -> u64
+    requires lo <= hi && hi <= limit && limit <= rows.length
+    ensures result <= limit
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> lo,
+        false -> {
+            match lo >= hi {
+                true -> lo,
+                false -> {
+                    let span: u64 = hi - lo;
+                    let half: u64 = span / 2u64;
+                    match half < span {
+                        false -> lo,
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let entry: SubstitutionEntry = rows[mid];
+                            match entry.param_hash < target {
+                                true -> sub_lower_bound_step(rows, target, mid + 1u64, hi, limit, steps - 1u64),
+                                false -> sub_lower_bound_step(rows, target, lo, mid, limit, steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_sub_right_step(
+    rows: @mutable [SubstitutionEntry],
+    pos: u64,
+    cursor: u64
+) -> u64
+    requires pos <= cursor && cursor < rows.length
+    terminates by cursor - pos
+{
+    match cursor <= pos {
+        true -> pos,
+        false -> {
+            let prev: u64 = cursor - 1u64;
+            rows[cursor] = rows[prev];
+            shift_sub_right_step(rows, pos, prev)
+        }
+    }
+}
+
+/*
+    Inserts or updates `(param_hash, arg_handle)` in sorted prefix `rows[0..len]`.
+*/
+public machine upsert_substitution_entry(
+    rows: @mutable [SubstitutionEntry],
+    len: u64,
+    param_hash: u64,
+    arg_handle: u32
+) -> u64
+    requires len <= rows.length
+    ensures result <= rows.length
+{
+    let pos: u64 = sub_lower_bound_step(rows, param_hash, 0u64, len, len, 65u64);
+    match pos < len {
+        true -> {
+            let existing: SubstitutionEntry = rows[pos];
+            match existing.param_hash == param_hash {
+                true -> {
+                    rows[pos] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                    len
+                },
+                false -> {
+                    match len < rows.length {
+                        false -> len,
+                        true -> {
+                            let _: u64 = shift_sub_right_step(rows, pos, len);
+                            rows[pos] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                            len + 1u64
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            match len < rows.length {
+                false -> len,
+                true -> {
+                    rows[len] = SubstitutionEntry { param_hash: param_hash, arg_handle: arg_handle };
+                    len + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine req_key_less(
+    a: RequirementKey,
+    b: RequirementKey
+) -> bool {
+    match a.trait_id < b.trait_id {
+        true -> true,
+        false -> {
+            match a.trait_id > b.trait_id {
+                true -> false,
+                false -> a.ordinal < b.ordinal
+            }
+        }
+    }
+}
+
+machine req_key_equal(
+    a: RequirementKey,
+    b: RequirementKey
+) -> bool {
+    match a.trait_id == b.trait_id {
+        true -> a.ordinal == b.ordinal,
+        false -> false
+    }
+}
+
+machine req_lower_bound_step(
+    seen: @[RequirementKey],
+    target: RequirementKey,
+    lo: u64,
+    hi: u64,
+    limit: u64,
+    steps: u64
+) -> u64
+    requires lo <= hi && hi <= limit && limit <= seen.length
+    ensures result <= limit
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> lo,
+        false -> {
+            match lo >= hi {
+                true -> lo,
+                false -> {
+                    let span: u64 = hi - lo;
+                    let half: u64 = span / 2u64;
+                    match half < span {
+                        false -> lo,
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let entry: RequirementKey = seen[mid];
+                            match req_key_less(entry, target) {
+                                true -> req_lower_bound_step(seen, target, mid + 1u64, hi, limit, steps - 1u64),
+                                false -> req_lower_bound_step(seen, target, lo, mid, limit, steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_req_right_step(
+    seen: @mutable [RequirementKey],
+    pos: u64,
+    cursor: u64
+) -> u64
+    requires pos <= cursor && cursor < seen.length
+    terminates by cursor - pos
+{
+    match cursor <= pos {
+        true -> pos,
+        false -> {
+            let prev: u64 = cursor - 1u64;
+            seen[cursor] = seen[prev];
+            shift_req_right_step(seen, pos, prev)
+        }
+    }
+}
+
+machine insert_req_unique(
+    seen: @mutable [RequirementKey],
+    len: u64,
+    key: RequirementKey
+) -> u64
+    requires len <= seen.length
+    ensures result <= seen.length
+{
+    let pos: u64 = req_lower_bound_step(seen, key, 0u64, len, len, 65u64);
+    let exists: bool = match pos < len {
+        true -> req_key_equal(seen[pos], key),
+        false -> false
+    };
+    match exists {
+        true -> len,
+        false -> {
+            match len < seen.length {
+                false -> len,
+                true -> {
+                    let _: u64 = shift_req_right_step(seen, pos, len);
+                    seen[pos] = key;
+                    len + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine add_trait_reqs_step(
+    trait_id: u32,
+    ordinal: u64,
+    req_count: u64,
+    seen: @mutable [RequirementKey],
+    seen_len: u64
+) -> u64
+    requires ordinal <= req_count && seen_len <= seen.length
+    ensures result <= seen.length
+    terminates by req_count - ordinal
+{
+    match ordinal >= req_count {
+        true -> seen_len,
+        false -> {
+            let ord32: u32 = match ordinal <= 4294967295u64 {
+                true -> ordinal as u32,
+                false -> 4294967295u32
+            };
+            let next_seen: u64 = insert_req_unique(seen, seen_len, RequirementKey { trait_id: trait_id, ordinal: ord32 });
+            add_trait_reqs_step(trait_id, ordinal + 1u64, req_count, seen, next_seen)
+        }
+    }
+}
+
+machine push_parents_step(
+    traits: @[TraitNode],
+    edges: @[ParentEdge],
+    edge_idx: u64,
+    edge_end: u64,
+    stack: @mutable [u64],
+    stack_len: u64
+) -> u64
+    requires edge_idx <= edge_end && edge_end <= edges.length && stack_len <= stack.length
+    ensures result <= stack.length
+    terminates by edge_end - edge_idx
+{
+    match edge_idx >= edge_end {
+        true -> stack_len,
+        false -> {
+            let edge: ParentEdge = edges[edge_idx];
+            let next_stack: u64 = match edge.parent_trait_idx < traits.length {
+                false -> stack_len,
+                true -> {
+                    let parent: TraitNode = traits[edge.parent_trait_idx];
+                    match edge.supplied_arg_count == parent.param_count {
+                        false -> stack_len,
+                        true -> {
+                            match stack_len < stack.length {
+                                true -> {
+                                    stack[stack_len] = edge.parent_trait_idx;
+                                    stack_len + 1u64
+                                },
+                                false -> stack_len
+                            }
+                        }
+                    }
+                }
+            };
+            push_parents_step(traits, edges, edge_idx + 1u64, edge_end, stack, next_stack)
+        }
+    }
+}
+
+machine closure_worklist_step(
+    traits: @[TraitNode],
+    edges: @[ParentEdge],
+    stack: @mutable [u64],
+    stack_len: u64,
+    visited: @mutable [bool],
+    seen: @mutable [RequirementKey],
+    seen_len: u64,
+    budget: u64
+) -> u64
+    requires stack_len <= stack.length && seen_len <= seen.length
+    ensures result <= seen.length
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> seen_len,
+        false -> {
+            match stack_len == 0u64 {
+                true -> seen_len,
+                false -> {
+                    let top_idx: u64 = stack_len - 1u64;
+                    let trait_idx: u64 = stack[top_idx];
+                    match trait_idx < traits.length {
+                        false -> closure_worklist_step(traits, edges, stack, top_idx, visited, seen, seen_len, budget - 1u64),
+                        true -> {
+                            let already_visited: bool = match trait_idx < visited.length {
+                                true -> visited[trait_idx],
+                                false -> false
+                            };
+                            match already_visited {
+                                true -> closure_worklist_step(traits, edges, stack, top_idx, visited, seen, seen_len, budget - 1u64),
+                                false -> {
+                                    match trait_idx < visited.length {
+                                        true -> {
+                                            visited[trait_idx] = true;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    let node: TraitNode = traits[trait_idx];
+                                    let next_seen: u64 = add_trait_reqs_step(node.trait_id, 0u64, node.req_count, seen, seen_len);
+                                    let next_stack: u64 = match node.parent_start <= edges.length {
+                                        false -> top_idx,
+                                        true -> {
+                                            match node.parent_count <= edges.length - node.parent_start {
+                                                false -> top_idx,
+                                                true ->
+                                                    push_parents_step(traits, edges, node.parent_start, node.parent_start + node.parent_count, stack, top_idx)
+                                            }
+                                        }
+                                    };
+                                    closure_worklist_step(traits, edges, stack, next_stack, visited, seen, next_seen, budget - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Collects every unique `(declaring_trait, ordinal)` requirement across the
+    inherited trait closure while guarding against trait cycles and arity mismatches.
+*/
+public machine collect_requirement_closure(
+    traits: @[TraitNode],
+    edges: @[ParentEdge],
+    root_idx: u64,
+    stack: @mutable [u64],
+    visited: @mutable [bool],
+    seen: @mutable [RequirementKey]
+) -> u64 {
+    match stack.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            match traits.length <= 1000000u64 {
+                false -> 0u64,
+                true -> {
+                    stack[0u64] = root_idx;
+                    let budget: u64 = traits.length * 4u64 + 1u64;
+                    closure_worklist_step(traits, edges, stack, 1u64, visited, seen, 0u64, budget)
+                }
+            }
+        }
+    }
+}
+
+machine find_unique_req_step(
+    signature_name_hashes: @[u64],
+    target_hash: u64,
+    idx: u64,
+    match_count: u64,
+    matched_ordinal: u32
+) -> RefinementSelectResult
+    requires idx <= signature_name_hashes.length
+    terminates by signature_name_hashes.length - idx
+{
+    match idx >= signature_name_hashes.length {
+        true -> {
+            match match_count == 1u64 {
+                true -> RefinementSelectResult {
+                        outcome: RefinementSelectOutcome::UniqueFound,
+                        matched_ordinal: matched_ordinal
+                    },
+                false -> RefinementSelectResult {
+                        outcome: RefinementSelectOutcome::MissingOrAmbiguous,
+                        matched_ordinal: 0u32
+                    }
+            }
+        },
+        false -> {
+            match signature_name_hashes[idx] == target_hash {
+                false -> find_unique_req_step(signature_name_hashes, target_hash, idx + 1u64, match_count, matched_ordinal),
+                true -> {
+                    match match_count >= 1u64 {
+                        true -> RefinementSelectResult {
+                                outcome: RefinementSelectOutcome::MissingOrAmbiguous,
+                                matched_ordinal: 0u32
+                            },
+                        false -> {
+                            let ord32: u32 = match idx <= 4294967295u64 {
+                                true -> idx as u32,
+                                false -> 4294967295u32
+                            };
+                            find_unique_req_step(signature_name_hashes, target_hash, idx + 1u64, 1u64, ord32)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Zero-allocation unique selection of a base requirement for a refinement
+    postcondition clause, short-circuiting immediately on a duplicate match.
+*/
+public machine select_refinement_requirement(
+    base_type_param_count: u64,
+    supplied_type_arg_count: u64,
+    base_lifetime_count: u64,
+    supplied_lifetime_count: u64,
+    signature_name_hashes: @[u64],
+    target_name_hash: u64
+) -> RefinementSelectResult {
+    match base_type_param_count != supplied_type_arg_count {
+        true -> RefinementSelectResult {
+                outcome: RefinementSelectOutcome::ArityMismatch,
+                matched_ordinal: 0u32
+            },
+        false -> {
+            match base_lifetime_count != supplied_lifetime_count {
+                true -> RefinementSelectResult {
+                        outcome: RefinementSelectOutcome::ArityMismatch,
+                        matched_ordinal: 0u32
+                    },
+                false -> find_unique_req_step(signature_name_hashes, target_name_hash, 0u64, 0u64, 0u32)
+            }
+        }
+    }
+}
+
+/*
+    Decides sealed `Equatable<T>` / equality-evidence synthesis eligibility.
+*/
+public machine classify_equality_synthesis(
+    sealed_kind: SealedIntrinsicKind,
+    sub_count: u64,
+    equals_param_count: u64,
+    has_default_body: bool,
+    already_authored_or_synthesized: bool
+) -> EqualitySynthesisDecision {
+    let eligible_shape: bool = match sub_count == 1u64 {
+        false -> false,
+        true -> {
+            match equals_param_count == 2u64 {
+                false -> false,
+                true -> {
+                    match has_default_body {
+                        true -> false,
+                        false -> !already_authored_or_synthesized
+                    }
+                }
+            }
+        }
+    };
+    match eligible_shape {
+        false -> EqualitySynthesisDecision::Skip,
+        true -> {
+            match sealed_kind {
+                SealedIntrinsicKind::None -> EqualitySynthesisDecision::Skip,
+                SealedIntrinsicKind::EqualityProtocol -> EqualitySynthesisDecision::SynthesizeOrdinaryEquals,
+                SealedIntrinsicKind::EqualityEvidence -> EqualitySynthesisDecision::SynthesizeEvidenceEqualsAndLaws
+            }
+        }
+    }
+}
+
+machine has_impl_param_step(
+    roles: @[TypeParamRoleKind],
+    idx: u64
+) -> bool
+    requires idx <= roles.length
+    terminates by roles.length - idx
+{
+    match idx >= roles.length {
+        true -> false,
+        false -> {
+            let role: TypeParamRoleKind = roles[idx];
+            let is_impl: bool = match role {
+                TypeParamRoleKind::ImplementationParam -> true,
+                _ -> false
+            };
+            match is_impl {
+                true -> true,
+                false -> has_impl_param_step(roles, idx + 1u64)
+            }
+        }
+    }
+}
+
+/*
+    Returns true iff `machine_from_signature` must allocate a filtered
+    `type_parameters` span because an `Implementation` parameter is present.
+    When false, the original `signature.type_parameters` span is reused as-is.
+*/
+public machine needs_implementation_param_filter(
+    roles: @[TypeParamRoleKind]
+) -> bool {
+    has_impl_param_step(roles, 0u64)
+}
